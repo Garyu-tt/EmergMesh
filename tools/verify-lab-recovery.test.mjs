@@ -80,26 +80,29 @@ test('walkthrough emits success only after cleanup',t=>{
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const preload=join(root,'cleanup-fault.mjs');
  // Inject a fault only on recursive removal of the walkthrough-owned fixture.
- // Actually remove it before throwing, so the test leaves no synthetic database.
+ // Exercise faults both before and after the real removal.
  writeFileSync(preload,`
 import fs from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
 import {basename} from 'node:path';
 const remove=fs.rmSync;
 fs.rmSync=function(path,options){
- const result=remove(path,options);
- if(options?.recursive&&basename(String(path)).startsWith('emergmesh-walkthrough-')){
-  throw Error('synthetic walkthrough cleanup failure');
+ const owned=options?.recursive&&basename(String(path)).startsWith('emergmesh-walkthrough-');
+ if(owned&&process.env.EMERGMESH_TEST_CLEANUP_BEFORE==='1'){
+  throw Error('synthetic walkthrough cleanup before removal');
  }
+ const result=remove(path,options);
+ if(owned) throw Error('synthetic walkthrough cleanup failure');
  return result;
 };
 syncBuiltinESMExports();
 `);
  const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
  delete env.NODE_TEST_CONTEXT;
- const run=(args=[])=>{
+ delete env.EMERGMESH_TEST_CLEANUP_BEFORE;
+ const run=(args=[],before=false)=>{
   const result=spawnSync(process.execPath,[...args,fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url))],{
-   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+   env:before?{...env,EMERGMESH_TEST_CLEANUP_BEFORE:'1'}:env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
   });
   assert.ifError(result.error);
   assert.equal(result.signal,null);
@@ -114,4 +117,12 @@ syncBuiltinESMExports();
  assert.match(fault.stderr,/synthetic walkthrough cleanup failure/);
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
+ const before=run(['--import',pathToFileURL(preload).href],true);
+ assert.notEqual(before.status,0);
+ assert.match(before.stderr,/synthetic walkthrough cleanup before removal/);
+ assert.equal(before.stdout,'','cleanup failure must not emit a success report');
+ const remaining=readdirSync(root).filter(name=>name!=='cleanup-fault.mjs');
+ assert.equal(remaining.length,1);
+ assert.match(remaining[0],/^emergmesh-walkthrough-/);
+ assert.ok(readdirSync(join(root,remaining[0])).includes('workspace.sqlite'));
 });
