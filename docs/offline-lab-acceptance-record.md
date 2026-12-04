@@ -66,6 +66,24 @@ Record the extracted directory was a fresh copy without .git, the final command 
 
 Where included, record the extended thaw evidence: cross-tenant denial despite target grant, stale-epoch denial, desired-state thaw and reopen/replay, denial of both fresh and replayed thaw after selective grant revocation, preserved read and historical freeze replay, restored thaw replay and final scoped state. For older candidates mark absent checks NOT RUN. No actual workspace start is tested. Where the walkthrough includes the `journal` evidence, require revision 2, exactly two operations and two pending outbox rows, with zero delivery receipts; record NOT RUN if absent. This confirms only synthetic durable intent, not external delivery.
 
+### Record the first failure before comparing candidates
+
+For each failed run, record the exact commit, OS, workflow step, first
+failed gate and failing test or error. Mark later gates or workflow steps
+**NOT RUN** if the runner stopped before reaching them. The PR title or
+the changed file is not the failure location.
+
+For example, the [Linux run for PR #222](https://github.com/Garyu-tt/EmergMesh/actions/runs/47413672100/job/145323608627)
+failed in Storage and gateway: concurrent SQLite v0 migration reported
+`database is locked`. Candidate evidence was not reached and the
+clean-source repeat was skipped. The
+[PR #224 rehearsal](https://github.com/Garyu-tt/EmergMesh/actions/runs/47415680686)
+passed that test and both run steps after combining the candidate with a
+WAL contention fix. Record it separately as a comparison, not as a pass
+for #222, the accepted working branch, or the transferred archive. Use a
+new accepted push and the corresponding clean-source evidence to update
+the lab disposition.
+
 ## Disposition
 
 - Independent operator sign-off and time: pending.
