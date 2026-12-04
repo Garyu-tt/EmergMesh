@@ -556,6 +556,33 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(replay.result.values,[1e308,-1e308]);
   }finally{reopened.close()}
  });
+ // The JSON reviver has a smaller depth limit than plain JSON.parse.
+ // Use raw durable fixtures so the test does not depend on platform-specific
+ // recursion limits in the writer or structuredClone.
+ for(const target of ['state','result'])for(const finite of [true,false])
+  test('deep persisted '+target+' '+(finite?'accepts finite numbers':'rejects overflow'),t=>{
+   const path=fixture(t),s=new ControlStore(path,handlers);
+   try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+   const depth=5000;
+   const payload='{"ok":true,"nested":'+'['.repeat(depth)+(finite?'42':'1e400')+']'.repeat(depth)+'}';
+   const db=new DatabaseSync(path);
+   try{
+    db.exec('PRAGMA journal_mode=DELETE');
+    db.prepare(target==='state'?'UPDATE control_state SET payload=?':'UPDATE operations SET result=?').run(payload);
+   }finally{db.close()}
+   if(!finite){
+    const bytes=readFileSync(path);
+    assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+    assert.deepEqual(readFileSync(path),bytes);
+    return;
+   }
+   const reopened=new ControlStore(path,handlers);
+   try{
+    let value=target==='state'?reopened.snapshot().state.nested:reopened.execute(actor,req()).result.nested;
+    for(let i=0;i<depth;i++){assert.equal(Array.isArray(value),true);value=value[0]}
+    assert.equal(value,42);
+   }finally{reopened.close()}
+  });
  // A malformed fingerprint must not be truncated to a valid replay identity.
  for(const version of [0,1,2])for(const [label,expression] of [
   ['NUL suffix',"fingerprint||char(0)||'suffix'"],
