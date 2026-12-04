@@ -25,8 +25,8 @@ function checkGit(){
  try{
   const dir=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-'));
   try{
-   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
-   const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
+   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
+   const options={cwd:dir,env:{...env,GIT_DIR:dir,HOME:dir,XDG_CONFIG_HOME:dir,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
    // Even git --version may parse the caller's Git configuration.
    version=checkCommand('git',options);
    if(!version.ok)return version;
