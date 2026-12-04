@@ -23,14 +23,15 @@ function exactSchema(rows,tables){
   row.type==='table' && tables.has(row.name) && sqlShape(row.sql)===sqlShape(tables.get(row.name)));
 }
 // Validate durable cross-table invariants before accepting or migrating a store.
- // Historical delivered events need not have a receipt, but a present receipt
- // must agree with the delivered flag. Never repair ambiguous effects implicitly.
+// Historical delivered events need not have a receipt, but a present receipt
+// must agree with the delivered flag. Never repair ambiguous effects implicitly.
 function checkDurableState(db,version){
  if(db.prepare('PRAGMA foreign_key_check').get())
   throw Error(version===SCHEMA_VERSION?'invalid_durable_references':'invalid_legacy_references');
  if(db.prepare(`SELECT 1 FROM operations AS op LEFT JOIN outbox AS ob ON ob.id=op.id
   WHERE ob.id IS NULL OR op.tenant<>ob.tenant OR op.kind<>ob.kind OR op.revision<>ob.revision
-  LIMIT 1`).get())throw Error('invalid_outbox_identity');
+  LIMIT 1`).get()||db.prepare(`SELECT 1 FROM outbox AS ob LEFT JOIN operations AS op ON op.id=ob.id
+  WHERE op.id IS NULL LIMIT 1`).get())throw Error('invalid_outbox_identity');
  if(version===SCHEMA_VERSION&&db.prepare(`SELECT 1 FROM delivery_receipts AS dr
   JOIN outbox AS ob ON ob.id=dr.id
   WHERE (ob.delivered=0 AND dr.receipt_digest IS NOT NULL)
