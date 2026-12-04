@@ -2,12 +2,15 @@ import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {ControlStore} from '../core/store.mjs';
 
-const GET='workspace.get', FREEZE='workspace.freeze', LIST='workspace.list';
+const GET='workspace.get', FREEZE='workspace.freeze', THAW='workspace.thaw', LIST='workspace.list';
+const isWrite=kind=>kind===FREEZE||kind===THAW;
+const writeKeys=['expectedEpoch','kind','requestId','version','workspaceId'];
 const MAX_GRANTS=256;
 const publicKeys={
  [LIST]:['kind','version'],
  [GET]:['kind','version','workspaceId'],
- [FREEZE]:['expectedEpoch','kind','requestId','version','workspaceId']
+ [FREEZE]:writeKeys,
+ [THAW]:writeKeys
 };
 const denied=()=>({ok:false,reason:'denied'});
 const invalid=()=>({ok:false,reason:'invalid_request'});
@@ -21,7 +24,7 @@ function field(record,key){
 function decode(input){
  if(!plain(input))return null;
  const kind=field(input,'kind'),version=field(input,'version');
- if(version!==1||(kind!==LIST&&kind!==GET&&kind!==FREEZE))return null;
+ if(version!==1||(kind!==LIST&&kind!==GET&&!isWrite(kind)))return null;
  const keys=Reflect.ownKeys(input),expected=publicKeys[kind];
  if(keys.length!==expected.length||!expected.every(k=>keys.includes(k)))return null;
  if(kind===LIST)return {kind};
@@ -43,7 +46,7 @@ function boundedPrincipal(value){
   const grant=field(grants,String(i));
   if(!plain(grant))return null;
   const kind=field(grant,'kind'),workspaceId=field(grant,'workspaceId');
-  if((kind!==GET&&kind!==FREEZE)||!id(workspaceId))return null;
+  if((kind!==GET&&!isWrite(kind))||!id(workspaceId))return null;
   result.push({kind,workspaceId});
  }
  return {id:actor,tenant,grants:result};
@@ -70,10 +73,11 @@ function assignedWorkspaces(principal,state){
  });
 }
 function trustedTransition(state,kind,args,p){
- if(kind!==FREEZE||!allowed(p,kind,args.workspaceId,state))return {ok:false};
+ if(!isWrite(kind)||!allowed(p,kind,args.workspaceId,state))return {ok:false};
  const w=workspace(state,args.workspaceId);
- if(!w.active||w.epoch!==args.expectedEpoch||w.epoch===Number.MAX_SAFE_INTEGER)return {ok:false};
- w.active=false;
+ const nextActive=kind===THAW;
+ if(w.active===nextActive||w.epoch!==args.expectedEpoch||w.epoch===Number.MAX_SAFE_INTEGER)return {ok:false};
+ w.active=nextActive;
  w.epoch++;
  return {ok:true,workspace:project(args.workspaceId,w)};
 }
@@ -86,7 +90,7 @@ function operationId(p,req){
 export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
  if(typeof verifyPrincipal!=='function')throw TypeError('trusted_principal_verifier_required');
  const store=new ControlStore(path,{initial,
-  authorize:(p,r,state)=>r.kind===FREEZE&&allowed(p,r.kind,r.args.workspaceId,state),
+  authorize:(p,r,state)=>isWrite(r.kind)&&allowed(p,r.kind,r.args.workspaceId,state),
   transition:trustedTransition});
  return Object.freeze({
   async handle(context,input){
