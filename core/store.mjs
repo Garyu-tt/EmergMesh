@@ -75,6 +75,16 @@ function checkDurableState(db,version,revision){
  if(db.prepare('SELECT COUNT(*) FROM operations HAVING COUNT(*)<>?').get(revision)||
   db.prepare("SELECT 1 FROM operations WHERE typeof(revision)<>'integer' OR revision<1 OR revision>? LIMIT 1").get(revision))
   throw Error('invalid_journal_revision');
+ // Matching journal/outbox identities can both be malformed. Validate the
+ // stored types and raw NUL before SQLite converts TEXT to JS, then use the
+ // producer's exact UTF-16 bounds (actor IDs have no delivery length cap).
+ if(db.prepare(`SELECT 1 FROM operations WHERE
+  typeof(id)<>'text' OR instr(id,char(0))>0 OR
+  typeof(tenant)<>'text' OR instr(tenant,char(0))>0 OR
+  typeof(kind)<>'text' OR instr(kind,char(0))>0 OR
+  typeof(actor)<>'text' OR instr(actor,char(0))>0 LIMIT 1`).get())throw Error('invalid_operation_identity');
+ for(const {id,tenant,kind,actor} of db.prepare('SELECT id,tenant,kind,actor FROM operations').iterate())
+  if(!isDeliveryId(id)||!isDeliveryId(tenant)||!isDeliveryId(kind)||!isStoredIdentity(actor))throw Error('invalid_operation_identity');
  // Reject invalid persisted replay results before migration or WAL setup.
  // SQL detects raw NUL before the SQLite binding can truncate the string.
  if(db.prepare("SELECT 1 FROM operations WHERE typeof(result)<>'text' OR instr(result,char(0))>0 LIMIT 1").get())

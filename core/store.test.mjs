@@ -472,6 +472,46 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,handlers),/invalid_journal_revision/);
   assert.deepEqual(readFileSync(path),bytes);
  });
+ // Even matching journal/outbox records must obey the producer's identity contract.
+ for(const [label,sql] of [
+  ['raw NUL id', "UPDATE operations SET id='move'||char(0)||'suffix'; UPDATE outbox SET id='move'||char(0)||'suffix'"],
+  ['BLOB tenant', "UPDATE operations SET tenant=x'7431'; UPDATE outbox SET tenant=x'7431'"],
+  ['empty kind', "UPDATE operations SET kind=''; UPDATE outbox SET kind=''"],
+  ['overlong tenant', "UPDATE operations SET tenant=printf('%0129d',0); UPDATE outbox SET tenant=printf('%0129d',0)"],
+  ['overlong UTF-16 kind', "UPDATE operations SET kind=replace(printf('%065d',0),'0','😀'); UPDATE outbox SET kind=replace(printf('%065d',0),'0','😀')"],
+  ['raw NUL actor', "UPDATE operations SET actor='admin'||char(0)||'suffix'"],
+  ['empty actor', "UPDATE operations SET actor=''"]
+ ])test('v2 reopen refuses malformed operation identity: '+label,t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=OFF;');
+   db.exec(sql);
+   assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_operation_identity/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ for(const version of [0,1])test('legacy v'+version+' rejects matching malformed operation identities before migration',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  try{
+   legacy(old);
+   if(version===1)old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+   old.exec("INSERT INTO operations VALUES('move','t1','admin','', 'f','{\"ok\":true}',1); INSERT INTO outbox VALUES('move','t1','',1,0)");
+  }finally{old.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_operation_identity/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('actor identity is not subject to delivery identifier length bound on reopen',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers),longActor={...actor,id:'a'.repeat(129)};
+  try{assert.equal(s.execute(longActor,req()).ok,true)}finally{s.close()}
+  const reopened=new ControlStore(path,handlers);
+  try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
+ });
  test('v1 mismatched outbox is refused before migration',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   try{
