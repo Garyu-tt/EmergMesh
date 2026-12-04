@@ -143,3 +143,33 @@ test('CLI rejects invalid UTF-8 embedded in otherwise acceptable JSON',t=>{
   assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+test('CLI rejects nested duplicate keys but permits repeated names in separate objects',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-key-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const valid=JSON.stringify(record());
+ const cases=[
+  ['{"note":"first","n\\u006fte":"second"}',false],
+  ['{"rows":[{"note":1,"note":2}]}',false],
+  ['{"note":1,"rows":[{"note":2},{"note":3}],"text":"{\\"note\\":4}"}',true],
+ ];
+ writeFileSync(side,'0\n');
+ for(const [diagnostics,pass] of cases){
+  const source=valid.slice(0,-1)+',"diagnostics":'+diagnostics+'}';
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass){
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  }else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/duplicate report key/);
+  }
+  assert.deepEqual(readFileSync(file),Buffer.from(source));
+  assert.deepEqual(readFileSync(side),Buffer.from('0\n'));
+ }
+});
