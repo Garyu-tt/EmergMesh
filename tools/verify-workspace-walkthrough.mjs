@@ -81,9 +81,16 @@ async function walkthrough() {
   const thaw = {version:1, kind:THAW, workspaceId:'lab-red', requestId:'lab-thaw', expectedEpoch:2};
   const withoutGrant = await gateway.handle(red,thaw);
   assert.deepEqual(withoutGrant,denied);
-  principals.set(red,{...authorizedRed,grants:[...authorizedRed.grants,{kind:THAW,workspaceId:'lab-red'}]});
-  const staleThaw = await gateway.handle(red,{...thaw,expectedEpoch:1});
+  const authorizedBlue = principals.get(blue);
+  principals.set(blue,{...authorizedBlue,grants:[...authorizedBlue.grants,...grants('lab-red',[THAW])]});
+  const crossTenantThaw = await gateway.handle(blue,thaw);
+  assert.deepEqual(crossTenantThaw,denied);
+  principals.set(blue,authorizedBlue);
+  const thawPrincipal = {...authorizedRed,grants:[...authorizedRed.grants,...grants('lab-red',[THAW])]};
+  principals.set(red,thawPrincipal);
+  const staleThaw = await gateway.handle(red,{...thaw,requestId:'lab-stale-thaw',expectedEpoch:1});
   assert.deepEqual(staleThaw,{ok:false,reason:'conflict'});
+  assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:true,workspace:redAfter});
   const thawed = {workspaceId:'lab-red',epoch:3,active:true};
   const desiredStateThaw = await gateway.handle(red,thaw);
   assert.deepEqual(desiredStateThaw,{ok:true,replayed:false,workspace:thawed});
@@ -92,13 +99,27 @@ async function walkthrough() {
   gateway = openWorkspaceGateway(database,{verifyPrincipal});
   const thawReplay = await gateway.handle(red,thaw);
   assert.deepEqual(thawReplay,{ok:true,replayed:true,workspace:thawed});
+  // Revoking only thaw must deny both replay and fresh thaw while read/freeze
+  // remain authorized. Restoring the grant must not create a second write.
+  principals.set(red,authorizedRed);
+  const thawReplayAfterRevocation = await gateway.handle(red,thaw);
+  assert.deepEqual(thawReplayAfterRevocation,denied);
+  const freshThawAfterRevocation = await gateway.handle(red,{...thaw,requestId:'lab-denied-thaw',expectedEpoch:3});
+  assert.deepEqual(freshThawAfterRevocation,denied);
+  assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:true,workspace:thawed});
   assert.deepEqual(await gateway.handle(red,freeze),replay);
-  assert.deepEqual(await gateway.handle(red,list),{ok:true,workspaces:[thawed]});
+  principals.set(red,thawPrincipal);
+  const thawReplayAfterRegrant = await gateway.handle(red,thaw);
+  assert.deepEqual(thawReplayAfterRegrant,thawReplay);
+  const assignedAfterThaw = await gateway.handle(red,list);
+  assert.deepEqual(assignedAfterThaw,{ok:true,workspaces:[thawed]});
+  assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:true,workspace:thawed});
   assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
   results = {version:1, mode:'synthetic-offline', read, assignedBefore, assignedAfter, crossTenantRead,
    desiredStateFreeze:frozen, replayAfterReopen:replay, persisted, otherTenant,
    revocation:{listedAfterRevocation, readAfterRevocation, replayAfterRevocation, replayAfterRegrant},
-   thaw:{withoutGrant,staleThaw,desiredStateThaw,thawReplay}};
+   thaw:{withoutGrant,crossTenantThaw,staleThaw,desiredStateThaw,thawReplay,
+    thawReplayAfterRevocation,freshThawAfterRevocation,thawReplayAfterRegrant,assignedAfterThaw}};
  } finally {
   try {gateway?.close()}
   finally {rmSync(dir,{recursive:true,force:true})}
