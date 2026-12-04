@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import test from 'node:test';
 
 const script = fileURLToPath(new URL('./verify-offline-candidate.mjs',import.meta.url));
-function fixture(t) {
+function fixture(t,objectFormat) {
  const root = mkdtempSync(join(tmpdir(),'emergmesh-verify-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const repo=join(root,'repo'),dir=join(root,'copy');
  mkdirSync(repo);mkdirSync(dir);
  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
- git('init','-q');git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
+ git('init','-q',...(objectFormat?['--object-format='+objectFormat]:[]));git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
  writeFileSync(join(repo,'tracked.txt'),'synthetic\n');git('add','tracked.txt');git('commit','-qm','fixture');
  const commit=git('rev-parse','HEAD'),name='EmergMesh-'+commit+'.tar',archive=join(dir,name);
  git('archive','--format=tar','--prefix=EmergMesh/','--output='+archive,commit);
@@ -31,6 +31,32 @@ test('verifies a copied candidate without extraction or modification',t=>{
  assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
  assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
  assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),before);
+});
+test('verifies a full SHA-256 Git object ID without modifying the evidence',t=>{
+ const f=fixture(t,'sha256'),before=readFileSync(f.manifest);
+ assert.match(f.commit,/^[a-f0-9]{64}$/);
+ const r=f.run();assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+ assert.deepEqual(readFileSync(f.manifest),before);
+});
+test('refuses file symlinks and dangling symlinks without following or replacing them',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);
+ for(const path of [f.manifest,f.archive]){
+  const before=readFileSync(path),target=path+'.target';
+  renameSync(path,target);
+  symlinkSync(target,path);
+  f.refuse(f.run(),/expected regular file/);
+  assert.ok(lstatSync(path).isSymbolicLink());
+  assert.deepEqual(readFileSync(target),before);
+  rmSync(path);symlinkSync(target+'.absent',path);
+  f.refuse(f.run(),/expected regular file/);
+  assert.ok(lstatSync(path).isSymbolicLink());
+  assert.equal(existsSync(target+'.absent'),false);
+  assert.deepEqual(readFileSync(target),before);
+  rmSync(path);renameSync(target,path);
+  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ }
 });
 test('refuses untrusted digest and abbreviated commit',t=>{
  const f=fixture(t);f.refuse(f.run(f.commit,'0'.repeat(64)),/manifest mismatch/);f.refuse(f.run('HEAD'),/Usage/,2);
