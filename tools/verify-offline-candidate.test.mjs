@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import test from 'node:test';
 
 const script = fileURLToPath(new URL('./verify-offline-candidate.mjs',import.meta.url));
@@ -22,7 +22,7 @@ function fixture(t) {
  const m={version:1,mode:'offline-source-only',commit,archive:name,bytes:bytes.length,sha256};
  const manifest=join(dir,'manifest.json');
  const save=()=>writeFileSync(manifest,JSON.stringify(m));save();
- const run=(c=commit,h=sha256)=>spawnSync(process.execPath,[script,dir,c,h],{cwd:root,encoding:'utf8',timeout:15000,windowsHide:true});
+ const run=(c=commit,h=sha256,{env=process.env,args=[]}={})=>spawnSync(process.execPath,[...args,script,dir,c,h],{cwd:root,env,encoding:'utf8',timeout:15000,windowsHide:true});
  const refuse=(r,pattern,status=1)=>{assert.ifError(r.error);assert.equal(r.status,status,r.stderr);assert.equal(r.stdout,'');assert.match(r.stderr,pattern);};
  return {dir,archive,bytes,m,manifest,save,run,refuse,commit,sha256};
 }
@@ -73,4 +73,29 @@ test('enforces the UTF-8 and exact manifest size boundary',t=>{
  writeFileSync(f.manifest,Buffer.concat([original,Buffer.from([0xff])]));
  f.refuse(f.run(),/encoded data|encoding|UTF-8/i);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
+
+// Exercise the actual synchronous Git invocation, using a shorter test-only budget.
+test('forcibly stops a stalled embedded-commit probe on Linux',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t),bin=join(f.dir,'bin');mkdirSync(bin);
+ const started=join(bin,'started'),terminated=join(bin,'term');
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\nconst {writeFileSync}=require('node:fs');\nprocess.on('SIGTERM',()=>writeFileSync(${JSON.stringify(terminated)},''));\nwriteFileSync(${JSON.stringify(started)},'');\nsetTimeout(()=>{},2500);\n`,{mode:0o700});
+ const preload=join(bin,'short-timeout.mjs');
+ writeFileSync(preload,`import cp from 'node:child_process';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+const run=cp.execFileSync;
+cp.execFileSync=(file,args,options)=>{
+ assert.equal(file,'git');assert.deepEqual(args,['get-tar-commit-id']);
+ assert.equal(options.timeout,30000);
+ return run(file,args,{...options,timeout:1000});
+};
+syncBuiltinESMExports();
+`);
+ const before=readFileSync(f.manifest);
+ f.refuse(f.run(undefined,undefined,{env:{...process.env,PATH:bin},args:['--import',pathToFileURL(preload).href]}),/ETIMEDOUT/);
+ assert.equal(existsSync(started),true);
+ assert.equal(existsSync(terminated),false,'timed-out probe must not receive catchable SIGTERM');
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+ assert.deepEqual(readFileSync(f.manifest),before);
 });
