@@ -15,7 +15,7 @@ test('local lab runner includes every gate and reports success only at the end',
   ['--test','tools/check-architecture.test.mjs'],
   ['sim/test.mjs'],
   ['--test','core/store.test.mjs','api/workspace-gateway.test.mjs',
-   'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs'],
+   'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],
   ['tools/verify-workspace-walkthrough.mjs'],
   ['tools/verify-lab-recovery.mjs'],
   ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs']

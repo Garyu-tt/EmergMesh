@@ -96,6 +96,7 @@ function durableRows(path){
 }
 const operation=({id,tenant,revision})=>({id,tenant,revision});
 
+let report;
 try{
  mkdirSync(primary);mkdirSync(isolated);
  const writer=openWorkspaceGateway(source,{initial,verifyPrincipal});
@@ -264,14 +265,16 @@ try{
   'restored operations must not modify the moved source');
  assert.equal(existsSync(source),false);
  assert.equal(sha256(readFileSync(artifact)),artifactDigest,'restore must leave the backup artifact unchanged');
- console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
+ report={ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
   journalRows:2,outboxRows:2,sourcePathUnavailable:true,outboxReservation:'reconcile',completedReceipt:'replay_and_conflict',
   backupUnchanged:true,restoredThaw:{revision:3,replayed:true,dispatched:false},completeRowsPreserved:true,
   finalRestore:{revision:final.state,journalRows:final.operations.length,outboxRows:final.outbox.length,
    pendingRows:final.outbox.filter(e=>e.delivered===0).length,completedRows:final.outbox.filter(e=>e.delivered===1).length,
    reservedReceipts:final.reservations.filter(e=>e.receipt_digest===null).length,
    completedReceipts:final.reservations.filter(e=>e.receipt_digest!==null).length,
-   integrity:'ok',sourceRowsUnchanged:true},shortTransferRefused:true,sameSizeTransferRefused:true,rejectedCopiesRemoved:true,existingDestinationPreserved:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
+   integrity:'ok',sourceRowsUnchanged:true},shortTransferRefused:true,sameSizeTransferRefused:true,rejectedCopiesRemoved:true,existingDestinationPreserved:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'};
 }finally{
  rmSync(root,{recursive:true,force:true});
 }
+// Success is evidence of both the drill and its disposable fixture cleanup.
+console.log(JSON.stringify(report));
