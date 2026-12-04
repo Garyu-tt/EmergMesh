@@ -1,6 +1,6 @@
 import {readdirSync,readFileSync,lstatSync} from 'node:fs';
 import {resolve,relative,dirname,sep} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const production=['core','domain','adapters','api','ui'];
@@ -25,9 +25,15 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
  for(const pattern of patterns)for(const match of source.matchAll(pattern)){
   const spec=match[1];
   if(!spec.startsWith('.'))continue;
-  const target=relative(root,resolve(dirname(path),spec));
-  const parts=target.split(sep);
-  if(parts[0]==='..'||parts.some(p=>forbidden.has(p))||/\.(test|spec)\.[cm]?[jt]sx?$/.test(target))violations.push(relative(root,path)+' -> '+spec);
+  // Relative ESM specifiers are URLs: percent escapes are decoded and
+  // query/fragment suffixes do not change the underlying file. Keep the
+  // literal path check as well for CommonJS and conservative coverage.
+  const targets=[relative(root,resolve(dirname(path),spec))];
+  try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
+  if(targets.some(target=>{
+   const parts=target.split(sep);
+   return parts[0]==='..'||parts.some(p=>forbidden.has(p))||/\.(test|spec)\.[cm]?[jt]sx?$/.test(target);
+  }))violations.push(relative(root,path)+' -> '+spec);
  }
 }
 if(!count)throw Error('No production source scanned');
