@@ -1,8 +1,10 @@
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
+import {performance} from 'node:perf_hooks';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
+const defaultTimeoutMs=60_000;
 // When an accepted gate is added, update this list and its exact coverage regression.
 const stages=[
  ['architecture',['tools/check-architecture.mjs']],
@@ -18,23 +20,27 @@ const stages=[
 const spawn=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,windowsHide:true});
 const run=(args,timeout)=>spawn(args,'inherit',timeout);
 
-export function runAcceptance({runStage=run,log=console.log,error=console.error,report}={}){
- const results=stages.map(([name])=>({name,status:'not_run'}));
+export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
+ const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs,durationMs:null}));
  const finish=exitCode=>{
   report?.({schemaVersion:1,mode:'synthetic-offline',node:process.version,exitCode,stages:results});
   return exitCode;
  };
  log('EmergMesh offline acceptance on '+process.version);
- for(const [index,[name,args,timeout=60_000]] of stages.entries()){
+ for(const [index,[name,args]] of stages.entries()){
   log('Checking '+name);
-  const result=runStage([...args],timeout);
+  const row=results[index];
+  const started=now();
+  const result=runStage([...args],row.timeoutMs);
+  row.durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
-   results[index].status='fail';
+   row.status='fail';
+   row.failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
    const detail=result.error?.message??result.signal??('exit '+result.status);
    error('FAILED: '+name+' ('+detail+')');
    return finish(Number.isInteger(result.status)&&result.status>0?result.status:1);
   }
-  results[index].status='pass';
+  row.status='pass';
  }
  log('PASS: all '+stages.length+' offline gates');
  return finish(0);
