@@ -29,7 +29,7 @@ jobs:
       - name: Check offline lab prerequisites
         run: node tools/check-lab-prerequisites.mjs
       - name: Run all offline acceptance gates
-        run: node tools/run-lab-checks.mjs
+        run: node tools/run-lab-checks.mjs --report
       - name: Repeat offline acceptance from clean source
         shell: pwsh
         run: |
@@ -57,7 +57,7 @@ jobs:
           }
           Push-Location -LiteralPath $source -ErrorAction Stop
           try {
-            node tools/run-lab-checks.mjs
+            node tools/run-lab-checks.mjs --report
             if ($LASTEXITCODE -ne 0) { throw "Acceptance failed from extracted source" }
           } finally {
             Pop-Location
