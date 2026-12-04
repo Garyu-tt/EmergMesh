@@ -18,7 +18,7 @@ The checksum is for the specific transferred tar, not a separate CI export. Do n
 
 ## Independent clean-source run
 
-Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JSON document on stdout and leaves the detailed logs on stderr. It uses the same gates and exit code as the ordinary run; after the first failed stage the rest are marked `not_run`. Keep the raw logs as evidence and record the exact commit separately. The JSON is not an independent sign-off.
+Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JSON document on stdout and leaves the detailed logs on stderr. It uses the same gates and exit code as the ordinary run; after the first failed stage the rest are marked `not_run`. Where supported, the JSON also records each gate's elapsed milliseconds and time budget, and distinguishes timeout, launch failure, signal and nonzero exit. An unrun gate has no duration. Keep the raw logs as evidence and record the exact commit separately. The JSON is not an independent sign-off.
 
 Set each row to **PASS**, **FAIL**, or **NOT RUN**. Record the command and evidence location; keep the first actual error on failure. If an older commit does not include a gate, mark it NOT RUN rather than inheriting evidence.
 

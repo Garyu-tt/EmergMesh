@@ -168,3 +168,31 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('structured diagnostics retain gate budgets and leave unrun durations null',()=>{
+ const ticks=[1,7,10,26];
+ let report,calls=0;
+ const result=runAcceptance({
+  now:()=>ticks.shift(),log:()=>{},error:()=>{},report:r=>{report=r},
+  runStage:()=>++calls===1?{status:0}:{status:null,signal:'SIGTERM',error:{code:'ETIMEDOUT',message:'synthetic timeout'}}
+ });
+ assert.equal(result,1);
+ assert.deepEqual(report.stages.slice(0,2),[
+  {name:'architecture',status:'pass',timeoutMs:60_000,durationMs:6},
+  {name:'architecture regressions',status:'fail',timeoutMs:60_000,durationMs:16,failureKind:'timeout'}
+ ]);
+ assert.deepEqual(report.stages[3],{name:'storage and gateway',status:'not_run',timeoutMs:120_000,durationMs:null});
+ assert.equal(ticks.length,0);
+});
+
+test('structured diagnostics distinguish process exit, signal and launch failure',()=>{
+ for(const [failure,failureKind] of [
+  [{status:7},'exit'],
+  [{status:null,signal:'SIGTERM'},'signal'],
+  [{status:null,error:{code:'ENOENT',message:'synthetic failed launch'}},'launch']
+ ]){
+  let report;
+  runAcceptance({runStage:()=>failure,log:()=>{},error:()=>{},report:r=>{report=r}});
+  assert.equal(report.stages[0].failureKind,failureKind);
+ }
+});
