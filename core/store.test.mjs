@@ -267,6 +267,33 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,handlers),new RegExp(error));
   assert.deepEqual(readFileSync(path),bytes);
  });
+ // Matching journal/outbox pairs alone do not establish a complete history.
+ for(const [label,sql] of [
+  ['state ahead', 'UPDATE control_state SET revision=2'],
+  ['state behind', 'UPDATE control_state SET revision=0'],
+  ['missing matched pair', "DELETE FROM outbox WHERE id='move'; DELETE FROM operations WHERE id='move'"],
+  ['zero journal revision', 'UPDATE operations SET revision=0; UPDATE outbox SET revision=0'],
+  ['future journal revision', 'UPDATE operations SET revision=2; UPDATE outbox SET revision=2'],
+  ['fractional journal revision', 'UPDATE operations SET revision=0.5; UPDATE outbox SET revision=0.5']
+ ])test('v2 reopen rejects journal revision discontinuity: '+label,t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{db.exec('PRAGMA journal_mode=DELETE;');db.exec(sql)}finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_journal_revision/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('v1 missing history is refused before migration',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  try{
+   legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+  }finally{old.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_journal_revision/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  test('v1 mismatched outbox is refused before migration',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   try{
