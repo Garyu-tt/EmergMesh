@@ -1,5 +1,6 @@
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
+import {performance} from 'node:perf_hooks';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -18,7 +19,7 @@ const stages=[
 const spawn=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,windowsHide:true});
 const run=(args,timeout)=>spawn(args,'inherit',timeout);
 
-export function runAcceptance({runStage=run,log=console.log,error=console.error,report}={}){
+export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name])=>({name,status:'not_run'}));
  const finish=exitCode=>{
   report?.({schemaVersion:1,mode:'synthetic-offline',node:process.version,exitCode,stages:results});
@@ -27,7 +28,10 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
  log('EmergMesh offline acceptance on '+process.version);
  for(const [index,[name,args,timeout=60_000]] of stages.entries()){
   log('Checking '+name);
+  const started=now();
   const result=runStage([...args],timeout);
+  // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
+  results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
    results[index].status='fail';
    const detail=result.error?.message??result.signal??('exit '+result.status);
