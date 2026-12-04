@@ -102,6 +102,14 @@ function openSchema(db,initial){
    if(!state||!Number.isSafeInteger(state.revision)||state.revision<0)throw Error('invalid_control_state');
    try{JSON.parse(state.payload)}catch{throw Error('invalid_control_state')}
    checkDurableState(db,version);
+   if(version===SCHEMA_VERSION){
+    // Refuse raw NUL and BLOB before the binding converts claimant identity.
+    if(db.prepare("SELECT 1 FROM delivery_receipts WHERE typeof(consumer)<>'text' OR instr(consumer,char(0))>0 LIMIT 1").get())
+     throw Error('invalid_delivery_receipt_consumer');
+    // Match the writer's UTF-16 length bound, not SQLite's code-point count.
+    for(const {consumer} of db.prepare('SELECT consumer FROM delivery_receipts').iterate())
+     if(!isDeliveryId(consumer))throw Error('invalid_delivery_receipt_consumer');
+   }
   }
   if(version!==SCHEMA_VERSION){
    db.exec(deliverySql);
