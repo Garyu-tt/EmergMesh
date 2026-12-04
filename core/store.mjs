@@ -34,6 +34,14 @@ function canonical(v){
  }
  throw Error('invalid_json');
 }
+// JSON.parse accepts exponent overflow as +/-Infinity, which the canonical
+// writer rejects. Refuse those persisted values before accepting a database.
+function parseDurableJson(text){
+ return JSON.parse(text,(_key,value)=>{
+  if(typeof value==='number'&&!Number.isFinite(value))throw Error('invalid_json');
+  return value;
+ });
+}
 // A successful transition must be an ordinary JSON record with its own ok
 // flag. Inspect descriptors before reading any caller-controlled property.
 function successfulResultJson(result){
@@ -91,7 +99,7 @@ function checkDurableState(db,version,revision){
   throw Error('invalid_operation_result');
  for(const {result} of db.prepare('SELECT result FROM operations').iterate()){
   let decoded;
-  try{decoded=JSON.parse(result)}catch{throw Error('invalid_operation_result')}
+  try{decoded=parseDurableJson(result)}catch{throw Error('invalid_operation_result')}
   if(!decoded||typeof decoded!=='object'||Array.isArray(decoded)||!Object.hasOwn(decoded,'ok')||decoded.ok!==true)
    throw Error('invalid_operation_result');
  }
@@ -142,7 +150,7 @@ function openSchema(db,initial){
     throw Error('invalid_control_state');
    const state=db.prepare('SELECT id,revision,payload FROM control_state WHERE id=1').get();
    if(!state||!Number.isSafeInteger(state.revision)||state.revision<0)throw Error('invalid_control_state');
-   try{JSON.parse(state.payload)}catch{throw Error('invalid_control_state')}
+   try{parseDurableJson(state.payload)}catch{throw Error('invalid_control_state')}
    checkDurableState(db,version,state.revision);
    if(version===SCHEMA_VERSION){
     // Refuse raw NUL and BLOB before the binding converts claimant identity.
