@@ -150,6 +150,11 @@ test('CLI rejects nested duplicate keys but permits repeated names in separate o
  const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
  const valid=JSON.stringify(record());
  const cases=[
+  [String.raw`{"\u0000":1,"\u0000":2}`,false],
+  [String.raw`{"\ud800":1,"\uD800":2}`,false],
+  [String.raw`{"__proto__":1,"\u005f_proto__":2}`,false],
+  [String.raw`{"":1,"":2}`,false],
+  [String.raw`{"\u0000":1,"":2,"\ud800":3,"\udc00":4,"__proto__":5,"constructor":6}`,true],
   ['{"note":"first","n\\u006fte":"second"}',false],
   [String.raw`{"😀":1,"\ud83d\ude00":2}`,false],
   [String.raw`{"a\\b":1,"a\u005cb":2}`,false],
