@@ -88,7 +88,7 @@ const operation=({id,tenant,revision})=>({id,tenant,revision});
 try{
  mkdirSync(primary);mkdirSync(isolated);
  const writer=openWorkspaceGateway(source,{initial,verifyPrincipal});
- let snapshot, durableSnapshot, artifactDigest;
+ let snapshot, durableSnapshot, artifactDigest, laterSourceRows;
  try{
   withDb(source,{},db=>db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get());
   assert.deepEqual(await writer.handle(east,freeze('desk-east','first')),
@@ -113,7 +113,8 @@ try{
   artifactDigest=sha256(readFileSync(artifact));
   assert.equal((await writer.handle(west,freeze('desk-later','later'))).ok,true);
   assert.equal(evidence(source).state,3);
-  assert.notDeepEqual(durableRows(source),durableSnapshot,'later source commit must change durable evidence');
+  laterSourceRows=durableRows(source);
+  assert.notDeepEqual(laterSourceRows,durableSnapshot,'later source commit must change durable evidence');
  }finally{writer.close()}
 
  renameSync(primary,join(root,'source-offline'));
@@ -165,14 +166,37 @@ try{
  assert.deepEqual(resumed,{state:3,operations:[...snapshot.operations,operation(thawEvent)],
   outbox:[...snapshot.outbox,{...operation(thawEvent),delivered:0}],reservations:snapshot.reservations});
  const resumedRows=durableRows(restored);
+ // The source and restored copy both reached revision 3, but on different
+ // commands. Check the entire logical state, not only revision or projections.
+ const expectedState=JSON.parse(durableSnapshot.state[0].payload);
+ expectedState.workspaces['desk-west'].active=true;
+ expectedState.workspaces['desk-west'].epoch=2;
+ assert.deepEqual(resumedRows.state.map(({id,revision,payload})=>({id,revision,payload:JSON.parse(payload)})),
+  [{id:1,revision:3,payload:expectedState}]);
+ assert.equal(laterSourceRows.state[0].revision,resumedRows.state[0].revision);
+ assert.notDeepEqual(JSON.parse(laterSourceRows.state[0].payload),expectedState);
+ assert.equal(laterSourceRows.operations[2].id,eventFor('west','later',3).id);
+ assert.equal(resumedRows.operations[2].id,thawEvent.id);
+ assert.notEqual(laterSourceRows.operations[2].id,resumedRows.operations[2].id);
+ assert.equal(resumedRows.operations[2].kind,'workspace.thaw');
  assert.deepEqual(resumedRows.operations.slice(0,2),durableSnapshot.operations);
  assert.deepEqual(resumedRows.outbox.slice(0,2),durableSnapshot.outbox);
  assert.deepEqual(resumedRows.receipts,durableSnapshot.receipts);
  const again=openWorkspaceGateway(restored,{verifyPrincipal});
  try{
   assert.deepEqual(await again.handle(west,thaw),{ok:true,replayed:true,workspace:thawed});
+  // An old success is historical evidence, not the current desired state.
+  assert.deepEqual(await again.handle(west,freeze('desk-west','second')),
+   {ok:true,replayed:true,workspace:{workspaceId:'desk-west',active:false,epoch:1}});
+  assert.deepEqual(await again.handle(west,read('desk-west')),{ok:true,workspace:thawed});
+  assert.deepEqual(await again.handle(west,read('desk-later')),{ok:true,workspace:{workspaceId:'desk-later',active:true,epoch:0}});
   assert.deepEqual(await again.handle(east,read('desk-east')),{ok:true,workspace:{workspaceId:'desk-east',active:false,epoch:1}});
  }finally{again.close()}
+ withDelivery(restored,store=>{
+  assert.deepEqual(store.pending().map(row),[pendingEvent,thawEvent]);
+  assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(store.reserveDelivery(completedEvent,consumer),{ok:true,state:'delivered'});
+ });
  assert.deepEqual(durableRows(restored),resumedRows,'replayed thaw must not add or modify durable rows');
  assert.equal(existsSync(source),false);
  assert.equal(sha256(readFileSync(artifact)),artifactDigest,'restore must leave the backup artifact unchanged');
