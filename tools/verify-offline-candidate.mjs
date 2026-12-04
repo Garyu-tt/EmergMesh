@@ -57,7 +57,7 @@ async function verify(dir, commit, sha256) {
   }
   if (bytes !== m.bytes || hash.digest('hex') !== sha256) throw Error('archive digest mismatch');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
-  const embedded = execFileSync('git',['get-tar-commit-id'],{stdio:[archive.fd,'pipe','pipe'],env,encoding:'utf8',timeout:30000,windowsHide:true}).trim();
+  const embedded = execFileSync('git',['get-tar-commit-id'],{stdio:[archive.fd,'pipe','pipe'],env,encoding:'utf8',timeout:30000,killSignal:'SIGKILL',windowsHide:true}).trim();
   if (embedded !== commit) throw Error('embedded commit mismatch');
   const after = await archive.stat();
   if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw Error('archive changed');
