@@ -595,3 +595,27 @@ test('CLI closes evidence descriptors on success and strict UTF-8 decoding failu
   assert.deepEqual(readFileSync(file),reportBytes);assert.deepEqual(readFileSync(side),statusBytes);
  }
 });
+
+test('CLI refuses failed evidence opens without opening subsequent evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-open-error-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ for(const fail of [null,'report','sidecar']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync;const watched=new Map();",
+   "const targets=new Map([["+JSON.stringify(file)+",'report'],["+JSON.stringify(side)+",'sidecar']]),fail="+JSON.stringify(fail)+";",
+   "fs.openSync=(path,...args)=>{const name=targets.get(path);if(name===undefined)return open(path,...args);process.stderr.write('attempt '+name+'\\n');if(name===fail)throw Error('synthetic evidence open failure');const fd=open(path,...args);watched.set(fd,name);process.stderr.write('opened '+name+'\\n');return fd;};",
+   "fs.closeSync=fd=>{const result=close(fd);if(watched.has(fd)){process.stderr.write('closed '+watched.get(fd)+'\\n');watched.delete(fd);}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,fail===null?0:1,result.stderr);
+  const reportTrace='attempt report\nopened report\nclosed report\n';
+  const refusal='Saved lab report not accepted: synthetic evidence open failure\n';
+  if(fail===null){assert.equal(result.stderr,reportTrace+'attempt sidecar\nopened sidecar\nclosed sidecar\n');assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});}
+  else{assert.equal(result.stdout,'');assert.equal(result.stderr,(fail==='report'?'attempt report\n':reportTrace+'attempt sidecar\n')+refusal);}
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+});
