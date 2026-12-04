@@ -194,9 +194,12 @@ test('documented Windows extraction handles non-ASCII literal paths and refuses 
  const existing=join(f.dir,'existing');mkdirSync(existing);
  const sentinel=join(existing,'sentinel');writeFileSync(sentinel,'keep');
  const file=join(f.dir,'file');writeFileSync(file,'keep file');
- for(const path of [destination,existing,file]){
+ const missing=join(f.dir,'missing','child');
+ for(const path of [destination,existing,file,missing]){
   const bad=run(path);assert.ifError(bad.error);assert.notEqual(bad.status,0,bad.stderr);
  }
+ assert.equal(readFileSync(join(destination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ assert.equal(existsSync(join(f.dir,'missing')),false);
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
