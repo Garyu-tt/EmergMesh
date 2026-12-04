@@ -30,7 +30,7 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
  git('commit','-qam','later fixture');
  writeFileSync(tracked,'dirty\n');
  writeFileSync(join(repo,'untracked.txt'),'untracked synthetic data');
- const run = (arg, entry=script) => spawnSync(process.execPath,[entry,arg],{
+ const run = (arg, entry=script, nodeArgs=[]) => spawnSync(process.execPath,[...nodeArgs,entry,arg],{
   cwd:root, encoding:'utf8', timeout:15000, windowsHide:true,
   env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
  });
@@ -116,6 +116,35 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
  assert.equal(linkedRefused.status,1,linkedRefused.stderr);
  assert.equal(linkedRefused.stdout,'');
  assert.match(linkedRefused.stderr,/repository info\/attributes must be absent or empty/);
+ writeFileSync(infoAttrs,'');
+
+ // Simulate Git's fully qualified path fallback (e.g. different Windows
+ // volumes), while keeping actual Git archive and real filesystem checks.
+ const absolutePreload=join(root,'absolute-attributes.cjs');
+ writeFileSync(absolutePreload,`const cp=require('node:child_process');
+ const original=cp.execFileSync;
+ cp.execFileSync=(file,args,options)=>{
+  if(file==='git' && args.includes('--git-path') && args.at(-1)==='info/attributes'){
+   return ${JSON.stringify(infoAttrs+'\n')};
+  }
+  return original(file,args,options);
+ };
+ require('node:module').syncBuiltinESMExports();
+ `);
+ const absoluteRun=()=>run(pinned,linkedScript,['--require',absolutePreload]);
+ const absolutePass=absoluteRun();
+ assert.ifError(absolutePass.error);
+ assert.equal(absolutePass.status,0,absolutePass.stderr);
+ assert.equal(JSON.parse(absolutePass.stdout).sha256,hashes[0]);
+ writeFileSync(infoAttrs,'tracked.txt export-ignore\n');
+ const beforeAbsoluteRefusal=readdirSync(root);
+ const absoluteRefused=absoluteRun();
+ assert.ifError(absoluteRefused.error);
+ assert.equal(absoluteRefused.status,1,absoluteRefused.stderr);
+ assert.equal(absoluteRefused.stdout,'');
+ assert.match(absoluteRefused.stderr,/repository info\/attributes must be absent or empty/);
+ assert.deepEqual(readdirSync(root),beforeAbsoluteRefusal);
+ assert.equal(readFileSync(infoAttrs,'utf8'),'tracked.txt export-ignore\n');
  writeFileSync(infoAttrs,'');
 
  // Committed .gitattributes remain authoritative.
