@@ -11,7 +11,7 @@ const stages=[
  ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs']],
  ['operator walkthrough',['tools/verify-workspace-walkthrough.mjs']],
  ['standalone recovery',['tools/verify-lab-recovery.mjs']],
- ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs']]
+ ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs']]
 ];
 const run=args=>spawnSync(process.execPath,args,{cwd:root,stdio:'inherit',timeout:60_000,windowsHide:true});
 
