@@ -380,6 +380,8 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(await Promise.all(Array.from({length:4},open)),['0','0','0','0']);
   const db=inspect(t,path);
   assert.deepEqual(meta(db),[0x454d4347,2]);
+  assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
