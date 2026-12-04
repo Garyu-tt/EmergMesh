@@ -41,7 +41,9 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
   assert.equal(result.stdout,'');
  }
  const hashes = [];
- for (let attempt = 0; attempt < 2; attempt++) {
+ for (const mask of ['0000','0077']) {
+  // Local Git configuration must not change the committed archive permissions.
+  git('config','tar.umask',mask);
   const result = run(pinned);
   assert.ifError(result.error);
   assert.equal(result.status,0,result.stderr);
@@ -57,6 +59,7 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
   const tar = (...args) => execFileSync('tar',args,{cwd:directory,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
   assert.deepEqual(tar('-tf',evidence.archive).split(/\r?\n/),['EmergMesh/','EmergMesh/tracked.txt']);
   assert.equal(tar('-xOf',evidence.archive,'EmergMesh/tracked.txt'),'committed');
+  assert.equal(git('config','--local','tar.umask'),mask);
   hashes.push(evidence.sha256);
  }
  assert.equal(hashes[0],hashes[1]);

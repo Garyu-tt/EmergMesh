@@ -44,7 +44,7 @@ async function exportCandidate(commit) {
  const file = 'EmergMesh-'+commit+'.tar';
  const path = join(dir,file);
  try {
-  git(['archive','--format=tar','--prefix=EmergMesh/','--output='+path,commit]);
+  git(['-c','tar.umask=0002','archive','--format=tar','--prefix=EmergMesh/','--output='+path,commit]);
   const fd = openSync(path,'r');
   try {
    if (git(['get-tar-commit-id'],{stdio:[fd,'pipe','pipe']}).trim() !== commit) {
