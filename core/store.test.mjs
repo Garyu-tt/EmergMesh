@@ -144,6 +144,28 @@ if(process.argv[2]==='open-child'){
  test('ID collision and stale revision',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');assert.equal(s.execute(actor,req('new')).reason,'revision_conflict');
  });
+ for(const [label,override,reason] of [
+  ['rejected async policy',{authorize:async()=>{await Promise.resolve();throw Error('async policy')}},'authorization'],
+  ['resolved async policy',{authorize:async()=>true},'authorization'],
+  ['rejected async transition',{transition:async state=>{state.workspaces.w.owner='corrupt';await Promise.resolve();throw Error('async transition')}},'transition_rejected'],
+  ['resolved async transition',{transition:state=>{state.workspaces.w.owner='corrupt';return Object.assign(Promise.resolve({ok:true}),{ok:true})}},'transition_rejected']
+ ])test(label+' is refused without committing or leaking a rejection',async t=>{
+  const path=fixture(t);
+  const s=new ControlStore(path,{...handlers,...override});
+  try{
+   assert.deepEqual(s.execute(actor,req()),{ok:false,reason});
+   // Give rejected native promises a full turn to surface if unhandled.
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+   assert.deepEqual(s.pending(),[]);
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[0,0]);
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
+ });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
