@@ -28,3 +28,35 @@ jobs:
           package-manager-cache: false
       - name: Run all offline acceptance gates
         run: node tools/run-lab-checks.mjs
+      - name: Repeat offline acceptance from clean source
+        shell: pwsh
+        run: |
+          $sourceCommit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sourceCommit -cne $env:GITHUB_SHA) {
+            throw "Checked-out commit does not match the workflow SHA"
+          }
+          $scratch = Join-Path $env:RUNNER_TEMP ("emergmesh-source-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $scratch -ErrorAction Stop | Out-Null
+          $archive = Join-Path $scratch "candidate.tar"
+          git archive --format=tar --prefix=EmergMesh/ "--output=$archive" $sourceCommit
+          if ($LASTEXITCODE -ne 0) { throw "Exact commit archive failed" }
+          $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash
+          Write-Host "Clean source commit: $sourceCommit; archive SHA-256: $digest"
+          Push-Location -LiteralPath $scratch -ErrorAction Stop
+          try {
+            tar -xf candidate.tar
+            if ($LASTEXITCODE -ne 0) { throw "Clean source extraction failed" }
+          } finally {
+            Pop-Location
+          }
+          $source = Join-Path $scratch "EmergMesh"
+          if (Test-Path -LiteralPath (Join-Path $source ".git")) {
+            throw "Extracted source unexpectedly contains Git metadata"
+          }
+          Push-Location -LiteralPath $source -ErrorAction Stop
+          try {
+            node tools/run-lab-checks.mjs
+            if ($LASTEXITCODE -ne 0) { throw "Acceptance failed from extracted source" }
+          } finally {
+            Pop-Location
+          }
