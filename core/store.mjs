@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {isPromise,isProxy} from 'node:util/types';
-import {deliverySql,reserveDelivery,finishDelivery,isDeliveryId} from './delivery.mjs';
+import {deliverySql,reserveDelivery,finishDelivery,isDeliveryId,isStoredIdentity} from './delivery.mjs';
 
 // A transaction must never await a trusted handler. Observe rejected native
 // promises so accidental async handlers cannot also terminate the process.
@@ -119,7 +119,7 @@ export class ControlStore {
   try{
    subjectJson=canonical(subject);
    identity=JSON.parse(subjectJson);
-   if(!identity||Array.isArray(identity)||typeof identity.id!=='string'||!identity.id||!isDeliveryId(identity.tenant))return deny('invalid');
+   if(!identity||Array.isArray(identity)||!isStoredIdentity(identity.id)||!isDeliveryId(identity.tenant))return deny('invalid');
   }catch{return deny('invalid')}
   let command;
   try{
