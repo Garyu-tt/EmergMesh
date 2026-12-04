@@ -249,6 +249,58 @@ if(process.argv[2]==='open-child'){
   assert.equal(r.pending().length,1);
   assert.deepEqual(r.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
  });
+ test('v1 mixed delivery history survives upgrade and pending receipt completion',t=>{
+  const path=fixture(t);
+  const first=req(),second={...req('move-again',1),args:{...req().args,epoch:2,target:'n3'}};
+  const secondEvent={...event,id:second.id,revision:2};
+  const state={workspaces:{w:{tenant:'t1',owner:'n3',epoch:3,active:true}}};
+  const historicalRows=db=>[
+   db.prepare('SELECT * FROM control_state ORDER BY id').all(),
+   db.prepare('SELECT * FROM operations ORDER BY revision').all(),
+   db.prepare('SELECT * FROM outbox ORDER BY revision').all()
+  ];
+  let before;
+  const old=new DatabaseSync(path);
+  try{
+   legacy(old);
+   old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   old.prepare('INSERT INTO control_state VALUES(1,2,?)').run(JSON.stringify(state));
+   for(const [request,revision,delivered] of [[first,1,1],[second,2,0]]){
+    const args=Object.fromEntries(Object.entries(request.args).sort(([a],[b])=>a<b?-1:a>b?1:0));
+    const fingerprint=createHash('sha256').update(JSON.stringify({actor:actor.id,args,kind:request.kind,tenant:actor.tenant})).digest('hex');
+    old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(request.id,actor.tenant,actor.id,request.kind,fingerprint,JSON.stringify({epoch:revision+1,ok:true}),revision);
+    old.prepare('INSERT INTO outbox VALUES(?,?,?,?,?)').run(request.id,actor.tenant,request.kind,revision,delivered);
+   }
+   before=historicalRows(old);
+  }finally{old.close()}
+  const upgraded=new ControlStore(path,handlers);
+  try{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.deepEqual(meta(db),[0x454d4347,2]);
+    assert.deepEqual(historicalRows(db),before);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+   }finally{db.close()}
+   assert.deepEqual(upgraded.snapshot(),{revision:2,state});
+   assert.deepEqual(upgraded.pending().map(x=>({...x})),[secondEvent]);
+   for(const [request,revision] of [[first,1],[second,2]])
+    assert.deepEqual(upgraded.execute(actor,request),{ok:true,replayed:true,result:{epoch:revision+1,ok:true},revision});
+   assert.deepEqual(upgraded.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+   assert.equal(upgraded.finishDelivery(event,'worker',receipt).ok,false);
+   assert.deepEqual(upgraded.reserveDelivery(secondEvent,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(upgraded.finishDelivery(secondEvent,'worker',receipt),{ok:true,replayed:false});
+  }finally{upgraded.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:2,state});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(reopened.finishDelivery(secondEvent,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+  const after=historicalRows(db);
+  assert.deepEqual(after.slice(0,2),before.slice(0,2));
+  assert.deepEqual(after[2].map(x=>({...x})),before[2].map(x=>({...x,delivered:1})));
+  assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(x=>({...x})),
+   [{id:second.id,consumer:'worker',receipt_digest:receipt}]);
+ });
  test('v1 delivered rows remain closed without inventing a receipt',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
