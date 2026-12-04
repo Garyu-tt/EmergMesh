@@ -25,13 +25,23 @@ async function checkSQLite(){
  }
 }
 
+function checkNodeVersion(){
+ const actual=process.versions.node;
+ let required;
+ try{
+  required=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
+ }catch{
+  return {ok:false,actual,reason:'pin-unreadable'};
+ }
+ if(!/^\d+\.\d+\.\d+$/.test(required))return {ok:false,actual,reason:'pin-invalid'};
+ return {ok:actual===required,required,actual};
+}
+
 if(process.argv.length!==2){
  console.error('Usage: node tools/check-lab-prerequisites.mjs (no arguments)');
  process.exitCode=2;
 }else{
- const required=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
- if(!/^\d+\.\d+\.\d+$/.test(required))throw Error('Invalid pinned Node version');
- const node={ok:process.versions.node===required,required,actual:process.versions.node};
+ const node=checkNodeVersion();
  const checks={node,sqlite:await checkSQLite(),git:checkCommand('git'),tar:checkCommand('tar')};
  const ok=Object.values(checks).every(check=>check.ok);
  console.log(JSON.stringify({schemaVersion:1,mode:'synthetic-offline-preflight',ok,checks},null,2));
