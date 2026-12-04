@@ -59,3 +59,33 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('delivery verifies only exact events and their durable claimant',t=>{
+ const db=fixture(t),consumer='worker';
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const wrongEvents=[{...event,id:'second'},{...event,tenant:'t2'},{...event,kind:'other'},{...event,revision:2}];
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ const calls=[];
+ const verifier=e=>{calls.push(e);return true};
+ const refuse=(input,claimant)=>{
+  const before=snapshot(),count=calls.length;
+  assert.deepEqual(finishDelivery(db,verifier,input,claimant,digest),rejected);
+  assert.equal(calls.length,count);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ };
+ refuse(event,consumer); // no reservation
+ assert.deepEqual(reserveDelivery(db,verifier,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verifier,second,'other-worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(calls,[]);
+ for(const replayed of [false,true]){
+  for(const wrong of wrongEvents)refuse(wrong,consumer);
+  refuse(event,'other-worker');
+  refuse(second,consumer);
+  const count=calls.length;
+  assert.deepEqual(finishDelivery(db,verifier,event,consumer,digest),{ok:true,replayed});
+  assert.deepEqual(calls.slice(count),[{...event,consumer,digest}]);
+  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+  assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='second'").get().receipt_digest,null);
+ }
+});
