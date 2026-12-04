@@ -1,8 +1,8 @@
 // Synthetic operator drill only. Never accepts paths, inventory, or secrets.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync} from 'node:fs';
-import {dirname,join} from 'node:path';
+import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,truncateSync} from 'node:fs';
+import {basename,dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
 import {ControlStore} from '../core/store.mjs';
@@ -10,8 +10,10 @@ import {openWorkspaceGateway} from '../api/workspace-gateway.mjs';
 
 assert.equal(process.argv.length,2,'The synthetic drill takes no arguments.');
 const temp=realpathSync(tmpdir());
-const root=mkdtempSync(join(temp,'emergmesh-recovery-'));
+const prefix='emergmesh-recovery-';
+const root=realpathSync(mkdtempSync(join(temp,prefix)));
 assert.equal(dirname(root),temp);
+assert.ok(basename(root).startsWith(prefix));
 const primary=join(root,'primary');
 const isolated=join(root,'isolated');
 const artifact=join(root,'snapshot.sqlite');
@@ -36,6 +38,12 @@ function withDb(path,options,fn){
 }
 const row=data=>({...data});
 const sha256=value=>createHash('sha256').update(value).digest('hex');
+// This is a lab check on a fresh disposable path; never open unverified bytes.
+function copyVerified(source,destination,expectedDigest){
+ copyFileSync(source,destination,constants.COPYFILE_EXCL);
+ if(sha256(readFileSync(destination))!==expectedDigest) throw Error('backup copy digest mismatch');
+ return destination;
+}
 const eventFor=(tenant,requestId,revision)=>({id:sha256(JSON.stringify([1,tenant,'operator',requestId])),tenant,kind:'workspace.freeze',revision});
 const pendingEvent=eventFor('east','first',1), completedEvent=eventFor('west','second',2);
 const consumer='synthetic-consumer';
@@ -93,8 +101,17 @@ try{
 
  renameSync(primary,join(root,'source-offline'));
  assert.equal(existsSync(source),false,'the original path must be unavailable');
- copyFileSync(artifact,restored,constants.COPYFILE_EXCL);
- assert.deepEqual(evidence(restored),snapshot);
+ // Simulate a short copy as a separate disposable fixture. The trusted digest
+ // is from the intact backup and must not be recalculated from the received file.
+ const shortTransfer=join(root,'short-transfer.sqlite');
+ const rejected=join(isolated,'rejected.sqlite');
+ copyFileSync(artifact,shortTransfer,constants.COPYFILE_EXCL);
+ truncateSync(shortTransfer,statSync(shortTransfer).size-1);
+ assert.throws(()=>copyVerified(shortTransfer,rejected,artifactDigest),/backup copy digest mismatch/);
+ assert.equal(existsSync(restored),false);
+ assert.equal(existsSync(rejected+'-wal'),false);
+ assert.equal(existsSync(rejected+'-shm'),false);
+ assert.deepEqual(evidence(copyVerified(artifact,restored,artifactDigest)),snapshot);
  withDelivery(restored,store=>{
   assert.deepEqual(store.pending().map(row),[pendingEvent]);
   assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reconcile'});
@@ -119,7 +136,7 @@ try{
  assert.equal(sha256(readFileSync(artifact)),artifactDigest,'restore must leave the backup artifact unchanged');
  console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
   journalRows:2,outboxRows:2,sourcePathUnavailable:true,outboxReservation:'reconcile',completedReceipt:'replay_and_conflict',
-  backupUnchanged:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
+  backupUnchanged:true,shortTransferRefused:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
 }finally{
  rmSync(root,{recursive:true,force:true});
 }
