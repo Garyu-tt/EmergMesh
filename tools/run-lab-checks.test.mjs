@@ -22,6 +22,27 @@ test('local lab runner includes every gate and reports success only at the end',
  ]);
  assert.equal(logs.at(-1),'PASS: all 7 offline gates');
 });
+test('only storage and gateway receives the longer bounded timeout',()=>{
+ const budgets=[];
+ const status=runAcceptance({runStage:(args,timeout)=>{budgets.push(timeout);return {status:0}},log:()=>{}});
+ assert.equal(status,0);
+ assert.deepEqual(budgets,[60_000,60_000,60_000,120_000,60_000,60_000,60_000]);
+});
+
+test('storage timeout still fails closed and leaves remaining gates not run',()=>{
+ let calls=0,report;
+ const errors=[];
+ const timeoutError=Object.assign(Error('synthetic ETIMEDOUT'),{code:'ETIMEDOUT'});
+ const status=runAcceptance({
+  runStage:()=>++calls===4?{status:null,error:timeoutError}:{status:0},
+  log:()=>{},error:s=>errors.push(s),report:r=>{report=r}
+ });
+ assert.equal(status,1);
+ assert.equal(calls,4);
+ assert.match(errors[0],/^FAILED: storage and gateway .*ETIMEDOUT/);
+ assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','pass','fail','not_run','not_run','not_run']);
+});
+
 test('lab runner stops on the first nonzero exit, signal or launch failure',()=>{
  for(const [failure,wanted] of [[{status:7},7],[{status:null,signal:'SIGTERM'},1],[{status:null,error:Error('synthetic launch failure')},1]]){
   const calls=[], logs=[], errors=[];
