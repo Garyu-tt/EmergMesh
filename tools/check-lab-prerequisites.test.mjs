@@ -79,3 +79,28 @@ test('preflight forcibly stops a version probe that ignores SIGTERM on Linux', {
  assert.deepEqual(checks.tar,{ok:false,reason:'ENOENT'});
  assert.equal(checks.sqlite.ok,true);
 });
+
+test('preflight distinguishes signal, exit, empty and excessive version output on Linux', {skip:process.platform!=='linux'}, t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-probe-errors-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin};
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ for(const [body,reason] of [
+  ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+  ['console.log("not a successful probe");process.exitCode=7','exit-7'],
+  ['console.log("   ")','missing-version-output'],
+  ['process.stdout.write("x".repeat(131072))','ENOBUFS']
+ ]){
+  put('git',body);
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.git,{ok:false,reason});
+  assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+ }
+ put('git','console.log("synthetic git version")');
+ const checks=report(run([],env),0);
+ assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
+});
