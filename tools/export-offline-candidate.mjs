@@ -28,8 +28,10 @@ async function exportCandidate(commit) {
 
  // An extracted source directory can be inside an unrelated Git checkout.
  // Refuse parent discovery before reading an object or creating an archive.
- const top = realpathSync(git(['rev-parse','--show-toplevel']).replace(/\r?\n$/, ''));
- if (top !== cwd) throw Error('expected a Git checkout rooted at the tool directory');
+ // Ask Git for its relative prefix instead of comparing native absolute paths
+ // (Git for Windows and Node may spell the same directory differently).
+ const location = git(['rev-parse','--is-inside-work-tree','--show-prefix']).replace(/\r\n/g,'\n');
+ if (location !== 'true\n\n') throw Error('expected a Git checkout rooted at the tool directory');
 
  if (git(['cat-file','-t',commit]).trim() !== 'commit') {
   throw Error('expected the exact ID of a local commit, not a tag or other object');
