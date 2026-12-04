@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {copyFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+function fixture(t,pin){
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools');
+ const cwd=join(root,'other cwd');
+ mkdirSync(tools);mkdirSync(cwd);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ if(pin!==undefined)writeFileSync(join(root,'.node-version'),pin);
+ return (args=[],env=process.env)=>{
+  const result=spawnSync(process.execPath,[script,...args],{cwd,env,encoding:'utf8',timeout:20_000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  return result;
+ };
+}
+function report(result,status){
+ assert.equal(result.status,status,result.stderr);
+ const value=JSON.parse(result.stdout);
+ assert.equal(value.schemaVersion,1);
+ assert.equal(value.mode,'synthetic-offline-preflight');
+ assert.deepEqual(Object.keys(value.checks),['node','sqlite','git','tar']);
+ assert.equal(value.ok,status===0);
+ assert.equal(value.ok,Object.values(value.checks).every(check=>check.ok));
+ return value.checks;
+}
+
+test('preflight succeeds from another cwd with matching version pin',t=>{
+ const checks=report(fixture(t,process.versions.node+'\r\n')(),0);
+ assert.deepEqual(checks.node,{ok:true,required:process.versions.node,actual:process.versions.node});
+ for(const key of ['sqlite','git','tar'])assert.ok(checks[key].version);
+});
+test('preflight reports a version mismatch without suppressing other checks',t=>{
+ const checks=report(fixture(t,'0.0.0\n')(),1);
+ assert.deepEqual(checks.node,{ok:false,required:'0.0.0',actual:process.versions.node});
+ assert.equal(checks.sqlite.ok,true);
+});
+test('preflight reports missing and malformed pins as structured failures',t=>{
+ for(const [pin,reason] of [[undefined,'pin-unreadable'],['not a version','pin-invalid']]){
+  const checks=report(fixture(t,pin)(),1);
+  assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason});
+  assert.equal(checks.sqlite.ok,true);
+ }
+});
+test('preflight refuses arguments before reading a missing pin',t=>{
+ const result=fixture(t,undefined)(['--help']);
+ assert.equal(result.status,2);
+ assert.equal(result.stdout,'');
+ assert.match(result.stderr,/Usage:/);
+});
+test('preflight reports unavailable commands on Linux', {skip:process.platform!=='linux'}, t=>{
+ const checks=report(fixture(t,process.versions.node)() /* positive control */,0);
+ assert.equal(checks.git.ok,true);
+ const empty=mkdtempSync(join(tmpdir(),'emergmesh-empty-path-'));
+ t.after(()=>rmSync(empty,{recursive:true,force:true}));
+ const unavailable=report(fixture(t,process.versions.node)([],{...process.env,PATH:empty}),1);
+ for(const key of ['git','tar'])assert.deepEqual(unavailable[key],{ok:false,reason:'ENOENT'});
+ assert.equal(unavailable.sqlite.ok,true);
+});
