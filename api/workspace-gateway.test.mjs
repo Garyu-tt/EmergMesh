@@ -396,3 +396,40 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('a delayed thaw does not activate a workspace after a different thaw and refreeze',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ const T='workspace.thaw';
+ const thaw=(id,epoch)=>({...freeze('a',id,epoch),kind:T});
+ const state=(epoch,active)=>({workspaceId:'a',epoch,active});
+ const applied=(epoch,active,replayed=false)=>({ok:true,replayed,workspace:state(epoch,active)});
+ const operator=who('red','a',[G,F,T]);
+ grants.set(ctxA,operator);
+ grants.set(viewer,{...operator,id:'second-operator'});
+ assert.deepEqual(await second.handle(viewer,freeze('a','initial-freeze',7)),applied(8,false));
+ let resolveIdentity;
+ grants.set(ctxA,new Promise(resolve=>{resolveIdentity=resolve}));
+ const stale=thaw('delayed-thaw',8);
+ const pending=api.handle(ctxA,stale);
+ try{
+  assert.deepEqual(await second.handle(viewer,thaw('other-thaw',8)),applied(9,true));
+  assert.deepEqual(await second.handle(viewer,freeze('a','refreeze',9)),applied(10,false));
+ }finally{resolveIdentity(operator)}
+ assert.deepEqual(await pending,conflict);
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+ close(second);close(api);
+ const restored=reopen();
+ grants.set(ctxA,operator);
+ assert.deepEqual(await restored.handle(ctxA,stale),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:state(10,false)});
+ assert.deepEqual(await restored.handle(ctxB,get('a')),denial);
+ assert.deepEqual(counts(),[3,3]);
+ const fresh={...stale,expectedEpoch:10};
+ assert.deepEqual(await restored.handle(ctxA,fresh),applied(11,true));
+ assert.deepEqual(await restored.handle(ctxA,fresh),applied(11,true,true));
+ assert.deepEqual(await restored.handle(ctxA,stale),conflict);
+ assert.deepEqual(counts(),[4,4]);
+ assert.deepEqual(outboxKinds(),[F,T,F,T]);
+});
