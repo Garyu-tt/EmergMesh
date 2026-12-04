@@ -1,8 +1,9 @@
-function fixture(){
- const sites=["a","b","c"].map(id=>({id:"site-"+id,available:true}));
+function fixture({siteCount=3,workspaceCount=40,tenantCount=3,reserveFailures=1}={}){
+ if(!Number.isInteger(siteCount)||siteCount<1||!Number.isInteger(workspaceCount)||workspaceCount<0||!Number.isInteger(tenantCount)||tenantCount<1||![0,1].includes(reserveFailures))throw Error("invalid fixture parameters");
+ const sites=Array.from({length:siteCount},(_,i)=>({id:"site-"+i,available:true}));
  const hosts=sites.map((site,i)=>({id:"host-"+i,site:site.id,usableRamGiB:80,usableVcpu:40,slots:20,online:true}));
- const workspaces=Array.from({length:40},(_,i)=>({id:"vm-"+i,tenant:"tenant-"+(i%3),host:hosts[i%3].id,epoch:1,running:true,minimumGiB:4,maximumGiB:12,allocatedGiB:4,vcpus:2,replicaVerified:true,keysAvailable:true}));
- return {sites,hosts,workspaces,quorum:true,controlPlane:true,translator:true,officeGateway:true};
+ const workspaces=Array.from({length:workspaceCount},(_,i)=>({id:"vm-"+i,tenant:"tenant-"+(i%tenantCount),host:hosts[i%siteCount].id,epoch:1,running:true,minimumGiB:4,maximumGiB:12,allocatedGiB:4,vcpus:2,replicaVerified:true,keysAvailable:true}));
+ return {sites,hosts,workspaces,reserveFailures,quorum:true,controlPlane:true,translator:true,officeGateway:true};
 }
 
 function graph(s){
@@ -56,7 +57,7 @@ function resourceDecision(s,id,requested,metrics){
  if(usage(s,h.id).ram-w.allocatedGiB+next>h.usableRamGiB)return {ok:false,reason:"capacity"};
  // Conservative global reserve: any single site loss must fit on surviving hosts.
  const proposed=s.workspaces.map(x=>x.id===id?{...x,allocatedGiB:next}:x);
- for(const site of s.sites){
+ for(const site of (s.reserveFailures===1?s.sites:[])){
   const remaining=s.hosts.filter(x=>x.site!==site.id&&available(s,x));
   if(proposed.reduce((a,x)=>a+x.allocatedGiB,0)>remaining.reduce((a,x)=>a+x.usableRamGiB,0))return {ok:false,reason:"n_minus_one_ram_reserve"};
  }
@@ -72,6 +73,10 @@ function audioDecision(s,requested){return requested==="translation"&&!s.transla
 function runTests(){
  const tests=[]; const check=(name,ok)=>{if(!ok)throw Error(name);tests.push(name)};
  let s=fixture();let g=graph(s);
+ const single=fixture({siteCount:1,workspaceCount:1,tenantCount:1,reserveFailures:0});
+ check("standalone capacity without HA reserve",resourceDecision(single,"vm-0",8,{fresh:true}).ok);
+ check("single site cannot claim N-1 reserve",!resourceDecision({...single,reserveFailures:1},"vm-0",8,{fresh:true}).ok);
+ check("parametric topology",fixture({siteCount:7,workspaceCount:63,tenantCount:5}).hosts.length===7);
  check("unique nodes",new Set(g.nodes.map(n=>n.id)).size===g.nodes.length);
  check("valid edge endpoints",g.edges.every(e=>g.nodes.some(n=>n.id===e.from)&&g.nodes.some(n=>n.id===e.to)));
  check("cross-tenant deny",!resolveWorkspace(s,{valid:true,tenant:"tenant-1",workspaceIds:["vm-0"]},"vm-0"));
