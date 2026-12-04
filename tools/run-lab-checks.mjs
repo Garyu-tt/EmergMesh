@@ -17,8 +17,10 @@ const stages=[
 ];
 // The growing SQLite suite exceeded 60s on a clean Windows CI extraction.
 // Keep a finite budget for each gate; only storage and gateway gets extra time.
-const spawn=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,windowsHide:true});
-const run=(args,timeout)=>spawn(args,'inherit',timeout);
+// A synchronous spawn otherwise waits indefinitely when a child ignores SIGTERM.
+// Force termination of the direct child on timeout; this is not process-tree cleanup.
+export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
+const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs}));
@@ -52,7 +54,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
   process.exitCode=runAcceptance();
  }else if(args.length===1&&args[0]==='--report'){
   process.exitCode=runAcceptance({
-   runStage:(stage,timeout)=>spawn(stage,['inherit',2,2],timeout),log:console.error,
+   runStage:(stage,timeout)=>spawnGate(stage,['inherit',2,2],timeout),log:console.error,
    report:result=>console.log(JSON.stringify(result))
   });
  }else{
