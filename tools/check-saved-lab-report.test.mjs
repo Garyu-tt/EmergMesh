@@ -606,7 +606,8 @@ test('CLI refuses failed evidence opens without opening subsequent evidence',t=>
   writeFileSync(preload,[
    "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync;const watched=new Map();",
    "const targets=new Map([["+JSON.stringify(file)+",'report'],["+JSON.stringify(side)+",'sidecar']]),fail="+JSON.stringify(fail)+";",
-   "fs.openSync=(path,...args)=>{const name=targets.get(path);if(name===undefined)return open(path,...args);process.stderr.write('attempt '+name+'\\n');if(name===fail)throw Error('synthetic evidence open failure');const fd=open(path,...args);watched.set(fd,name);process.stderr.write('opened '+name+'\\n');return fd;};",
+   "const flags=process.platform==='win32'?'r':fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK;",
+   "fs.openSync=(path,...args)=>{const name=targets.get(path);if(name===undefined)return open(path,...args);if(args[0]!==flags)throw Error('unexpected evidence open flags: '+name);process.stderr.write('attempt '+name+'\\n');if(name===fail)throw Error('synthetic evidence open failure');const fd=open(path,...args);watched.set(fd,name);process.stderr.write('opened '+name+'\\n');return fd;};",
    "fs.closeSync=fd=>{const result=close(fd);if(watched.has(fd)){process.stderr.write('closed '+watched.get(fd)+'\\n');watched.delete(fd);}return result;};",
    "require('node:module').syncBuiltinESMExports();",
   ].join('\n'));
