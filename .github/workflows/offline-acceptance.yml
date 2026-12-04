@@ -1,0 +1,64 @@
+name: Offline acceptance
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - architecture/r03-simulator
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.node-version'
+          package-manager-cache: false
+      - name: Check offline lab prerequisites
+        run: node tools/check-lab-prerequisites.mjs
+      - name: Run all offline acceptance gates
+        run: node tools/run-lab-checks.mjs --report
+      - name: Repeat offline acceptance from clean source
+        shell: pwsh
+        run: |
+          $sourceCommit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sourceCommit -cne $env:GITHUB_SHA) {
+            throw "Checked-out commit does not match the workflow SHA"
+          }
+          $scratch = Join-Path $env:RUNNER_TEMP ("emergmesh-source-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $scratch -ErrorAction Stop | Out-Null
+          $archive = Join-Path $scratch "candidate.tar"
+          git archive --format=tar --prefix=EmergMesh/ "--output=$archive" $sourceCommit
+          if ($LASTEXITCODE -ne 0) { throw "Exact commit archive failed" }
+          $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash
+          Write-Host "Clean source commit: $sourceCommit; archive SHA-256: $digest"
+          Push-Location -LiteralPath $scratch -ErrorAction Stop
+          try {
+            tar -xf candidate.tar
+            if ($LASTEXITCODE -ne 0) { throw "Clean source extraction failed" }
+          } finally {
+            Pop-Location
+          }
+          $source = Join-Path $scratch "EmergMesh"
+          if (Test-Path -LiteralPath (Join-Path $source ".git")) {
+            throw "Extracted source unexpectedly contains Git metadata"
+          }
+          Push-Location -LiteralPath $source -ErrorAction Stop
+          try {
+            node tools/run-lab-checks.mjs --report
+            if ($LASTEXITCODE -ne 0) { throw "Acceptance failed from extracted source" }
+          } finally {
+            Pop-Location
+          }
