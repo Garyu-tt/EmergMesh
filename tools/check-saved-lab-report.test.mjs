@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -40,12 +40,14 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
  assert.equal(invoke().status,2);
  assert.equal(invoke(dir).status,1);
  assert.equal(invoke(file).status,1);
+ assert.equal(existsSync(file),false,'missing report must stay absent');
  const valid=JSON.stringify(record())+'\n';
  for(const bytes of ['{',valid+valid,' '.repeat(16_385),Buffer.from([255])]){
   writeFileSync(file,bytes);
   const result=invoke(file);
   assert.equal(result.status,1);
   assert.equal(result.stdout,'');
+  assert.deepEqual(readFileSync(file),Buffer.from(bytes),'rejected report must stay byte-identical');
  }
  for(const ambiguous of [
   valid.replace('"exitCode":0','"exitCode":7,"exitCode":0'),
@@ -57,6 +59,7 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(result.status,1,result.stderr);
   assert.equal(result.stdout,'');
   assert.match(result.stderr,/duplicate report key/);
+  assert.deepEqual(readFileSync(file),Buffer.from(ambiguous),'ambiguous report must stay byte-identical');
  }
  writeFileSync(file,valid);
  const ok=invoke(file);
