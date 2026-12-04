@@ -423,6 +423,30 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,handlers),/invalid_outbox_identity/);
   assert.deepEqual(readFileSync(path),bytes);
  });
+ // The original SQL CHECK can admit BLOBs or TEXT with a hidden NUL suffix.
+ for(const [label,value,ignoreCheck] of [
+  ['NUL suffix',receipt+'\0suffix',false],
+  ['BLOB',Buffer.from(receipt),false],
+  ['short digest',receipt.slice(1),true],
+  ['uppercase digest',receipt.toUpperCase(),true],
+  ['nonhex digest','g'.repeat(64),true]
+ ])test('reopen rejects completed receipt with '+label+' without repair',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.equal(s.reserveDelivery(event,'worker').state,'reserved');
+   assert.equal(s.finishDelivery(event,'worker',receipt).ok,true);
+  }finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   if(ignoreCheck)db.exec('PRAGMA ignore_check_constraints=ON');
+   db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=?').run(value,event.id);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_delivery_receipt_digest/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  test('durable commit and reopen, replay does not repeat effect',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{assert.equal(s.execute(actor,req()).revision,1)}finally{s.close()}
