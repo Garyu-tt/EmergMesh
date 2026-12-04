@@ -418,6 +418,35 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
+  const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
+  const db=new DatabaseSync(path),reader=new DatabaseSync(path);
+  try{
+   assert.equal(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+   let attempts=0,busy=0;
+   // Keep a real shared lock for exactly two WAL attempts.
+   const wrapped={exec:sql=>db.exec(sql),prepare:sql=>({get(){
+    if(++attempts===3)reader.exec('COMMIT');
+    try{return db.prepare(sql).get()}catch(e){if(e.errcode===5)busy++;throw e}
+   }})};
+   requireWal(wrapped);
+   assert.equal(attempts,3);
+   assert.equal(busy,2);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   const error=Object.assign(Error('injected non-BUSY'),{code:'ERR_SQLITE_ERROR',errcode:1});
+   let failures=0;
+   assert.throws(()=>requireWal({exec:sql=>db.exec(sql),prepare:()=>({get(){
+    failures++;throw error;
+   }})}),e=>e===error);
+   assert.equal(failures,1);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+  }finally{reader.close();db.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
