@@ -4,7 +4,8 @@ import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync,existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname,join} from 'node:path';
+import {delimiter,dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 test('local lab runner includes every gate and reports success only at the end',()=>{
  const calls=[], logs=[];
@@ -138,9 +139,12 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
- const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
- t.after(()=>rmSync(root,{recursive:true,force:true}));
+function cliFixture(t,{fail=false,root}={}){
+ if(root===undefined){
+  root=mkdtempSync(join(tmpdir(),'emergmesh report '));
+  const owned=root;
+  t.after(()=>rmSync(owned,{recursive:true,force:true}));
+ }
  const runner=join(root,'tools','run-lab-checks.mjs');
  mkdirSync(dirname(runner),{recursive:true});
  copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
@@ -229,21 +233,49 @@ for(const exitCode of [0,7])test(`documented shell preserves evidence for native
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const cwd=join(root,'source'),tools=join(cwd,'tools');
  mkdirSync(tools,{recursive:true});
- writeFileSync(join(tools,'run-lab-checks.mjs'),`if(process.argv[2]!=='--report')throw Error('missing report option');\nconsole.log(JSON.stringify({exitCode:${exitCode}}));\nconsole.error('fixture stderr');\nprocess.exitCode=${exitCode};\n`);
- const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8');
+ const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8').replace(/\r\n/g,'\n');
  const windows=process.platform==='win32';
+ if(windows){
+  writeFileSync(join(tools,'run-lab-checks.mjs'),`if(process.argv[2]!=='--report')throw Error('missing report option');\nconsole.log(JSON.stringify({exitCode:${exitCode}}));\nconsole.error('fixture stderr');\nprocess.exitCode=${exitCode};\n`);
+ }else cliFixture(t,{fail:exitCode!==0,root:cwd});
  const pattern=windows?/```powershell\r?\n([\s\S]*?)\r?\n```/:/```sh\r?\n([\s\S]*?)\r?\n```/;
  const match=doc.match(pattern);assert.ok(match,'documented capture recipe missing');
  const script=join(root,windows?'capture.ps1':'capture.sh');
  writeFileSync(script,windows?`$ErrorActionPreference = 'Stop'\n$PSNativeCommandUseErrorActionPreference = $true\n${match[1]}\nif (-not $PSNativeCommandUseErrorActionPreference -or $ErrorActionPreference -ne 'Stop') { throw 'caller preference changed' }\n`: `set -eu\n${match[1]}\n`);
- const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const env={...process.env,PATH:dirname(process.execPath)+delimiter+(process.env.PATH??'')};delete env.NODE_TEST_CONTEXT;
  const capture=()=>spawnSync(windows?'pwsh':'sh',windows?['-NoProfile','-NonInteractive','-File',script]:[script],{cwd,env,encoding:'utf8',timeout:15000,windowsHide:true});
  const result=capture();
  assert.ifError(result.error);assert.equal(result.signal,null);
  assert.equal(result.status,windows?0:exitCode,result.stderr);
  const evidence=join(root,'evidence');
- assert.deepEqual(JSON.parse(readFileSync(join(evidence,'gates.json'),'utf8')),{exitCode});
- assert.equal(readFileSync(join(evidence,'gates.stderr'),'utf8').trim(),'fixture stderr');
+ const reportPath=join(evidence,'gates.json'), exitPath=join(evidence,'exit-code.txt');
+ const json=readFileSync(reportPath,'utf8'), stderr=readFileSync(join(evidence,'gates.stderr'),'utf8');
+ if(windows){
+  assert.deepEqual(JSON.parse(json),{exitCode});
+  assert.equal(stderr.trim(),'fixture stderr');
+ }else{
+  const report=parseSingleReport({stdout:json,status:exitCode});
+  assert.deepEqual(report.stages.map(stage=>stage.status),exitCode===0?Array(7).fill('pass'):['fail',...Array(6).fill('not_run')]);
+  assert.match(stderr,/fixture stdout/);
+  assert.match(stderr,/fixture stderr/);
+  const checker=fileURLToPath(new URL('./check-saved-lab-report.mjs',import.meta.url));
+  const verify=path=>spawnSync(process.execPath,[checker,reportPath,path],{cwd,env,encoding:'utf8',timeout:15000});
+  const checked=verify(exitPath);
+  assert.ifError(checked.error);assert.equal(checked.signal,null);
+  const pin='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
+  if(exitCode===0&&process.version===pin){
+   assert.equal(checked.status,0,checked.stderr);
+   assert.deepEqual(JSON.parse(checked.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   const bad=join(root,'contradictory exit.txt');writeFileSync(bad,'7\n');
+   const contradiction=verify(bad);
+   assert.ifError(contradiction.error);assert.equal(contradiction.signal,null);
+   assert.equal(contradiction.status,1);
+   assert.match(contradiction.stderr,/saved process exit code/);
+  }else{
+   assert.equal(checked.status,1);
+   assert.match(checked.stderr,/Saved lab report not accepted:/);
+  }
+ }
  assert.equal(readFileSync(join(evidence,'exit-code.txt'),'utf8').trim(),String(exitCode));
  if(exitCode!==0){
   // A second run must retain the original failed evidence, not replace
