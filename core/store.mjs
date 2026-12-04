@@ -51,6 +51,9 @@ function exactSchema(rows,tables){
 // Validate durable cross-table invariants before accepting or migrating a store.
 // Historical delivered events need not have a receipt, but a present receipt
 // must agree with the delivered flag. Never repair ambiguous effects implicitly.
+function isSuccessfulResult(decoded){
+ return !!decoded&&typeof decoded==='object'&&!Array.isArray(decoded)&&Object.hasOwn(decoded,'ok')&&decoded.ok===true;
+}
 function checkDurableState(db,version){
  if(db.prepare('PRAGMA foreign_key_check').get())
   throw Error(version===SCHEMA_VERSION?'invalid_durable_references':'invalid_legacy_references');
@@ -58,6 +61,18 @@ function checkDurableState(db,version){
   WHERE ob.id IS NULL OR op.tenant<>ob.tenant OR op.kind<>ob.kind OR op.revision<>ob.revision
   LIMIT 1`).get()||db.prepare(`SELECT 1 FROM outbox AS ob LEFT JOIN operations AS op ON op.id=ob.id
   WHERE op.id IS NULL LIMIT 1`).get())throw Error('invalid_outbox_identity');
+ // Replay must decode a successful transition using the same JSON parser as
+ // execute(). SQL checks raw NUL before the Node SQLite binding can truncate it.
+ // Iterate rather than materializing the entire journal or imposing SQLite
+ // JSON's nesting limit on otherwise valid JavaScript JSON.
+ if(db.prepare("SELECT 1 FROM operations WHERE typeof(result)<>'text' OR instr(result,char(0))>0 LIMIT 1").get())
+  throw Error('invalid_operation_result');
+ for(const {result} of db.prepare('SELECT result FROM operations').iterate()){
+  let decoded;
+  try{decoded=JSON.parse(result)}catch{throw Error('invalid_operation_result')}
+  if(!isSuccessfulResult(decoded))
+   throw Error('invalid_operation_result');
+ }
  if(version===SCHEMA_VERSION&&db.prepare(`SELECT 1 FROM delivery_receipts AS dr
   JOIN outbox AS ob ON ob.id=dr.id
   WHERE (ob.delivered=0 AND dr.receipt_digest IS NOT NULL)
@@ -144,11 +159,15 @@ export class ControlStore {
    if(snap.revision!==command.expectedRevision){this.#db.exec('ROLLBACK');return deny('revision_conflict')}
    const result=this.#transition(snap.state,command.kind,JSON.parse(argsJson),JSON.parse(subjectJson));
    if(asynchronous(result)||result?.ok!==true){this.#db.exec('ROLLBACK');return deny('transition_rejected')}
+   // Validate the representation that will actually be replayed. Canonical
+   // arrays omit named properties, including an otherwise truthy `ok` field.
+   const resultJson=canonical(result);
+   if(!isSuccessfulResult(JSON.parse(resultJson))){this.#db.exec('ROLLBACK');return deny('transition_rejected')}
    const revision=snap.revision+1;
    if(!Number.isSafeInteger(revision))throw Error('revision_overflow');
    const updated=this.#db.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1 AND revision=?').run(revision,canonical(snap.state),snap.revision);
    if(updated.changes!==1)throw Error('revision_conflict');
-   this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,canonical(result),revision);
+   this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
    this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,identity.tenant,command.kind,revision);
    faultHook?.('before_commit');
    this.#db.exec('COMMIT');committed=true;

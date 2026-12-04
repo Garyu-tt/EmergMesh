@@ -337,6 +337,62 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,handlers),new RegExp(error));
   assert.deepEqual(readFileSync(path),bytes);
  });
+ for(const [label,result] of [
+  ['malformed JSON','{'],
+  ['non-object','[]'],
+  ['missing outcome','{}'],
+  ['failed outcome','{"ok":false}'],
+  ['nonboolean outcome','{"ok":1}'],
+  ['duplicate outcome','{"ok":true,"ok":false}'],
+  ['NUL suffix','{"ok":true}'+String.fromCharCode(0)+'junk'],
+  ['BLOB',Buffer.from('{"ok":true}')]
+ ])test('v2 reopen rejects invalid operation result: '+label,t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   db.prepare('UPDATE operations SET result=? WHERE id=?').run(result,'move');
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_operation_result/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('transition cannot commit an array whose named ok property disappears in replay',t=>{
+  const path=fixture(t);let malformed=true;
+  const opts={initial:{count:0},authorize:()=>true,transition:state=>{
+   state.count++;
+   return malformed?Object.assign([],{ok:true}):{ok:true,count:state.count};
+  }};
+  const s=new ControlStore(path,opts);
+  try{
+   const command={id:'result',kind:'result',expectedRevision:0,args:{}};
+   assert.deepEqual(s.execute(actor,command),{ok:false,reason:'transition_rejected'});
+   assert.deepEqual(s.snapshot(),{revision:0,state:{count:0}});
+   assert.deepEqual(s.pending(),[]);
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0)}finally{db.close()}
+   malformed=false;
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,count:1},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.execute(actor,{id:'result',kind:'result',expectedRevision:0,args:{}}),
+   {ok:true,replayed:true,result:{ok:true,count:1},revision:1});
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{count:1}});
+  assert.equal(reopened.pending().length,1);
+ });
+ test('v1 invalid operation result is refused before migration',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  try{
+   legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+   old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move','f','null',1);
+   old.exec("INSERT INTO outbox VALUES('move','t1','move',1,0)");
+  }finally{old.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_operation_result/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  test('v1 mismatched outbox is refused before migration',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   try{
