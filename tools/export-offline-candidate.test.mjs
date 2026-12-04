@@ -63,6 +63,51 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
   hashes.push(evidence.sha256);
  }
  assert.equal(hashes[0],hashes[1]);
+ // Uncommitted repository/user attributes can omit committed files.
+ const attrs=join(root,'user-attributes');
+ writeFileSync(attrs,'tracked.txt export-ignore\n');
+ git('config','core.attributesFile',attrs);
+ const withUserAttrs=run(pinned);
+ assert.ifError(withUserAttrs.error);
+ assert.equal(withUserAttrs.status,0,withUserAttrs.stderr);
+ assert.equal(JSON.parse(withUserAttrs.stdout).sha256,hashes[0]);
+
+ const infoAttrs=join(repo,'.git','info','attributes');
+ writeFileSync(infoAttrs,'tracked.txt export-ignore\n');
+ const before=readdirSync(root);
+ const refused=run(pinned);
+ assert.ifError(refused.error);
+ assert.equal(refused.status,1,refused.stderr);
+ assert.equal(refused.stdout,'');
+ assert.match(refused.stderr,/repository info\/attributes must be absent or empty/);
+ assert.deepEqual(readdirSync(root),before);
+ assert.equal(readFileSync(infoAttrs,'utf8'),'tracked.txt export-ignore\n');
+
+ rmSync(infoAttrs);
+ mkdirSync(infoAttrs);
+ const directoryOverride=run(pinned);
+ assert.ifError(directoryOverride.error);
+ assert.equal(directoryOverride.status,1,directoryOverride.stderr);
+ assert.equal(directoryOverride.stdout,'');
+ assert.match(directoryOverride.stderr,/repository info\/attributes must be absent or empty/);
+ assert.deepEqual(readdirSync(root),before);
+ rmSync(infoAttrs,{recursive:true});
+
+ writeFileSync(infoAttrs,'');
+ const empty=run(pinned);
+ assert.ifError(empty.error);
+ assert.equal(empty.status,0,empty.stderr);
+ assert.equal(JSON.parse(empty.stdout).sha256,hashes[0]);
+
+ // Committed .gitattributes remain authoritative.
+ writeFileSync(join(repo,'.gitattributes'),'tracked.txt export-ignore\n');
+ git('add','.gitattributes');git('commit','-qm','committed attributes');
+ const committed=run(git('rev-parse','HEAD'));
+ assert.ifError(committed.error);
+ assert.equal(committed.status,0,committed.stderr);
+ const exported=JSON.parse(committed.stdout);
+ const entries=execFileSync('tar',['-tf',exported.archive],{cwd:exported.directory,encoding:'utf8',timeout:10000,windowsHide:true}).trim().split(/\r?\n/);
+ assert.deepEqual(entries,['EmergMesh/','EmergMesh/.gitattributes']);
 });
 
 test('refuses an extracted source nested inside an unrelated Git checkout', t => {
