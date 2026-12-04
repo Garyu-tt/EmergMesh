@@ -33,7 +33,7 @@ jobs:
           node sim/test.mjs
 
       - name: Run persistent store and workspace gateway tests
-        run: node --test core/store.test.mjs api/workspace-gateway.test.mjs core/wal-snapshot.test.mjs core/receipt-atomicity.test.mjs
+        run: node --test core/store.test.mjs api/workspace-gateway.test.mjs core/wal-snapshot.test.mjs core/receipt-atomicity.test.mjs core/delivery.test.mjs
 
       - name: Verify independent synthetic recovery
         run: node tools/verify-lab-recovery.mjs

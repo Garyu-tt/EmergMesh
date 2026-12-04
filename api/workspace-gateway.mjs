@@ -1,11 +1,13 @@
 import {createHash} from 'node:crypto';
+import {isProxy} from 'node:util/types';
 import {ControlStore} from '../core/store.mjs';
 
 const GET='workspace.get', FREEZE='workspace.freeze', THAW='workspace.thaw', LIST='workspace.list';
 const isWrite=kind=>kind===FREEZE||kind===THAW;
 const writeKeys=['expectedEpoch','kind','requestId','version','workspaceId'];
-const MAX_LIST_GRANTS=256;
+const MAX_GRANTS=256;
 const publicKeys={
+ [LIST]:['kind','version'],
  [GET]:['kind','version','workspaceId'],
  [FREEZE]:writeKeys,
  [THAW]:writeKeys
@@ -14,19 +16,40 @@ const denied=()=>({ok:false,reason:'denied'});
 const invalid=()=>({ok:false,reason:'invalid_request'});
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(x);
 const epoch=x=>Number.isSafeInteger(x)&&x>=0;
+const plain=value=>value!==null&&typeof value==='object'&&!isProxy(value)&&Object.getPrototypeOf(value)===Object.prototype;
+function field(record,key){
+ const d=Object.getOwnPropertyDescriptor(record,key);
+ return d?.enumerable&&Object.hasOwn(d,'value')?d.value:undefined;
+}
 function decode(input){
- if(!input||Object.getPrototypeOf(input)!==Object.prototype)return null;
- const kindField=Object.getOwnPropertyDescriptor(input,'kind');
- if(kindField?.value===LIST){
-  const versionField=Object.getOwnPropertyDescriptor(input,'version');
-  return kindField.enumerable&&versionField?.enumerable&&versionField.value===1&&
-   Reflect.ownKeys(input).length===2 ? {kind:LIST} : null;
- }
- const {kind,version,workspaceId,requestId,expectedEpoch}=input;
- if(version!==1||(kind!==GET&&!isWrite(kind))||!id(workspaceId))return null;
- if(Object.keys(input).sort().join(',')!==publicKeys[kind].join(','))return null;
- if(isWrite(kind)&&(!id(requestId)||!epoch(expectedEpoch)))return null;
+ if(!plain(input))return null;
+ const kind=field(input,'kind'),version=field(input,'version');
+ if(version!==1||(kind!==LIST&&kind!==GET&&!isWrite(kind)))return null;
+ const keys=Reflect.ownKeys(input),expected=publicKeys[kind];
+ if(keys.length!==expected.length||!expected.every(k=>keys.includes(k)))return null;
+ if(kind===LIST)return {kind};
+ const workspaceId=field(input,'workspaceId');
+ if(!id(workspaceId))return null;
+ if(kind===GET)return {kind,workspaceId};
+ const requestId=field(input,'requestId'),expectedEpoch=field(input,'expectedEpoch');
+ if(!id(requestId)||!epoch(expectedEpoch))return null;
  return {kind,workspaceId,requestId,expectedEpoch};
+}
+function boundedPrincipal(value){
+ if(!plain(value))return null;
+ const actor=field(value,'id'),tenant=field(value,'tenant'),grants=field(value,'grants');
+ if(!id(actor)||!id(tenant)||isProxy(grants)||!Array.isArray(grants))return null;
+ const length=Object.getOwnPropertyDescriptor(grants,'length')?.value;
+ if(!Number.isSafeInteger(length)||length<0||length>MAX_GRANTS)return null;
+ const result=[];
+ for(let i=0;i<length;i++){
+  const grant=field(grants,String(i));
+  if(!plain(grant))return null;
+  const kind=field(grant,'kind'),workspaceId=field(grant,'workspaceId');
+  if((kind!==GET&&!isWrite(kind))||!id(workspaceId))return null;
+  result.push({kind,workspaceId});
+ }
+ return {id:actor,tenant,grants:result};
 }
 function workspace(state,key){
  const set=state?.workspaces;
@@ -76,16 +99,8 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
    if(!request)return invalid();
    let principal;
    try{
-    const {id:subjectId,tenant,grants}=(await verifyPrincipal(context))??{};
-    if(!id(subjectId)||!id(tenant)||!Array.isArray(grants))return denied();
-    const normalize=g=>({kind:g?.kind,workspaceId:g?.workspaceId});
-    if(request.kind===LIST){
-     const count=grants.length;
-     if(!Number.isSafeInteger(count)||count<0||count>MAX_LIST_GRANTS)return denied();
-     const scoped=[];
-     for(let i=0;i<count;i++)scoped.push(normalize(grants[i]));
-     principal={id:subjectId,tenant,grants:scoped};
-    }else principal={id:subjectId,tenant,grants:grants.map(normalize)};
+    principal=boundedPrincipal(await verifyPrincipal(context));
+    if(!principal)return denied();
    }catch{return denied()}
    const {kind,workspaceId,expectedEpoch}=request;
    try{

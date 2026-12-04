@@ -160,6 +160,55 @@ test('workspace list rejects extra input and refuses oversized grant sets',async
  assert.deepEqual(await api.handle(ctxA,list),denial);
  assert.deepEqual(counts(),[0,0]);
 });
+
+test('all command envelopes require exact own data fields without invoking accessors or proxies',async t=>{
+ const {api,counts}=setup(t);
+ let reads=0;
+ const trap=()=>{reads++;throw Error('unexpected trap')};
+ const list={version:1,kind:'workspace.list'};
+ const malformed=[
+  Object.defineProperty(freeze(),'expectedEpoch',{enumerable:true,get(){reads++;return 7}}),
+  Object.defineProperty(get(),'note',{value:'hidden'}),
+  {...get(),[Symbol('extra')]:true},
+  Object.defineProperty({...list},'kind',{enumerable:true,get(){reads++;return list.kind}}),
+  Object.defineProperty({...list},'version',{enumerable:false,value:1}),
+  new Proxy(list,{getPrototypeOf:trap,ownKeys:trap,get:trap,getOwnPropertyDescriptor:trap})
+ ];
+ for(const input of malformed)assert.deepEqual(await api.handle(ctxA,input),invalid);
+ assert.equal(reads,0);
+ assert.deepEqual(counts(),[0,0]);
+});
+test('all commands refuse malformed, sparse or excessive verifier grants as a whole',async t=>{
+ const {api,grants,counts}=setup(t);
+ const valid=who('red','a'),read=valid.grants[0],list={version:1,kind:'workspace.list'};
+ let reads=0;
+ const trap=()=>{reads++;throw Error('unexpected trap')};
+ const computed={kind:G,get workspaceId(){reads++;return 'a'}};
+ const oversized=Array(257).fill(read);
+ const principals=[
+  {...valid,grants:oversized},
+  {...valid,grants:[read,,read]},
+  {...valid,grants:[read,{kind:'unknown',workspaceId:'a'}]},
+  {...valid,grants:[read,computed]},
+  {...valid,grants:new Proxy(valid.grants,{get:trap,getOwnPropertyDescriptor:trap})},
+  {...valid,grants:[new Proxy(read,{getPrototypeOf:trap})]},
+  new Proxy(valid,{getPrototypeOf:trap}),
+  Object.defineProperty({...valid},'tenant',{enumerable:true,get(){reads++;return 'red'}})
+ ];
+ for(const principal of principals){
+  grants.set(ctxA,principal);
+  for(const request of [get(),freeze(),list])assert.deepEqual(await api.handle(ctxA,request),denial);
+ }
+ assert.equal(reads,0);
+ assert.deepEqual(counts(),[0,0]);
+ grants.set(ctxA,{...valid,grants:[...valid.grants,...Array(254).fill(read)]});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true}]});
+ assert.equal((await api.handle(ctxA,get())).ok,true);
+ assert.equal((await api.handle(ctxA,freeze())).ok,true);
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'a',epoch:8,active:false}]});
+ assert.deepEqual(counts(),[1,1]);
+});
+
 test('thaw requires its own grant, current epoch and inactive desired state',async t=>{
  const {api,counts,grants}=setup(t);
  const thaw=(workspaceId='a',requestId='thaw-a',expectedEpoch=8)=>({...freeze(workspaceId,requestId,expectedEpoch),kind:'workspace.thaw'});
@@ -167,7 +216,10 @@ test('thaw requires its own grant, current epoch and inactive desired state',asy
  assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  grants.set(ctxB,who('blue','a',['workspace.thaw']));
  assert.deepEqual(await api.handle(ctxB,thaw()),denial);
- grants.set(ctxA,who('red','a',[G,'workspace.thaw']));
+ grants.set(ctxA,who('red','a',['workspace.thaw']));
+ assert.deepEqual(await api.handle(ctxA,get()),denial);
+ assert.deepEqual(await api.handle(ctxA,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[]});
+ assert.deepEqual(await api.handle(ctxA,freeze()),denial);
  assert.deepEqual(await api.handle(ctxA,thaw('a','stale',7)),conflict);
  assert.deepEqual(await api.handle(ctxA,{...thaw(),expectedEpoch:-1}),invalid);
  assert.deepEqual(counts(),[1,1]);
