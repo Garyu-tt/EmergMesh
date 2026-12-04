@@ -570,3 +570,28 @@ test('CLI closes the evidence descriptor when a file grows beyond its limit duri
   assert.deepEqual(readFileSync(side),target===side?grown:status);
  }
 });
+
+test('CLI closes evidence descriptors on success and strict UTF-8 decoding failure',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-decode-close-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync;const watched=new Map();",
+  "const targets=new Map([["+JSON.stringify(file)+",'report'],["+JSON.stringify(side)+",'sidecar']]);",
+  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(targets.has(path))watched.set(fd,targets.get(path));return fd;};",
+  "fs.closeSync=(fd)=>{const result=close(fd);if(watched.has(fd)){process.stderr.write('closed '+watched.get(fd)+'\\n');watched.delete(fd);}return result;};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ for(const invalid of [null,file,side]){
+  const bytes=original=>Buffer.concat([original,Buffer.from([0xff])]);
+  const reportBytes=invalid===file?bytes(report):report,statusBytes=invalid===side?bytes(status):status;
+  writeFileSync(file,reportBytes);writeFileSync(side,statusBytes);
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,invalid===null?0:1,result.stderr);
+  const closed='closed report\n'+(invalid===file?'':'closed sidecar\n');
+  if(invalid===null){assert.equal(result.stderr,closed);assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});}
+  else{assert.equal(result.stdout,'');assert.equal(result.stderr,closed+'Saved lab report not accepted: The encoded data was not valid for encoding utf-8\n');}
+  assert.deepEqual(readFileSync(file),reportBytes);assert.deepEqual(readFileSync(side),statusBytes);
+ }
+});
