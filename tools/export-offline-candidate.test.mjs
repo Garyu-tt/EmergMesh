@@ -15,7 +15,8 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
  const script = join(repo,'tools','export-offline-candidate.mjs');
  mkdirSync(dirname(script),{recursive:true});
  copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
- const git = (...args) => execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ const fixtureEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_NO_REPLACE_OBJECTS$/i.test(key)));
+ const git = (...args) => execFileSync('git',args,{cwd:repo,env:fixtureEnv,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
  git('init','-q','--object-format='+objectFormat);
  git('config','core.autocrlf','false');
  git('config','commit.gpgsign','false');
@@ -31,9 +32,9 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
  git('commit','-qam','later fixture');
  writeFileSync(tracked,'dirty\n');
  writeFileSync(join(repo,'untracked.txt'),'untracked synthetic data');
- const run = (arg, entry=script, nodeArgs=[]) => spawnSync(process.execPath,[...nodeArgs,entry,arg],{
+ const run = (arg, entry=script, nodeArgs=[], gitEnv={}) => spawnSync(process.execPath,[...nodeArgs,entry,arg],{
   cwd:root, encoding:'utf8', timeout:15000, windowsHide:true,
-  env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
+  env:{...process.env,TMPDIR:root,TEMP:root,TMP:root,...gitEnv}
  });
  for (const [input,status] of [['HEAD',2],[pinned.slice(0,8),2],['0'.repeat(pinned.length),1], [git('rev-parse','HEAD:tracked.txt'),1]]) {
   const result = run(input);
@@ -65,6 +66,46 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
   hashes.push(evidence.sha256);
  }
  assert.equal(hashes[0],hashes[1]);
+ // A full-width tag ID or an ID from the other object format is not a commit.
+ git('tag','--no-sign','-a','fixture-tag','-m','fixture tag',pinned);
+ const tag=git('rev-parse','refs/tags/fixture-tag');
+ assert.equal(git('cat-file','-t',tag),'tag');
+ for (const invalid of [tag,'0'.repeat(pinned.length===40?64:40)]) {
+  const beforeInvalid=readdirSync(root);
+  const rejected=run(invalid);
+  assert.ifError(rejected.error);
+  assert.equal(rejected.status,1,rejected.stderr);
+  assert.equal(rejected.stdout,'');
+  assert.match(rejected.stderr,/expected the exact ID of a local commit/);
+  assert.deepEqual(readdirSync(root),beforeInvalid);
+ }
+
+ // Replace refs and inherited GIT_* selectors must not substitute another tree.
+ const replacement=git('rev-parse','HEAD');
+ git('replace',pinned,replacement);
+ assert.equal(git('show',pinned+':tracked.txt'),'later commit');
+ const overridden=run(pinned,script,[],{
+  GIT_DIR:join(root,'missing-git-dir'), GIT_WORK_TREE:root,
+  GIT_OBJECT_DIRECTORY:join(root,'missing-objects')
+ });
+ assert.ifError(overridden.error);
+ assert.equal(overridden.status,0,overridden.stderr);
+ const overrideEvidence=JSON.parse(overridden.stdout);
+ assert.equal(overrideEvidence.commit,pinned);
+ assert.equal(overrideEvidence.sha256,hashes[0]);
+ assert.equal(git('rev-parse','refs/replace/'+pinned),replacement);
+ git('replace','-d',pinned);
+ // Test inherited configuration independently from repository selectors.
+ // A malformed injected key fails Git's config parser unless it is filtered.
+ const configEnv={GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalidkey',GIT_CONFIG_VALUE_0:'1'};
+ const direct=spawnSync('git',['rev-parse','HEAD'],{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true,env:{...fixtureEnv,...configEnv}});
+ assert.ifError(direct.error);
+ assert.notEqual(direct.status,0);
+ assert.match(direct.stderr,/key does not contain a section|unable to parse command-line config/i);
+ const configRun=run(pinned,script,[],configEnv);
+ assert.ifError(configRun.error);
+ assert.equal(configRun.status,0,configRun.stderr);
+ assert.equal(JSON.parse(configRun.stdout).sha256,hashes[0]);
  // Uncommitted repository/user attributes can omit committed files.
  const attrs=join(root,'user-attributes');
  writeFileSync(attrs,'tracked.txt export-ignore\n');
