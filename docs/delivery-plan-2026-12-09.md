@@ -1,4 +1,4 @@
-# R04вЂ“R05 delivery plan вЂ” 4вЂ“9 December 2026
+# R04–R05 delivery plan — 4–9 December 2026
 
 Status: proposed target milestones, not a promise or approval for live deployment. Dates Europe/Sofia. Monday 7 December is the first candidate checkpoint; Wednesday 9 December is a go/no-go checkpoint for a limited pilot. Scope is reduced before quality gates are relaxed. If a blocker remains, deliver a lab candidate and record a NO-GO rather than deploy.
 
