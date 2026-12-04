@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join} from 'node:path';
@@ -9,6 +10,28 @@ if (process.argv.length !== 2) {
  process.exitCode = 2;
 } else {
  await walkthrough();
+}
+
+function journalEvidence(database) {
+ const db = new DatabaseSync(database,{readOnly:true});
+ try {
+  const operations = db.prepare('SELECT id,tenant,actor,kind,revision FROM operations ORDER BY revision').all();
+  const outbox = db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox ORDER BY revision').all();
+  const revision = db.prepare('SELECT revision FROM control_state WHERE id=1').get()?.revision;
+  const receipts = db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n;
+  const expected = ['workspace.freeze','workspace.thaw'];
+  assert.equal(revision,2);
+  assert.equal(operations.length,expected.length);
+  assert.equal(outbox.length,expected.length);
+  assert.equal(receipts,0);
+  assert.notEqual(operations[0].id,operations[1].id);
+  for (const [index,kind] of expected.entries()) {
+   const op = operations[index];
+   assert.deepEqual({...op},{id:op.id,tenant:'red',actor:'operator-red',kind,revision:index+1});
+   assert.deepEqual({...outbox[index]},{id:op.id,tenant:'red',kind,revision:index+1,delivered:0});
+  }
+  return {revision,operations:operations.length,pendingOutbox:outbox.length,receipts};
+ } finally {db.close()}
 }
 
 async function walkthrough() {
@@ -115,7 +138,12 @@ async function walkthrough() {
   assert.deepEqual(assignedAfterThaw,{ok:true,workspaces:[thawed]});
   assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:true,workspace:thawed});
   assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
-  results = {version:1, mode:'synthetic-offline', read, assignedBefore, assignedAfter, crossTenantRead,
+  // Independently inspect the disposable database after the gateway is closed.
+  // Replays and denied requests must not create new durable intent or delivery.
+  gateway.close();
+  gateway = undefined;
+  const journal = journalEvidence(database);
+  results = {version:1, mode:'synthetic-offline', journal, read, assignedBefore, assignedAfter, crossTenantRead,
    desiredStateFreeze:frozen, replayAfterReopen:replay, persisted, otherTenant,
    revocation:{listedAfterRevocation, readAfterRevocation, replayAfterRevocation, replayAfterRegrant},
    thaw:{withoutGrant,crossTenantThaw,staleThaw,desiredStateThaw,thawReplay,
