@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -181,5 +181,45 @@ test('CLI rejects replacement of report and status files between lstat and open'
   assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
   assert.equal(readFileSync(target,'utf8'),good);
   assert.equal(readFileSync(target+'.old','utf8'),'invalid');
+ }
+});
+
+
+test('CLI rejects same-length swapped descriptors and mid-read mutation',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-metadata-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),replacement=join(dir,'replacement'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const refuse=result=>{
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
+ };
+ for(const target of [file,side]){
+  const good=target===file?valid:'0\n';
+  const bad=target===file?valid.replace('"exitCode":0','"exitCode":7'):'7\n';
+  assert.notEqual(bad,good);assert.equal(Buffer.byteLength(bad),Buffer.byteLength(good));
+  writeFileSync(file,valid);writeFileSync(side,'0\n');
+  const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+  writeFileSync(target,bad);writeFileSync(replacement,good);
+  utimesSync(target,1000000000,1000000000);utimesSync(replacement,1100000000,1100000000);
+  // Model a same-length swap at open followed by restoring the original path.
+  // Redirect the actual descriptor rather than relying on renaming an open file on Windows.
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync;",
+   "fs.openSync=(path,...args)=>open(path==="+JSON.stringify(target)+"?"+JSON.stringify(replacement)+":path,...args);",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  refuse(invoke('--require',preload));
+  assert.equal(readFileSync(target,'utf8'),bad);assert.equal(readFileSync(replacement,'utf8'),good);
+  // Modify the real opened file after its bytes have been read but before post-read fstat.
+  writeFileSync(target,good);utimesSync(target,1000000000,1000000000);
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync;let watched;",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path==="+JSON.stringify(target)+")watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{const n=read(fd,...args);if(fd===watched&&n>0){watched=undefined;fs.writeFileSync("+JSON.stringify(target)+","+JSON.stringify(bad)+");fs.utimesSync("+JSON.stringify(target)+",1100000000,1100000000);}return n;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  refuse(invoke('--require',preload));assert.equal(readFileSync(target,'utf8'),bad);
  }
 });
