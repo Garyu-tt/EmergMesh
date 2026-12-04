@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {closeSync, createReadStream, mkdtempSync, lstatSync, openSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {basename, dirname, join} from 'node:path';
+import {basename, dirname, isAbsolute, join, parse, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const [commit, ...rest] = process.argv.slice(2);
@@ -37,8 +37,18 @@ async function exportCandidate(commit) {
  // Git archive uses uncommitted repository info/attributes even without
  // --worktree-attributes. Refuse this override rather than silently exporting
  // different content for the same commit. Global/system attributes are disabled.
- const attributes = git(['rev-parse','--path-format=absolute','--git-path','info/attributes']).replace(/\r?\n$/,'');
- const attrStat = lstatSync(attributes,{throwIfNoEntry:false});
+ // Resolve shared Git paths from this checkout, including a fully qualified
+ // fallback when the worktree and common directory are on different drives.
+ const repositoryPath = name => {
+  const value = git(['rev-parse','--path-format=relative','--git-path',name]).replace(/\r?\n$/,'');
+  if (!value || (process.platform === 'win32' &&
+      ((isAbsolute(value) && parse(value).root.length === 1) ||
+       (/^[a-z]:/i.test(value) && !isAbsolute(value))))) {
+   throw Error('expected an unambiguous repository '+(name==='info/attributes'?'attributes':'objects')+' path');
+  }
+  return resolve(cwd,value);
+ };
+ const attrStat = lstatSync(repositoryPath('info/attributes'),{throwIfNoEntry:false});
  if (attrStat && (!attrStat.isFile() || attrStat.size !== 0)) {
   throw Error('repository info/attributes must be absent or empty');
  }
@@ -47,6 +57,13 @@ async function exportCandidate(commit) {
   throw Error('expected the exact ID of a local commit, not a tag or other object');
  }
 
+ // A private bare metadata directory prevents a concurrent source
+ // info/attributes edit from changing the archive after the check above.
+ // Only the existing local object database is shared; no clone or fetch.
+ const objects = repositoryPath('objects');
+ const format = git(['rev-parse','--show-object-format']).trim();
+ if (format !== 'sha1' && format !== 'sha256') throw Error('unsupported Git object format');
+
  const tempRoot = realpathSync(tmpdir());
  const prefix = 'emergmesh-offline-candidate-';
  const dir = realpathSync(mkdtempSync(join(tempRoot,prefix)));
@@ -54,7 +71,15 @@ async function exportCandidate(commit) {
  const file = 'EmergMesh-'+commit+'.tar';
  const path = join(dir,file);
  try {
-  git(['-c','tar.umask=0002','archive','--format=tar','--prefix=EmergMesh/','--output='+path,commit]);
+  const metadata = join(dir,'git-metadata');
+  // Empty template: never inherit a local template's info/attributes.
+  git(['init','--bare','--template=','--object-format='+format,metadata]);
+  try {
+   git(['--git-dir='+metadata,'-c','tar.umask=0002','archive','--format=tar','--prefix=EmergMesh/','--output='+path,commit],
+    {env:{...env,GIT_OBJECT_DIRECTORY:objects}});
+  } finally {
+   rmSync(metadata,{recursive:true,force:true});
+  }
   const fd = openSync(path,'r');
   try {
    if (git(['get-tar-commit-id'],{stdio:[fd,'pipe','pipe']}).trim() !== commit) {
