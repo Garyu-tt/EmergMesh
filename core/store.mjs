@@ -93,6 +93,10 @@ export class ControlStore {
   }catch(e){if(!committed){try{this.#db.exec('ROLLBACK')}catch{}}throw e}
  }
  pending(){return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision').all()}
+ pendingBatch(limit){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>32)throw RangeError('invalid_outbox_batch_limit');
+  return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision LIMIT ?').all(limit);
+ }
  acknowledge(id,revision){return this.#db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND revision=?').run(id,revision).changes===1}
  close(){this.#db.close()}
 }
