@@ -513,3 +513,29 @@ test('CLI closes the evidence descriptor when a partial read is followed by an e
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
+
+test('CLI closes the evidence descriptor when initial fstat fails',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-fstat-error-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
+ assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ for(const target of [file,side]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,stat=fs.fstatSync,close=fs.closeSync;let watched;",
+   "const target="+JSON.stringify(target)+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched)throw Error('synthetic evidence fstat failure');return stat(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('synthetic evidence descriptor closed\\n');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,/^synthetic evidence descriptor closed\r?\nSaved lab report not accepted: synthetic evidence fstat failure\r?\n$/);
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+});
