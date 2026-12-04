@@ -22,4 +22,8 @@ Run `node tools/verify-workspace-walkthrough.mjs` on Node 22.16.0. It takes no a
 
 ## Run the complete offline acceptance suite
 
-Run `node tools/run-lab-checks.mjs` on Node 22.16.0 from any working directory (using the script's path). The same entry point runs in GitHub CI: architecture and its regressions, simulation, persistent store and gateway, operator walkthrough, and independent recovery. It stops at the first failure and exits nonzero. All fixtures are synthetic; passing is not deployment approval.
+Run `node tools/run-lab-checks.mjs` on Node 22.16.0 from any working directory (using the script's path). The same entry point runs in GitHub CI: architecture and its regressions, simulation, persistent store and gateway, operator walkthrough, independent recovery, and candidate archive export/verification (requires Git and tar). It stops at the first failure and exits nonzero. All fixtures are synthetic; passing is not deployment approval.
+
+## Prepare and verify offline candidate evidence
+
+See [exact-commit source export](docs/offline-candidate-archive.md) and [independent evidence verification](docs/offline-candidate-verification.md). The archive is source-only and the digest must be obtained from a separately trusted acceptance record; this is not deployment approval.
