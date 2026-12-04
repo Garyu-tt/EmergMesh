@@ -13,9 +13,10 @@ test('local lab runner includes every gate and reports success only at the end',
   ['--test','core/store.test.mjs','api/workspace-gateway.test.mjs',
    'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs'],
   ['tools/verify-workspace-walkthrough.mjs'],
-  ['tools/verify-lab-recovery.mjs']
+  ['tools/verify-lab-recovery.mjs'],
+  ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs']
  ]);
- assert.equal(logs.at(-1),'PASS: all 6 offline gates');
+ assert.equal(logs.at(-1),'PASS: all 7 offline gates');
 });
 test('lab runner stops on the first nonzero exit, signal or launch failure',()=>{
  for(const [failure,wanted] of [[{status:7},7],[{status:null,signal:'SIGTERM'},1],[{status:null,error:Error('synthetic launch failure')},1]]){
