@@ -423,6 +423,27 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,handlers),/invalid_outbox_identity/);
   assert.deepEqual(readFileSync(path),bytes);
  });
+ // An invalid delivery flag is neither pending nor a completed delivery.
+ for(const version of [0,1,2])for(const [label,value] of [
+  ['out of range',2],['negative',-1],['fraction',0.5],['text','unknown'],['BLOB',Buffer.from('0')]
+ ])test('v'+version+' refuses '+label+' delivery flag without repair',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   if(version!==2){
+    db.exec('DROP TABLE delivery_receipts');
+    db.exec(version===0?'PRAGMA application_id=0; PRAGMA user_version=0':'PRAGMA user_version=1');
+   }
+   db.exec('PRAGMA ignore_check_constraints=ON');
+   db.prepare('UPDATE outbox SET delivered=? WHERE id=?').run(value,event.id);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox WHERE delivered=0').get().n,0);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_outbox_delivery_flag/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  // The original SQL CHECK can admit BLOBs or TEXT with a hidden NUL suffix.
  for(const [label,value,ignoreCheck] of [
   ['NUL suffix',receipt+'\0suffix',false],
