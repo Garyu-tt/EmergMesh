@@ -18,9 +18,11 @@ Run `node tools/verify-lab-recovery.mjs` on Node 22.16.0. See the [lab recovery 
 
 ## Walk through one synthetic workspace
 
-Run `node tools/verify-workspace-walkthrough.mjs` on Node 22.16.0. It takes no arguments and uses a fresh temporary database. The JSON report shows the initial workspace, scoped list before and after a desired-state freeze, a denied cross-tenant read, exact replay after reopening, and the unchanged second tenant. It exits nonzero on any mismatch. No VM, network transport, production identity or outbox dispatch is exercised. For independent backup-and-restore, use the recovery drill above.
+Run `node tools/verify-workspace-walkthrough.mjs` on Node 22.16.0. It takes no arguments and uses a fresh temporary database. The JSON report shows the initial workspace, scoped list before and after a desired-state freeze, a denied cross-tenant read, and exact replay after reopening. It also checks a separately authorized desired-state thaw (including missing-grant, cross-tenant and stale-epoch refusal), revocation/regrant and historical replay. The independently read `journal` summary must show revision 2, two operations, two pending outbox entries and zero delivery receipts; the second tenant remains unchanged. It exits nonzero on any mismatch. No VM, network transport, production identity or outbox dispatch is exercised. For independent backup-and-restore, use the recovery drill above.
 
 ## Run the complete offline acceptance suite
+
+Before running the gates, execute `node tools/check-lab-prerequisites.mjs` with no arguments. This read-only-to-the-checkout diagnostic checks the exact pinned Node version, built-in SQLite, Git and tar, including an isolated temporary Git SHA-256 repository probe. Inspect the JSON `ok` and `checks` fields; a nonzero exit is a blocker to investigate, not a reason to skip the gates. The preflight does not establish executable trust, archive compatibility or production readiness.
 
 Run `node tools/run-lab-checks.mjs` on Node 22.16.0 from any working directory (using the script's path). The same entry point runs in GitHub CI: architecture and its regressions, simulation, persistent store and gateway, operator walkthrough, independent recovery, and candidate archive export/verification (requires Git and tar). It stops at the first failure and exits nonzero. All fixtures are synthetic; passing is not deployment approval.
 
