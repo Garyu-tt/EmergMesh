@@ -1,7 +1,7 @@
 // Synthetic operator drill only. Never accepts paths, inventory, or secrets.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,truncateSync} from 'node:fs';
+import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,truncateSync,writeFileSync} from 'node:fs';
 import {basename,dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
@@ -44,8 +44,15 @@ const sha256=value=>createHash('sha256').update(value).digest('hex');
 // This is a lab check on a fresh disposable path; never open unverified bytes.
 function copyVerified(source,destination,expectedDigest){
  copyFileSync(source,destination,constants.COPYFILE_EXCL);
- if(sha256(readFileSync(destination))!==expectedDigest) throw Error('backup copy digest mismatch');
- return destination;
+ try{
+  if(sha256(readFileSync(destination))!==expectedDigest) throw Error('backup copy digest mismatch');
+  return destination;
+ }catch(error){
+  // Only remove a copy we created successfully; COPYFILE_EXCL failures above
+  // must never delete or overwrite an existing destination.
+  rmSync(destination);
+  throw error;
+ }
 }
 const eventFor=(tenant,requestId,revision,kind='workspace.freeze')=>({id:sha256(JSON.stringify([1,tenant,'operator',requestId])),tenant,kind,revision});
 const pendingEvent=eventFor('east','first',1), completedEvent=eventFor('west','second',2);
@@ -89,6 +96,7 @@ function durableRows(path){
 }
 const operation=({id,tenant,revision})=>({id,tenant,revision});
 
+let report;
 try{
  mkdirSync(primary);mkdirSync(isolated);
  const writer=openWorkspaceGateway(source,{initial,verifyPrincipal});
@@ -130,11 +138,22 @@ try{
  copyFileSync(artifact,shortTransfer,constants.COPYFILE_EXCL);
  truncateSync(shortTransfer,statSync(shortTransfer).size-1);
  assert.throws(()=>copyVerified(shortTransfer,rejected,artifactDigest),/backup copy digest mismatch/);
+ assert.equal(existsSync(rejected),false,'a rejected short copy must be removed');
+ // Equal-length corruption also has to fail, not just truncated transfers.
+ const alteredTransfer=join(root,'altered-transfer.sqlite');
+ const alteredBytes=readFileSync(artifact);
+ alteredBytes[alteredBytes.length-1]^=1;
+ writeFileSync(alteredTransfer,alteredBytes,{flag:'wx'});
+ assert.equal(statSync(alteredTransfer).size,statSync(artifact).size);
+ assert.throws(()=>copyVerified(alteredTransfer,rejected,artifactDigest),/backup copy digest mismatch/);
+ assert.equal(existsSync(rejected),false,'a rejected altered copy must be removed');
  assert.equal(existsSync(restored),false);
  assert.equal(existsSync(rejected+'-wal'),false);
  assert.equal(existsSync(rejected+'-shm'),false);
  assert.deepEqual(evidence(copyVerified(artifact,restored,artifactDigest)),snapshot);
  assert.deepEqual(durableRows(restored),durableSnapshot,'restored rows must match the backup boundary');
+ assert.throws(()=>copyVerified(alteredTransfer,restored,artifactDigest),{code:'EEXIST'});
+ assert.equal(sha256(readFileSync(restored)),artifactDigest,'exclusive copy must preserve the existing verified destination');
  withDelivery(restored,store=>{
   assert.deepEqual(store.pending().map(row),[pendingEvent]);
   assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reconcile'});
@@ -246,14 +265,16 @@ try{
   'restored operations must not modify the moved source');
  assert.equal(existsSync(source),false);
  assert.equal(sha256(readFileSync(artifact)),artifactDigest,'restore must leave the backup artifact unchanged');
- console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
+ report={ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
   journalRows:2,outboxRows:2,sourcePathUnavailable:true,outboxReservation:'reconcile',completedReceipt:'replay_and_conflict',
   backupUnchanged:true,restoredThaw:{revision:3,replayed:true,dispatched:false},completeRowsPreserved:true,
   finalRestore:{revision:final.state,journalRows:final.operations.length,outboxRows:final.outbox.length,
    pendingRows:final.outbox.filter(e=>e.delivered===0).length,completedRows:final.outbox.filter(e=>e.delivered===1).length,
    reservedReceipts:final.reservations.filter(e=>e.receipt_digest===null).length,
    completedReceipts:final.reservations.filter(e=>e.receipt_digest!==null).length,
-   integrity:'ok',sourceRowsUnchanged:true},shortTransferRefused:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
+   integrity:'ok',sourceRowsUnchanged:true},shortTransferRefused:true,sameSizeTransferRefused:true,rejectedCopiesRemoved:true,existingDestinationPreserved:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'};
 }finally{
  rmSync(root,{recursive:true,force:true});
 }
+// Success is evidence of both the drill and its disposable fixture cleanup.
+console.log(JSON.stringify(report));

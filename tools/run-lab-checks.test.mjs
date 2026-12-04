@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runAcceptance} from './run-lab-checks.mjs';
+import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -15,7 +15,7 @@ test('local lab runner includes every gate and reports success only at the end',
   ['--test','tools/check-architecture.test.mjs'],
   ['sim/test.mjs'],
   ['--test','core/store.test.mjs','api/workspace-gateway.test.mjs',
-   'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs'],
+   'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],
   ['tools/verify-workspace-walkthrough.mjs'],
   ['tools/verify-lab-recovery.mjs'],
   ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs']
@@ -27,6 +27,17 @@ test('only storage and gateway receives the longer bounded timeout',()=>{
  const status=runAcceptance({runStage:(args,timeout)=>{budgets.push(timeout);return {status:0}},log:()=>{}});
  assert.equal(status,0);
  assert.deepEqual(budgets,[60_000,60_000,60_000,120_000,60_000,60_000,60_000]);
+});
+
+test('timed out gate is forcibly terminated even if it ignores SIGTERM',()=>{
+ // The child exits by itself eventually, so a regression cannot hang this test forever.
+ const result=spawnGate(['-e','process.on("SIGTERM",()=>{}); console.log("ready"); setTimeout(()=>{},3500)'],'pipe',1500);
+ assert.equal(result.error?.code,'ETIMEDOUT');
+ assert.equal(result.status,null);
+ if(process.platform!=='win32'){
+  assert.equal(result.signal,'SIGKILL');
+  assert.match(String(result.stdout),/ready/);
+ }
 });
 
 test('storage timeout still fails closed and leaves remaining gates not run',()=>{

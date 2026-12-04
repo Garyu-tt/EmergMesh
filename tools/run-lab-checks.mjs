@@ -10,15 +10,17 @@ const stages=[
  ['architecture',['tools/check-architecture.mjs']],
  ['architecture regressions',['--test','tools/check-architecture.test.mjs']],
  ['simulation',['sim/test.mjs']],
- ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs'],120_000],
+ ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],120_000],
  ['operator walkthrough',['tools/verify-workspace-walkthrough.mjs']],
  ['standalone recovery',['tools/verify-lab-recovery.mjs']],
  ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs']]
 ];
 // The growing SQLite suite exceeded 60s on a clean Windows CI extraction.
 // Keep a finite budget for each gate; only storage and gateway gets extra time.
-const spawn=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,windowsHide:true});
-const run=(args,timeout)=>spawn(args,'inherit',timeout);
+// A synchronous spawn otherwise waits indefinitely when a child ignores SIGTERM.
+// Force termination of the direct child on timeout; this is not process-tree cleanup.
+export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
+const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs}));
@@ -52,7 +54,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
   process.exitCode=runAcceptance();
  }else if(args.length===1&&args[0]==='--report'){
   process.exitCode=runAcceptance({
-   runStage:(stage,timeout)=>spawn(stage,['inherit',2,2],timeout),log:console.error,
+   runStage:(stage,timeout)=>spawnGate(stage,['inherit',2,2],timeout),log:console.error,
    report:result=>console.log(JSON.stringify(result))
   });
  }else{
