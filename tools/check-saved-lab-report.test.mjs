@@ -649,3 +649,25 @@ test('Linux CLI refuses a FIFO substituted at open without waiting for a writer'
   rmSync(target);rmSync(target+'.old');
  }
 });
+
+test('Linux CLI refuses an existing FIFO before open',{skip:process.platform!=='linux'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-preexisting-fifo-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ for(const [target,other,otherBytes,limit] of [[file,side,status,16384],[side,file,report,32]]){
+  writeFileSync(other,otherBytes);
+  const created=spawnSync('mkfifo',[target],{encoding:'utf8',timeout:5000});
+  assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync;const target="+JSON.stringify(target)+";",
+   "fs.openSync=(path,...args)=>{if(path===target)throw Error('unexpected FIFO open');return open(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,killSignal:'SIGKILL'});
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.equal(refused.stderr,'Saved lab report not accepted: expected a regular evidence file within '+limit+' bytes\n');
+  assert.equal(lstatSync(target).isFIFO(),true);assert.deepEqual(readFileSync(other),otherBytes);
+  rmSync(target);rmSync(other);
+ }
+});
