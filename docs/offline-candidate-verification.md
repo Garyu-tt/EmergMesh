@@ -12,7 +12,7 @@ Focused acceptance: `node --test tools/verify-offline-candidate.test.mjs`.
 
 ## Extract a verified copy on Windows
 
-In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. Enter the absolute local drive paths when prompted, without surrounding quotes (for example, `C:\lab\verified copy\candidate.tar` and `C:\lab\extracted candidate`). Apostrophes and square brackets are literal input characters. Choose a new, nonexistent extraction directory whose parent exists. Run only after verification succeeded; do not reuse even an empty destination. Use a trusted, stable lab directory without concurrent writers. Node's non-recursive directory creation fails if another process has already created the destination, but does not protect against later replacement or changes to the archive or parent directory.
+In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. Enter the absolute local drive paths when prompted, without surrounding quotes (for example, `C:\lab\verified copy\candidate.tar` and `C:\lab\extracted candidate`). Spaces, apostrophes, square brackets, and non-ASCII names are literal input characters. Node opens the verified archive as binary input and starts Windows tar in the destination directory, so tar does not have to interpret either absolute path. Choose a new, nonexistent extraction directory whose parent exists. Run only after verification succeeded; do not reuse even an empty destination. Use a trusted, stable lab directory without concurrent writers. Node's non-recursive directory creation fails if another process has already created the destination, but does not protect against later replacement or changes to the archive or parent directory.
 
     $archive = Read-Host 'Absolute verified archive path'
     $destination = Read-Host 'Absolute new extraction directory path'
@@ -23,7 +23,7 @@ In a native PowerShell session, use the Windows system tar explicitly. A differe
     if (Test-Path -LiteralPath $destination -ErrorAction Stop) { throw 'Choose a new extraction directory' }
     node -e "require('node:fs').mkdirSync(process.argv[1])" -- $destination
     if ($LASTEXITCODE -ne 0) { throw 'Could not exclusively create extraction directory' }
-    & $nativeTar -xf $archive -C $destination
+    node -e "const fs=require('node:fs');const cp=require('node:child_process');const [tar,archive,destination]=process.argv.slice(1);const fd=fs.openSync(archive,'r');try{const r=cp.spawnSync(tar,['-xf','-'],{cwd:destination,stdio:[fd,'inherit','inherit'],windowsHide:true});if(r.error)throw r.error;process.exitCode=r.status??1}finally{fs.closeSync(fd)}" -- $nativeTar $archive $destination
     if ($LASTEXITCODE -ne 0) { throw "Candidate extraction failed: $LASTEXITCODE" }
 
 Run the documented acceptance from the resulting EmergMesh directory, not the tools checkout. Do not extract after a verification failure. If extraction fails, do not run acceptance on the partial tree; choose a new destination for any retry.
