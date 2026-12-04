@@ -276,3 +276,35 @@ test('thaw refuses epoch exhaustion without new journal or outbox entries',async
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('overlapping writes through two gateways at one epoch produce one durable winner',async t=>{
+ const {api,reopen,close,grants,counts}=setup(t);
+ const second=reopen();
+ grants.set(viewer,{...who('red','a'),id:'second-operator'});
+ const requests=[freeze('a','first-writer'),freeze('a','second-writer')];
+ const contexts=[ctxA,viewer];
+ const settled=await Promise.all([api.handle(contexts[0],requests[0]),second.handle(contexts[1],requests[1])]);
+ const changed={workspaceId:'a',epoch:8,active:false};
+ const winner=settled.findIndex(value=>value.ok);
+ assert.notEqual(winner,-1);
+ assert.deepEqual(settled[winner],{ok:true,replayed:false,workspace:changed});
+ assert.deepEqual(settled[1-winner],conflict);
+ assert.deepEqual(counts(),[1,1]);
+ close(second);close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(contexts[winner],requests[winner]),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(await restored.handle(contexts[1-winner],requests[1-winner]),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:changed});
+ assert.deepEqual(counts(),[1,1]);
+});
+
+test('overlapping duplicate requests across gateways replay without a second durable event',async t=>{
+ const {api,reopen,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ const request=freeze('a','duplicate-writer');
+ const responses=await Promise.all([api.handle(ctxA,request),second.handle(ctxA,request)]);
+ assert.deepEqual(responses.map(result=>result.replayed).sort(),[false,true]);
+ for(const result of responses)assert.deepEqual(result.workspace,{workspaceId:'a',epoch:8,active:false});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
