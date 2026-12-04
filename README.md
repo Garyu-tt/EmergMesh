@@ -19,3 +19,7 @@ Run `node tools/verify-lab-recovery.mjs` on Node 22.16.0. See the [lab recovery 
 ## Walk through one synthetic workspace
 
 Run `node tools/verify-workspace-walkthrough.mjs` on Node 22.16.0. It takes no arguments and uses a fresh temporary database. The JSON report shows the initial workspace, scoped list before and after a desired-state freeze, a denied cross-tenant read, exact replay after reopening, and the unchanged second tenant. It exits nonzero on any mismatch. No VM, network transport, production identity or outbox dispatch is exercised. For independent backup-and-restore, use the recovery drill above.
+
+## Run the complete offline acceptance suite
+
+Run `node tools/run-lab-checks.mjs` on Node 22.16.0 from any working directory (using the script's path). The same entry point runs in GitHub CI: architecture and its regressions, simulation, persistent store and gateway, operator walkthrough, and independent recovery. It stops at the first failure and exits nonzero. All fixtures are synthetic; passing is not deployment approval.
