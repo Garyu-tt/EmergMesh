@@ -15,7 +15,8 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
  const script = join(repo,'tools','export-offline-candidate.mjs');
  mkdirSync(dirname(script),{recursive:true});
  copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
- const git = (...args) => execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ const fixtureEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const git = (...args) => execFileSync('git',args,{cwd:repo,env:fixtureEnv,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
  git('init','-q','--object-format='+objectFormat);
  git('config','core.autocrlf','false');
  git('config','commit.gpgsign','false');
@@ -85,8 +86,7 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
  assert.equal(git('show',pinned+':tracked.txt'),'later commit');
  const overridden=run(pinned,script,[],{
   GIT_DIR:join(root,'missing-git-dir'), GIT_WORK_TREE:root,
-  GIT_OBJECT_DIRECTORY:join(root,'missing-objects'),
-  GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'tar.umask', GIT_CONFIG_VALUE_0:'0077'
+  GIT_OBJECT_DIRECTORY:join(root,'missing-objects')
  });
  assert.ifError(overridden.error);
  assert.equal(overridden.status,0,overridden.stderr);
@@ -95,6 +95,19 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
  assert.equal(overrideEvidence.sha256,hashes[0]);
  assert.equal(git('rev-parse','refs/replace/'+pinned),replacement);
  git('replace','-d',pinned);
+ // A separate caller-config probe must fail ordinary Git, not be masked by -c tar.umask.
+ const poisonedConfig={GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'core.abbrev',GIT_CONFIG_VALUE_0:'not-a-number'};
+ const ordinary=spawnSync('git',['-c','core.attributesFile=','rev-parse','--is-inside-work-tree','--show-prefix'],{
+  cwd:repo,env:{...fixtureEnv,...poisonedConfig},encoding:'utf8',timeout:10000,windowsHide:true
+ });
+ assert.ifError(ordinary.error);
+ assert.notEqual(ordinary.status,0);
+ const configOverride=run(pinned,script,[],poisonedConfig);
+ assert.ifError(configOverride.error);
+ assert.equal(configOverride.status,0,configOverride.stderr);
+ const configEvidence=JSON.parse(configOverride.stdout);
+ assert.equal(configEvidence.commit,pinned);
+ assert.equal(configEvidence.sha256,hashes[0]);
  // Uncommitted repository/user attributes can omit committed files.
  const attrs=join(root,'user-attributes');
  writeFileSync(attrs,'tracked.txt export-ignore\n');
