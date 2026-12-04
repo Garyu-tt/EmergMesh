@@ -512,6 +512,41 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,handlers);
   try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
  });
+ // A malformed fingerprint must not be truncated to a valid replay identity.
+ for(const version of [0,1,2])for(const [label,expression] of [
+  ['NUL suffix',"fingerprint||char(0)||'suffix'"],
+  ['BLOB',"CAST(fingerprint AS BLOB)"],
+  ['uppercase',"upper(fingerprint)"],
+  ['short',"substr(fingerprint,1,63)"],
+  ['nonhex',"'g'||substr(fingerprint,2)"],
+  ['long',"fingerprint||'a'"]
+ ])test('v'+version+' refuses malformed operation fingerprint: '+label,t=>{
+  const path=fixture(t);
+  if(version===2){
+   const s=new ControlStore(path,handlers);
+   try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  }else{
+   const old=new DatabaseSync(path);
+   try{
+    legacy(old);
+    if(version===1)old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+    const args={epoch:1,fenced:true,target:'n2',workspace:'w'};
+    const hash=createHash('sha256').update(JSON.stringify({actor:'admin',args,kind:'move',tenant:'t1'})).digest('hex');
+    old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify({workspaces:{w:{tenant:'t1',owner:'n2',epoch:2,active:true}}}));
+    old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move',hash,'{"ok":true,"epoch":2}',1);
+    old.exec("INSERT INTO outbox VALUES('move','t1','move',1,0)");
+   }finally{old.close()}
+  }
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   db.exec('UPDATE operations SET fingerprint='+expression);
+   assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_operation_fingerprint/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  test('v1 mismatched outbox is refused before migration',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   try{
@@ -896,7 +931,7 @@ if(process.argv[2]==='race-child'){
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
   old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
-  old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move','f','{"ok":true}',1);
+  old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move',createHash('sha256').update(JSON.stringify({actor:'admin',args:{epoch:1,fenced:true,target:'n2',workspace:'w'},kind:'move',tenant:'t1'})).digest('hex'),'{"ok":true}',1);
   old.exec("INSERT INTO outbox VALUES('move','t1','move',1,1)");old.close();
   const s=use(t,path);
   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
