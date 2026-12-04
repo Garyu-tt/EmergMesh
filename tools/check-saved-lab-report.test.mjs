@@ -117,3 +117,36 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI accepts only canonical zero sidecar octets and preserves both files',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-sidecar-octets-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const source=Buffer.from(JSON.stringify(record())+'\n');
+ writeFileSync(file,source);
+ const cases=[
+  ['0',true],['0\n',true],['0\r\n',true],
+  ['',false],['0\r',false],[' 0',false],['0 ',false],['0\t',false],
+  ['+0',false],['-0',false],['０',false],['0\0',false],['0\n\r',false],
+  [Buffer.from([0xef,0xbb,0xbf,0x30]),false],
+  [Buffer.from([0x30,0xff]),false],
+  ['0'+' '.repeat(31),false],['0'+' '.repeat(32),false],
+ ];
+ for(const [value,pass] of cases){
+  const bytes=Buffer.from(value);
+  writeFileSync(side,bytes);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,pass?0:1,bytes.toString('hex')+': '+result.stderr);
+  if(pass){
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  }else{
+   assert.equal(result.stdout,'');
+   const diagnostic=bytes.length>32?/evidence file within 32 bytes/:bytes.includes(255)?/UTF-8/i:/saved process exit code is not canonical zero/;
+   assert.match(result.stderr,diagnostic);
+  }
+  assert.deepEqual(readFileSync(file),source);
+  assert.deepEqual(readFileSync(side),bytes);
+ }
+});
