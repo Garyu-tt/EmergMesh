@@ -30,7 +30,7 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
  git('commit','-qam','later fixture');
  writeFileSync(tracked,'dirty\n');
  writeFileSync(join(repo,'untracked.txt'),'untracked synthetic data');
- const run = arg => spawnSync(process.execPath,[script,arg],{
+ const run = (arg, entry=script) => spawnSync(process.execPath,[entry,arg],{
   cwd:root, encoding:'utf8', timeout:15000, windowsHide:true,
   env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
  });
@@ -98,6 +98,51 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
  assert.ifError(empty.error);
  assert.equal(empty.status,0,empty.stderr);
  assert.equal(JSON.parse(empty.stdout).sha256,hashes[0]);
+
+ // A linked checkout must resolve the shared Git attributes file, not
+ // a nonexistent .git directory below its worktree root.
+ const linked=join(root,'linked checkout');
+ git('worktree','add','--detach',linked,pinned);
+ const linkedScript=join(linked,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(linkedScript),{recursive:true});
+ copyFileSync(script,linkedScript);
+ // Simulate Git's documented absolute-path fallback without requiring a
+ // second physical Windows volume on the hosted runner. All other Git calls
+ // and the real shared attributes file remain unchanged.
+ const absolutePreload=join(root,'absolute-attributes.cjs');
+ writeFileSync(absolutePreload,`const cp = require('node:child_process');
+const original = cp.execFileSync;
+cp.execFileSync = (file,args,options) => {
+ const result=original(file,args,options);
+ if(file==='git' && args.includes('--git-path') && args.includes('info/attributes')) {
+  require('node:assert/strict').ok(args.includes('--path-format=relative'));
+  return process.env.FIXTURE_ABSOLUTE_ATTRIBUTES+'\\n';
+ }
+ return result;
+};
+require('node:module').syncBuiltinESMExports();
+`);
+ const runAbsolute=()=>spawnSync(process.execPath,['--require',absolutePreload,linkedScript,pinned],{
+  cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+  env:{...process.env,TMPDIR:root,TEMP:root,TMP:root,
+   FIXTURE_ABSOLUTE_ATTRIBUTES:infoAttrs.replace(/\\/g,'/')}
+ });
+ for(const runLinked of [()=>run(pinned,linkedScript),runAbsolute]){
+  const linkedPass=runLinked();
+  assert.ifError(linkedPass.error);
+  assert.equal(linkedPass.status,0,linkedPass.stderr);
+  assert.equal(JSON.parse(linkedPass.stdout).sha256,hashes[0]);
+  writeFileSync(infoAttrs,'tracked.txt export-ignore\n');
+  const beforeLinked=readdirSync(root);
+  const linkedRefused=runLinked();
+  assert.ifError(linkedRefused.error);
+  assert.equal(linkedRefused.status,1,linkedRefused.stderr);
+  assert.equal(linkedRefused.stdout,'');
+  assert.match(linkedRefused.stderr,/repository info\/attributes must be absent or empty/);
+  assert.deepEqual(readdirSync(root),beforeLinked);
+  assert.equal(readFileSync(infoAttrs,'utf8'),'tracked.txt export-ignore\n');
+  writeFileSync(infoAttrs,'');
+ }
 
  // Committed .gitattributes remain authoritative.
  writeFileSync(join(repo,'.gitattributes'),'tracked.txt export-ignore\n');
