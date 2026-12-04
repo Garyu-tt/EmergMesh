@@ -48,6 +48,8 @@ POSIX shell:
 
 A complete pass requires exit code zero, the expected report version, and all seven stages marked `pass`. A nonzero exit stays a failure even if a partial report has some passing stages. Record the exact tested commit in the source and transfer section; the gate report does not identify the commit.
 
+For an automated format check, run `node <trusted-checkout>/tools/check-saved-lab-report.mjs <evidence>/gates.json` from the already reviewed tools checkout, substituting and quoting both paths. It checks a regular, bounded UTF-8 JSON file without duplicate object keys, the ordered seven-stage pass, zero report exit code and the pinned Node version. It does not check actual execution, the separately saved process exit code, archive bytes, commit or operator identity; verify those as separate evidence. Use a stable evidence directory, not concurrently modified files.
+
 Set each row to **PASS**, **FAIL**, or **NOT RUN**. Record the command and evidence location; keep the first actual error on failure. If an older commit does not include a gate, mark it NOT RUN rather than inheriting evidence.
 
 | Stage | Status | Evidence |
