@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {basename, dirname, join} from 'node:path';
+import {openWorkspaceGateway} from '../api/workspace-gateway.mjs';
+
+if (process.argv.length !== 2) {
+ console.error('Usage: node tools/verify-workspace-walkthrough.mjs (no arguments)');
+ process.exitCode = 2;
+} else {
+ await walkthrough();
+}
+
+async function walkthrough() {
+ const GET = 'workspace.get', FREEZE = 'workspace.freeze', LIST = 'workspace.list';
+ const red = Object.freeze({}), blue = Object.freeze({});
+ const grants = (workspaceId, kinds) => kinds.map(kind => ({kind, workspaceId}));
+ const principals = new Map([
+  [red, {id:'operator-red', tenant:'red', grants:grants('lab-red',[GET,FREEZE])}],
+  [blue, {id:'observer-blue', tenant:'blue', grants:grants('lab-blue',[GET])}],
+ ]);
+ const list = {version:1, kind:LIST};
+ const get = workspaceId => ({version:1, kind:GET, workspaceId});
+ const freeze = {version:1, kind:FREEZE, workspaceId:'lab-red', requestId:'lab-freeze', expectedEpoch:1};
+ const redBefore = {workspaceId:'lab-red', epoch:1, active:true};
+ const redAfter = {workspaceId:'lab-red', epoch:2, active:false};
+ const blueBefore = {workspaceId:'lab-blue', epoch:5, active:true};
+ const verifyPrincipal = context => principals.get(context);
+ const tempRoot = realpathSync(tmpdir());
+ const prefix = 'emergmesh-walkthrough-';
+ const dir = realpathSync(mkdtempSync(join(tempRoot,prefix)));
+ if (dirname(dir) !== tempRoot || !basename(dir).startsWith(prefix)) throw Error('unexpected temporary directory');
+ const database = join(dir,'workspace.sqlite');
+ let gateway;
+ let results;
+ try {
+  gateway = openWorkspaceGateway(database, {verifyPrincipal, initial:{workspaces:{
+   'lab-red':{tenant:'red', epoch:1, active:true, owner:'internal-lab-host'},
+   'lab-blue':{tenant:'blue', epoch:5, active:true, owner:'internal-lab-host'},
+  }}});
+  const read = await gateway.handle(red,get('lab-red'));
+  assert.deepEqual(read,{ok:true,workspace:redBefore});
+  assert.deepEqual(await gateway.handle(blue,get('lab-blue')),{ok:true,workspace:blueBefore});
+  const assignedBefore = await gateway.handle(red,list);
+  assert.deepEqual(assignedBefore,{ok:true,workspaces:[redBefore]});
+  assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
+  const crossTenantRead = await gateway.handle(red,get('lab-blue'));
+  assert.deepEqual(crossTenantRead,{ok:false,reason:'denied'});
+  const frozen = await gateway.handle(red,freeze);
+  assert.deepEqual(frozen,{ok:true,replayed:false,workspace:redAfter});
+  gateway.close();
+  gateway = undefined;
+
+  // Reopen the existing store without bootstrap state and repeat the same request.
+  gateway = openWorkspaceGateway(database,{verifyPrincipal});
+  const replay = await gateway.handle(red,freeze);
+  assert.deepEqual(replay,{ok:true,replayed:true,workspace:redAfter});
+  const persisted = await gateway.handle(red,get('lab-red'));
+  assert.deepEqual(persisted,{ok:true,workspace:redAfter});
+  const otherTenant = await gateway.handle(blue,get('lab-blue'));
+  assert.deepEqual(otherTenant,{ok:true,workspace:blueBefore});
+  const assignedAfter = await gateway.handle(red,list);
+  assert.deepEqual(assignedAfter,{ok:true,workspaces:[redAfter]});
+  assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
+  results = {version:1, mode:'synthetic-offline', read, assignedBefore, assignedAfter, crossTenantRead,
+   desiredStateFreeze:frozen, replayAfterReopen:replay, persisted, otherTenant};
+ } finally {
+  try {gateway?.close()}
+  finally {rmSync(dir,{recursive:true,force:true})}
+ }
+ // Print success only after all checks and cleanup have passed.
+ console.log(JSON.stringify(results,null,2));
+}
