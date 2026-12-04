@@ -633,9 +633,10 @@ test('Linux CLI refuses a FIFO substituted at open without waiting for a writer'
   const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
   assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
   writeFileSync(preload,[
-   "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync,exec=require('node:child_process').execFileSync;let watched;",
+   "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync,read=fs.readSync,exec=require('node:child_process').execFileSync;let watched;",
    "const target="+JSON.stringify(target)+";",
    "fs.openSync=(path,...args)=>{if(path!==target)return open(path,...args);fs.renameSync(path,path+'.old');exec('mkfifo',[path]);const fd=open(path,...args);watched=fd;process.stderr.write('opened fifo\\n');return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched)process.stderr.write('read fifo\\n');return read(fd,...args);};",
    "fs.closeSync=fd=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('closed fifo\\n');}return result;};",
    "require('node:module').syncBuiltinESMExports();",
   ].join('\n'));
