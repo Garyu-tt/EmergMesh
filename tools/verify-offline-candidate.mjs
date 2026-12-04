@@ -38,7 +38,19 @@ async function verify(dir, commit, sha256) {
    n += bytesRead;
   }
   if (n === buf.length) throw Error('manifest too large');
-  m = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(buf.subarray(0,n)));
+  const source = new TextDecoder('utf-8',{fatal:true}).decode(buf.subarray(0,n));
+  m = JSON.parse(source);
+  // JSON.parse silently keeps the last duplicate key. Count property names
+  // in the validated JSON text before trusting its flat manifest projection.
+  // Tokenize complete strings first so escaped quotes/colons in values are not keys.
+  const seen = new Set();
+  for (const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"/g)) {
+   if (!/^[\x20\t\r\n]*:/.test(source.slice(token.index + token[0].length))) continue;
+   const key = JSON.parse(token[0]);
+   if (seen.has(key)) throw Error('duplicate manifest key');
+   seen.add(key);
+  }
+  if (seen.size !== fields.length) throw Error('manifest mismatch');
  } finally { await manifest.close(); }
  const name = 'EmergMesh-'+commit+'.tar';
  if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).sort().join(',') !== fields.join(',') ||

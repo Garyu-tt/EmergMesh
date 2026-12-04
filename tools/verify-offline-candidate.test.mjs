@@ -74,3 +74,31 @@ test('enforces the UTF-8 and exact manifest size boundary',t=>{
  f.refuse(f.run(),/encoded data|encoding|UTF-8/i);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+
+test('refuses duplicate manifest keys even when the last value matches trusted evidence',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest,'utf8');
+ for(const prefix of [
+  '"version":1,',
+  '"commit":"'+ '0'.repeat(f.commit.length)+'",',
+  '"\\u0076ersion":2,',
+  '"archive":{"unexpected":"value"},',
+  '"sha256":"'+f.sha256+'",'
+ ]){
+  // The effective JSON.parse projection is identical to the valid manifest.
+  // Use a literal escaped property name for the third case.
+  const candidate='{'+prefix+original.slice(1);
+  assert.deepEqual(JSON.parse(candidate),f.m);
+  writeFileSync(f.manifest,candidate);
+  f.refuse(f.run(),/duplicate manifest key/);
+ }
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
+test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace',t=>{
+ const f=fixture(t);
+ const reordered=JSON.stringify(Object.fromEntries(Object.entries(f.m).reverse()),null,2)
+  .replace('"version"','"\\u0076ersion"');
+ writeFileSync(f.manifest,reordered);
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
