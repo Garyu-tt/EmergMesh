@@ -579,7 +579,7 @@ test('CLI closes evidence descriptors on success and strict UTF-8 decoding failu
  writeFileSync(preload,[
   "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync;const watched=new Map();",
   "const targets=new Map([["+JSON.stringify(file)+",'report'],["+JSON.stringify(side)+",'sidecar']]);",
-  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(targets.has(path))watched.set(fd,targets.get(path));return fd;};",
+  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(targets.has(path)){watched.set(fd,targets.get(path));process.stderr.write('opened '+targets.get(path)+'\\n');}return fd;};",
   "fs.closeSync=(fd)=>{const result=close(fd);if(watched.has(fd)){process.stderr.write('closed '+watched.get(fd)+'\\n');watched.delete(fd);}return result;};",
   "require('node:module').syncBuiltinESMExports();",
  ].join('\n'));
@@ -589,7 +589,7 @@ test('CLI closes evidence descriptors on success and strict UTF-8 decoding failu
   writeFileSync(file,reportBytes);writeFileSync(side,statusBytes);
   const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
   assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,invalid===null?0:1,result.stderr);
-  const closed='closed report\n'+(invalid===file?'':'closed sidecar\n');
+  const closed='opened report\nclosed report\n'+(invalid===file?'':'opened sidecar\nclosed sidecar\n');
   if(invalid===null){assert.equal(result.stderr,closed);assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});}
   else{assert.equal(result.stdout,'');assert.equal(result.stderr,closed+'Saved lab report not accepted: The encoded data was not valid for encoding utf-8\n');}
   assert.deepEqual(readFileSync(file),reportBytes);assert.deepEqual(readFileSync(side),statusBytes);
