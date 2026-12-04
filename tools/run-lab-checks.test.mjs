@@ -86,6 +86,24 @@ test('structured report marks all seven gates as passed after a successful run',
  assert.deepEqual(report.stages.map(s=>s.status),Array(7).fill('pass'));
 });
 
+test('report records elapsed milliseconds for executed gates only, including timeout',()=>{
+ let calls=0,report;
+ const ticks=[100,104.6,110,111,120,120,200,120203];
+ const status=runAcceptance({
+  now:()=>ticks.shift(),runStage:()=>++calls===4?{status:null,error:Error('timeout')}:{status:0},
+  log:()=>{},error:()=>{},report:r=>{report=r}
+ });
+ assert.equal(status,1);
+ assert.equal(ticks.length,0);
+ assert.deepEqual(report.stages.map(s=>s.durationMs),[5,1,0,120003,undefined,undefined,undefined]);
+ assert.ok(report.stages.slice(4).every(s=>!Object.hasOwn(s,'durationMs')));
+});
+test('successful report records a finite nonnegative integer for each stage',()=>{
+ let report;
+ assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>{report=r}}),0);
+ assert.ok(report.stages.every(s=>Number.isSafeInteger(s.durationMs)&&s.durationMs>=0));
+});
+
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
 function cliFixture(t,{fail=false}={}){
@@ -124,6 +142,10 @@ function parseSingleReport(result){
  assert.equal(report.mode,'synthetic-offline');
  assert.equal(report.node,process.version);
  assert.equal(report.exitCode,result.status);
+ for(const stage of report.stages){
+  if(stage.status==='not_run')assert.equal(Object.hasOwn(stage,'durationMs'),false);
+  else assert.ok(Number.isSafeInteger(stage.durationMs)&&stage.durationMs>=0);
+ }
  return report;
 }
 
