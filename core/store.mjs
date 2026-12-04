@@ -97,27 +97,36 @@ export class ControlStore {
  snapshot(){const row=this.#db.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();return {revision:row.revision,state:JSON.parse(row.payload)}}
  execute(subject,req,{faultHook}={}){
   const deny=reason=>({ok:false,reason});
-  if(!subject||typeof subject.id!=='string'||!subject.id||typeof subject.tenant!=='string'||!subject.tenant||!req||typeof req.id!=='string'||!req.id||typeof req.kind!=='string'||!req.kind||!Number.isSafeInteger(req.expectedRevision)||req.expectedRevision<0)return deny('invalid');
-  let fingerprint;
-  try{fingerprint=createHash('sha256').update(canonical({actor:subject.id,tenant:subject.tenant,kind:req.kind,args:req.args})).digest('hex')}catch{return deny('invalid_payload')}
+  if(!subject||typeof subject.id!=='string'||!subject.id||typeof subject.tenant!=='string'||!subject.tenant)return deny('invalid');
+  let command;
+  try{
+   const {id,kind,expectedRevision}=req??{};
+   if(typeof id!=='string'||!id||typeof kind!=='string'||!kind||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)return deny('invalid');
+   command={id,kind,expectedRevision};
+  }catch{return deny('invalid')}
+  let fingerprint,argsJson;
+  try{
+   argsJson=canonical(req.args);
+   fingerprint=createHash('sha256').update(canonical({actor:subject.id,tenant:subject.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
+  }catch{return deny('invalid_payload')}
   this.#db.exec('BEGIN IMMEDIATE');
   let committed=false;
   try{
    const snap=this.snapshot();
    // This function is a trusted internal policy hook, not client-supplied evidence.
-   const authorized=this.#authorize(subject,req,structuredClone(snap.state));
+   const authorized=this.#authorize(subject,{...command,args:JSON.parse(argsJson)},structuredClone(snap.state));
    if(asynchronous(authorized)||authorized!==true){this.#db.exec('ROLLBACK');return deny('authorization')}
-   const prior=this.#db.prepare('SELECT fingerprint,result,revision FROM operations WHERE id=?').get(req.id);
+   const prior=this.#db.prepare('SELECT fingerprint,result,revision FROM operations WHERE id=?').get(command.id);
    if(prior){this.#db.exec('ROLLBACK');return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:JSON.parse(prior.result),revision:prior.revision}:deny('id_conflict')}
-   if(snap.revision!==req.expectedRevision){this.#db.exec('ROLLBACK');return deny('revision_conflict')}
-   const result=this.#transition(snap.state,req.kind,JSON.parse(canonical(req.args)),subject);
+   if(snap.revision!==command.expectedRevision){this.#db.exec('ROLLBACK');return deny('revision_conflict')}
+   const result=this.#transition(snap.state,command.kind,JSON.parse(argsJson),subject);
    if(asynchronous(result)||result?.ok!==true){this.#db.exec('ROLLBACK');return deny('transition_rejected')}
    const revision=snap.revision+1;
    if(!Number.isSafeInteger(revision))throw Error('revision_overflow');
    const updated=this.#db.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1 AND revision=?').run(revision,canonical(snap.state),snap.revision);
    if(updated.changes!==1)throw Error('revision_conflict');
-   this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(req.id,subject.tenant,subject.id,req.kind,fingerprint,canonical(result),revision);
-   this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(req.id,subject.tenant,req.kind,revision);
+   this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,subject.tenant,subject.id,command.kind,fingerprint,canonical(result),revision);
+   this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,subject.tenant,command.kind,revision);
    faultHook?.('before_commit');
    this.#db.exec('COMMIT');committed=true;
    faultHook?.('after_commit');
