@@ -117,3 +117,29 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI rejects invalid UTF-8 embedded in otherwise acceptable JSON',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const report={...record(),diagnostics:{note:'PLACEHOLDER'}};
+ const [prefix,suffix]=JSON.stringify(report).split('PLACEHOLDER');
+ assert.ok(prefix&&suffix);
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ writeFileSync(side,'0\n');
+ writeFileSync(file,JSON.stringify({...report,diagnostics:{note:'\ufffd'}}));
+ const control=invoke();
+ assert.equal(control.status,0,control.stderr);
+ assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ for(const octets of [[0xff],[0xc0,0xaf],[0xe2,0x82],[0xed,0xa0,0x80]]){
+  const bytes=Buffer.concat([Buffer.from(prefix),Buffer.from(octets),Buffer.from(suffix)]);
+  assert.doesNotThrow(()=>JSON.parse(bytes.toString('utf8')));
+  writeFileSync(file,bytes);
+  const refused=invoke();
+  assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,/UTF-8/i);
+  assert.deepEqual(readFileSync(file),bytes);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
