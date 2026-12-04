@@ -396,3 +396,27 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('delayed GET retains its captured workspace even when both targets are authorized',async t=>{
+ const {api,grants,counts}=setup(t);
+ const principal={...who('red','a',[G]),grants:[{kind:G,workspaceId:'a'},{kind:G,workspaceId:'c'}]};
+ const a={ok:true,workspace:{workspaceId:'a',epoch:7,active:true}};
+ const c={ok:true,workspace:{workspaceId:'c',epoch:7,active:true}};
+ grants.set(ctxA,principal);
+ assert.deepEqual(await api.handle(ctxA,get('a')),a);
+ assert.deepEqual(await api.handle(ctxA,get('c')),c);
+ let entered=0,release;
+ const gate=new Promise(resolve=>{release=resolve});
+ grants.set(ctxA,{then(resolve,reject){entered++;gate.then(resolve,reject)}});
+ const request=get('a');
+ const pending=api.handle(ctxA,request);
+ try{
+  await Promise.resolve();
+  assert.equal(entered,1);
+  request.workspaceId='c';
+ }finally{release(principal)}
+ assert.deepEqual(await pending,a);
+ grants.set(ctxA,principal);
+ assert.deepEqual(await api.handle(ctxA,request),c);
+ assert.deepEqual(counts(),[0,0]);
+});
