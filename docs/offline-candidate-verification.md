@@ -12,8 +12,10 @@ Focused acceptance: `node --test tools/verify-offline-candidate.test.mjs`.
 
 ## Extract a verified copy on Windows
 
-In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. In these commands, $archive is the absolute path to the already verified copy and $destination is the absolute path to the empty lab directory.
+In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. Replace both example paths below before running the block: `$archive` must be the absolute path to the exact already verified copy; `$destination` must be the absolute path to a fresh, empty lab directory you have created.
 
+    $archive = 'C:\Lab\verified copy\candidate.tar'
+    $destination = 'C:\Lab\empty extraction directory'
     $nativeTar = Join-Path $env:SystemRoot 'System32\tar.exe'
     & $nativeTar -xf $archive -C $destination
     if ($LASTEXITCODE -ne 0) { throw "Candidate extraction failed: $LASTEXITCODE" }
