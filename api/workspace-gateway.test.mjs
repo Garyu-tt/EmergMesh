@@ -308,3 +308,27 @@ test('overlapping duplicate requests across gateways replay without a second dur
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('overlapping independent workspace writes do not conflict on the global store revision',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ grants.set(ctxA,{...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]});
+ const requests=[freeze('a','shared-id'),freeze('c','other-id'),freeze('b','shared-id')];
+ const contexts=[ctxA,ctxA,ctxB];
+ const expected=['a','c','b'].map(workspaceId=>({workspaceId,epoch:8,active:false}));
+ const results=await Promise.all([api.handle(contexts[0],requests[0]),second.handle(contexts[1],requests[1]),second.handle(contexts[2],requests[2])]);
+ assert.deepEqual(results,expected.map(workspace=>({ok:true,replayed:false,workspace})));
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,F,F]);
+ close(second);close(api);
+ const restored=reopen();
+ for(let i=0;i<requests.length;i++)
+  assert.deepEqual(await restored.handle(contexts[i],requests[i]),{ok:true,replayed:true,workspace:expected[i]});
+ const list={version:1,kind:'workspace.list'};
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[expected[0],expected[1]]});
+ assert.deepEqual(await restored.handle(ctxB,list),{ok:true,workspaces:[expected[2]]});
+ assert.deepEqual(await restored.handle(ctxA,get('b')),denial);
+ assert.deepEqual(await restored.handle(ctxB,get('a')),denial);
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,F,F]);
+});
