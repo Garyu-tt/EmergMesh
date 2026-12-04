@@ -1,7 +1,7 @@
 // Synthetic operator drill only. Never accepts paths, inventory, or secrets.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,realpathSync,renameSync,rmSync,statSync} from 'node:fs';
+import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
@@ -21,11 +21,12 @@ const east=Symbol('synthetic east'), west=Symbol('synthetic west');
 function verifyPrincipal(context){
  const which=context===east?'east':context===west?'west':null;
  return which ? {id:'operator',tenant:which,grants:['workspace.get','workspace.freeze'].flatMap(kind=>
-  ['desk-east','desk-west'].map(workspaceId=>({kind,workspaceId})))} : null;
+  ['desk-east','desk-west','desk-later'].map(workspaceId=>({kind,workspaceId})))} : null;
 }
 const initial={workspaces:{
  'desk-east':{tenant:'east',epoch:0,active:true},
- 'desk-west':{tenant:'west',epoch:0,active:true}
+ 'desk-west':{tenant:'west',epoch:0,active:true},
+ 'desk-later':{tenant:'west',epoch:0,active:true}
 }};
 const read=workspaceId=>({version:1,kind:'workspace.get',workspaceId});
 const freeze=(workspaceId,requestId)=>({version:1,kind:'workspace.freeze',workspaceId,requestId,expectedEpoch:0});
@@ -34,11 +35,20 @@ function withDb(path,options,fn){
  try{return fn(db)}finally{db.close()}
 }
 const row=data=>({...data});
-const id=createHash('sha256').update(JSON.stringify([1,'east','operator','first'])).digest('hex');
-const event={id,tenant:'east',kind:'workspace.freeze',revision:1};
-function reserve(path){
- const store=new ControlStore(path,{authorize:()=>false,transition:()=>({ok:false}),verifyReceipt:()=>false});
- try{return store.reserveDelivery(event,'synthetic-consumer')}finally{store.close()}
+const sha256=value=>createHash('sha256').update(value).digest('hex');
+const eventFor=(tenant,requestId,revision)=>({id:sha256(JSON.stringify([1,tenant,'operator',requestId])),tenant,kind:'workspace.freeze',revision});
+const pendingEvent=eventFor('east','first',1), completedEvent=eventFor('west','second',2);
+const consumer='synthetic-consumer';
+const digest=sha256('synthetic receipt A'), otherDigest=sha256('synthetic receipt B');
+// Both digests are deliberately accepted by the synthetic verifier to exercise
+// the store's persisted receipt-conflict rule separately from verification.
+function verifyReceipt(e){
+ return e.id===completedEvent.id&&e.tenant===completedEvent.tenant&&e.kind===completedEvent.kind&&
+  e.revision===completedEvent.revision&&e.consumer===consumer&&[digest,otherDigest].includes(e.digest);
+}
+function withDelivery(path,fn){
+ const store=new ControlStore(path,{authorize:()=>false,transition:()=>({ok:false}),verifyReceipt});
+ try{return fn(store)}finally{store.close()}
 }
 function evidence(path){
  return withDb(path,{readOnly:true},db=>{
@@ -51,44 +61,65 @@ function evidence(path){
   return {state,operations,outbox,reservations};
  });
 }
+const operation=({id,tenant,revision})=>({id,tenant,revision});
 
 try{
  mkdirSync(primary);mkdirSync(isolated);
  const writer=openWorkspaceGateway(source,{initial,verifyPrincipal});
- let snapshot;
+ let snapshot, artifactDigest;
  try{
   withDb(source,{},db=>db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get());
   assert.deepEqual(await writer.handle(east,freeze('desk-east','first')),
    {ok:true,replayed:false,workspace:{workspaceId:'desk-east',active:false,epoch:1}});
-  assert.deepEqual(reserve(source),{ok:true,state:'reserved'});
+  assert.deepEqual(await writer.handle(west,freeze('desk-west','second')),
+   {ok:true,replayed:false,workspace:{workspaceId:'desk-west',active:false,epoch:1}});
+  withDelivery(source,store=>{
+   assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reserved'});
+   assert.deepEqual(store.reserveDelivery(completedEvent,consumer),{ok:true,state:'reserved'});
+   assert.deepEqual(store.finishDelivery(completedEvent,consumer,digest),{ok:true,replayed:false});
+  });
   assert.ok(statSync(source+'-wal').size>32,'expected committed frames in the live WAL');
   withDb(source,{readOnly:true},db=>db.prepare('VACUUM INTO ?').run(artifact));
   assert.equal(existsSync(artifact+'-wal'),false);
   snapshot=evidence(artifact);
-  const op={id,tenant:'east',revision:1};
-  assert.deepEqual(snapshot,{state:1,operations:[op],outbox:[{...op,delivered:0}],
-   reservations:[{id,consumer:'synthetic-consumer',receipt_digest:null}]});
-  assert.equal((await writer.handle(west,freeze('desk-west','later'))).ok,true);
-  assert.equal(evidence(source).state,2);
+  const ops=[pendingEvent,completedEvent].map(operation);
+  const reservations=[{id:pendingEvent.id,consumer,receipt_digest:null},{id:completedEvent.id,consumer,receipt_digest:digest}]
+   .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  assert.deepEqual(snapshot,{state:2,operations:ops,outbox:[{...ops[0],delivered:0},{...ops[1],delivered:1}],reservations});
+  artifactDigest=sha256(readFileSync(artifact));
+  assert.equal((await writer.handle(west,freeze('desk-later','later'))).ok,true);
+  assert.equal(evidence(source).state,3);
  }finally{writer.close()}
 
  renameSync(primary,join(root,'source-offline'));
  assert.equal(existsSync(source),false,'the original path must be unavailable');
  copyFileSync(artifact,restored,constants.COPYFILE_EXCL);
  assert.deepEqual(evidence(restored),snapshot);
- assert.deepEqual(reserve(restored),{ok:true,state:'reconcile'});
+ withDelivery(restored,store=>{
+  assert.deepEqual(store.pending().map(row),[pendingEvent]);
+  assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(store.reserveDelivery(completedEvent,consumer),{ok:true,state:'delivered'});
+  assert.deepEqual(store.finishDelivery(completedEvent,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(store.finishDelivery(completedEvent,consumer,otherDigest),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(store.finishDelivery(pendingEvent,consumer,digest),{ok:false,reason:'unverified'});
+ });
 
  const ready=openWorkspaceGateway(restored,{verifyPrincipal});
  try{
   assert.deepEqual(await ready.handle(east,read('desk-east')),{ok:true,workspace:{workspaceId:'desk-east',active:false,epoch:1}});
-  assert.deepEqual(await ready.handle(west,read('desk-west')),{ok:true,workspace:{workspaceId:'desk-west',active:true,epoch:0}});
+  assert.deepEqual(await ready.handle(west,read('desk-west')),{ok:true,workspace:{workspaceId:'desk-west',active:false,epoch:1}});
+  assert.deepEqual(await ready.handle(west,read('desk-later')),{ok:true,workspace:{workspaceId:'desk-later',active:true,epoch:0}});
   assert.deepEqual(await ready.handle(west,read('desk-east')),{ok:false,reason:'denied'});
   assert.deepEqual(await ready.handle(east,freeze('desk-east','first')),
    {ok:true,replayed:true,workspace:{workspaceId:'desk-east',active:false,epoch:1}});
+  assert.deepEqual(await ready.handle(west,freeze('desk-west','second')),
+   {ok:true,replayed:true,workspace:{workspaceId:'desk-west',active:false,epoch:1}});
  }finally{ready.close()}
- assert.deepEqual(evidence(restored),snapshot,'replay must not append an operation or an outbox record');
- console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:1,laterSourceRevision:2,
-  journalRows:1,outboxRows:1,sourcePathUnavailable:true,outboxReservation:'reconcile',integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
+ assert.deepEqual(evidence(restored),snapshot,'replay must not modify the journal, outbox or receipt records');
+ assert.equal(sha256(readFileSync(artifact)),artifactDigest,'restore must leave the backup artifact unchanged');
+ console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
+  journalRows:2,outboxRows:2,sourcePathUnavailable:true,outboxReservation:'reconcile',completedReceipt:'replay_and_conflict',
+  backupUnchanged:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
 }finally{
  rmSync(root,{recursive:true,force:true});
 }
