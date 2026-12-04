@@ -49,3 +49,28 @@ test('refuses a different embedded commit even with a matching digest',t=>{
  const name='EmergMesh-'+other+'.tar';writeFileSync(join(f.dir,name),f.bytes);f.m.commit=other;f.m.archive=name;f.save();
  f.refuse(f.run(other),/embedded commit mismatch/);
 });
+
+test('refuses missing and non-regular manifest and archive without modifying the copy',t=>{
+ const f=fixture(t);
+ rmSync(f.manifest);f.refuse(f.run(),/ENOENT/);
+ mkdirSync(f.manifest);f.refuse(f.run(),/expected regular file/);
+ rmSync(f.manifest,{recursive:true});f.save();
+ const manifest=readFileSync(f.manifest);
+ rmSync(f.archive);f.refuse(f.run(),/ENOENT/);
+ mkdirSync(f.archive);f.refuse(f.run(),/expected regular file/);
+ assert.deepEqual(readFileSync(f.manifest),manifest);
+ rmSync(f.archive,{recursive:true});writeFileSync(f.archive,f.bytes);
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
+test('enforces the UTF-8 and exact manifest size boundary',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ assert.ok(original.length<4096);
+ writeFileSync(f.manifest,Buffer.concat([original,Buffer.alloc(4096-original.length,32)]));
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ writeFileSync(f.manifest,Buffer.concat([original,Buffer.alloc(4097-original.length,32)]));
+ f.refuse(f.run(),/manifest too large/);
+ writeFileSync(f.manifest,Buffer.concat([original,Buffer.from([0xff])]));
+ f.refuse(f.run(),/encoded data|encoding|UTF-8/i);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
