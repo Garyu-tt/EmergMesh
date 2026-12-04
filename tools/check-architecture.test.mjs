@@ -96,3 +96,26 @@ test('allows slash-prefixed absolute ESM paths to ordinary production modules',t
  f.source('core/store.mjs',"import '"+spec+"';");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects case variants of forbidden directories and test module names on every host',t=>{
+ const f=fixture(t);f.dir('core');f.dir('SiM');f.source('SiM/model.mjs');f.source('core/helper.TEST.mjs');
+ for(const spec of ['../SiM/model.mjs','../SIM/model.mjs','./helper.TEST.mjs','./helper.SpEc.mjs?x=1','../%53iM/model.mjs']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+});
+test('excludes case-variant test sources but permits similarly named production dependencies',t=>{
+ const f=fixture(t);f.dir('core/simulator');f.source('core/simulator/helper.mjs');
+ f.source('core/helper.TEST.mjs',"import '../sim/model.mjs';");
+ f.source('core/store.mjs',"import './simulator/helper.mjs';");
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
+
+test('scans case-variant source extensions but skips case-variant test extensions',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');
+ f.source('core/helper.mjs');f.source('core/store.JS',"require('../sim/model.mjs');");
+ rejected(f.run(),/Forbidden production dependencies/);
+ f.source('core/store.JS',"module.exports=1;");
+ f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
