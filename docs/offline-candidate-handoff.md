@@ -7,7 +7,7 @@
 1. Record the full candidate SHA and confirm which working-branch commit it names. Use source already reviewed for lab use; a green PR alone is not an accepted source tree.
 2. Open the native Windows and Linux Offline acceptance jobs for that exact SHA. Record the URLs, runtime version and result. A run at a parent, a PR head before merging, or a different merge SHA does not replace this check.
 3. Create a fresh empty scratch directory outside the checkout. From Git with the selected commit available locally, run `git archive --format=tar --prefix=EmergMesh/ --output=<scratch-path>/candidate.tar <full-commit-sha>`, substituting quoted paths as needed. Record the archive SHA-256 (`Get-FileHash -Algorithm SHA256` on PowerShell or `sha256sum` on Linux). Copy the archive and a trusted copy of the checksum to the lab operator through an approved private channel if a handoff is needed. The hash detects changes relative to that copy; it does not sign or authorize the archive.
-4. In that new directory, verify the copied hash, then run `tar -xf candidate.tar` and enter the resulting `EmergMesh` folder. Do not extract arbitrary or unreviewed archives. The check must not depend on a sibling repository, working-tree changes, or .git metadata.
+4. In that new directory, verify the copied hash against the trusted checksum. Check the archive's embedded commit using `git get-tar-commit-id < candidate.tar` (Bash or Command Prompt; from PowerShell use `cmd /c "git get-tar-commit-id < candidate.tar"`). Require success and an exact match with the full candidate SHA recorded in step 1; stop if either check fails. Only then run `tar -xf candidate.tar` and enter the resulting `EmergMesh` folder. Do not extract arbitrary or unreviewed archives. The check must not depend on a sibling repository, working-tree changes, or .git metadata.
 
 ## Run from the extracted source
 
@@ -28,7 +28,7 @@ The recovery drill must show that the restored copy opens without the original d
 
 | Record | Minimum evidence |
 | --- | --- |
-| Source | Full accepted working-branch SHA, archive SHA-256 and extraction platform |
+| Source | Full accepted working-branch SHA, archive SHA-256, embedded commit ID and extraction platform |
 | Native CI | Exact-SHA Windows and Linux jobs, runtime and pass/fail |
 | Clean extraction | Runtime, commands, results and reviewer's independent sign-off |
 | Scope | Which synthetic checks passed; **NOT RUN** for unverified live requirements |
