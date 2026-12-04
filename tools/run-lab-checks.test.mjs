@@ -104,6 +104,27 @@ test('successful report records a finite nonnegative integer for each stage',()=
  assert.ok(report.stages.every(s=>Number.isSafeInteger(s.durationMs)&&s.durationMs>=0));
 });
 
+test('report distinguishes failure causes and shows the configured budget even for unrun stages',()=>{
+ const failures=[
+  [{status:null,signal:'SIGTERM',error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},'timeout',1],
+  [{status:null,error:Object.assign(Error('unavailable'),{code:'ENOENT'})},'launch',1],
+  [{status:null,signal:'SIGTERM'},'signal',1],
+  [{status:7},'exit',7],
+ ];
+ for(const [failure,kind,exitCode] of failures){
+  let report,calls=0;
+  const result=runAcceptance({
+   runStage:()=>++calls===2?failure:{status:0},log:()=>{},error:()=>{},report:r=>{report=r}
+  });
+  assert.equal(result,exitCode);
+  assert.equal(report.exitCode,exitCode);
+  assert.deepEqual(report.stages.map(s=>s.timeoutMs),[60000,60000,60000,120000,60000,60000,60000]);
+  assert.equal(report.stages[1].failureKind,kind);
+  assert.ok(report.stages.filter((_,i)=>i!==1).every(s=>!Object.hasOwn(s,'failureKind')));
+  assert.ok(report.stages.slice(2).every(s=>s.status==='not_run'&&!Object.hasOwn(s,'durationMs')));
+ }
+});
+
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
 function cliFixture(t,{fail=false}={}){
