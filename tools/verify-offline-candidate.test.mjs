@@ -217,3 +217,29 @@ test('documented Windows extraction handles non-ASCII literal paths and refuses 
  assert.deepEqual(readFileSync(f.archive),f.bytes);
  assert.deepEqual(readFileSync(f.manifest),manifest);
 });
+
+// Exercise the exact documented streaming subprocess on Linux; native Windows tar
+// remains covered by the Windows-only extraction test above.
+test('documented tar stream propagates extraction and launch failures on Linux',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t,undefined,"v\u00e9rifi\u00e9 [copy] O'Brien");
+ const manifest=readFileSync(f.manifest);
+ const verified=f.run();assert.ifError(verified.error);assert.equal(verified.status,0,verified.stderr);
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$nativeTar \$archive \$destination\r?$/m);
+ assert.ok(command,'documented tar stream command missing');
+ const run=(tar,archive,destination)=>spawnSync(process.execPath,['-e',command[1],'--',tar,archive,destination],{encoding:'utf8',timeout:30000,windowsHide:true});
+ const good=join(f.dir,"r\u00e9sultat [new] O'Brien");mkdirSync(good);
+ const success=run('tar',f.archive,good);assert.ifError(success.error);assert.equal(success.status,0,success.stderr);
+ assert.equal(readFileSync(join(good,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ // Intentionally invalid synthetic tar tests the child failure, not verification.
+ const invalid=join(f.dir,'invalid.tar'),badBytes=Buffer.from('not a tar archive\n');writeFileSync(invalid,badBytes);
+ const bad=join(f.dir,'bad');mkdirSync(bad);
+ const failure=run('tar',invalid,bad);assert.ifError(failure.error);assert.equal(failure.signal,null);
+ assert.ok(Number.isInteger(failure.status)&&failure.status>0,failure.stderr);assert.match(failure.stderr,/tar:/i);
+ const missing=join(f.dir,'missing');mkdirSync(missing);
+ const launch=run(join(f.dir,'nonexistent-tar'),f.archive,missing);assert.ifError(launch.error);
+ assert.equal(launch.status,1,launch.stderr);assert.match(launch.stderr,/ENOENT/);
+ assert.deepEqual(readdirSync(missing),[]);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(invalid),badBytes);
+ assert.deepEqual(readFileSync(f.manifest),manifest);
+});
