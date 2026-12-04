@@ -152,3 +152,38 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+test('documented extraction mkdir is exclusive and treats paths literally',t=>{
+ const doc=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const line=doc.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(line,'documented mkdir command missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-extract-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const dest=join(root,"copy [one] ' two");
+ const run=path=>spawnSync(process.execPath,['-e',line[1],'--',path],{encoding:'utf8',timeout:10000});
+ let r=run(dest);assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ const marker=join(dest,'marker');writeFileSync(marker,'untouched');
+ r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(readFileSync(marker,'utf8'),'untouched');
+ const file=join(root,'file');writeFileSync(file,'untouched');
+ r=run(file);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(readFileSync(file,'utf8'),'untouched');
+ const missing=join(root,'missing','child');r=run(missing);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(existsSync(missing),false);
+});
+
+test('native Windows documented extraction accepts literal paths and refuses existing destinations',{skip:process.platform!=='win32'},t=>{
+ const f=fixture(t),verified=f.run();assert.ifError(verified.error);assert.equal(verified.status,0,verified.stderr);
+ const doc=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const section=doc.split('## Extract a verified copy on Windows')[1];
+ assert.ok(section);
+ const block=section.split(/\r?\n/).filter(l=>l.startsWith('    ')).map(l=>l.slice(4)).join('\n');
+ assert.ok(block.includes('$nativeTar'));
+ const archive=join(f.dir,"verified [one] ' copy.tar");writeFileSync(archive,f.bytes);
+ const dest=join(f.dir,'..',"extracted [one] ' copy");
+ const ps=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+ const command="$ErrorActionPreference='Stop'; function Read-Host { param([string]$Prompt) if ($Prompt -eq 'Absolute verified archive path') { $env:EM_TEST_ARCHIVE } elseif ($Prompt -eq 'Absolute new extraction directory path') { $env:EM_TEST_DEST } else { throw 'Unexpected prompt' } }\n"+block;
+ const run=destination=>spawnSync(ps,['-NoProfile','-NonInteractive','-Command',command],{env:{...process.env,EM_TEST_ARCHIVE:archive,EM_TEST_DEST:destination},encoding:'utf8',timeout:30000,windowsHide:true});
+ let r=run(dest);assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.equal(readFileSync(join(dest,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ const marker=join(dest,'marker');writeFileSync(marker,'untouched');
+ r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
+ assert.deepEqual(readFileSync(archive),f.bytes);
+});
