@@ -358,6 +358,29 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,handlers),/invalid_operation_result/);
   assert.deepEqual(readFileSync(path),bytes);
  });
+ test('transition cannot commit an array whose named ok property disappears in replay',t=>{
+  const path=fixture(t);let malformed=true;
+  const opts={initial:{count:0},authorize:()=>true,transition:state=>{
+   state.count++;
+   return malformed?Object.assign([],{ok:true}):{ok:true,count:state.count};
+  }};
+  const s=new ControlStore(path,opts);
+  try{
+   const command={id:'result',kind:'result',expectedRevision:0,args:{}};
+   assert.deepEqual(s.execute(actor,command),{ok:false,reason:'transition_rejected'});
+   assert.deepEqual(s.snapshot(),{revision:0,state:{count:0}});
+   assert.deepEqual(s.pending(),[]);
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0)}finally{db.close()}
+   malformed=false;
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,count:1},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.execute(actor,{id:'result',kind:'result',expectedRevision:0,args:{}}),
+   {ok:true,replayed:true,result:{ok:true,count:1},revision:1});
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{count:1}});
+  assert.equal(reopened.pending().length,1);
+ });
  test('v1 invalid operation result is refused before migration',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   try{
