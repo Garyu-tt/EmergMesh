@@ -78,6 +78,106 @@ if(process.argv[2]==='open-child'){
  s.close();
  process.exit(0);
 }else{
+ test('sparse initial state is refused before schema creation',t=>{
+  const path=fixture(t);
+  const opts={authorize:()=>true,transition:()=>({ok:true})};
+  for(const values of [Array(1),[1,,2]])
+   assert.throws(()=>new ControlStore(path,{...opts,initial:{values}}),/invalid_json/);
+  const db=new DatabaseSync(path);try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+  const s=new ControlStore(path,{...opts,initial:{values:[null,[]]}});cleanup.get(t).push(s);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{values:[null,[]]}});
+ });
+ test('sparse request cannot collide with existing replay',t=>{
+  const path=fixture(t);let calls=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
+  const command={id:'array',kind:'array',expectedRevision:0,args:{values:[]}};
+  assert.equal(s.execute(actor,command).ok,true);
+  const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:1}));
+  for(const values of [Array(1),[1,,2],inherited])
+   assert.deepEqual(s.execute(actor,{...command,args:{values}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+ });
+ test('dense nested arrays preserve canonical identity without calling custom map',t=>{
+  const path=fixture(t);let calls=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
+  const values=[{b:2,a:1},[null,false],[]];
+  Object.defineProperty(values,'map',{value:()=>{throw Error('unexpected_map')}});
+  const command={id:'array',kind:'array',expectedRevision:0,args:{values}};
+  assert.equal(s.execute(actor,command).ok,true);
+  assert.equal(s.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],[]]}}).replayed,true);
+  assert.deepEqual(s.snapshot().state,{values:[{a:1,b:2},[null,false],[]]});assert.equal(calls,1);
+ });
+ for(const target of ['state','result'])test('sparse transition '+target+' rolls back durable writes',t=>{
+  const path=fixture(t);let malformed=true;
+  const opts={initial:{values:[]},authorize:()=>true,transition:state=>{
+   state.values=malformed&&target==='state'?Array(2):[1];
+   return {ok:true,values:malformed&&target==='result'?Array(1):[1]};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'array',kind:'array',expectedRevision:0,args:{}};
+  assert.throws(()=>s.execute(actor,command),/invalid_json/);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{values:[]}});assert.deepEqual(s.pending(),[]);
+  const db=inspect(t,path);assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  malformed=false;assert.equal(s.execute(actor,command).revision,1);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.equal(reopened.execute(actor,command).replayed,true);assert.equal(reopened.pending().length,1);
+ });
+ test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
+  const s=use(t,fixture(t));
+  assert.equal(s.execute(actor,req()).ok,true);
+  let reads=0,traps=0;
+  const args=req().args;
+  const malformed=[
+   Object.defineProperty({...args},'target',{enumerable:true,get(){reads++;return args.target}}),
+   Object.defineProperty({...args},'hidden',{value:1}),
+   {...args,[Symbol('hidden')]:1},
+   new Proxy({...args},{getPrototypeOf(target){traps++;return Reflect.getPrototypeOf(target)}})
+  ];
+  for(const value of malformed)assert.equal(s.execute(actor,{...req(),args:value}).reason,'invalid_payload');
+  assert.equal(reads,0);assert.equal(traps,0);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+  assert.equal(s.execute(actor,{...req(),args:Object.freeze({...args})}).replayed,true);
+ });
+ test('canonical records reject malformed initial state without tagging database',t=>{
+  const path=fixture(t);
+  assert.throws(()=>new ControlStore(path,{...handlers,initial:{...handlers.initial,[Symbol('hidden')]:1}}),/invalid_json/);
+  const s=use(t,path);assert.equal(s.snapshot().revision,0);
+ });
+ for(const location of ['state','result'])test('canonical records roll back malformed transition '+location,t=>{
+  const path=fixture(t);
+  const s=new ControlStore(path,{...handlers,transition:(state,kind,args,subject)=>{
+   const result=handlers.transition(state,kind,args,subject);
+   Object.defineProperty(location==='state'?state:result,'hidden',{value:1});
+   return result;
+  }});
+  try{
+   assert.throws(()=>s.execute(actor,req()),/invalid_json/);
+   assert.equal(s.snapshot().revision,0);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n1');
+   assert.deepEqual(s.pending(),[]);
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  }finally{s.close()}
+  const reopened=use(t,path);assert.equal(reopened.execute(actor,req()).ok,true);
+ });
+ test('canonical arrays reject proxies and accessor indices without invoking traps',t=>{
+  const path=fixture(t);let calls=0,reads=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
+  const command={id:'proxy-array',kind:'array',expectedRevision:0,args:{values:[1]}};
+  assert.equal(s.execute(actor,command).ok,true);
+  const revoked=Proxy.revocable([1],{});revoked.revoke();
+  const proxy=new Proxy([1],{get(target,key){reads++;return Reflect.get(target,key)}});
+  const accessor=[1];Object.defineProperty(accessor,'0',{get(){reads++;return 1}});
+  for(const values of [proxy,revoked.proxy,accessor])
+   assert.deepEqual(s.execute(actor,{...command,args:{values}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(reads,0);assert.equal(calls,1);
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+ });
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
   const db=inspect(t,path);
