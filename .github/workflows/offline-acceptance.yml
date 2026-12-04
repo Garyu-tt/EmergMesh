@@ -33,4 +33,4 @@ jobs:
           node sim/test.mjs
 
       - name: Run persistent control-store crash tests
-        run: node --test core/store.test.mjs
+        run: node --test core/store.test.mjs core/workspace-boundary.test.mjs
