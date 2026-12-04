@@ -81,3 +81,18 @@ test('allows absolute file URLs to ordinary production modules',t=>{
  f.source('core/store.mjs',`import '${pathToFileURL(join(f.root,'core','helper.mjs')).href}#v';`);
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects slash-prefixed absolute ESM paths to forbidden, test and outside-root modules',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.test.mjs');
+ for(const path of [join(f.root,'sim','model.mjs'),join(f.root,'core','helper.test.mjs'),join(f.root,'..','outside.mjs')]){
+  const spec=pathToFileURL(path).pathname+'?v=1';
+  f.source('core/store.mjs',"import '"+spec+"';");
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+});
+test('allows slash-prefixed absolute ESM paths to ordinary production modules',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.mjs');
+ const spec=pathToFileURL(join(f.root,'core','helper.mjs')).pathname+'#v';
+ f.source('core/store.mjs',"import '"+spec+"';");
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
