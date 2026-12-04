@@ -10,7 +10,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 
 const actor={id:'admin',tenant:'t1',allowed:true};
+const receipt="a".repeat(64);
+const event={id:"move",tenant:"t1",kind:"move",revision:1};
 const handlers={
+ verifyReceipt:e=>e.digest===receipt||e.digest==="b".repeat(64),
  initial:{workspaces:{w:{tenant:'t1',owner:'n1',epoch:1,active:true}}},
  authorize:(s,r,state)=>s.allowed===true&&state.workspaces[r.args?.workspace]?.tenant===s.tenant,
  transition:(state,kind,args)=>{
@@ -36,6 +39,10 @@ if(process.argv[2]==='open-child'){
  const s=new ControlStore(process.argv[3],handlers);
  console.log(s.snapshot().revision);
  s.close();
+}else if(process.argv[2]==='reserve-child'){
+ const s=new ControlStore(process.argv[3],handlers);
+ assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+ process.kill(process.pid,'SIGKILL');
 }else if(process.argv[2]==='crash-child'){
  const s=new ControlStore(process.argv[3],handlers);
  s.execute(actor,req(),{faultHook:phase=>{if(phase===process.argv[4])process.kill(process.pid,'SIGKILL')}});
@@ -44,7 +51,7 @@ if(process.argv[2]==='open-child'){
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
   const db=new DatabaseSync(path,{readOnly:true});t.after(()=>db.close());
-  assert.deepEqual(meta(db),[0x454d4347,1]);
+  assert.deepEqual(meta(db),[0x454d4347,2]);
   assert.equal(s.snapshot().revision,0);
  });
  test('recognized v0 keeps state, replay and delivered messages',t=>{
@@ -62,7 +69,7 @@ if(process.argv[2]==='open-child'){
   assert.equal(s.snapshot().revision,1);
   assert.deepEqual(s.pending(),[]);
   const db=new DatabaseSync(path,{readOnly:true});t.after(()=>db.close());
-  assert.deepEqual(meta(db),[0x454d4347,1]);
+  assert.deepEqual(meta(db),[0x454d4347,2]);
  });
  for(const [label,sql,error] of [
   ['foreign database','PRAGMA application_id=12345; CREATE TABLE unrelated(id INTEGER)','foreign_database'],
@@ -86,7 +93,7 @@ if(process.argv[2]==='open-child'){
   });
   assert.deepEqual(await Promise.all(Array.from({length:4},open)),['0','0','0','0']);
   const db=new DatabaseSync(path,{readOnly:true});t.after(()=>db.close());
-  assert.deepEqual(meta(db),[0x454d4347,1]);
+  assert.deepEqual(meta(db),[0x454d4347,2]);
  });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
@@ -116,8 +123,70 @@ if(process.argv[2]==='open-child'){
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
- test('outbox acknowledgement persists',t=>{
-  const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());assert.equal(s.acknowledge('move',2),false);assert.equal(s.acknowledge('move',1),true);s.close();const r=use(t,path);assert.equal(r.pending().length,0);assert.equal(r.acknowledge('move',1),true);
+ test('reservation and verified receipt persist; retry does not dispatch twice',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});s.close();
+  const before=new ControlStore(path,handlers);
+  try{
+   assert.deepEqual(before.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+   assert.deepEqual(before.reserveDelivery(event,'parallel'),{ok:true,state:'reconcile'});
+   assert.deepEqual(before.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  }finally{before.close()}
+  const r=use(t,path);
+  assert.deepEqual(r.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+  assert.deepEqual(r.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(r.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(r.pending(),[]);
+ });
+ test('wrong scope, unverified, no claim and wrong worker cannot mark delivered',t=>{
+  const s=use(t,fixture(t));s.execute(actor,req());
+  assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
+  for(const change of [{tenant:'other'},{kind:'freeze'},{revision:2}]){
+   assert.equal(s.reserveDelivery({...event,...change},'worker').ok,false);
+  }
+  assert.equal(s.reserveDelivery(event,'worker').state,'reserved');
+  assert.equal(s.finishDelivery(event,'stranger',receipt).ok,false);
+  assert.equal(s.finishDelivery({...event,revision:2},'worker',receipt).ok,false);
+  assert.equal(s.finishDelivery(event,'worker','c'.repeat(64)).reason,'unverified');
+  assert.equal(s.pending().length,1);
+ });
+ test('store without verified receipt configuration cannot reserve or acknowledge',t=>{
+  const s=new ControlStore(fixture(t),{...handlers,verifyReceipt:undefined});t.after(()=>s.close());s.execute(actor,req());
+  assert.equal(s.reserveDelivery(event,'worker').ok,false);
+  assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
+  assert.equal(s.pending().length,1);
+ });
+ test('an asynchronous or throwing verifier never records delivery',async t=>{
+  const path=fixture(t);
+  const a=new ControlStore(path,{...handlers,verifyReceipt:async()=>{throw Error('unavailable')}});
+  a.execute(actor,req());
+  assert.equal(a.reserveDelivery(event,'worker').state,'reserved');
+  assert.equal(a.finishDelivery(event,'worker',receipt).reason,'unverified');
+  await new Promise(resolve=>setImmediate(resolve));a.close();
+  const b=new ControlStore(path,{...handlers,verifyReceipt:()=>{throw Error('verification failed')}});
+  t.after(()=>b.close());
+  assert.throws(()=>b.finishDelivery(event,'worker',receipt),/verification failed/);
+  assert.equal(b.pending().length,1);
+  assert.equal(b.reserveDelivery(event,'worker').state,'reconcile');
+ });
+ test('SIGKILL after reservation leaves ambiguous outcome for reconciliation',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());s.close();
+  const c=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reserve-child',path],{timeout:10000});
+  assert.equal(c.signal,'SIGKILL',String(c.stderr));const r=use(t,path);
+  assert.deepEqual(r.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+  assert.equal(r.pending().length,1);
+  assert.deepEqual(r.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+ });
+ test('v1 delivered rows remain closed without inventing a receipt',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+  old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+  old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move','f','{"ok":true}',1);
+  old.exec("INSERT INTO outbox VALUES('move','t1','move',1,1)");old.close();
+  const s=use(t,path);
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+  assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
+  assert.deepEqual(s.pending(),[]);
  });
  for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
   const path=fixture(t);const init=new ControlStore(path,handlers);init.close();

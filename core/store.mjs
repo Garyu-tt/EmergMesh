@@ -1,5 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 function canonical(v){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
@@ -14,11 +15,12 @@ const TABLES = new Map([
 ]);
 
 const APPLICATION_ID = 0x454d4347; // EMCG
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
+const CURRENT_TABLES = new Map([...TABLES,['delivery_receipts',deliverySql]]);
 const sqlShape = sql => sql?.replace(/\s+/g,' ').trim();
-function exactSchema(rows){
- return rows.length===TABLES.size && rows.every(row =>
-  row.type==='table' && TABLES.has(row.name) && sqlShape(row.sql)===sqlShape(TABLES.get(row.name)));
+function exactSchema(rows,tables){
+ return rows.length===tables.size && rows.every(row =>
+  row.type==='table' && tables.has(row.name) && sqlShape(row.sql)===sqlShape(tables.get(row.name)));
 }
 function openSchema(db,initial){
  // One writer owns the check and the migration. No DDL, journal mode change, or
@@ -28,8 +30,8 @@ function openSchema(db,initial){
   const version=db.prepare('PRAGMA user_version').get().user_version;
   const app=db.prepare('PRAGMA application_id').get().application_id;
   if(app!==0&&app!==APPLICATION_ID)throw Error('foreign_database');
-  if(version!==0&&version!==SCHEMA_VERSION)throw Error('unsupported_schema_version');
-  if((version===0&&app!==0)||(version===SCHEMA_VERSION&&app!==APPLICATION_ID))
+  if(version!==0&&version!==1&&version!==SCHEMA_VERSION)throw Error('unsupported_schema_version');
+  if((version===0&&app!==0)||(version!==0&&app!==APPLICATION_ID))
    throw Error('invalid_schema_identity');
   const rows=db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").all();
   if(version===0&&rows.length===0){
@@ -38,22 +40,25 @@ function openSchema(db,initial){
    for(const ddl of TABLES.values())db.exec(ddl);
    db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(payload);
   }else{
-   if(!exactSchema(rows))throw Error('unexpected_schema');
+   if(!exactSchema(rows,version===SCHEMA_VERSION?CURRENT_TABLES:TABLES))throw Error('unexpected_schema');
    const state=db.prepare('SELECT id,revision,payload FROM control_state WHERE id=1').get();
    if(!state||!Number.isSafeInteger(state.revision)||state.revision<0)throw Error('invalid_control_state');
    try{JSON.parse(state.payload)}catch{throw Error('invalid_control_state')}
-   if(version===0&&db.prepare('PRAGMA foreign_key_check').get())throw Error('invalid_legacy_references');
+   if(version!==SCHEMA_VERSION&&db.prepare('PRAGMA foreign_key_check').get())throw Error('invalid_legacy_references');
   }
-  if(version===0)db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}`);
+  if(version!==SCHEMA_VERSION){
+   db.exec(deliverySql);
+   db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}`);
+  }
   db.exec('COMMIT');
  }catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
 }
 
 export class ControlStore {
- #db; #authorize; #transition;
- constructor(path,{initial,authorize,transition}){
+ #db; #authorize; #transition; #verifyReceipt;
+ constructor(path,{initial,authorize,transition,verifyReceipt}){
   if(typeof authorize!=='function'||typeof transition!=='function')throw Error('trusted_handlers_required');
-  this.#authorize=authorize;this.#transition=transition;
+  this.#authorize=authorize;this.#transition=transition;this.#verifyReceipt=verifyReceipt;
   this.#db=new DatabaseSync(path);
   try{
    this.#db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
@@ -93,6 +98,8 @@ export class ControlStore {
   }catch(e){if(!committed){try{this.#db.exec('ROLLBACK')}catch{}}throw e}
  }
  pending(){return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision').all()}
- acknowledge(id,revision){return this.#db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND revision=?').run(id,revision).changes===1}
+ // Reserved for a trusted control-plane consumer; never expose to tenants.
+ reserveDelivery(event,consumer){return reserveDelivery(this.#db,this.#verifyReceipt,event,consumer)}
+ finishDelivery(event,consumer,digest){return finishDelivery(this.#db,this.#verifyReceipt,event,consumer,digest)}
  close(){this.#db.close()}
 }
