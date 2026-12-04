@@ -127,3 +127,33 @@ test('verifier failure and invalid grants fail closed without creating effects',
  assert.deepEqual(await api.handle(ctxA,freeze()),denial);
  assert.deepEqual(counts(),[0,0]);
 });
+
+test('workspace list is ordered, scoped to current read grants and not a write',async t=>{
+ const {api,counts,grants}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const a={workspaceId:'a',epoch:7,active:true},c={workspaceId:'c',epoch:7,active:true};
+ grants.set(ctxA,{id:'operator',tenant:'red',grants:[
+  {kind:G,workspaceId:'c'},{kind:G,workspaceId:'b'},{kind:G,workspaceId:'a'},
+  {kind:G,workspaceId:'a'},{kind:G,workspaceId:'missing'},{kind:G,workspaceId:'constructor'},
+ ]});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[a,c]});
+ assert.deepEqual(await api.handle(ctxB,list),{ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
+ grants.set(ctxA,who('red','c',[F]));
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[]});
+ assert.deepEqual(await api.handle({},list),denial);
+ assert.deepEqual(counts(),[0,0]);
+});
+test('workspace list rejects extra input and refuses oversized grant sets',async t=>{
+ const {api,counts,grants}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ assert.deepEqual(await api.handle(ctxA,{...list,tenant:'blue'}),invalid);
+ assert.deepEqual(await api.handle(ctxA,{...list,workspaceId:'a'}),invalid);
+ assert.deepEqual(await api.handle(ctxA,{...list,version:2}),invalid);
+ assert.deepEqual(await api.handle(ctxA,{...list,[Symbol()]:true}),invalid);
+ const scoped={kind:G,workspaceId:'a'};
+ grants.set(ctxA,{id:'operator',tenant:'red',grants:Array(256).fill(scoped)});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true}]});
+ grants.get(ctxA).grants.push(scoped);
+ assert.deepEqual(await api.handle(ctxA,list),denial);
+ assert.deepEqual(counts(),[0,0]);
+});
