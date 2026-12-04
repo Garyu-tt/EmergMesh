@@ -512,6 +512,50 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,handlers);
   try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
  });
+ // JSON exponent overflow parses without a syntax error but yields Infinity.
+ for(const version of [0,1,2])for(const target of ['state','result'])for(const exponent of ['1e400','-1e400'])
+  test('v'+version+' refuses non-finite persisted '+target+': '+exponent,t=>{
+   const path=fixture(t);
+   if(version===2){
+    const s=new ControlStore(path,handlers);
+    try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+   }
+   const db=new DatabaseSync(path);
+   try{
+    db.exec('PRAGMA journal_mode=DELETE');
+    if(version!==2){
+     legacy(db);
+     if(version===1)db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+     const args={epoch:1,fenced:true,target:'n2',workspace:'w'};
+     const hash=createHash('sha256').update(JSON.stringify({actor:'admin',args,kind:'move',tenant:'t1'})).digest('hex');
+     db.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+     db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move',hash,'{"ok":true}',1);
+     db.exec("INSERT INTO outbox VALUES('move','t1','move',1,0)");
+    }
+    const payload='{"ok":true,"nested":[{"value":'+exponent+'}]}';
+    assert.equal(Number.isFinite(JSON.parse(payload).nested[0].value),false);
+    db.prepare(target==='state'?'UPDATE control_state SET payload=?':'UPDATE operations SET result=?').run(payload);
+   }finally{db.close()}
+   const bytes=readFileSync(path);
+   assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+   assert.deepEqual(readFileSync(path),bytes);
+  });
+ test('finite large exponents survive durable state and replay validation',t=>{
+  const path=fixture(t);
+  const opts={initial:{},authorize:()=>true,transition:state=>{
+   state.values=[1e308,-1e308];return {ok:true,values:state.values};
+  }};
+  const command={id:'finite',kind:'finite',expectedRevision:0,args:{}};
+  const s=new ControlStore(path,opts);
+  try{assert.equal(s.execute(actor,command).ok,true)}finally{s.close()}
+  const reopened=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(reopened.snapshot().state.values,[1e308,-1e308]);
+   const replay=reopened.execute(actor,command);
+   assert.equal(replay.replayed,true);
+   assert.deepEqual(replay.result.values,[1e308,-1e308]);
+  }finally{reopened.close()}
+ });
  // A malformed fingerprint must not be truncated to a valid replay identity.
  for(const version of [0,1,2])for(const [label,expression] of [
   ['NUL suffix',"fingerprint||char(0)||'suffix'"],
