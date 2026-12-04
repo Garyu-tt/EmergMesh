@@ -695,3 +695,30 @@ test('CLI decodes multibyte UTF-8 only after assembling one-byte evidence reads'
  ]);
  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
 });
+
+test('CLI refuses malformed UTF-8 even across traced one-byte reads',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-fragmented-invalid-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const trace=join(dir,'reads.jsonl'),status=Buffer.from('0\r\n');
+ const source=JSON.stringify({...record(),diagnostics:{note:'UTF8_MARKER'}})+'\n';
+ const [prefix,suffix]=source.split('UTF8_MARKER');
+ assert.equal(source.split('UTF8_MARKER').length,2);
+ writeFileSync(side,status);
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync,tracked=new Map();",
+  "fs.openSync=(path,...args)=>{if(path===process.argv[3])throw Error('unexpected sidecar open');const fd=open(path,...args);if(path===process.argv[2])tracked.set(fd,[]);return fd;};",
+  "fs.readSync=(fd,buffer,offset,length,position)=>{const counts=tracked.get(fd),n=read(fd,buffer,offset,counts?Math.min(length,1):length,position);if(counts)counts.push(n);return n;};",
+  "fs.closeSync=fd=>{const counts=tracked.get(fd);close(fd);tracked.delete(fd);if(counts)fs.appendFileSync(process.env.EVIDENCE_READ_TRACE,JSON.stringify(counts)+'\\n');};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ for(const invalid of [[0xc0,0xaf],[0xe2,0x82],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80]]){
+  const report=Buffer.concat([Buffer.from(prefix),Buffer.from(invalid),Buffer.from(suffix)]);
+  writeFileSync(file,report);writeFileSync(trace,'');
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EVIDENCE_READ_TRACE:trace}});
+  assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.equal(result.stderr,'Saved lab report not accepted: The encoded data was not valid for encoding utf-8\n');
+  assert.deepEqual(readFileSync(trace,'utf8'),JSON.stringify([...Array(report.length).fill(1),0])+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+});
