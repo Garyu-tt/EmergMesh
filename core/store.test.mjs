@@ -141,6 +141,44 @@ if(process.argv[2]==='open-child'){
  test('authorization precedes replay and tenant isolation',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,req()).ok,true);assert.equal(s.execute({...actor,allowed:false},req()).reason,'authorization');assert.equal(s.execute({...actor,tenant:'t2'},req()).reason,'authorization');
  });
+ test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
+  const s=use(t,fixture(t));
+  assert.equal(s.execute(actor,req()).ok,true);
+  let reads=0,traps=0;
+  const args=req().args;
+  const malformed=[
+   Object.defineProperty({...args},'target',{enumerable:true,get(){reads++;return args.target}}),
+   Object.defineProperty({...args},'hidden',{value:1}),
+   {...args,[Symbol('hidden')]:1},
+   new Proxy({...args},{getPrototypeOf(target){traps++;return Reflect.getPrototypeOf(target)}})
+  ];
+  for(const value of malformed)assert.equal(s.execute(actor,{...req(),args:value}).reason,'invalid_payload');
+  assert.equal(reads,0);assert.equal(traps,0);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+  assert.equal(s.execute(actor,{...req(),args:Object.freeze({...args})}).replayed,true);
+ });
+ test('canonical records reject malformed initial state without tagging database',t=>{
+  const path=fixture(t);
+  assert.throws(()=>new ControlStore(path,{...handlers,initial:{...handlers.initial,[Symbol('hidden')]:1}}),/invalid_json/);
+  const s=use(t,path);assert.equal(s.snapshot().revision,0);
+ });
+ for(const location of ['state','result'])test('canonical records roll back malformed transition '+location,t=>{
+  const path=fixture(t);
+  const s=new ControlStore(path,{...handlers,transition:(state,kind,args,subject)=>{
+   const result=handlers.transition(state,kind,args,subject);
+   Object.defineProperty(location==='state'?state:result,'hidden',{value:1});
+   return result;
+  }});
+  try{
+   assert.throws(()=>s.execute(actor,req()),/invalid_json/);
+   assert.equal(s.snapshot().revision,0);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n1');
+   assert.deepEqual(s.pending(),[]);
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  }finally{s.close()}
+  const reopened=use(t,path);assert.equal(reopened.execute(actor,req()).ok,true);
+ });
  test('ID collision and stale revision',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');assert.equal(s.execute(actor,req('new')).reason,'revision_conflict');
  });
