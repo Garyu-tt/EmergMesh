@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {closeSync, createReadStream, mkdtempSync, lstatSync, openSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {basename, dirname, join} from 'node:path';
+import {basename, dirname, isAbsolute, join, parse, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const [commit, ...rest] = process.argv.slice(2);
@@ -37,12 +37,32 @@ async function exportCandidate(commit) {
  // Git archive uses uncommitted repository info/attributes even without
  // --worktree-attributes. Refuse this override rather than silently exporting
  // different content for the same commit. Global/system attributes are disabled.
- const attributes = git(['rev-parse','--path-format=absolute','--git-path','info/attributes']).replace(/\r?\n$/,'');
- const attrStat = lstatSync(attributes,{throwIfNoEntry:false});
+ const attributes = git(['rev-parse','--path-format=relative','--git-path','info/attributes']).replace(/\r?\n$/,'');
+ // Git may return a fully qualified absolute path when a linked worktree
+ // and its common directory are on different Windows drives.
+ // Reject ambiguous Windows root-relative or drive-relative paths.
+ if (!attributes || (process.platform === 'win32' &&
+     ((isAbsolute(attributes) && parse(attributes).root.length === 1) ||
+      (/^[a-z]:/i.test(attributes) && !isAbsolute(attributes))))) {
+  throw Error('expected an unambiguous repository attributes path');
+ }
+ const attrStat = lstatSync(resolve(cwd,attributes),{throwIfNoEntry:false});
  if (attrStat && (!attrStat.isFile() || attrStat.size !== 0)) {
   throw Error('repository info/attributes must be absent or empty');
  }
 
+ const format = git(['rev-parse','--show-object-format']).trim();
+ if (!((format === 'sha1' && commit.length === 40) ||
+       (format === 'sha256' && commit.length === 64))) {
+  throw Error('expected the exact ID of a local commit, not a tag or other object');
+ }
+ const objectPath = git(['rev-parse','--path-format=relative','--git-path','objects']).replace(/\r?\n$/,'');
+ if (!objectPath || (process.platform === 'win32' &&
+     ((isAbsolute(objectPath) && parse(objectPath).root.length === 1) ||
+      (/^[a-z]:/i.test(objectPath) && !isAbsolute(objectPath))))) {
+  throw Error('expected an unambiguous repository object path');
+ }
+ const objects = realpathSync(resolve(cwd,objectPath));
  if (git(['cat-file','-t',commit]).trim() !== 'commit') {
   throw Error('expected the exact ID of a local commit, not a tag or other object');
  }
@@ -54,7 +74,17 @@ async function exportCandidate(commit) {
  const file = 'EmergMesh-'+commit+'.tar';
  const path = join(dir,file);
  try {
-  git(['-c','tar.umask=0002','archive','--format=tar','--prefix=EmergMesh/','--output='+path,commit]);
+  // Do not let the source repository's mutable info/attributes race the
+  // preflight check. Archive with private, template-free Git metadata and
+  // read the original object database without copying or modifying it.
+  const metadata = join(dir,'archive.git');
+  const isolatedEnv = {...env,GIT_CONFIG_NOSYSTEM:'1',
+   GIT_CONFIG_GLOBAL:join(dir,'unused-global-config')};
+  git(['init','-q','--bare','--template=','--object-format='+format,metadata],
+   {cwd:dir,env:isolatedEnv});
+  git(['--git-dir='+metadata,'-c','tar.umask=0002','archive','--format=tar','--prefix=EmergMesh/','--output='+path,commit],
+   {cwd:dir,env:{...isolatedEnv,GIT_OBJECT_DIRECTORY:objects}});
+  rmSync(metadata,{recursive:true,force:true});
   const fd = openSync(path,'r');
   try {
    if (git(['get-tar-commit-id'],{stdio:[fd,'pipe','pipe']}).trim() !== commit) {
