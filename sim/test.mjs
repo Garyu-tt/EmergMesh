@@ -6,6 +6,7 @@ import {runPowerTests} from './power.mjs';
 import {runAccessTests} from './access.mjs';
 import {runExitTests} from './exit.mjs';
 import {runAutopilotTests} from './autopilot.mjs';
-const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests()];
+import {runLifecycleTests} from './lifecycle.mjs';
+const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests()];
 for(const t of tests)console.log('PASS '+t);
 console.log(tests.length+' tests passed');
