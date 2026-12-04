@@ -7,6 +7,48 @@ function canonical(v){
  if(v&&Object.getPrototypeOf(v)===Object.prototype)return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
  throw Error('invalid_json');
 }
+const TABLES = new Map([
+ ['control_state', `CREATE TABLE control_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>=0), payload TEXT NOT NULL)`],
+ ['operations', `CREATE TABLE operations (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE)`],
+ ['outbox', `CREATE TABLE outbox (id TEXT PRIMARY KEY REFERENCES operations(id), tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))`],
+]);
+
+const APPLICATION_ID = 0x454d4347; // EMCG
+const SCHEMA_VERSION = 1;
+const sqlShape = sql => sql?.replace(/\s+/g,' ').trim();
+function exactSchema(rows){
+ return rows.length===TABLES.size && rows.every(row =>
+  row.type==='table' && TABLES.has(row.name) && sqlShape(row.sql)===sqlShape(TABLES.get(row.name)));
+}
+function openSchema(db,initial){
+ // One writer owns the check and the migration. No DDL, journal mode change, or
+ // version stamp occurs before we know this is an empty or recognized database.
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  const version=db.prepare('PRAGMA user_version').get().user_version;
+  const app=db.prepare('PRAGMA application_id').get().application_id;
+  if(app!==0&&app!==APPLICATION_ID)throw Error('foreign_database');
+  if(version!==0&&version!==SCHEMA_VERSION)throw Error('unsupported_schema_version');
+  if((version===0&&app!==0)||(version===SCHEMA_VERSION&&app!==APPLICATION_ID))
+   throw Error('invalid_schema_identity');
+  const rows=db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").all();
+  if(version===0&&rows.length===0){
+   if(initial===undefined)throw Error('initial_state_required');
+   const payload=canonical(initial);
+   for(const ddl of TABLES.values())db.exec(ddl);
+   db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(payload);
+  }else{
+   if(!exactSchema(rows))throw Error('unexpected_schema');
+   const state=db.prepare('SELECT id,revision,payload FROM control_state WHERE id=1').get();
+   if(!state||!Number.isSafeInteger(state.revision)||state.revision<0)throw Error('invalid_control_state');
+   try{JSON.parse(state.payload)}catch{throw Error('invalid_control_state')}
+   if(version===0&&db.prepare('PRAGMA foreign_key_check').get())throw Error('invalid_legacy_references');
+  }
+  if(version===0)db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}`);
+  db.exec('COMMIT');
+ }catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
+}
+
 export class ControlStore {
  #db; #authorize; #transition;
  constructor(path,{initial,authorize,transition}){
@@ -14,14 +56,10 @@ export class ControlStore {
   this.#authorize=authorize;this.#transition=transition;
   this.#db=new DatabaseSync(path);
   try{
-   this.#db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
-   this.#db.exec(`CREATE TABLE IF NOT EXISTS control_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>=0), payload TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE);
-CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY REFERENCES operations(id), tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1))); `);
-   if(!this.#db.prepare('SELECT id FROM control_state WHERE id=1').get()){
-    if(initial===undefined)throw Error('initial_state_required');
-    this.#db.prepare('INSERT OR IGNORE INTO control_state VALUES(1,0,?)').run(canonical(initial));
-   }
+   this.#db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
+   openSchema(this.#db,initial);
+   const mode=this.#db.prepare('PRAGMA journal_mode=WAL').get().journal_mode;
+   if(mode!=='wal')throw Error('wal_required');
   }catch(e){this.#db.close();throw e}
  }
  // Internal trusted operator view only. Never expose this raw snapshot to tenants.

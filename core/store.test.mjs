@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
 
 const actor={id:'admin',tenant:'t1',allowed:true};
 const handlers={
@@ -23,11 +25,78 @@ const handlers={
 const req=(id='move',expectedRevision=0)=>({id,kind:'move',expectedRevision,args:{workspace:'w',epoch:1,target:'n2',fenced:true}});
 function fixture(t){const dir=mkdtempSync(join(tmpdir(),'emergmesh-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));return join(dir,'control.sqlite')}
 function use(t,path){const s=new ControlStore(path,handlers);t.after(()=>s.close());return s}
-if(process.argv[2]==='crash-child'){
+// Independent fixture for the released, unversioned R04 SQL layout.
+function legacy(db){
+ db.exec(`CREATE TABLE IF NOT EXISTS control_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>=0), payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY REFERENCES operations(id), tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)));`);
+}
+const meta=db=>[db.prepare('PRAGMA application_id').get().application_id,db.prepare('PRAGMA user_version').get().user_version];
+if(process.argv[2]==='open-child'){
+ const s=new ControlStore(process.argv[3],handlers);
+ console.log(s.snapshot().revision);
+ s.close();
+}else if(process.argv[2]==='crash-child'){
  const s=new ControlStore(process.argv[3],handlers);
  s.execute(actor,req(),{faultHook:phase=>{if(phase===process.argv[4])process.kill(process.pid,'SIGKILL')}});
  process.exit(0);
 }else{
+ test('fresh database has an application layout marker and schema version',t=>{
+  const path=fixture(t),s=use(t,path);
+  const db=new DatabaseSync(path,{readOnly:true});t.after(()=>db.close());
+  assert.deepEqual(meta(db),[0x454d4347,1]);
+  assert.equal(s.snapshot().revision,0);
+ });
+ test('recognized v0 keeps state, replay and delivered messages',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  const args={epoch:1,fenced:true,target:'n2',workspace:'w'};
+  const hash=createHash('sha256').update(JSON.stringify({actor:'admin',args,kind:'move',tenant:'t1'})).digest('hex');
+  old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify({workspaces:{w:{tenant:'t1',owner:'n2',epoch:2,active:true}}}));
+  old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move',hash,'{"ok":true,"epoch":2}',1);
+  old.exec("INSERT INTO outbox VALUES('move','t1','move',1,1)");
+  assert.deepEqual(meta(old),[0,0]);old.close();
+  const s=use(t,path);
+  assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+  assert.equal(s.execute(actor,req()).replayed,true);
+  assert.equal(s.snapshot().revision,1);
+  assert.deepEqual(s.pending(),[]);
+  const db=new DatabaseSync(path,{readOnly:true});t.after(()=>db.close());
+  assert.deepEqual(meta(db),[0x454d4347,1]);
+ });
+ for(const [label,sql,error] of [
+  ['foreign database','PRAGMA application_id=12345; CREATE TABLE unrelated(id INTEGER)','foreign_database'],
+  ['newer schema','PRAGMA application_id=0x454d4347; PRAGMA user_version=9; CREATE TABLE sentinel(id INTEGER)','unsupported_schema_version'],
+  ['unknown unversioned layout','CREATE TABLE unrelated(id INTEGER)','unexpected_schema'],
+  ['unbranded versioned DB','PRAGMA user_version=1; CREATE TABLE control_state(id INTEGER)','invalid_schema_identity']
+ ])test(label+' is refused without writes',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);old.exec(sql);old.close();
+  const bytes=readFileSync(path);assert.throws(()=>new ControlStore(path,handlers),new RegExp(error));
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('concurrent openers converge on the same v0 migration',async t=>{
+  const path=fixture(t),old=new DatabaseSync(path);legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));old.close();
+  const open=()=>new Promise((resolve,reject)=>{
+   const child=spawn(process.execPath,[fileURLToPath(import.meta.url),'open-child',path],{timeout:10000});
+   let result='',error='';
+   child.stdout.on('data',d=>{result+=d});child.stderr.on('data',d=>{error+=d});
+   child.once('error',reject);
+   child.once('close',code=>code===0?resolve(result.trim()):reject(Error(error||String(code))));
+  });
+  assert.deepEqual(await Promise.all(Array.from({length:4},open)),['0','0','0','0']);
+  const db=new DatabaseSync(path,{readOnly:true});t.after(()=>db.close());
+  assert.deepEqual(meta(db),[0x454d4347,1]);
+ });
+ test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  old.exec('PRAGMA foreign_keys=OFF');legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.exec("INSERT INTO outbox VALUES('orphan','t1','move',1,0)");
+  old.close();const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_legacy_references/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  test('durable commit and reopen, replay does not repeat effect',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);assert.equal(s.execute(actor,req()).revision,1);s.close();
   const r=use(t,path);assert.equal(r.snapshot().state.workspaces.w.owner,'n2');assert.equal(r.execute(actor,req()).replayed,true);assert.equal(r.pending().length,1);assert.equal(r.snapshot().revision,1);
