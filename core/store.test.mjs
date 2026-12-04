@@ -337,6 +337,39 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,handlers),new RegExp(error));
   assert.deepEqual(readFileSync(path),bytes);
  });
+ for(const [label,result] of [
+  ['malformed JSON','{'],
+  ['non-object','[]'],
+  ['missing outcome','{}'],
+  ['failed outcome','{"ok":false}'],
+  ['nonboolean outcome','{"ok":1}'],
+  ['duplicate outcome','{"ok":true,"ok":false}'],
+  ['NUL suffix','{"ok":true}'+String.fromCharCode(0)+'junk'],
+  ['BLOB',Buffer.from('{"ok":true}')]
+ ])test('v2 reopen rejects invalid operation result: '+label,t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   db.prepare('UPDATE operations SET result=? WHERE id=?').run(result,'move');
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_operation_result/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('v1 invalid operation result is refused before migration',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  try{
+   legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+   old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move','f','null',1);
+   old.exec("INSERT INTO outbox VALUES('move','t1','move',1,0)");
+  }finally{old.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_operation_result/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  test('v1 mismatched outbox is refused before migration',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   try{
