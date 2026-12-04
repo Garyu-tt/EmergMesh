@@ -396,3 +396,34 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('a pending thaw captures its target and request ID before verification', {timeout:5000}, async t=>{
+ const {api,grants,counts,outboxKinds,close,reopen}=setup(t);
+ const T='workspace.thaw';
+ const thaw=(workspaceId,requestId,expectedEpoch)=>({...freeze(workspaceId,requestId,expectedEpoch),kind:T});
+ const principal={...who('red','a',[G,F,T]),grants:[...who('red','a',[G,F,T]).grants,...who('red','c',[G,F,T]).grants]};
+ grants.set(ctxA,principal);
+ const state=(workspaceId,epoch,active)=>({workspaceId,epoch,active});
+ const applied=(workspace,replayed=false)=>({ok:true,replayed,workspace});
+ assert.deepEqual(await api.handle(ctxA,freeze('a','freeze-a')),applied(state('a',8,false)));
+ assert.deepEqual(await api.handle(ctxA,freeze('c','freeze-c')),applied(state('c',8,false)));
+ let release,entered;
+ const ready=new Promise(resolve=>{entered=resolve});
+ grants.set(ctxA,{then(resolve){release=resolve;entered()}});
+ const original=thaw('a','captured-thaw',8);
+ const request={...original};
+ const pending=api.handle(ctxA,request);
+ await ready;
+ try{
+  Object.assign(request,thaw('c','retargeted-thaw',8));
+ }finally{release(principal);grants.set(ctxA,principal)}
+ assert.deepEqual(await pending,applied(state('a',9,true)));
+ assert.deepEqual(await api.handle(ctxA,get('c')),{ok:true,workspace:state('c',8,false)});
+ assert.deepEqual(counts(),[3,3]);
+ close(api);const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,original),applied(state('a',9,true),true));
+ assert.deepEqual(await restored.handle(ctxA,get('a')),{ok:true,workspace:state('a',9,true)});
+ assert.deepEqual(await restored.handle(ctxA,request),applied(state('c',9,true)));
+ assert.deepEqual(counts(),[4,4]);
+ assert.deepEqual(outboxKinds(),[F,F,T,T]);
+});
