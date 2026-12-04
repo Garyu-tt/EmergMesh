@@ -62,8 +62,25 @@ async function walkthrough() {
   const assignedAfter = await gateway.handle(red,list);
   assert.deepEqual(assignedAfter,{ok:true,workspaces:[redAfter]});
   assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
+  // A trusted policy update must take effect without restarting the gateway.
+  const authorizedRed = principals.get(red);
+  principals.set(red,{...authorizedRed, grants:[]});
+  const listedAfterRevocation = await gateway.handle(red,list);
+  const readAfterRevocation = await gateway.handle(red,get('lab-red'));
+  const replayAfterRevocation = await gateway.handle(red,freeze);
+  const denied = {ok:false,reason:'denied'};
+  assert.deepEqual(listedAfterRevocation,{ok:true,workspaces:[]});
+  assert.deepEqual(readAfterRevocation,denied);
+  assert.deepEqual(replayAfterRevocation,denied);
+  assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
+
+  principals.set(red,authorizedRed);
+  const replayAfterRegrant = await gateway.handle(red,freeze);
+  assert.deepEqual(replayAfterRegrant,replay);
+  assert.deepEqual(await gateway.handle(red,list),assignedAfter);
   results = {version:1, mode:'synthetic-offline', read, assignedBefore, assignedAfter, crossTenantRead,
-   desiredStateFreeze:frozen, replayAfterReopen:replay, persisted, otherTenant};
+   desiredStateFreeze:frozen, replayAfterReopen:replay, persisted, otherTenant,
+   revocation:{listedAfterRevocation, readAfterRevocation, replayAfterRevocation, replayAfterRegrant}};
  } finally {
   try {gateway?.close()}
   finally {rmSync(dir,{recursive:true,force:true})}
