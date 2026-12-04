@@ -221,3 +221,33 @@ test('CLI refuses symbolic links to otherwise valid evidence files',t=>{
   assert.equal(readlinkSync(sideLink),sideTarget);
  }
 });
+
+
+test('Linux CLI refuses a valid symlink substituted exactly at open',{skip:process.platform!=='linux'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-link-race-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),replacement=join(dir,'replacement'),preload=join(dir,'hook.cjs');
+ const report=JSON.stringify(record())+'\n',status='0\n';
+ for(const target of [file,side]){
+  writeFileSync(file,report);writeFileSync(side,status);
+  const bytes=target===file?report:status;
+  writeFileSync(replacement,bytes);
+  const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync;",
+   "const target="+JSON.stringify(target)+",replacement="+JSON.stringify(replacement)+";",
+   "fs.openSync=(path,...args)=>{if(path===target){fs.renameSync(path,path+'.old');fs.symlinkSync(replacement,path,'file');}return open(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);
+  assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,/ELOOP/);
+  assert.equal(lstatSync(target).isSymbolicLink(),true);
+  assert.equal(readlinkSync(target),replacement);
+  assert.equal(readFileSync(target+'.old','utf8'),bytes);
+  assert.equal(readFileSync(replacement,'utf8'),bytes);
+  rmSync(target);rmSync(target+'.old');
+ }
+});
