@@ -13,6 +13,17 @@ if (process.argv.length !== 2) {
  await walkthrough();
 }
 
+function journalSnapshot(database) {
+ const db = new DatabaseSync(database,{readOnly:true});
+ try {
+  return {
+   state:db.prepare('SELECT * FROM control_state ORDER BY id').all(),
+   operations:db.prepare('SELECT * FROM operations ORDER BY revision').all(),
+   outbox:db.prepare('SELECT * FROM outbox ORDER BY revision').all(),
+  };
+ } finally {db.close()}
+}
+
 function journalEvidence(database) {
  const db = new DatabaseSync(database,{readOnly:true});
  try {
@@ -179,7 +190,9 @@ async function walkthrough() {
   // Replays and denied requests must not create new durable intent or delivery.
   gateway.close();
   gateway = undefined;
+  const beforeRestart = journalSnapshot(database);
   const restartedProcess = freshProcessReplay(dir,replay,thawReplay,{ok:true,workspace:thawed});
+  assert.deepEqual(journalSnapshot(database),beforeRestart,'fresh-process replay changed durable rows');
   const journal = journalEvidence(database);
   results = {version:1, mode:'synthetic-offline', journal, restartedProcess, read, assignedBefore, assignedAfter, crossTenantRead,
    desiredStateFreeze:frozen, replayAfterReopen:replay, persisted, otherTenant,
