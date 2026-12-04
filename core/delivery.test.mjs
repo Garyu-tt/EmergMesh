@@ -59,3 +59,32 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+
+test('invalid receipt digest and verifier arguments are refused before SQL or verification',t=>{
+ let accesses=0,calls=0,coercions=0;
+ const noSQL=new Proxy({}, {get(){accesses++;throw Error('unexpected SQL access')}});
+ const check=()=>{calls++;return true};
+ const boxed={toString(){coercions++;return digest}};
+ const invalidDigests=[null,undefined,0,boxed,new String(digest),'a'.repeat(63),'a'.repeat(65),
+  'A'.repeat(64),'g'.repeat(64),'a'.repeat(63)+'\n','a'.repeat(63)+'\0'];
+ for(const bad of invalidDigests)assert.deepEqual(finishDelivery(noSQL,check,event,'worker',bad),rejected);
+ for(const bad of [null,undefined,true,{},'verify']){
+  assert.deepEqual(reserveDelivery(noSQL,bad,event,'worker'),rejected);
+  assert.deepEqual(finishDelivery(noSQL,bad,event,'worker',digest),rejected);
+ }
+ assert.deepEqual([accesses,calls,coercions],[0,0,0]);
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ for(const completed of [false,true]){
+  const before=snapshot(),priorCalls=calls;
+  for(const bad of invalidDigests)assert.deepEqual(finishDelivery(db,check,event,'worker',bad),rejected);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(calls,priorCalls);
+  assert.equal(coercions,0);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:completed});
+  assert.equal(calls,priorCalls+1);
+ }
+});
