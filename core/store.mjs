@@ -69,6 +69,13 @@ function checkDurableState(db,version){
   WHERE ob.id IS NULL OR op.tenant<>ob.tenant OR op.kind<>ob.kind OR op.revision<>ob.revision
   LIMIT 1`).get()||db.prepare(`SELECT 1 FROM outbox AS ob LEFT JOIN operations AS op ON op.id=ob.id
   WHERE op.id IS NULL LIMIT 1`).get())throw Error('invalid_outbox_identity');
+ // SQLite length/GLOB may ignore text after a raw NUL, and the CHECK
+ // can admit BLOBs. Refuse malformed stored digests before any JS read.
+ if(version===SCHEMA_VERSION&&db.prepare(`SELECT 1 FROM delivery_receipts
+  WHERE receipt_digest IS NOT NULL AND (typeof(receipt_digest)<>'text'
+   OR instr(receipt_digest,char(0))>0 OR length(receipt_digest)<>64
+   OR receipt_digest GLOB '*[^0-9a-f]*') LIMIT 1`).get())
+  throw Error('invalid_delivery_receipt_digest');
  if(version===SCHEMA_VERSION&&db.prepare(`SELECT 1 FROM delivery_receipts AS dr
   JOIN outbox AS ob ON ob.id=dr.id
   WHERE (ob.delivered=0 AND dr.receipt_digest IS NOT NULL)
