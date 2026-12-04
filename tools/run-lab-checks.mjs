@@ -13,27 +13,43 @@ const stages=[
  ['standalone recovery',['tools/verify-lab-recovery.mjs']],
  ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs']]
 ];
-const run=args=>spawnSync(process.execPath,args,{cwd:root,stdio:'inherit',timeout:60_000,windowsHide:true});
+const spawn=(args,stdio)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout:60_000,windowsHide:true});
+const run=args=>spawn(args,'inherit');
 
-export function runAcceptance({runStage=run,log=console.log,error=console.error}={}){
+export function runAcceptance({runStage=run,log=console.log,error=console.error,report}={}){
+ const results=stages.map(([name])=>({name,status:'not_run'}));
+ const finish=exitCode=>{
+  report?.({schemaVersion:1,mode:'synthetic-offline',node:process.version,exitCode,stages:results});
+  return exitCode;
+ };
  log('EmergMesh offline acceptance on '+process.version);
- for(const [name,args] of stages){
+ for(const [index,[name,args]] of stages.entries()){
   log('Checking '+name);
   const result=runStage([...args]);
   if(result.error||result.signal||result.status!==0){
+   results[index].status='fail';
    const detail=result.error?.message??result.signal??('exit '+result.status);
    error('FAILED: '+name+' ('+detail+')');
-   return Number.isInteger(result.status)&&result.status>0?result.status:1;
+   return finish(Number.isInteger(result.status)&&result.status>0?result.status:1);
   }
+  results[index].status='pass';
  }
  log('PASS: all '+stages.length+' offline gates');
- return 0;
+ return finish(0);
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
- if(process.argv.length>2){
-  const help=process.argv.length===3&&process.argv[2]==='--help';
-  (help?console.log:console.error)('Usage: node tools/run-lab-checks.mjs [--help]');
+ const args=process.argv.slice(2);
+ if(!args.length){
+  process.exitCode=runAcceptance();
+ }else if(args.length===1&&args[0]==='--report'){
+  process.exitCode=runAcceptance({
+   runStage:stage=>spawn(stage,['inherit',2,2]),log:console.error,
+   report:result=>console.log(JSON.stringify(result))
+  });
+ }else{
+  const help=args.length===1&&args[0]==='--help';
+  (help?console.log:console.error)('Usage: node tools/run-lab-checks.mjs [--help | --report]');
   process.exitCode=help?0:2;
- }else process.exitCode=runAcceptance();
+ }
 }

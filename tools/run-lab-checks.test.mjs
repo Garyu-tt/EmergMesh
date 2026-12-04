@@ -39,3 +39,24 @@ test('walkthrough failure prevents recovery and final success',()=>{
  assert.match(errors[0],/^FAILED: operator walkthrough/);
  assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
 });
+
+test('structured report marks the failed gate and all remaining gates not run',()=>{
+ const reported=[];
+ let calls=0;
+ const status=runAcceptance({
+  runStage:()=>({status:++calls===2?7:0}),log:()=>{},error:()=>{},report:r=>reported.push(r)
+ });
+ assert.equal(status,7);
+ assert.equal(reported.length,1);
+ const {schemaVersion,mode,exitCode,node,stages}=reported[0];
+ assert.deepEqual({schemaVersion,mode,exitCode,node},{schemaVersion:1,mode:'synthetic-offline',exitCode:7,node:process.version});
+ assert.deepEqual(stages.map(s=>s.status),['pass','fail','not_run','not_run','not_run','not_run','not_run']);
+ assert.equal(stages[1].name,'architecture regressions');
+});
+
+test('structured report marks all seven gates as passed after a successful run',()=>{
+ let report;
+ assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>{report=r}}),0);
+ assert.equal(report.exitCode,0);
+ assert.deepEqual(report.stages.map(s=>s.status),Array(7).fill('pass'));
+});
