@@ -37,10 +37,18 @@ function canonical(v){
 // JSON.parse accepts exponent overflow as +/-Infinity, which the canonical
 // writer rejects. Refuse those persisted values before accepting a database.
 function parseDurableJson(text){
- return JSON.parse(text,(_key,value)=>{
+ const decoded=JSON.parse(text);
+ // A reviver recursively visits every value and can overflow the JS call
+ // stack even for finite JSON that the writer successfully serialized.
+ const pending=[decoded];
+ while(pending.length){
+  const value=pending.pop();
   if(typeof value==='number'&&!Number.isFinite(value))throw Error('invalid_json');
-  return value;
- });
+  if(value!==null&&typeof value==='object'){
+   for(const child of Object.values(value))pending.push(child);
+  }
+ }
+ return decoded;
 }
 // A successful transition must be an ordinary JSON record with its own ok
 // flag. Inspect descriptors before reading any caller-controlled property.
