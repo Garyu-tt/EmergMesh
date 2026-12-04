@@ -16,7 +16,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $gitCmd 'git.exe') -PathType Leaf)) 
   throw 'Use the approved location of your installed native Git'
 }
 $env:Path = $gitCmd + ';' + $env:Path
-$gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop).Source
+$gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 if ($gitExe -ne (Join-Path $gitCmd 'git.exe')) {
   throw 'Selected Git executable does not match the approved installation'
 }
