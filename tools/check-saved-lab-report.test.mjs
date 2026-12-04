@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,lstatSync,mkdtempSync,readFileSync,readlinkSync,rmSync,symlinkSync,utimesSync,writeFileSync} from 'node:fs';
+import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readlinkSync,rmSync,symlinkSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -695,16 +695,26 @@ test('Linux CLI refuses existing symlink evidence without any target open',{skip
   assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
   assert.equal(readFileSync(trace,'utf8'),target+'\n');
   rmSync(target);
-  for(const kind of ['regular','missing']){
+  for(const kind of ['regular','missing','directory','direct-directory']){
    if(kind==='regular')writeFileSync(destination,original);
-   symlinkSync(destination,target,'file');writeFileSync(trace,'');
+   const directory=kind==='direct-directory'?target:destination;
+   if(kind==='directory'||kind==='direct-directory'){
+    mkdirSync(directory);writeFileSync(join(directory,'sentinel'),original);
+   }
+   if(kind!=='direct-directory')symlinkSync(destination,target,kind==='directory'?'dir':'file');
+   writeFileSync(trace,'');
    const refused=invoke();assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
    assert.equal(refused.stdout,'');assert.equal(refused.stderr,'Saved lab report not accepted: expected a regular evidence file within '+limit+' bytes\n');
-   assert.equal(readFileSync(trace,'utf8'),'');assert.equal(lstatSync(target).isSymbolicLink(),true);assert.equal(readlinkSync(target),destination);
+   assert.equal(readFileSync(trace,'utf8'),'');
+   if(kind==='direct-directory')assert.equal(lstatSync(target).isDirectory(),true);
+   else {assert.equal(lstatSync(target).isSymbolicLink(),true);assert.equal(readlinkSync(target),destination);}
    if(kind==='regular')assert.deepEqual(readFileSync(destination),original);
    if(kind==='missing')assert.equal(existsSync(destination),false);
+   if(kind==='directory'||kind==='direct-directory'){
+    assert.equal(lstatSync(directory).isDirectory(),true);assert.deepEqual(readFileSync(join(directory,'sentinel')),original);
+   }
    assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
-   rmSync(target);if(kind!=='missing')rmSync(destination);
+   rmSync(target,{recursive:kind==='direct-directory'});if(kind==='regular'||kind==='directory')rmSync(destination,{recursive:kind==='directory'});
   }
  }
 });
