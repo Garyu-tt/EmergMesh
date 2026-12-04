@@ -1,11 +1,17 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {types} from 'node:util';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 function canonical(v){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
  if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';
- if(v&&Object.getPrototypeOf(v)===Object.prototype)return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
+ if(v&&typeof v==='object'&&!types.isProxy(v)&&Object.getPrototypeOf(v)===Object.prototype){
+  const fields=Reflect.ownKeys(v);
+  const descriptors=Object.getOwnPropertyDescriptors(v);
+  if(fields.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
+  return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value)).join(',')+'}';
+ }
  throw Error('invalid_json');
 }
 const TABLES = new Map([
