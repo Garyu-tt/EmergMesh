@@ -223,3 +223,44 @@ test('CLI rejects same-length swapped descriptors and mid-read mutation',t=>{
   refuse(invoke('--require',preload));assert.equal(readFileSync(target,'utf8'),bad);
  }
 });
+
+
+test('POSIX descriptor identity is checked independently of size and timestamps',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-inode-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),replacement=join(dir,'replacement'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n',bad=valid.replace('"exitCode":0','"exitCode":7');
+ assert.notEqual(bad,valid);assert.equal(Buffer.byteLength(bad),Buffer.byteLength(valid));
+ writeFileSync(file,bad);writeFileSync(replacement,valid);
+ // Keep real dev/ino values but mask timestamps to isolate the identity predicate.
+ writeFileSync(preload,[
+  "const fs=require('node:fs');const open=fs.openSync,fstat=fs.fstatSync;let watched;",
+  "const target="+JSON.stringify(file)+",replacement="+JSON.stringify(replacement)+";",
+  "fs.openSync=(path,...args)=>{if(path===target){watched=open(replacement,...args);return watched;}return open(path,...args);};",
+  "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===watched){const original=fs.lstatSync(target);stat.mtimeMs=original.mtimeMs;stat.ctimeMs=original.ctimeMs;}return stat;};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const result=spawnSync(process.execPath,['--require',preload,cli,file],{encoding:'utf8',timeout:5000});
+ assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+ assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
+ assert.equal(readFileSync(file,'utf8'),bad);assert.equal(readFileSync(replacement,'utf8'),valid);
+});
+
+test('POSIX CLI refuses a FIFO substituted at open without waiting for a writer',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-fifo-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),fifo=join(dir,'fifo'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);
+ const created=spawnSync('mkfifo',[fifo],{encoding:'utf8',timeout:5000});
+ assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+ writeFileSync(preload,[
+  "const fs=require('node:fs');const open=fs.openSync;",
+  "fs.openSync=(path,...args)=>open(path==="+JSON.stringify(file)+"?"+JSON.stringify(fifo)+":path,...args);",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const result=spawnSync(process.execPath,['--require',preload,cli,file],{encoding:'utf8',timeout:5000});
+ assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+ assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
+ assert.equal(readFileSync(file,'utf8'),valid);
+});
