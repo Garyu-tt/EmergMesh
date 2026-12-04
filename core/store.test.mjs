@@ -239,6 +239,49 @@ if(process.argv[2]==='open-child'){
   try{assert.equal(s.execute(actor,req()).revision,1)}finally{s.close()}
   const r=use(t,path);assert.equal(r.snapshot().state.workspaces.w.owner,'n2');assert.equal(r.execute(actor,req()).replayed,true);assert.equal(r.pending().length,1);assert.equal(r.snapshot().revision,1);
  });
+ test('principal snapshot isolates policy and transition mutations from durable attribution',t=>{
+  const path=fixture(t),principal={...actor,grants:[{kind:'move',workspace:'w'}]};
+  const original=JSON.parse(JSON.stringify(principal));
+  let calls=0;
+  const s=new ControlStore(path,{...handlers,authorize:(subject,request,state)=>{
+   const allowed=handlers.authorize(subject,request,state);
+   subject.id='changed-policy';subject.tenant='other';subject.grants[0].workspace='other';
+   principal.id='changed-caller';principal.tenant='other';principal.grants[0].workspace='other';
+   return allowed;
+  },transition:(state,kind,args,subject)=>{
+   calls++;
+   assert.deepEqual(subject,original);
+   subject.id='changed-transition';subject.tenant='another';
+   return handlers.transition(state,kind,args);
+  }});
+  try{
+   assert.equal(s.execute(principal,req()).ok,true);
+   assert.deepEqual(s.pending().map(x=>({...x})),[event]);
+   assert.equal(s.snapshot().revision,1);
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual({...db.prepare('SELECT actor,tenant FROM operations').get()},{actor:'admin',tenant:'t1'});
+  assert.equal(reopened.execute(original,req()).replayed,true);
+  assert.equal(reopened.execute({...original,id:'changed-caller'},req()).reason,'id_conflict');
+  assert.equal(reopened.snapshot().revision,1);assert.equal(reopened.pending().length,1);
+  assert.equal(calls,1);
+ });
+ test('malformed principal records fail before policy, replay or writes',t=>{
+  const path=fixture(t);let calls=0,reads=0;
+  const s=new ControlStore(path,{...handlers,authorize:(...args)=>{calls++;return handlers.authorize(...args)}});
+  cleanup.get(t).push(s);
+  const accessor={...actor,get tenant(){reads++;return 't1'}};
+  const proxy=new Proxy(actor,{get(){reads++;throw Error('unexpected get')},getPrototypeOf(){reads++;throw Error('unexpected prototype')}});
+  const revoked=Proxy.revocable(actor,{});revoked.revoke();
+  const malformed=[null,[],{...actor,id:''},accessor,proxy,revoked.proxy,Object.create(actor),{...actor,grants:[{get kind(){reads++;return 'move'}}]}];
+  for(const subject of malformed)assert.deepEqual(s.execute(subject,req()),{ok:false,reason:'invalid'});
+  assert.equal(calls,0);assert.equal(reads,0);assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  assert.equal(s.execute(actor,req()).ok,true);
+  for(const subject of malformed)assert.deepEqual(s.execute(subject,req()),{ok:false,reason:'invalid'});
+  assert.equal(calls,1);assert.equal(reads,0);
+  assert.equal(s.execute(actor,req()).replayed,true);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+ });
  test('authorization precedes replay and tenant isolation',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,req()).ok,true);assert.equal(s.execute({...actor,allowed:false},req()).reason,'authorization');assert.equal(s.execute({...actor,tenant:'t2'},req()).reason,'authorization');
  });
