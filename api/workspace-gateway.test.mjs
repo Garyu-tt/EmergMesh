@@ -332,3 +332,37 @@ test('overlapping independent workspace writes do not conflict on the global sto
  assert.deepEqual(counts(),[3,3]);
  assert.deepEqual(outboxKinds(),[F,F,F]);
 });
+
+test('delayed verification cannot freeze an active workspace at an obsolete epoch after a freeze-thaw cycle',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ const delayedActor=who('red','a');
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ grants.set(viewer,{...who('red','a',[G,F,'workspace.thaw']),id:'second-operator'});
+ const delayed=freeze('a','delayed',7);
+ const pending=api.handle(ctxA,delayed);
+ try{
+  assert.deepEqual(await second.handle(viewer,freeze('a','cycle-freeze',7)),
+   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+  const thaw={...freeze('a','cycle-thaw',8),kind:'workspace.thaw'};
+  assert.deepEqual(await second.handle(viewer,thaw),
+   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:9,active:true}});
+ }finally{release(delayedActor)}
+ assert.deepEqual(await pending,conflict);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:9,active:true}});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,'workspace.thaw']);
+ close(second);close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,delayed),conflict);
+ const fresh={...delayed,expectedEpoch:9};
+ const frozen={workspaceId:'a',epoch:10,active:false};
+ assert.deepEqual(await restored.handle(ctxA,fresh),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,fresh),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,delayed),conflict);
+ assert.deepEqual(await restored.handle(ctxB,get('a')),denial);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,'workspace.thaw',F]);
+});
