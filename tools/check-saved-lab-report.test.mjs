@@ -671,3 +671,23 @@ test('Linux CLI refuses an existing FIFO before open',{skip:process.platform!=='
   rmSync(target);rmSync(other);
  }
 });
+
+test('CLI decodes multibyte UTF-8 only after assembling one-byte evidence reads',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-fragmented-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'read.cjs');
+ const report=Buffer.from(JSON.stringify({...record(),diagnostics:{note:'é😀'}})+'\n');
+ const status=Buffer.from('0\r\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync,tracked=new Set();",
+  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(process.argv.slice(2,4).includes(path))tracked.add(fd);return fd;};",
+  "fs.readSync=(fd,buffer,offset,length,position)=>read(fd,buffer,offset,tracked.has(fd)?Math.min(length,1):length,position);",
+  "fs.closeSync=fd=>{tracked.delete(fd);return close(fd);};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,0,result.stderr);
+ assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+});
