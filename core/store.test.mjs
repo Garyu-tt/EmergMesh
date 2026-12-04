@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {runInNewContext} from 'node:vm';
 
 const actor={id:'admin',tenant:'t1',allowed:true};
 const receipt="a".repeat(64);
@@ -77,6 +78,106 @@ if(process.argv[2]==='open-child'){
  s.close();
  process.exit(0);
 }else{
+ test('sparse initial state is refused before schema creation',t=>{
+  const path=fixture(t);
+  const opts={authorize:()=>true,transition:()=>({ok:true})};
+  for(const values of [Array(1),[1,,2]])
+   assert.throws(()=>new ControlStore(path,{...opts,initial:{values}}),/invalid_json/);
+  const db=new DatabaseSync(path);try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+  const s=new ControlStore(path,{...opts,initial:{values:[null,[]]}});cleanup.get(t).push(s);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{values:[null,[]]}});
+ });
+ test('sparse request cannot collide with existing replay',t=>{
+  const path=fixture(t);let calls=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
+  const command={id:'array',kind:'array',expectedRevision:0,args:{values:[]}};
+  assert.equal(s.execute(actor,command).ok,true);
+  const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:1}));
+  for(const values of [Array(1),[1,,2],inherited])
+   assert.deepEqual(s.execute(actor,{...command,args:{values}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+ });
+ test('dense nested arrays preserve canonical identity without calling custom map',t=>{
+  const path=fixture(t);let calls=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
+  const values=[{b:2,a:1},[null,false],[]];
+  Object.defineProperty(values,'map',{value:()=>{throw Error('unexpected_map')}});
+  const command={id:'array',kind:'array',expectedRevision:0,args:{values}};
+  assert.equal(s.execute(actor,command).ok,true);
+  assert.equal(s.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],[]]}}).replayed,true);
+  assert.deepEqual(s.snapshot().state,{values:[{a:1,b:2},[null,false],[]]});assert.equal(calls,1);
+ });
+ for(const target of ['state','result'])test('sparse transition '+target+' rolls back durable writes',t=>{
+  const path=fixture(t);let malformed=true;
+  const opts={initial:{values:[]},authorize:()=>true,transition:state=>{
+   state.values=malformed&&target==='state'?Array(2):[1];
+   return {ok:true,values:malformed&&target==='result'?Array(1):[1]};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'array',kind:'array',expectedRevision:0,args:{}};
+  assert.throws(()=>s.execute(actor,command),/invalid_json/);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{values:[]}});assert.deepEqual(s.pending(),[]);
+  const db=inspect(t,path);assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  malformed=false;assert.equal(s.execute(actor,command).revision,1);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.equal(reopened.execute(actor,command).replayed,true);assert.equal(reopened.pending().length,1);
+ });
+ test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
+  const s=use(t,fixture(t));
+  assert.equal(s.execute(actor,req()).ok,true);
+  let reads=0,traps=0;
+  const args=req().args;
+  const malformed=[
+   Object.defineProperty({...args},'target',{enumerable:true,get(){reads++;return args.target}}),
+   Object.defineProperty({...args},'hidden',{value:1}),
+   {...args,[Symbol('hidden')]:1},
+   new Proxy({...args},{getPrototypeOf(target){traps++;return Reflect.getPrototypeOf(target)}})
+  ];
+  for(const value of malformed)assert.equal(s.execute(actor,{...req(),args:value}).reason,'invalid_payload');
+  assert.equal(reads,0);assert.equal(traps,0);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+  assert.equal(s.execute(actor,{...req(),args:Object.freeze({...args})}).replayed,true);
+ });
+ test('canonical records reject malformed initial state without tagging database',t=>{
+  const path=fixture(t);
+  assert.throws(()=>new ControlStore(path,{...handlers,initial:{...handlers.initial,[Symbol('hidden')]:1}}),/invalid_json/);
+  const s=use(t,path);assert.equal(s.snapshot().revision,0);
+ });
+ for(const location of ['state','result'])test('canonical records roll back malformed transition '+location,t=>{
+  const path=fixture(t);
+  const s=new ControlStore(path,{...handlers,transition:(state,kind,args,subject)=>{
+   const result=handlers.transition(state,kind,args,subject);
+   Object.defineProperty(location==='state'?state:result,'hidden',{value:1});
+   return result;
+  }});
+  try{
+   assert.throws(()=>s.execute(actor,req()),/invalid_json/);
+   assert.equal(s.snapshot().revision,0);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n1');
+   assert.deepEqual(s.pending(),[]);
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  }finally{s.close()}
+  const reopened=use(t,path);assert.equal(reopened.execute(actor,req()).ok,true);
+ });
+ test('canonical arrays reject proxies and accessor indices without invoking traps',t=>{
+  const path=fixture(t);let calls=0,reads=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
+  const command={id:'proxy-array',kind:'array',expectedRevision:0,args:{values:[1]}};
+  assert.equal(s.execute(actor,command).ok,true);
+  const revoked=Proxy.revocable([1],{});revoked.revoke();
+  const proxy=new Proxy([1],{get(target,key){reads++;return Reflect.get(target,key)}});
+  const accessor=[1];Object.defineProperty(accessor,'0',{get(){reads++;return 1}});
+  for(const values of [proxy,revoked.proxy,accessor])
+   assert.deepEqual(s.execute(actor,{...command,args:{values}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(reads,0);assert.equal(calls,1);
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+ });
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
   const db=inspect(t,path);
@@ -138,17 +239,152 @@ if(process.argv[2]==='open-child'){
   try{assert.equal(s.execute(actor,req()).revision,1)}finally{s.close()}
   const r=use(t,path);assert.equal(r.snapshot().state.workspaces.w.owner,'n2');assert.equal(r.execute(actor,req()).replayed,true);assert.equal(r.pending().length,1);assert.equal(r.snapshot().revision,1);
  });
+ test('principal snapshot isolates policy and transition mutations from durable attribution',t=>{
+  const path=fixture(t),principal={...actor,grants:[{kind:'move',workspace:'w'}]};
+  const original=JSON.parse(JSON.stringify(principal));
+  let calls=0;
+  const s=new ControlStore(path,{...handlers,authorize:(subject,request,state)=>{
+   const allowed=handlers.authorize(subject,request,state);
+   subject.id='changed-policy';subject.tenant='other';subject.grants[0].workspace='other';
+   principal.id='changed-caller';principal.tenant='other';principal.grants[0].workspace='other';
+   return allowed;
+  },transition:(state,kind,args,subject)=>{
+   calls++;
+   assert.deepEqual(subject,original);
+   subject.id='changed-transition';subject.tenant='another';
+   return handlers.transition(state,kind,args);
+  }});
+  try{
+   assert.equal(s.execute(principal,req()).ok,true);
+   assert.deepEqual(s.pending().map(x=>({...x})),[event]);
+   assert.equal(s.snapshot().revision,1);
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual({...db.prepare('SELECT actor,tenant FROM operations').get()},{actor:'admin',tenant:'t1'});
+  assert.equal(reopened.execute(original,req()).replayed,true);
+  assert.equal(reopened.execute({...original,id:'changed-caller'},req()).reason,'id_conflict');
+  assert.equal(reopened.snapshot().revision,1);assert.equal(reopened.pending().length,1);
+  assert.equal(calls,1);
+ });
+ test('malformed principal records fail before policy, replay or writes',t=>{
+  const path=fixture(t);let calls=0,reads=0;
+  const s=new ControlStore(path,{...handlers,authorize:(...args)=>{calls++;return handlers.authorize(...args)}});
+  cleanup.get(t).push(s);
+  const accessor={...actor,get tenant(){reads++;return 't1'}};
+  const proxy=new Proxy(actor,{get(){reads++;throw Error('unexpected get')},getPrototypeOf(){reads++;throw Error('unexpected prototype')}});
+  const revoked=Proxy.revocable(actor,{});revoked.revoke();
+  const malformed=[null,[],{...actor,id:''},accessor,proxy,revoked.proxy,Object.create(actor),{...actor,grants:[{get kind(){reads++;return 'move'}}]}];
+  for(const subject of malformed)assert.deepEqual(s.execute(subject,req()),{ok:false,reason:'invalid'});
+  assert.equal(calls,0);assert.equal(reads,0);assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  assert.equal(s.execute(actor,req()).ok,true);
+  for(const subject of malformed)assert.deepEqual(s.execute(subject,req()),{ok:false,reason:'invalid'});
+  assert.equal(calls,1);assert.equal(reads,0);
+  assert.equal(s.execute(actor,req()).replayed,true);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+ });
  test('authorization precedes replay and tenant isolation',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,req()).ok,true);assert.equal(s.execute({...actor,allowed:false},req()).reason,'authorization');assert.equal(s.execute({...actor,tenant:'t2'},req()).reason,'authorization');
  });
+ test('command getters are read once and replay matches the applied payload',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   let reads=0,ids=0;
+   const r={...req(),get id(){return ++ids===1?'move':'changed'},get args(){return {...req().args,target:++reads===1?'n2':'n3'}}};
+   assert.equal(s.execute(actor,r).ok,true);
+   assert.equal(reads,1);assert.equal(ids,1);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+   assert.equal(s.pending()[0].id,'move');
+   assert.equal(s.execute(actor,req()).replayed,true);
+   assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');
+  }finally{s.close()}
+ });
+ test('policy cannot change the command used for the transition and journal',t=>{
+  const path=fixture(t),original=req();
+  const s=new ControlStore(path,{...handlers,authorize:(subject,request,state)=>{
+   const allowed=handlers.authorize(subject,request,state);
+   original.id='changed';original.kind='fault';original.expectedRevision=99;original.args.target='n3';
+   request.id='also-changed';request.args.target='n4';
+   return allowed;
+  }});
+  try{
+   assert.equal(s.execute(actor,original).ok,true);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+   assert.deepEqual(s.pending().map(x=>[x.id,x.kind]),[['move','move']]);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,handlers);
+  try{assert.equal(reopened.execute(actor,req()).replayed,true);assert.equal(reopened.snapshot().revision,1)}finally{reopened.close()}
+ });
+ test('throwing payload and request getters leave the journal unchanged',t=>{
+  const s=new ControlStore(fixture(t),handlers);
+  try{
+   assert.equal(s.execute(actor,{...req(),get args(){throw Error('bad args')}}).reason,'invalid_payload');
+   assert.equal(s.execute(actor,{...req(),get id(){throw Error('bad id')}}).reason,'invalid');
+   assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  }finally{s.close()}
+ });
  test('ID collision and stale revision',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');assert.equal(s.execute(actor,req('new')).reason,'revision_conflict');
+ });
+ for(const [label,override,reason] of [
+  ['rejected async policy',{authorize:async()=>{await Promise.resolve();throw Error('async policy')}},'authorization'],
+  ['resolved async policy',{authorize:async()=>true},'authorization'],
+  ['rejected async transition',{transition:async state=>{state.workspaces.w.owner='corrupt';await Promise.resolve();throw Error('async transition')}},'transition_rejected'],
+  ['resolved async transition',{transition:state=>{state.workspaces.w.owner='corrupt';return Object.assign(Promise.resolve({ok:true}),{ok:true})}},'transition_rejected']
+ ])test(label+' is refused without committing or leaking a rejection',async t=>{
+  const path=fixture(t);
+  const s=new ControlStore(path,{...handlers,...override});
+  try{
+   assert.deepEqual(s.execute(actor,req()),{ok:false,reason});
+   // Give rejected native promises a full turn to surface if unhandled.
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+   assert.deepEqual(s.pending(),[]);
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[0,0]);
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
  });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
  test('exception rolls back all records',t=>{
   const s=use(t,fixture(t));assert.throws(()=>s.execute(actor,{...req(),kind:'fault'}),/injected/);assert.equal(s.snapshot().state.workspaces.w.owner,'n1');assert.equal(s.snapshot().revision,0);assert.equal(s.pending().length,0);
+ });
+ // Inject a statement failure after earlier writes, not merely a transition exception.
+ for(const [table,journalBefore] of [['operations',0],['outbox',1]])test('command rolls back when '+table+' insert fails',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   const db=new DatabaseSync(path);
+   try{
+    db.exec(`CREATE TRIGGER command_sql_fault BEFORE INSERT ON ${table} BEGIN
+     SELECT CASE WHEN (SELECT revision FROM control_state WHERE id=1)<>1
+      OR (SELECT count(*) FROM operations)<>${journalBefore}
+      THEN RAISE(ABORT,'unexpected command SQL boundary') END;
+     SELECT RAISE(ABORT,'injected command SQL failure');
+    END;`);
+    assert.throws(()=>s.execute(actor,req()),/injected command SQL failure/);
+    assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+    assert.deepEqual(s.pending(),[]);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+    // Remove the fixture-only trigger before reopening the exact-schema store.
+    db.exec('DROP TRIGGER command_sql_fault');
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.snapshot().state.workspaces.w.owner,'n2');
+  assert.equal(reopened.snapshot().revision,1);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
@@ -199,6 +435,28 @@ if(process.argv[2]==='open-child'){
   assert.equal(b.pending().length,1);
   assert.equal(b.reserveDelivery(event,'worker').state,'reconcile');
  });
+ for(const [label,make] of [
+  ['cross-realm rejected promise',()=>runInNewContext("Promise.reject(new Error('verification unavailable'))")],
+  ['rejected promise with shadowed catch',()=>Object.assign(Promise.reject(Error('verification unavailable')),{catch:null})],
+  ['resolved cross-realm promise',()=>runInNewContext('Promise.resolve(true)')]
+ ])test(label+' cannot acknowledge delivery or leak a rejection',async t=>{
+  const path=fixture(t);
+  const s=new ControlStore(path,{...handlers,verifyReceipt:make});
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:false,reason:'unverified'});
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(s.pending().length,1);
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,0);
+  assert.deepEqual({...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id)},{consumer:'worker',receipt_digest:null});
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+ });
  test('SIGKILL after reservation leaves ambiguous outcome for reconciliation',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());s.close();
   const c=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reserve-child',path],{timeout:10000});
@@ -216,6 +474,58 @@ if(process.argv[2]==='open-child'){
   assert.equal(r.pending().length,1);
   assert.deepEqual(r.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
  });
+ test('v1 mixed delivery history survives upgrade and pending receipt completion',t=>{
+  const path=fixture(t);
+  const first=req(),second={...req('move-again',1),args:{...req().args,epoch:2,target:'n3'}};
+  const secondEvent={...event,id:second.id,revision:2};
+  const state={workspaces:{w:{tenant:'t1',owner:'n3',epoch:3,active:true}}};
+  const historicalRows=db=>[
+   db.prepare('SELECT * FROM control_state ORDER BY id').all(),
+   db.prepare('SELECT * FROM operations ORDER BY revision').all(),
+   db.prepare('SELECT * FROM outbox ORDER BY revision').all()
+  ];
+  let before;
+  const old=new DatabaseSync(path);
+  try{
+   legacy(old);
+   old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   old.prepare('INSERT INTO control_state VALUES(1,2,?)').run(JSON.stringify(state));
+   for(const [request,revision,delivered] of [[first,1,1],[second,2,0]]){
+    const args=Object.fromEntries(Object.entries(request.args).sort(([a],[b])=>a<b?-1:a>b?1:0));
+    const fingerprint=createHash('sha256').update(JSON.stringify({actor:actor.id,args,kind:request.kind,tenant:actor.tenant})).digest('hex');
+    old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(request.id,actor.tenant,actor.id,request.kind,fingerprint,JSON.stringify({epoch:revision+1,ok:true}),revision);
+    old.prepare('INSERT INTO outbox VALUES(?,?,?,?,?)').run(request.id,actor.tenant,request.kind,revision,delivered);
+   }
+   before=historicalRows(old);
+  }finally{old.close()}
+  const upgraded=new ControlStore(path,handlers);
+  try{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.deepEqual(meta(db),[0x454d4347,2]);
+    assert.deepEqual(historicalRows(db),before);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+   }finally{db.close()}
+   assert.deepEqual(upgraded.snapshot(),{revision:2,state});
+   assert.deepEqual(upgraded.pending().map(x=>({...x})),[secondEvent]);
+   for(const [request,revision] of [[first,1],[second,2]])
+    assert.deepEqual(upgraded.execute(actor,request),{ok:true,replayed:true,result:{epoch:revision+1,ok:true},revision});
+   assert.deepEqual(upgraded.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+   assert.equal(upgraded.finishDelivery(event,'worker',receipt).ok,false);
+   assert.deepEqual(upgraded.reserveDelivery(secondEvent,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(upgraded.finishDelivery(secondEvent,'worker',receipt),{ok:true,replayed:false});
+  }finally{upgraded.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:2,state});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(reopened.finishDelivery(secondEvent,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+  const after=historicalRows(db);
+  assert.deepEqual(after.slice(0,2),before.slice(0,2));
+  assert.deepEqual(after[2].map(x=>({...x})),before[2].map(x=>({...x,delivered:1})));
+  assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(x=>({...x})),
+   [{id:second.id,consumer:'worker',receipt_digest:receipt}]);
+ });
  test('v1 delivered rows remain closed without inventing a receipt',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
@@ -226,6 +536,44 @@ if(process.argv[2]==='open-child'){
   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
   assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
   assert.deepEqual(s.pending(),[]);
+ });
+ test('policy cannot persist unrelated workspace changes or alter transition input',t=>{
+  const path=fixture(t);
+  const initial={workspaces:{...handlers.initial.workspaces,other:{tenant:'t2',owner:'n9',epoch:1,active:true}}};
+  const s=new ControlStore(path,{...handlers,initial,authorize:(subject,request,state)=>{
+   const allowed=handlers.authorize(subject,request,state);
+   state.workspaces.other.owner='unexpected';
+   state.workspaces.w.epoch=99;
+   return allowed;
+  }});
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.snapshot().state.workspaces.other,initial.workspaces.other);
+   assert.equal(s.snapshot().state.workspaces.w.epoch,2);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+   assert.equal(s.pending().length,1);
+   assert.equal(s.execute(actor,req()).replayed,true);
+   assert.equal(s.snapshot().revision,1);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,handlers);
+  try{
+   assert.deepEqual(reopened.snapshot().state.workspaces.other,initial.workspaces.other);
+   assert.equal(reopened.snapshot().state.workspaces.w.epoch,2);
+   assert.equal(reopened.pending().length,1);
+  }finally{reopened.close()}
+ });
+ test('policy mutations cannot turn a rejected transition into a commit',t=>{
+  const s=new ControlStore(fixture(t),{...handlers,authorize:(_subject,_request,state)=>{
+   state.workspaces.w.epoch=99;
+   return true;
+  }});
+  try{
+   const r=req();
+   assert.equal(s.execute(actor,{...r,args:{...r.args,epoch:99}}).reason,'transition_rejected');
+   assert.equal(s.snapshot().revision,0);
+   assert.equal(s.snapshot().state.workspaces.w.epoch,1);
+   assert.deepEqual(s.pending(),[]);
+  }finally{s.close()}
  });
  for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
   const path=fixture(t);const init=new ControlStore(path,handlers);init.close();

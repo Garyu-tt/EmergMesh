@@ -7,7 +7,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const stages=[
  ['architecture',['tools/check-architecture.mjs']],
  ['simulation',['sim/test.mjs']],
- ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/receipt-atomicity.test.mjs','core/wal-snapshot.test.mjs','tools/run-lab-checks.test.mjs']],
+ ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs']],
  ['standalone recovery',['tools/verify-lab-recovery.mjs']]
 ];
 const run=args=>spawnSync(process.execPath,args,{cwd:root,stdio:'inherit',timeout:60_000,windowsHide:true});

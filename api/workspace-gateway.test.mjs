@@ -72,6 +72,43 @@ test('same request ID is independent per tenant without exposing global revision
  assert.deepEqual(blue,{ok:true,replayed:false,workspace:{workspaceId:'b',epoch:8,active:false}});
  assert.deepEqual(counts(),[2,2]);
 });
+test('same-tenant actors have separate replay namespaces; one actor cannot retarget an ID',async t=>{
+ const {api,counts,grants,close,reopen}=setup(t);
+ const other=Object.freeze({});
+ grants.set(ctxA,{...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]});
+ grants.set(other,{...who('red','c'),id:'other-operator'});
+ const a={workspaceId:'a',epoch:8,active:false};
+ const c={workspaceId:'c',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:a});
+ assert.deepEqual(await api.handle(ctxA,freeze('c')),conflict);
+ assert.deepEqual(await api.handle(ctxA,get('c')),{ok:true,workspace:{workspaceId:'c',epoch:7,active:true}});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(other,freeze('c')),{ok:true,replayed:false,workspace:c});
+ assert.deepEqual(counts(),[2,2]);
+ close(api);const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await next.handle(other,freeze('c')),{ok:true,replayed:true,workspace:c});
+ assert.deepEqual(await next.handle(ctxA,freeze('c')),conflict);
+ assert.deepEqual(await next.handle(other,freeze()),denial);
+ assert.deepEqual(counts(),[2,2]);
+});
+test('pending identity verification cannot retarget a captured request',async t=>{
+ const {api,counts,grants}=setup(t);
+ const principal={...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]};
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const request=freeze();
+ const pending=api.handle(ctxA,request);
+ request.workspaceId='c';request.requestId='changed';request.expectedEpoch=6;
+ release(principal);
+ const changed={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await pending,{ok:true,replayed:false,workspace:changed});
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(await api.handle(ctxA,get('c')),{ok:true,workspace:{workspaceId:'c',epoch:7,active:true}});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(ctxA,freeze('c','changed')),{ok:true,replayed:false,workspace:{workspaceId:'c',epoch:8,active:false}});
+ assert.deepEqual(counts(),[2,2]);
+});
 test('stale commands, altered retries and revoked replay do not mutate state',async t=>{
  const {api,counts,grants}=setup(t);
  assert.deepEqual(await api.handle(ctxA,freeze('a','r0',6)),conflict);
@@ -89,4 +126,82 @@ test('verifier failure and invalid grants fail closed without creating effects',
  grants.set(ctxA,{id:'operator',tenant:'red',grants:null});
  assert.deepEqual(await api.handle(ctxA,freeze()),denial);
  assert.deepEqual(counts(),[0,0]);
+});
+
+test('workspace list is ordered, scoped to current read grants and not a write',async t=>{
+ const {api,counts,grants}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const a={workspaceId:'a',epoch:7,active:true},c={workspaceId:'c',epoch:7,active:true};
+ grants.set(ctxA,{id:'operator',tenant:'red',grants:[
+  {kind:G,workspaceId:'c'},{kind:G,workspaceId:'b'},{kind:G,workspaceId:'a'},
+  {kind:G,workspaceId:'a'},{kind:G,workspaceId:'missing'},{kind:G,workspaceId:'constructor'},
+ ]});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[a,c]});
+ assert.deepEqual(await api.handle(ctxB,list),{ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
+ grants.set(ctxA,who('red','c',[F]));
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[]});
+ assert.deepEqual(await api.handle({},list),denial);
+ assert.deepEqual(counts(),[0,0]);
+});
+test('workspace list rejects extra input and refuses oversized grant sets',async t=>{
+ const {api,counts,grants}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ assert.deepEqual(await api.handle(ctxA,{...list,tenant:'blue'}),invalid);
+ assert.deepEqual(await api.handle(ctxA,{...list,workspaceId:'a'}),invalid);
+ assert.deepEqual(await api.handle(ctxA,{...list,version:2}),invalid);
+ assert.deepEqual(await api.handle(ctxA,{...list,[Symbol()]:true}),invalid);
+ const scoped={kind:G,workspaceId:'a'};
+ grants.set(ctxA,{id:'operator',tenant:'red',grants:Array(256).fill(scoped)});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true}]});
+ grants.get(ctxA).grants.push(scoped);
+ assert.deepEqual(await api.handle(ctxA,list),denial);
+ assert.deepEqual(counts(),[0,0]);
+});
+
+test('all command envelopes require exact own data fields without invoking accessors or proxies',async t=>{
+ const {api,counts}=setup(t);
+ let reads=0;
+ const trap=()=>{reads++;throw Error('unexpected trap')};
+ const list={version:1,kind:'workspace.list'};
+ const malformed=[
+  Object.defineProperty(freeze(),'expectedEpoch',{enumerable:true,get(){reads++;return 7}}),
+  Object.defineProperty(get(),'note',{value:'hidden'}),
+  {...get(),[Symbol('extra')]:true},
+  Object.defineProperty({...list},'kind',{enumerable:true,get(){reads++;return list.kind}}),
+  Object.defineProperty({...list},'version',{enumerable:false,value:1}),
+  new Proxy(list,{getPrototypeOf:trap,ownKeys:trap,get:trap,getOwnPropertyDescriptor:trap})
+ ];
+ for(const input of malformed)assert.deepEqual(await api.handle(ctxA,input),invalid);
+ assert.equal(reads,0);
+ assert.deepEqual(counts(),[0,0]);
+});
+test('all commands refuse malformed, sparse or excessive verifier grants as a whole',async t=>{
+ const {api,grants,counts}=setup(t);
+ const valid=who('red','a'),read=valid.grants[0],list={version:1,kind:'workspace.list'};
+ let reads=0;
+ const trap=()=>{reads++;throw Error('unexpected trap')};
+ const computed={kind:G,get workspaceId(){reads++;return 'a'}};
+ const oversized=Array(257).fill(read);
+ const principals=[
+  {...valid,grants:oversized},
+  {...valid,grants:[read,,read]},
+  {...valid,grants:[read,{kind:'unknown',workspaceId:'a'}]},
+  {...valid,grants:[read,computed]},
+  {...valid,grants:new Proxy(valid.grants,{get:trap,getOwnPropertyDescriptor:trap})},
+  {...valid,grants:[new Proxy(read,{getPrototypeOf:trap})]},
+  new Proxy(valid,{getPrototypeOf:trap}),
+  Object.defineProperty({...valid},'tenant',{enumerable:true,get(){reads++;return 'red'}})
+ ];
+ for(const principal of principals){
+  grants.set(ctxA,principal);
+  for(const request of [get(),freeze(),list])assert.deepEqual(await api.handle(ctxA,request),denial);
+ }
+ assert.equal(reads,0);
+ assert.deepEqual(counts(),[0,0]);
+ grants.set(ctxA,{...valid,grants:[...valid.grants,...Array(254).fill(read)]});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true}]});
+ assert.equal((await api.handle(ctxA,get())).ok,true);
+ assert.equal((await api.handle(ctxA,freeze())).ok,true);
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'a',epoch:8,active:false}]});
+ assert.deepEqual(counts(),[1,1]);
 });

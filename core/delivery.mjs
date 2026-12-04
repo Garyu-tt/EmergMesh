@@ -1,9 +1,24 @@
+import {isPromise,isProxy} from 'node:util/types';
 // Internal control-plane authority. No transport or adapter is invoked here.
 export const deliverySql=`CREATE TABLE delivery_receipts (id TEXT NOT NULL PRIMARY KEY REFERENCES outbox(id), consumer TEXT NOT NULL, receipt_digest TEXT CHECK(receipt_digest IS NULL OR (length(receipt_digest)=64 AND receipt_digest NOT GLOB '*[^0-9a-f]*')))`;
 const id=x=>typeof x==='string'&&x.length>0&&x.length<=128;
 const rejected=(reason='rejected')=>({ok:false,reason});
-function valid(e,c){
- return id(e?.id)&&id(e?.tenant)&&id(e?.kind)&&Number.isSafeInteger(e?.revision)&&e.revision>0&&id(c);
+// Accept SQLite's null-prototype rows and ordinary data records only. Never
+// read accessor properties or reflect on proxies supplied by the caller.
+function decodeEvent(input){
+ if(!input||typeof input!=='object'||isProxy(input))return null;
+ const proto=Object.getPrototypeOf(input);
+ if(proto!==null&&proto!==Object.prototype)return null;
+ const keys=Reflect.ownKeys(input);
+ const expected=['id','tenant','kind','revision'];
+ if(keys.length!==expected.length||!expected.every(k=>keys.includes(k)))return null;
+ const e=Object.create(null);
+ for(const k of expected){
+  const d=Object.getOwnPropertyDescriptor(input,k);
+  if(!d||!d.enumerable||!Object.hasOwn(d,'value'))return null;
+  e[k]=d.value;
+ }
+ return id(e.id)&&id(e.tenant)&&id(e.kind)&&Number.isSafeInteger(e.revision)&&e.revision>0?e:null;
 }
 function eventRow(db,e){
  return db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox WHERE id=? AND tenant=? AND kind=? AND revision=?')
@@ -18,9 +33,11 @@ function write(db,fn){
  catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
 }
 export function reserveDelivery(db,verify,event,consumer){
- if(typeof verify!=='function'||!valid(event,consumer))return rejected();
+ if(typeof verify!=='function'||!id(consumer))return rejected();
+ const snapshot=decodeEvent(event);
+ if(!snapshot)return rejected();
  return write(db,()=>{
-  const e=eventRow(db,event);
+  const e=eventRow(db,snapshot);
   if(!e)return rejected();
   if(e.delivered===1)return {ok:true,state:'delivered'};
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
@@ -29,16 +46,18 @@ export function reserveDelivery(db,verify,event,consumer){
  });
 }
 export function finishDelivery(db,verify,event,consumer,digest){
- if(typeof verify!=='function'||!valid(event,consumer)||typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest))
+ if(typeof verify!=='function'||!id(consumer)||typeof digest!=='string'||digest.length!==64||!/^[a-f0-9]{64}$/.test(digest))
   return rejected();
+ const snapshot=decodeEvent(event);
+ if(!snapshot)return rejected();
  return write(db,()=>{
-  const e=eventRow(db,event);
+  const e=eventRow(db,snapshot);
   if(!e)return rejected();
   const c=claimRow(db,e.id);
   if(!c||c.consumer!==consumer)return rejected();
   const evidence=Object.freeze({id:e.id,tenant:e.tenant,kind:e.kind,revision:e.revision,consumer,digest});
   const verified=verify(evidence);
-  if(verified instanceof Promise)verified.catch(()=>{});
+  if(isPromise(verified))Promise.prototype.then.call(verified,undefined,()=>{});
   if(verified!==true)return rejected('unverified');
   if(e.delivered===1)return c.receipt_digest===digest?{ok:true,replayed:true}:rejected('receipt_conflict');
   if(c.receipt_digest!==null)throw Error('outbox_receipt_invariant');
