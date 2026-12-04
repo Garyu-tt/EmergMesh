@@ -22,8 +22,11 @@ const restored=join(isolated,'control.sqlite');
 const east=Symbol('synthetic east'), west=Symbol('synthetic west');
 function verifyPrincipal(context){
  const which=context===east?'east':context===west?'west':null;
- return which ? {id:'operator',tenant:which,grants:['workspace.get','workspace.freeze'].flatMap(kind=>
-  ['desk-east','desk-west','desk-later'].map(workspaceId=>({kind,workspaceId})))} : null;
+ if(!which)return null;
+ const grants=['workspace.get','workspace.freeze'].flatMap(kind=>
+  ['desk-east','desk-west','desk-later'].map(workspaceId=>({kind,workspaceId})));
+ if(which==='west')grants.push({kind:'workspace.thaw',workspaceId:'desk-west'});
+ return {id:'operator',tenant:which,grants};
 }
 const initial={workspaces:{
  'desk-east':{tenant:'east',epoch:0,active:true},
@@ -44,7 +47,7 @@ function copyVerified(source,destination,expectedDigest){
  if(sha256(readFileSync(destination))!==expectedDigest) throw Error('backup copy digest mismatch');
  return destination;
 }
-const eventFor=(tenant,requestId,revision)=>({id:sha256(JSON.stringify([1,tenant,'operator',requestId])),tenant,kind:'workspace.freeze',revision});
+const eventFor=(tenant,requestId,revision,kind='workspace.freeze')=>({id:sha256(JSON.stringify([1,tenant,'operator',requestId])),tenant,kind,revision});
 const pendingEvent=eventFor('east','first',1), completedEvent=eventFor('west','second',2);
 const consumer='synthetic-consumer';
 const digest=sha256('synthetic receipt A'), otherDigest=sha256('synthetic receipt B');
@@ -149,10 +152,33 @@ try{
  }finally{ready.close()}
  assert.deepEqual(evidence(restored),snapshot,'replay must not modify the journal, outbox or receipt records');
  assert.deepEqual(durableRows(restored),durableSnapshot,'replay must not modify any durable row value');
+ // Only the isolated synthetic copy may accept this new desired-state command.
+ const thaw={version:1,kind:'workspace.thaw',workspaceId:'desk-west',requestId:'restored-thaw',expectedEpoch:1};
+ const thawed={workspaceId:'desk-west',active:true,epoch:2};
+ const resume=openWorkspaceGateway(restored,{verifyPrincipal});
+ try{
+  assert.deepEqual(await resume.handle(east,thaw),{ok:false,reason:'denied'});
+  assert.deepEqual(await resume.handle(west,thaw),{ok:true,replayed:false,workspace:thawed});
+ }finally{resume.close()}
+ const resumed=evidence(restored);
+ const thawEvent=eventFor('west','restored-thaw',3,'workspace.thaw');
+ assert.deepEqual(resumed,{state:3,operations:[...snapshot.operations,operation(thawEvent)],
+  outbox:[...snapshot.outbox,{...operation(thawEvent),delivered:0}],reservations:snapshot.reservations});
+ const resumedRows=durableRows(restored);
+ assert.deepEqual(resumedRows.operations.slice(0,2),durableSnapshot.operations);
+ assert.deepEqual(resumedRows.outbox.slice(0,2),durableSnapshot.outbox);
+ assert.deepEqual(resumedRows.receipts,durableSnapshot.receipts);
+ const again=openWorkspaceGateway(restored,{verifyPrincipal});
+ try{
+  assert.deepEqual(await again.handle(west,thaw),{ok:true,replayed:true,workspace:thawed});
+  assert.deepEqual(await again.handle(east,read('desk-east')),{ok:true,workspace:{workspaceId:'desk-east',active:false,epoch:1}});
+ }finally{again.close()}
+ assert.deepEqual(durableRows(restored),resumedRows,'replayed thaw must not add or modify durable rows');
+ assert.equal(existsSync(source),false);
  assert.equal(sha256(readFileSync(artifact)),artifactDigest,'restore must leave the backup artifact unchanged');
  console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
   journalRows:2,outboxRows:2,sourcePathUnavailable:true,outboxReservation:'reconcile',completedReceipt:'replay_and_conflict',
-  backupUnchanged:true,completeRowsPreserved:true,shortTransferRefused:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
+  backupUnchanged:true,restoredThaw:{revision:3,replayed:true,dispatched:false},completeRowsPreserved:true,shortTransferRefused:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
 }finally{
  rmSync(root,{recursive:true,force:true});
 }
