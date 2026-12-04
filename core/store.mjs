@@ -1,6 +1,15 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {isPromise} from 'node:util/types';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
+
+// A transaction must never await a trusted handler. Observe rejected native
+// promises so accidental async handlers cannot also terminate the process.
+function asynchronous(value){
+ if(!isPromise(value))return false;
+ Promise.prototype.then.call(value,undefined,()=>{});
+ return true;
+}
 
 function canonical(v){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
@@ -79,12 +88,13 @@ export class ControlStore {
   try{
    const snap=this.snapshot();
    // This function is a trusted internal policy hook, not client-supplied evidence.
-   if(this.#authorize(subject,req,structuredClone(snap.state))!==true){this.#db.exec('ROLLBACK');return deny('authorization')}
+   const authorized=this.#authorize(subject,req,structuredClone(snap.state));
+   if(asynchronous(authorized)||authorized!==true){this.#db.exec('ROLLBACK');return deny('authorization')}
    const prior=this.#db.prepare('SELECT fingerprint,result,revision FROM operations WHERE id=?').get(req.id);
    if(prior){this.#db.exec('ROLLBACK');return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:JSON.parse(prior.result),revision:prior.revision}:deny('id_conflict')}
    if(snap.revision!==req.expectedRevision){this.#db.exec('ROLLBACK');return deny('revision_conflict')}
    const result=this.#transition(snap.state,req.kind,JSON.parse(canonical(req.args)),subject);
-   if(result?.ok!==true){this.#db.exec('ROLLBACK');return deny('transition_rejected')}
+   if(asynchronous(result)||result?.ok!==true){this.#db.exec('ROLLBACK');return deny('transition_rejected')}
    const revision=snap.revision+1;
    if(!Number.isSafeInteger(revision))throw Error('revision_overflow');
    const updated=this.#db.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1 AND revision=?').run(revision,canonical(snap.state),snap.revision);
