@@ -92,11 +92,15 @@ test('CLI rejects replacement of a regular report between lstat and open',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-report-replace-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const file=join(dir,'gates.json'),replacement=join(dir,'replacement.json'),preload=join(dir,'replace.cjs');
- const valid=JSON.stringify(record())+'\\n';
+ const valid=JSON.stringify(record())+'\n';
  // A different size ensures detection even on Windows, where inode identity
  // from path and handle stat is not reliably comparable.
  writeFileSync(file,'invalid');
  writeFileSync(replacement,valid);
+ const control=spawnSync(process.execPath,[cli,replacement],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(control.error);
+ assert.equal(control.status,0,control.stderr);
+ assert.equal(JSON.parse(control.stdout).ok,true);
  writeFileSync(preload,`const fs=require('node:fs');
  const original=fs.openSync;
  fs.openSync=(path,...args)=>{
