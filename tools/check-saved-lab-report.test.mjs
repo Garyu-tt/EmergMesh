@@ -47,6 +47,17 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(result.status,1);
   assert.equal(result.stdout,'');
  }
+ for(const ambiguous of [
+  valid.replace('"exitCode":0','"exitCode":7,"exitCode":0'),
+  valid.replace('"status":"pass"','"status":"fail","st\\u0061tus":"pass"'),
+ ]){
+  assert.notEqual(ambiguous,valid);
+  writeFileSync(file,ambiguous);
+  const result=invoke(file);
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/duplicate report key/);
+ }
  writeFileSync(file,valid);
  const ok=invoke(file);
  assert.equal(ok.status,0,ok.stderr);

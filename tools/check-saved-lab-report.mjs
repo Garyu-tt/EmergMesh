@@ -40,6 +40,23 @@ function readText(path,limit) {
  } finally {closeSync(fd)}
 }
 
+function parseReport(source){
+  const report=JSON.parse(source);
+  // JSON.parse retains the last duplicate property. Reject ambiguity per object,
+  // while allowing identical names in different stage or diagnostic objects.
+  const objects=[];
+  for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)){
+   if(token[0]==='{')objects.push(new Set());
+   else if(token[0]==='}')objects.pop();
+   else if(/^[\x20\t\r\n]*:/.test(source.slice(token.index+token[0].length))){
+    const key=JSON.parse(token[0]),seen=objects.at(-1);
+    if(seen.has(key))throw Error('duplicate report key');
+    seen.add(key);
+   }
+  }
+  return report;
+}
+
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
  const [path,statusPath,...extra]=process.argv.slice(2);
  if(!path||extra.length){
@@ -49,7 +66,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
   try{
    const pin=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
    if(!/^\d+\.\d+\.\d+$/.test(pin))throw Error('invalid trusted Node pin');
-   const result=checkReport(JSON.parse(readText(path,maxBytes)),'v'+pin);
+   const result=checkReport(parseReport(readText(path,maxBytes)),'v'+pin);
    if(statusPath!==undefined){
     if(!/^0(?:\r?\n)?$/.test(readText(statusPath,32)))throw Error('saved process exit code is not canonical zero');
     result.processExitVerified=true;
