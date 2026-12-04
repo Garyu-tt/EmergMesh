@@ -482,7 +482,7 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
   const refused=invoke('--require',preload);
   assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
-  assert.equal(refused.stdout,'');assert.match(refused.stderr,/Saved lab report not accepted: synthetic evidence close failure/);
+  assert.equal(refused.stdout,'');assert.equal(refused.stderr,'Saved lab report not accepted: synthetic evidence close failure\n');
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
