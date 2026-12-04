@@ -473,6 +473,38 @@ if(process.argv[2]==='race-child'){
   try{assert.equal(s.execute(actor,req()).revision,1)}finally{s.close()}
   const r=use(t,path);assert.equal(r.snapshot().state.workspaces.w.owner,'n2');assert.equal(r.execute(actor,req()).replayed,true);assert.equal(r.pending().length,1);assert.equal(r.snapshot().revision,1);
  });
+ for(const [label,value] of [
+  ['NUL suffix','worker\0other'],
+  ['BLOB',Buffer.from('worker')],
+  ['empty',''],
+  ['overlong ASCII','x'.repeat(129)],
+  ['overlong astral','😀'.repeat(65)]
+ ])test('reopen rejects receipt consumer '+label+' without repair',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.equal(s.reserveDelivery(event,'worker').state,'reserved');
+  }finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   db.prepare('UPDATE delivery_receipts SET consumer=? WHERE id=?').run(value,event.id);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_delivery_receipt_consumer/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('receipt consumer at UTF-16 length bound survives reopen and replay',t=>{
+  const path=fixture(t),consumer='😀'.repeat(64),s=new ControlStore(path,handlers);
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.equal(s.reserveDelivery(event,consumer).state,'reserved');
+  }finally{s.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.reserveDelivery(event,consumer).state,'reconcile');
+  assert.deepEqual(reopened.finishDelivery(event,consumer,receipt),{ok:true,replayed:false});
+  assert.deepEqual(reopened.finishDelivery(event,consumer,receipt),{ok:true,replayed:true});
+ });
  test('principal snapshot isolates policy and transition mutations from durable attribution',t=>{
   const path=fixture(t),principal={...actor,grants:[{kind:'move',workspace:'w'}]};
   const original=JSON.parse(JSON.stringify(principal));
