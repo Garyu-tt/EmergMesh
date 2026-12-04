@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import test from 'node:test';
 
 const script = fileURLToPath(new URL('./verify-offline-candidate.mjs',import.meta.url));
-function fixture(t,objectFormat) {
+function fixture(t,objectFormat,copyName='copy') {
  const root = mkdtempSync(join(tmpdir(),'emergmesh-verify-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
- const repo=join(root,'repo'),dir=join(root,'copy');
+ const repo=join(root,'repo'),dir=join(root,copyName);
  mkdirSync(repo);mkdirSync(dir);
  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
  git('init','-q',...(objectFormat?['--object-format='+objectFormat]:[]));git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
@@ -151,4 +151,95 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  writeFileSync(f.manifest,reordered);
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
+
+// Exercise the actual documented mkdir command, not a duplicate implementation.
+test('documented extraction mkdir accepts literal paths and refuses reuse',t=>{
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(command,'documented mkdir command missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-extract-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const run=path=>spawnSync(process.execPath,['-e',command[1],'--',path],{encoding:'utf8',timeout:10000,windowsHide:true});
+ const destination=join(root,"new [copy] O'Brien");
+ const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
+ assert.ok(existsSync(destination));
+ const sentinel=join(destination,'sentinel');writeFileSync(sentinel,'keep');
+ const file=join(root,'file');writeFileSync(file,'keep file');
+ const empty=join(root,'empty');mkdirSync(empty);
+ const missing=join(root,'missing','child');
+ for(const [path,code] of [[destination,'EEXIST'],[empty,'EEXIST'],[file,'EEXIST'],[missing,'ENOENT']]){
+  const bad=run(path);assert.ifError(bad.error);assert.equal(bad.status,1,bad.stderr);
+  assert.ok(bad.stderr.includes(code),bad.stderr);
+ }
+ assert.deepEqual(readdirSync(empty),[]);
+ assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
+ assert.equal(existsSync(join(root,'missing')),false);
+});
+
+// Execute the exact PowerShell guide on Windows using a real synthetic Git tar.
+test('documented Windows extraction handles non-ASCII literal paths and refuses reused destinations',{skip:process.platform!=='win32'},t=>{
+ const f=fixture(t,undefined,"v\u00e9rifi\u00e9 [copy] O'Brien");
+ const manifest=readFileSync(f.manifest);
+ const verified=f.run();
+ assert.ifError(verified.error);assert.equal(verified.status,0,verified.stderr);
+ assert.deepEqual(JSON.parse(verified.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const block=guide.match(/^    \$archive = Read-Host[^\r\n]*\r?\n(?:    [^\r\n]+\r?\n)*/m);
+ assert.ok(block,'documented PowerShell block missing');
+ const script="$ErrorActionPreference='Stop'\nfunction Read-Host([string]$Prompt) { if ($Prompt -eq 'Absolute verified archive path') { return $env:EM_TEST_ARCHIVE }; if ($Prompt -eq 'Absolute new extraction directory path') { return $env:EM_TEST_DESTINATION }; throw 'Unexpected prompt' }\n"+block[0].replace(/^    /gm,'');
+ const encoded=Buffer.from(script,'utf16le').toString('base64');
+ const archive=f.archive;
+ const destination=join(f.dir,"r\u00e9sultat [new] O'Brien");
+ const run=path=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,EM_TEST_ARCHIVE:archive,EM_TEST_DESTINATION:path}});
+ const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
+ assert.equal(readFileSync(join(destination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ const existing=join(f.dir,'existing');mkdirSync(existing);
+ const sentinel=join(existing,'sentinel');writeFileSync(sentinel,'keep');
+ const file=join(f.dir,'file');writeFileSync(file,'keep file');
+ const empty=join(f.dir,'empty');mkdirSync(empty);
+ const missing=join(f.dir,'missing','child');
+ for(const [path,reason] of [
+  [destination,'Choose a new extraction directory'],
+  [existing,'Choose a new extraction directory'],
+  [empty,'Choose a new extraction directory'],
+  [file,'Choose a new extraction directory'],
+  [missing,'Could not exclusively create extraction directory']
+ ]){
+  const bad=run(path);assert.ifError(bad.error);assert.equal(bad.status,1,bad.stderr);
+  assert.ok(bad.stderr.includes(reason),bad.stderr);
+ }
+ assert.deepEqual(readdirSync(empty),[]);
+ assert.equal(readFileSync(join(destination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ assert.equal(existsSync(join(f.dir,'missing')),false);
+ assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
+ assert.equal(existsSync(join(existing,'EmergMesh')),false);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+ assert.deepEqual(readFileSync(f.manifest),manifest);
+});
+
+// Exercise the exact documented streaming subprocess on Linux; native Windows tar
+// remains covered by the Windows-only extraction test above.
+test('documented tar stream propagates extraction and launch failures on Linux',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t,undefined,"v\u00e9rifi\u00e9 [copy] O'Brien");
+ const manifest=readFileSync(f.manifest);
+ const verified=f.run();assert.ifError(verified.error);assert.equal(verified.status,0,verified.stderr);
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$nativeTar \$archive \$destination\r?$/m);
+ assert.ok(command,'documented tar stream command missing');
+ const run=(tar,archive,destination)=>spawnSync(process.execPath,['-e',command[1],'--',tar,archive,destination],{encoding:'utf8',timeout:30000,windowsHide:true});
+ const good=join(f.dir,"r\u00e9sultat [new] O'Brien");mkdirSync(good);
+ const success=run('tar',f.archive,good);assert.ifError(success.error);assert.equal(success.status,0,success.stderr);
+ assert.equal(readFileSync(join(good,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ // Intentionally invalid synthetic tar tests the child failure, not verification.
+ const invalid=join(f.dir,'invalid.tar'),badBytes=Buffer.from('not a tar archive\n');writeFileSync(invalid,badBytes);
+ const bad=join(f.dir,'bad');mkdirSync(bad);
+ const failure=run('tar',invalid,bad);assert.ifError(failure.error);assert.equal(failure.signal,null);
+ assert.ok(Number.isInteger(failure.status)&&failure.status>0,failure.stderr);assert.match(failure.stderr,/tar:/i);
+ const missing=join(f.dir,'missing');mkdirSync(missing);
+ const launch=run(join(f.dir,'nonexistent-tar'),f.archive,missing);assert.ifError(launch.error);
+ assert.equal(launch.status,1,launch.stderr);assert.match(launch.stderr,/ENOENT/);
+ assert.deepEqual(readdirSync(missing),[]);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(invalid),badBytes);
+ assert.deepEqual(readFileSync(f.manifest),manifest);
 });
