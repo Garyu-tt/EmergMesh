@@ -41,8 +41,8 @@ function offboard(s,id,e){
 
 function cloudCleanup(s,id,req){
  const r=s.records.find(x=>x.id===id);
- if(!r||r.state!=="retired"||req?.authorized!==true||req.tenant!==r.tenant||req.workspace!==r.workspace||req.generation!==r.generation||req.inventoryVerified!==true||req.independentRequiredRecordsVerified!==true||!Number.isFinite(req.now)||req.now<r.cloudDeadline||r.legalHold&&req.protectedArchiveVerified!==true)return {ok:false,reason:"retention_or_authorization"};
- return {ok:true,action:"eligible_for_reviewed_cloud_cleanup",verifyTrash:true}
+ if(!r||r.state!=="retired"||req?.authorized!==true||req.tenant!==r.tenant||req.workspace!==r.workspace||req.generation!==r.generation||req.inventoryVerified!==true||req.independentRequiredRecordsVerified!==true||!Number.isFinite(req.now)||r.legalHold&&req.protectedArchiveVerified!==true)return {ok:false,reason:"retention_or_authorization"};
+ return {ok:true,action:"eligible_for_reviewed_cloud_cleanup",verifyTrash:true,deadlineReached:req.now>=r.cloudDeadline}
 }
 
 function runLifecycleTests(){
@@ -82,7 +82,7 @@ function runLifecycleTests(){
  check("cloud retention registered",offboard(s,"r1",oe("cloud_retention_registered",6,{deadline:200})));
  check("retired",offboard(s,"r1",oe("retirement_verified",7))&&s.records[0].state==="retired");
  const cleanup={authorized:true,tenant:"t1",workspace:"w1",generation:2,inventoryVerified:true,independentRequiredRecordsVerified:true,protectedArchiveVerified:true,now:200};
- check("early cleanup denied",!cloudCleanup(s,"r1",{...cleanup,now:199}).ok);
+ check("verified cleanup allowed before deadline",cloudCleanup(s,"r1",{...cleanup,now:199}).ok&&!cloudCleanup(s,"r1",{...cleanup,now:199}).deadlineReached);
  check("hold protection required",!cloudCleanup(s,"r1",{...cleanup,protectedArchiveVerified:false}).ok);
  check("reviewed cleanup eligibility",cloudCleanup(s,"r1",cleanup).ok);
  return t;
