@@ -513,3 +513,31 @@ test('CLI closes the evidence descriptor when a partial read is followed by an e
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
+
+test('CLI closes evidence descriptors when post-read metadata checks throw',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-poststat-error-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
+ assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ for(const target of [file,side])for(const method of ['fstat','lstat']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync,read=fs.readSync,close=fs.closeSync;let watched,eof=false;",
+   "const target="+JSON.stringify(target)+", method="+JSON.stringify(method)+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{const n=read(fd,...args);if(fd===watched&&n===0)eof=true;return n;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched&&eof&&method==='fstat')throw Error('synthetic post-read fstat failure');return fstat(fd,...args);};",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&watched!==undefined&&eof&&method==='lstat')throw Error('synthetic post-read lstat failure');return lstat(path,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('synthetic evidence descriptor closed\\n');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr,'synthetic evidence descriptor closed\nSaved lab report not accepted: synthetic post-read '+method+' failure\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+});
