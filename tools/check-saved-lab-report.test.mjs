@@ -473,7 +473,7 @@ test('CLI assembles short reads and rejects premature EOF for either evidence fi
    writeFileSync(preload,[
     "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync;let watched,calls=0;",
     "const target="+JSON.stringify(target)+",premature="+JSON.stringify(premature)+";",
-    "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+    "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;else if(fd===watched)watched=undefined;return fd;};",
     "fs.readSync=(fd,buffer,offset,length,position)=>{if(fd!==watched)return read(fd,buffer,offset,length,position);calls++;if(premature&&calls>1)return 0;return read(fd,buffer,offset,Math.min(length,1),position);};",
     "process.on('exit',()=>{if(calls<2){process.stderr.write('short-read hook did not run twice');process.exitCode=99;}});",
     "require('node:module').syncBuiltinESMExports();",
