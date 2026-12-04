@@ -383,6 +383,40 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL negotiation retries real BUSY after migration and restores busy timeout',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));old.close();
+  const prepare=DatabaseSync.prototype.prepare;
+  let reader,target,attempts=0,busy=0;
+  // Intercept only the WAL handshake, after openSchema committed. Keep a
+  // real rollback-journal reader alive through two attempts, then release it.
+  DatabaseSync.prototype.prepare=function(sql){
+   if(sql!=='PRAGMA journal_mode=WAL')return prepare.call(this,sql);
+   target=this;
+   if(++attempts===1){
+    reader=new DatabaseSync(path);
+    reader.exec('BEGIN');
+    assert.equal(reader.prepare('SELECT id FROM control_state').get().id,1);
+   }
+   if(attempts===3)reader.exec('COMMIT');
+   const statement=prepare.call(this,sql);
+   return {get(){try{return statement.get()}catch(e){if(e.errcode===5)busy++;throw e}}};
+  };
+  try{
+   const store=use(t,path);
+   assert.equal(attempts,3);
+   assert.equal(busy,2);
+   assert.equal(target.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+  }finally{
+   DatabaseSync.prototype.prepare=prepare;
+   reader?.close();
+  }
+  const db=inspect(t,path);
+  assert.deepEqual(meta(db),[0x454d4347,2]);
+  assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
