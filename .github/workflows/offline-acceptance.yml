@@ -37,3 +37,6 @@ jobs:
 
       - name: Verify independent synthetic recovery
         run: node tools/verify-lab-recovery.mjs
+
+      - name: Verify copied offline candidate evidence
+        run: node --test tools/verify-offline-candidate.test.mjs
