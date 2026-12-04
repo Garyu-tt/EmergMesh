@@ -30,7 +30,7 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
  git('commit','-qam','later fixture');
  writeFileSync(tracked,'dirty\n');
  writeFileSync(join(repo,'untracked.txt'),'untracked synthetic data');
- const run = arg => spawnSync(process.execPath,[script,arg],{
+ const run = (arg, entry=script) => spawnSync(process.execPath,[entry,arg],{
   cwd:root, encoding:'utf8', timeout:15000, windowsHide:true,
   env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
  });
@@ -98,6 +98,25 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
  assert.ifError(empty.error);
  assert.equal(empty.status,0,empty.stderr);
  assert.equal(JSON.parse(empty.stdout).sha256,hashes[0]);
+
+ // A linked checkout must resolve the shared Git attributes file, not
+ // a nonexistent .git directory below its worktree root.
+ const linked=join(root,'linked checkout');
+ git('worktree','add','--detach',linked,pinned);
+ const linkedScript=join(linked,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(linkedScript),{recursive:true});
+ copyFileSync(script,linkedScript);
+ const linkedPass=run(pinned,linkedScript);
+ assert.ifError(linkedPass.error);
+ assert.equal(linkedPass.status,0,linkedPass.stderr);
+ assert.equal(JSON.parse(linkedPass.stdout).sha256,hashes[0]);
+ writeFileSync(infoAttrs,'tracked.txt export-ignore\n');
+ const linkedRefused=run(pinned,linkedScript);
+ assert.ifError(linkedRefused.error);
+ assert.equal(linkedRefused.status,1,linkedRefused.stderr);
+ assert.equal(linkedRefused.stdout,'');
+ assert.match(linkedRefused.stderr,/repository info\/attributes must be absent or empty/);
+ writeFileSync(infoAttrs,'');
 
  // Committed .gitattributes remain authoritative.
  writeFileSync(join(repo,'.gitattributes'),'tracked.txt export-ignore\n');
