@@ -51,11 +51,15 @@ const eventFor=(tenant,requestId,revision,kind='workspace.freeze')=>({id:sha256(
 const pendingEvent=eventFor('east','first',1), completedEvent=eventFor('west','second',2);
 const consumer='synthetic-consumer';
 const digest=sha256('synthetic receipt A'), otherDigest=sha256('synthetic receipt B');
+const thawEvent=eventFor('west','restored-thaw',3,'workspace.thaw');
+const sourceOnlyEvent=eventFor('west','later',3);
+const thawDigest=sha256('synthetic restored thaw receipt');
 // Both digests are deliberately accepted by the synthetic verifier to exercise
 // the store's persisted receipt-conflict rule separately from verification.
 function verifyReceipt(e){
- return e.id===completedEvent.id&&e.tenant===completedEvent.tenant&&e.kind===completedEvent.kind&&
-  e.revision===completedEvent.revision&&e.consumer===consumer&&[digest,otherDigest].includes(e.digest);
+ const matches=(event,digests)=>e.id===event.id&&e.tenant===event.tenant&&e.kind===event.kind&&
+  e.revision===event.revision&&e.consumer===consumer&&digests.includes(e.digest);
+ return matches(completedEvent,[digest,otherDigest])||matches(thawEvent,[thawDigest]);
 }
 function withDelivery(path,fn){
  const store=new ControlStore(path,{authorize:()=>false,transition:()=>({ok:false}),verifyReceipt});
@@ -162,7 +166,6 @@ try{
   assert.deepEqual(await resume.handle(west,thaw),{ok:true,replayed:false,workspace:thawed});
  }finally{resume.close()}
  const resumed=evidence(restored);
- const thawEvent=eventFor('west','restored-thaw',3,'workspace.thaw');
  assert.deepEqual(resumed,{state:3,operations:[...snapshot.operations,operation(thawEvent)],
   outbox:[...snapshot.outbox,{...operation(thawEvent),delivered:0}],reservations:snapshot.reservations});
  const resumedRows=durableRows(restored);
@@ -198,6 +201,41 @@ try{
   assert.deepEqual(store.reserveDelivery(completedEvent,consumer),{ok:true,state:'delivered'});
  });
  assert.deepEqual(durableRows(restored),resumedRows,'replayed thaw must not add or modify durable rows');
+ // A source-only event at the same revision must never be claimable on the
+ // restored branch. Exercise only a synthetic receipt for its own thaw.
+ withDelivery(restored,store=>{
+  assert.deepEqual(store.reserveDelivery(sourceOnlyEvent,consumer),{ok:false,reason:'rejected'});
+  assert.deepEqual(store.finishDelivery(sourceOnlyEvent,consumer,thawDigest),{ok:false,reason:'rejected'});
+ });
+ assert.deepEqual(durableRows(restored),resumedRows,'source-only event must not change restored history');
+ withDelivery(restored,store=>{
+  assert.deepEqual(store.reserveDelivery(thawEvent,consumer),{ok:true,state:'reserved'});
+ });
+ const reservedRows=durableRows(restored);
+ const thawClaim={id:thawEvent.id,consumer,receipt_digest:null};
+ const sortedReceipts=rows=>[...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+ assert.deepEqual(reservedRows,{...resumedRows,receipts:sortedReceipts([...resumedRows.receipts,thawClaim])});
+ withDelivery(restored,store=>{
+  assert.deepEqual(store.reserveDelivery(thawEvent,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(store.finishDelivery(thawEvent,'another-synthetic-consumer',thawDigest),{ok:false,reason:'rejected'});
+  assert.deepEqual(store.finishDelivery(thawEvent,consumer,digest),{ok:false,reason:'unverified'});
+ });
+ assert.deepEqual(durableRows(restored),reservedRows,'refused receipts must not change any durable row');
+ withDelivery(restored,store=>{
+  assert.deepEqual(store.finishDelivery(thawEvent,consumer,thawDigest),{ok:true,replayed:false});
+ });
+ const finishedRows=durableRows(restored);
+ assert.deepEqual(finishedRows,{...resumedRows,
+  outbox:resumedRows.outbox.map(e=>e.id===thawEvent.id?{...e,delivered:1}:e),
+  receipts:sortedReceipts([...resumedRows.receipts,{...thawClaim,receipt_digest:thawDigest}])});
+ withDelivery(restored,store=>{
+  assert.deepEqual(store.pending().map(row),[pendingEvent]);
+  assert.deepEqual(store.reserveDelivery(thawEvent,consumer),{ok:true,state:'delivered'});
+  assert.deepEqual(store.finishDelivery(thawEvent,consumer,thawDigest),{ok:true,replayed:true});
+  assert.deepEqual(store.reserveDelivery(sourceOnlyEvent,consumer),{ok:false,reason:'rejected'});
+  assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reconcile'});
+ });
+ assert.deepEqual(durableRows(restored),finishedRows,'receipt replay must preserve all durable rows');
  assert.equal(existsSync(source),false);
  assert.equal(sha256(readFileSync(artifact)),artifactDigest,'restore must leave the backup artifact unchanged');
  console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
