@@ -49,3 +49,21 @@ test('a file occupying an optional production root is rejected',t=>{
 test('empty production tree remains rejected',t=>{
  const f=fixture(t);f.dir('core');rejected(f.run(),/No production source scanned/);
 });
+
+test('rejects percent-encoded forbidden ESM directory names',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');
+ f.source('core/store.mjs',"import '../%73im/model.mjs';");
+ rejected(f.run(),/Forbidden production dependencies/);
+});
+test('rejects test and spec module URLs with query or fragment suffixes',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.test.mjs');f.source('core/helper.spec.mjs');
+ for(const spec of ['./helper.test.mjs?cache=1','./helper.spec.mjs#fixture','./helper%2etest.mjs']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+});
+test('allows ordinary production ESM URLs with encoded names and suffixes',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.mjs');
+ f.source('core/store.mjs',"import './%68elper.mjs?cache=1#v';");
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
