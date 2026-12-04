@@ -7,7 +7,8 @@ import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-test('exported exact-commit evidence verifies from an independent copied directory',t=>{
+for(const [format,redirect] of [['sha1',false],['sha1',true],['sha256',true]])
+test('exported '+format+' evidence verifies from an independent copied directory'+(redirect?' with caller Git overrides':''),t=>{
  const temp=realpathSync(tmpdir());
  const prefix='emergmesh-candidate-roundtrip-';
  const root=realpathSync(mkdtempSync(join(temp,prefix)));
@@ -20,10 +21,14 @@ test('exported exact-commit evidence verifies from an independent copied directo
  const verifier=fileURLToPath(new URL('./verify-offline-candidate.mjs',import.meta.url));
  copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),exporter);
  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
- git('init','-q');git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');
+ git('init','-q','--object-format='+format);git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');
  writeFileSync(join(repo,'fixture.txt'),'synthetic\n');git('add','fixture.txt');git('commit','-qm','candidate');
  const commit=git('rev-parse','HEAD');
- const run=(script,args)=>spawnSync(process.execPath,[script,...args],{cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}});
+ assert.equal(commit.length,format==='sha1'?40:64);
+ // Neither tool may use caller-selected Git repository or object paths.
+ const overrides=redirect?{GIT_DIR:join(root,'missing.git'),GIT_WORK_TREE:copy,
+  GIT_OBJECT_DIRECTORY:join(root,'missing-objects'),GIT_INDEX_FILE:join(root,'missing-index')}:{};
+ const run=(script,args)=>spawnSync(process.execPath,[script,...args],{cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,env:{...process.env,...overrides,TMPDIR:root,TEMP:root,TMP:root}});
  const exported=run(exporter,[commit]);
  assert.ifError(exported.error);assert.equal(exported.status,0,exported.stderr);
  const evidence=JSON.parse(exported.stdout);
