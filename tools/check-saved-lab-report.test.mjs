@@ -99,6 +99,13 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
  }
  writeFileSync(file,canonical);
  assert.equal(invoke(file).status,0,'unknown nested diagnostics retain their format');
+ const deep='['.repeat(4500)+'{"durationMs":0.25}'+']'.repeat(4500);
+ const nested=canonical.replace('"futureDiagnostic":{"durationMs":0.25}','"futureDiagnostic":'+deep);
+ assert.notEqual(nested,canonical);
+ writeFileSync(file,nested);
+ const acceptedNested=invoke(file);
+ assert.equal(acceptedNested.status,0,acceptedNested.stderr);
+ assert.equal(readFileSync(file,'utf8'),nested);
  writeFileSync(file,valid);
  const ok=invoke(file);
  assert.equal(ok.status,0,ok.stderr);
