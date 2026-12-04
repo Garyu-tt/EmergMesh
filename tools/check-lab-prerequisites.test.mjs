@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -125,7 +125,7 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
    const args=process.argv.slice(2);
    if(args[0]==='--version')console.log('synthetic git version');
    else {
-    assert.equal(process.env.GIT_DIR,undefined);
+    assert.equal(process.env.GIT_DIR,process.cwd());
     assert.equal(process.env.GIT_DEFAULT_HASH,undefined);
     assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
     if(args[0]==='init'){
@@ -157,5 +157,33 @@ test('real Git SHA-256 preflight ignores caller repository and config overrides'
  const checks=report(run([],env),0);
  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
  assert.equal(existsSync(caller),false);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
+
+test('Git preflight isolates ancestor discovery and fallback global config',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-discovery-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const caller=join(root,'caller'),scratch=join(caller,'scratch'),home=join(root,'home'),bin=join(root,'bin');
+ mkdirSync(caller);mkdirSync(scratch);mkdirSync(home);mkdirSync(bin);
+ const real=spawnSync('sh',['-c','command -v git'],{encoding:'utf8'});
+ assert.equal(real.status,0);const git=real.stdout.trim();assert.ok(git.startsWith('/'));
+ const init=spawnSync(git,['init','--quiet',caller],{encoding:'utf8'});assert.equal(init.status,0,init.stderr);
+ const bad='[unterminated\n';
+ const local=join(caller,'.git','config'),global=join(home,'.gitconfig');
+ writeFileSync(local,bad);writeFileSync(global,bad);
+ // Model a Git build that ignores GIT_CONFIG_GLOBAL and discovers configuration during version lookup.
+ writeFileSync(join(bin,'git'),`#!${process.execPath}
+const {spawnSync}=require('node:child_process');
+const env={...process.env};delete env.GIT_CONFIG_GLOBAL;
+const run=args=>spawnSync(${JSON.stringify(git)},args,{env,stdio:'inherit'});
+if(process.argv[2]==='--version'){
+ const config=run(['config','--list']);if(config.status!==0)process.exit(config.status??1);
+}
+const result=run(process.argv.slice(2));process.exitCode=result.status??1;
+`,{mode:0o700});
+ const run=fixture(t,process.versions.node);
+ const checks=report(run([],{...process.env,PATH:bin+':'+process.env.PATH,TMPDIR:scratch,HOME:home,XDG_CONFIG_HOME:home}),0);
+ assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+ assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
  assert.deepEqual(readdirSync(scratch),[]);
 });
