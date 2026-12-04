@@ -264,7 +264,8 @@ if(process.argv[2]==='race-child'){
   const opts={initial:{},authorize:()=>true,transition:state=>{state.changed=true;return outcome}};
   const s=new ControlStore(path,opts);cleanup.get(t).push(s);
   const command={id:'result',kind:'result',expectedRevision:0,args:{}};
-  for(outcome of [Object.assign([1],{ok:true}),Object.create({ok:true}),null,{ok:false}]){
+  const disguisedArray=Object.assign(Object.setPrototypeOf([1],Object.prototype),{ok:true});
+  for(outcome of [Object.assign([1],{ok:true}),disguisedArray,Object.create({ok:true}),null,{ok:false}]){
    assert.deepEqual(s.execute(actor,command),{ok:false,reason:'transition_rejected'});
    assert.deepEqual(s.snapshot(),{revision:0,state:{}});assert.deepEqual(s.pending(),[]);
   }

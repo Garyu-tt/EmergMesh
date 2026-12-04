@@ -38,7 +38,7 @@ function canonical(v){
 // flag. Inspect descriptors before reading any caller-controlled property.
 function successfulResultJson(result){
  if(isProxy(result))throw Error('invalid_json');
- if(!result||typeof result!=='object'||Object.getPrototypeOf(result)!==Object.prototype)return null;
+ if(!result||typeof result!=='object'||Array.isArray(result)||Object.getPrototypeOf(result)!==Object.prototype)return null;
  const ok=Object.getOwnPropertyDescriptor(result,'ok');
  if(!ok)return null;
  if(!Object.hasOwn(ok,'value'))throw Error('invalid_json');
