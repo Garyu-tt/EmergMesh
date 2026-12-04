@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -166,10 +166,13 @@ test('documented extraction mkdir accepts literal paths and refuses reuse',t=>{
  assert.ok(existsSync(destination));
  const sentinel=join(destination,'sentinel');writeFileSync(sentinel,'keep');
  const file=join(root,'file');writeFileSync(file,'keep file');
+ const empty=join(root,'empty');mkdirSync(empty);
  const missing=join(root,'missing','child');
- for(const path of [destination,file,missing]){
+ for(const [path,code] of [[destination,'EEXIST'],[empty,'EEXIST'],[file,'EEXIST'],[missing,'ENOENT']]){
   const bad=run(path);assert.ifError(bad.error);assert.equal(bad.status,1,bad.stderr);
+  assert.ok(bad.stderr.includes(code),bad.stderr);
  }
+ assert.deepEqual(readdirSync(empty),[]);
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(root,'missing')),false);
 });
@@ -194,10 +197,19 @@ test('documented Windows extraction handles non-ASCII literal paths and refuses 
  const existing=join(f.dir,'existing');mkdirSync(existing);
  const sentinel=join(existing,'sentinel');writeFileSync(sentinel,'keep');
  const file=join(f.dir,'file');writeFileSync(file,'keep file');
+ const empty=join(f.dir,'empty');mkdirSync(empty);
  const missing=join(f.dir,'missing','child');
- for(const path of [destination,existing,file,missing]){
-  const bad=run(path);assert.ifError(bad.error);assert.notEqual(bad.status,0,bad.stderr);
+ for(const [path,reason] of [
+  [destination,'Choose a new extraction directory'],
+  [existing,'Choose a new extraction directory'],
+  [empty,'Choose a new extraction directory'],
+  [file,'Choose a new extraction directory'],
+  [missing,'Could not exclusively create extraction directory']
+ ]){
+  const bad=run(path);assert.ifError(bad.error);assert.equal(bad.status,1,bad.stderr);
+  assert.ok(bad.stderr.includes(reason),bad.stderr);
  }
+ assert.deepEqual(readdirSync(empty),[]);
  assert.equal(readFileSync(join(destination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
  assert.equal(existsSync(join(f.dir,'missing')),false);
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
