@@ -167,7 +167,9 @@ test('Git preflight isolates ancestor discovery and fallback global config',{ski
  mkdirSync(caller);mkdirSync(scratch);mkdirSync(home);mkdirSync(bin);
  const real=spawnSync('sh',['-c','command -v git'],{encoding:'utf8'});
  assert.equal(real.status,0);const git=real.stdout.trim();assert.ok(git.startsWith('/'));
- const init=spawnSync(git,['init','--quiet',caller],{encoding:'utf8'});assert.equal(init.status,0,init.stderr);
+ const setupHome=join(root,'setup-home');mkdirSync(setupHome);
+ const setupEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
+ const init=spawnSync(git,['init','--quiet',caller],{encoding:'utf8',cwd:setupHome,env:{...setupEnv,HOME:setupHome,XDG_CONFIG_HOME:setupHome,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(setupHome,'no-global-config')}});assert.equal(init.status,0,init.stderr);
  const bad='[unterminated\n';
  const local=join(caller,'.git','config'),global=join(home,'.gitconfig');
  writeFileSync(local,bad);writeFileSync(global,bad);
