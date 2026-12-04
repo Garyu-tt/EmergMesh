@@ -157,3 +157,29 @@ test('CLI requires exact root version and exit-code literals',t=>{
   const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
  }
 });
+
+
+test('CLI rejects replacement of report and status files between lstat and open',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-replacement-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),replacement=join(dir,'replacement'),preload=join(dir,'replace.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+ for(const target of [file,side]){
+  const good=target===file?valid:'0\n';
+  writeFileSync(target,'invalid');writeFileSync(replacement,good);
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const original=fs.openSync;",
+   "fs.openSync=(path,...args)=>{if(path==="+JSON.stringify(target)+"){",
+   "fs.renameSync(path,path+'.old');fs.renameSync("+JSON.stringify(replacement)+",path);",
+   "}return original(path,...args);};require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
+  assert.equal(readFileSync(target,'utf8'),good);
+  assert.equal(readFileSync(target+'.old','utf8'),'invalid');
+ }
+});
