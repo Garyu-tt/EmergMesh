@@ -10,3 +10,5 @@ Run `node tools/verify-lab-recovery.mjs` from this checkout (Node 22.16.0 in CI)
 This is a lab recovery drill, not an operator command for live databases. A snapshot taken before a real external effect must not become a dispatch source without independent reconciliation. No encrypted or independently hosted backups, key recovery, remote failover, storage power-loss resilience, production rollback, RPO or RTO are verified. A recovery drill pass does not lift the deployment gate.
 
 The synthetic drill compares the received copy to the trusted SHA-256 before opening it. It verifies that a short transfer is refused, then uses a separate intact copy. This checks transfer integrity only; the digest alone does not authenticate the source or authorize recovery to a live target.
+
+After proving the restored rows and old replay are unchanged, the isolated synthetic copy also accepts a separately authorized desired-state thaw. A second reopen replays it without adding another journal or outbox row. No effect is dispatched; the original backup remains unchanged. This does not authorize mutation or dispatch from an actual backup.
