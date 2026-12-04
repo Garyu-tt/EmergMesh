@@ -58,12 +58,18 @@ function checkDurableState(db,version){
   WHERE ob.id IS NULL OR op.tenant<>ob.tenant OR op.kind<>ob.kind OR op.revision<>ob.revision
   LIMIT 1`).get()||db.prepare(`SELECT 1 FROM outbox AS ob LEFT JOIN operations AS op ON op.id=ob.id
   WHERE op.id IS NULL LIMIT 1`).get())throw Error('invalid_outbox_identity');
- // Replay is only defined for a stored successful transition result. Guard
- // JSON functions behind CASE so malformed text never escapes as a SQL error.
- // SQLite JSON lookup takes the first duplicate key; JS parse takes the last.
- if(db.prepare(`SELECT 1 FROM operations WHERE CASE
-  WHEN typeof(result)<>'text' OR instr(result,char(0))>0 OR json_valid(result)<>1 THEN 1
-  ELSE json_type(result,'
+ // Replay must decode a successful transition using the same JSON parser as
+ // execute(). SQL checks raw NUL before the Node SQLite binding can truncate it.
+ // Iterate rather than materializing the entire journal or imposing SQLite
+ // JSON's nesting limit on otherwise valid JavaScript JSON.
+ if(db.prepare("SELECT 1 FROM operations WHERE typeof(result)<>'text' OR instr(result,char(0))>0 LIMIT 1").get())
+  throw Error('invalid_operation_result');
+ for(const {result} of db.prepare('SELECT result FROM operations').iterate()){
+  let decoded;
+  try{decoded=JSON.parse(result)}catch{throw Error('invalid_operation_result')}
+  if(!decoded||typeof decoded!=='object'||Array.isArray(decoded)||!Object.hasOwn(decoded,'ok')||decoded.ok!==true)
+   throw Error('invalid_operation_result');
+ }
  if(version===SCHEMA_VERSION&&db.prepare(`SELECT 1 FROM delivery_receipts AS dr
   JOIN outbox AS ob ON ob.id=dr.id
   WHERE (ob.delivered=0 AND dr.receipt_digest IS NOT NULL)
