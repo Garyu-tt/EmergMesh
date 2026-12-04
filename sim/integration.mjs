@@ -35,6 +35,7 @@ function session(s,subject,r,env,opening=false){
 function power(s,subject,r,env){
  const rec=active(s,r?.workspace),w=s.pool.workloads.find(x=>x.id===r?.workspace);
  if(!rec||!w||rec.tenant!==subject?.tenant||env?.epoch!==w.epoch||env.owner!==w.node)return {ok:false,reason:"inactive_or_stale"};
+ if(s.power.workspaces.find(x=>x.id===r.workspace)?.status==="unknown")return {ok:false,reason:"boot_reconciliation_required"};
  return Power.requestPower(s.power,subject,r,env)
 }
 
@@ -42,7 +43,7 @@ function addSip(s,a,auth){const rec=active(s,a?.workspace);return !!rec&&rec.ten
 
 function observeSip(s,e){
  const a=s.sip.accounts.find(x=>x.id===e?.account),w=s.pool.workloads.find(x=>x.id===a?.workspace);
- return !!a&&a.enabled&&!!active(s,a.workspace)&&!!w&&e.epoch===w.epoch&&e.node===w.node&&Sip.observe(s.sip,e)
+ return !!a&&a.enabled&&!!active(s,a.workspace)&&!!w&&s.access.devices.some(d=>d.id===a.workspace&&d.online&&d.epoch===w.epoch)&&e.epoch===w.epoch&&e.node===w.node&&Sip.observe(s.sip,e)
 }
 
 function invalidate(s,id){
@@ -66,6 +67,8 @@ function relocate(s,id,target,manifest,cache,proof){
 function confirmBoot(s,id,e){
  const r=active(s,id),w=s.pool.workloads.find(x=>x.id===id),d=s.access.devices.find(x=>x.id===id),p=s.power.workspaces.find(x=>x.id===id);
  if(!r||!w||!d||!p||e?.verified!==true||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
+ if(d.online&&p.status==="running")return true;
+ if(d.online||p.status!=="unknown")return false;
  d.online=true;p.status="running";emit(s,"workspace.boot_verified",r);return true
 }
 
@@ -126,7 +129,9 @@ function runIntegrationTests(){
  check("old access revoked after move",!session(s,actor,request,env).ok&&!s.access.sessions[0].active);
  check("old SIP observation invalidated",Sip.health(s.sip,"sip1",13)==="unknown"&&!observeSip(s,{...obs,time:13}));
  check("old boot proof rejected",!confirmBoot(s,"w",{verified:true,node:"n1",epoch:1,tenant:"t1"}));
+ check("unverified destination cannot report healthy SIP",!observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
  check("new boot confirmed",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"}));
+ check("boot replay is idempotent",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"})&&s.events.filter(e=>e.type==="workspace.boot_verified").length===1);
  check("new SIP observation accepted",observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
  const user={valid:true,id:"u",tenant:"t1",capabilities:["workspace.power.restart"]},powerReq={id:"restart1",workspace:"w",action:"restart"},pe={now:20,localAvailable:true,policyFresh:true,storageAvailable:true,owner:"n2",epoch:2,bootGuardValid:true,currentOwnerGrant:true};
  check("power resolves new placement",power(s,user,powerReq,pe).ok);
