@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -58,4 +61,42 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.deepEqual(finishDelivery(db,check,row,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
+
+test('delivery contention refuses before verification and permits retry after lock release',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-delivery-lock-'));
+ const path=join(dir,'fixture.sqlite');
+ const event={id:'locked-event',tenant:'t1',kind:'freeze',revision:1};
+ const consumer='worker',digest='a'.repeat(64);
+ let db,locker,calls=0;
+ const verify=()=>{calls++;return true};
+ const busy=error=>error?.code==='ERR_SQLITE_ERROR'&&error.errcode===5;
+ try{
+  db=new DatabaseSync(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=0');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  locker=new DatabaseSync(path);
+  locker.exec('BEGIN IMMEDIATE');
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),busy);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  assert.equal(calls,0);
+  locker.exec('ROLLBACK');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  locker.exec('BEGIN IMMEDIATE');
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),busy);
+  assert.equal(calls,0);
+  assert.equal(db.prepare('SELECT receipt_digest FROM delivery_receipts').get().receipt_digest,null);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+  locker.exec('ROLLBACK');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.equal(calls,1);
+  assert.equal(locker.prepare('SELECT receipt_digest FROM delivery_receipts').get().receipt_digest,digest);
+  assert.equal(locker.prepare('SELECT delivered FROM outbox').get().delivered,1);
+ }finally{
+  try{locker?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
 });
