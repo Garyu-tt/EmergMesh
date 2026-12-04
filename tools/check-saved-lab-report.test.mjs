@@ -707,11 +707,18 @@ test('CLI refuses malformed UTF-8 even across traced one-byte reads',t=>{
  writeFileSync(side,status);
  writeFileSync(preload,[
   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync,tracked=new Map();",
-  "fs.openSync=(path,...args)=>{if(path===process.argv[3])throw Error('unexpected sidecar open');const fd=open(path,...args);if(path===process.argv[2])tracked.set(fd,[]);return fd;};",
+  "fs.openSync=(path,...args)=>{if(path===process.argv[3]){fs.appendFileSync(process.env.EVIDENCE_READ_TRACE,'sidecar-open\\n');throw Error('unexpected sidecar open');}const fd=open(path,...args);if(path===process.argv[2])tracked.set(fd,[]);return fd;};",
   "fs.readSync=(fd,buffer,offset,length,position)=>{const counts=tracked.get(fd),n=read(fd,buffer,offset,counts?Math.min(length,1):length,position);if(counts)counts.push(n);return n;};",
   "fs.closeSync=fd=>{const counts=tracked.get(fd);close(fd);tracked.delete(fd);if(counts)fs.appendFileSync(process.env.EVIDENCE_READ_TRACE,JSON.stringify(counts)+'\\n');};",
   "require('node:module').syncBuiltinESMExports();",
  ].join('\n'));
+ // Positive control: a valid report reaches the sidecar hook, which must record the attempt.
+ writeFileSync(file,source);writeFileSync(trace,'');
+ const control=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EVIDENCE_READ_TRACE:trace}});
+ assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,1,control.stderr);
+ assert.equal(control.stdout,'');assert.equal(control.stderr,'Saved lab report not accepted: unexpected sidecar open\n');
+ assert.equal(readFileSync(trace,'utf8'),JSON.stringify([...Array(Buffer.byteLength(source)).fill(1),0])+'\nsidecar-open\n');
+ assert.deepEqual(readFileSync(file),Buffer.from(source));assert.deepEqual(readFileSync(side),status);
  for(const invalid of [[0xc0,0xaf],[0xe2,0x82],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80]]){
   const report=Buffer.concat([Buffer.from(prefix),Buffer.from(invalid),Buffer.from(suffix)]);
   writeFileSync(file,report);writeFileSync(trace,'');
