@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {runInNewContext} from 'node:vm';
 
 const actor={id:'admin',tenant:'t1',allowed:true};
 const receipt="a".repeat(64);
@@ -253,6 +254,28 @@ if(process.argv[2]==='open-child'){
   assert.throws(()=>b.finishDelivery(event,'worker',receipt),/verification failed/);
   assert.equal(b.pending().length,1);
   assert.equal(b.reserveDelivery(event,'worker').state,'reconcile');
+ });
+ for(const [label,make] of [
+  ['cross-realm rejected promise',()=>runInNewContext("Promise.reject(new Error('verification unavailable'))")],
+  ['rejected promise with shadowed catch',()=>Object.assign(Promise.reject(Error('verification unavailable')),{catch:null})],
+  ['resolved cross-realm promise',()=>runInNewContext('Promise.resolve(true)')]
+ ])test(label+' cannot acknowledge delivery or leak a rejection',async t=>{
+  const path=fixture(t);
+  const s=new ControlStore(path,{...handlers,verifyReceipt:make});
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:false,reason:'unverified'});
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(s.pending().length,1);
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,0);
+  assert.deepEqual({...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id)},{consumer:'worker',receipt_digest:null});
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
  });
  test('SIGKILL after reservation leaves ambiguous outcome for reconciliation',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());s.close();
