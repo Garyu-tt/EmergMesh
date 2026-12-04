@@ -23,33 +23,38 @@ export function checkReport(report,expectedNode) {
  return {ok:true,node:expectedNode,passedStages:stages.length};
 }
 
-function readReport(path) {
+function readText(path,limit) {
  const stat=lstatSync(path);
- if (!stat.isFile() || stat.size>maxBytes) throw Error('expected a regular report file at most 16 KiB');
+ if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
  const fd=openSync(path,'r');
  try {
-  const data=Buffer.alloc(maxBytes+1);
+  const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
    const count=readSync(fd,data,size,data.length-size,null);
    if(!count)break;
    size+=count;
   }
-  if(size>maxBytes)throw Error('report exceeds 16 KiB');
-  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data.subarray(0,size)));
+  if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
+  return new TextDecoder('utf-8',{fatal:true}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
- const [path,...extra]=process.argv.slice(2);
+ const [path,statusPath,...extra]=process.argv.slice(2);
  if(!path||extra.length){
-  console.error('Usage: node tools/check-saved-lab-report.mjs <gates.json>');
+  console.error('Usage: node tools/check-saved-lab-report.mjs <gates.json> [exit-code.txt]');
   process.exitCode=2;
  }else{
   try{
    const pin=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
    if(!/^\d+\.\d+\.\d+$/.test(pin))throw Error('invalid trusted Node pin');
-   console.log(JSON.stringify(checkReport(readReport(path),'v'+pin)));
+   const result=checkReport(JSON.parse(readText(path,maxBytes)),'v'+pin);
+   if(statusPath!==undefined){
+    if(!/^0(?:\r?\n)?$/.test(readText(statusPath,32)))throw Error('saved process exit code is not canonical zero');
+    result.processExitVerified=true;
+   }
+   console.log(JSON.stringify(result));
   }catch(error){
    console.error('Saved lab report not accepted: '+error.message);
    process.exitCode=1;

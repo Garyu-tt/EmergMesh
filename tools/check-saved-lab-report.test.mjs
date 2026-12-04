@@ -52,4 +52,19 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
  assert.equal(ok.status,0,ok.stderr);
  assert.deepEqual(JSON.parse(ok.stdout),{ok:true,node:pin,passedStages:7});
  assert.equal(readFileSync(file,'utf8'),valid);
+ const side=join(dir,'exit-code.txt');
+ assert.equal(invoke(file,side).status,1);
+ for(const value of ['7\n','00','0 0','0\n7\n','0'.repeat(33)]){
+  writeFileSync(side,value);
+  const refused=invoke(file,side);
+  assert.equal(refused.status,1);
+  assert.equal(refused.stdout,'');
+ }
+ for(const value of ['0\n','0\r\n']){
+  writeFileSync(side,value);
+  const checked=invoke(file,side);
+  assert.equal(checked.status,0,checked.stderr);
+  assert.deepEqual(JSON.parse(checked.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(side,'utf8'),value);
+ }
 });
