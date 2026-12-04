@@ -1,4 +1,4 @@
-# R04–R05 delivery plan — 4–9 December 2026
+# R04вЂ“R05 delivery plan вЂ” 4вЂ“9 December 2026
 
 Status: proposed target milestones, not a promise or approval for live deployment. Dates Europe/Sofia. Monday 7 December is the first candidate checkpoint; Wednesday 9 December is a go/no-go checkpoint for a limited pilot. Scope is reduced before quality gates are relaxed. If a blocker remains, deliver a lab candidate and record a NO-GO rather than deploy.
 
@@ -29,3 +29,5 @@ P2: advanced autonomy, voice conversion/translation benchmarking, broad automati
 
 ## Release evidence
 Each milestone records exact SHA, requirements and pass/fail/blocked evidence, actual runtime versions, CI run, reviewer, residual risks, rollback and supported scope. Security/recovery/isolation defects are stop-ship. Set quantitative SLOs from measured lab baseline and business constraints; do not fabricate measurements. All servers remain untouched unless explicitly approved. Branch remains draft until independent acceptance and merge authorization. 
+
+For the December 7 lab checkpoint, use the [offline candidate operator handoff](offline-candidate-handoff.md).
