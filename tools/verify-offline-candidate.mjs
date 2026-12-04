@@ -12,7 +12,17 @@ async function regular(path) {
  const fd = await open(path,'r');
  try {
   const stat = await fd.stat();
-  if (!stat.isFile() || before.dev !== stat.dev || before.ino !== stat.ino) throw Error('file changed');
+  if (!stat.isFile()) throw Error('file changed');
+  // Windows path-based stat and handle-based stat can report different file
+  // identities (notably on Node 22). This tool assumes a stable trusted directory.
+  if (process.platform === 'win32') {
+   const after = await lstat(path);
+   if (!after.isFile() || before.size !== after.size ||
+       before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs ||
+       stat.size !== after.size) throw Error('file changed');
+  } else if (before.dev !== stat.dev || before.ino !== stat.ino) {
+   throw Error('file changed');
+  }
   return fd;
  } catch (e) { await fd.close(); throw e; }
 }
