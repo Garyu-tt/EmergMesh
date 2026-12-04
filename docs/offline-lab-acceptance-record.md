@@ -71,7 +71,11 @@ Where included, record the extended thaw evidence: cross-tenant denial despite t
 For each failed run, record the exact commit, OS, workflow step, first
 failed gate and failing test or error. Mark later gates or workflow steps
 **NOT RUN** if the runner stopped before reaching them. The PR title or
-the changed file is not the failure location.
+changed-file list alone does not establish the failure location; a changed
+file may be the cause when supported by the logs or other evidence.
+If setup fails or the run is interrupted before a gate fails, record that
+error or interruption separately rather than inventing a failed gate.
+Mark unreached gates NOT RUN and leave the lab disposition BLOCKED.
 
 For example, the [Linux run for PR #222](https://github.com/Garyu-tt/EmergMesh/actions/runs/47413672100/job/145323608627)
 failed in Storage and gateway: concurrent SQLite v0 migration reported
