@@ -1,10 +1,13 @@
 import {createHash} from 'node:crypto';
 import {ControlStore} from '../core/store.mjs';
 
-const GET='workspace.get', FREEZE='workspace.freeze';
+const GET='workspace.get', FREEZE='workspace.freeze', THAW='workspace.thaw';
+const isWrite=kind=>kind===FREEZE||kind===THAW;
+const writeKeys=['expectedEpoch','kind','requestId','version','workspaceId'];
 const publicKeys={
  [GET]:['kind','version','workspaceId'],
- [FREEZE]:['expectedEpoch','kind','requestId','version','workspaceId']
+ [FREEZE]:writeKeys,
+ [THAW]:writeKeys
 };
 const denied=()=>({ok:false,reason:'denied'});
 const invalid=()=>({ok:false,reason:'invalid_request'});
@@ -13,9 +16,9 @@ const epoch=x=>Number.isSafeInteger(x)&&x>=0;
 function decode(input){
  if(!input||Object.getPrototypeOf(input)!==Object.prototype)return null;
  const {kind,version,workspaceId,requestId,expectedEpoch}=input;
- if(version!==1||(kind!==GET&&kind!==FREEZE)||!id(workspaceId))return null;
+ if(version!==1||(kind!==GET&&!isWrite(kind))||!id(workspaceId))return null;
  if(Object.keys(input).sort().join(',')!==publicKeys[kind].join(','))return null;
- if(kind===FREEZE&&(!id(requestId)||!epoch(expectedEpoch)))return null;
+ if(isWrite(kind)&&(!id(requestId)||!epoch(expectedEpoch)))return null;
  return {kind,workspaceId,requestId,expectedEpoch};
 }
 function workspace(state,key){
@@ -33,10 +36,11 @@ function allowed(p,kind,key,state){
 }
 function project(key,w){return {workspaceId:key,epoch:w.epoch,active:w.active}}
 function trustedTransition(state,kind,args,p){
- if(kind!==FREEZE||!allowed(p,kind,args.workspaceId,state))return {ok:false};
+ if(!isWrite(kind)||!allowed(p,kind,args.workspaceId,state))return {ok:false};
  const w=workspace(state,args.workspaceId);
- if(!w.active||w.epoch!==args.expectedEpoch||w.epoch===Number.MAX_SAFE_INTEGER)return {ok:false};
- w.active=false;
+ const nextActive=kind===THAW;
+ if(w.active===nextActive||w.epoch!==args.expectedEpoch||w.epoch===Number.MAX_SAFE_INTEGER)return {ok:false};
+ w.active=nextActive;
  w.epoch++;
  return {ok:true,workspace:project(args.workspaceId,w)};
 }
@@ -49,7 +53,7 @@ function operationId(p,req){
 export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
  if(typeof verifyPrincipal!=='function')throw TypeError('trusted_principal_verifier_required');
  const store=new ControlStore(path,{initial,
-  authorize:(p,r,state)=>r.kind===FREEZE&&allowed(p,r.kind,r.args.workspaceId,state),
+  authorize:(p,r,state)=>isWrite(r.kind)&&allowed(p,r.kind,r.args.workspaceId,state),
   transition:trustedTransition});
  return Object.freeze({
   async handle(context,input){

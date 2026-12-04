@@ -30,7 +30,10 @@ function setup(t){
  const counts=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
   return ['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n);
  }finally{db.close()}};
- return {api:reopen(),reopen,close,counts,grants};
+ const outboxKinds=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
+  return db.prepare('SELECT kind FROM outbox ORDER BY revision').all().map(row=>row.kind);
+ }finally{db.close()}};
+ return {api:reopen(),reopen,close,counts,grants,outboxKinds};
 }
 test('requires a verifier; does not infer identity from public fields',async t=>{
  assert.throws(()=>openWorkspaceGateway(':memory:'),/trusted_principal_verifier_required/);
@@ -126,4 +129,37 @@ test('verifier failure and invalid grants fail closed without creating effects',
  grants.set(ctxA,{id:'operator',tenant:'red',grants:null});
  assert.deepEqual(await api.handle(ctxA,freeze()),denial);
  assert.deepEqual(counts(),[0,0]);
+});
+
+test('thaw requires its own grant, current epoch and inactive desired state',async t=>{
+ const {api,counts,grants}=setup(t);
+ const thaw=(workspaceId='a',requestId='thaw-a',expectedEpoch=8)=>({...freeze(workspaceId,requestId,expectedEpoch),kind:'workspace.thaw'});
+ assert.deepEqual(await api.handle(ctxA,thaw()),denial);
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ grants.set(ctxB,who('blue','a',['workspace.thaw']));
+ assert.deepEqual(await api.handle(ctxB,thaw()),denial);
+ grants.set(ctxA,who('red','a',[G,'workspace.thaw']));
+ assert.deepEqual(await api.handle(ctxA,thaw('a','stale',7)),conflict);
+ assert.deepEqual(await api.handle(ctxA,{...thaw(),expectedEpoch:-1}),invalid);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(ctxA,thaw()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:9,active:true}});
+ assert.deepEqual(await api.handle(ctxA,thaw('a','already-active',9)),conflict);
+ assert.deepEqual(counts(),[2,2]);
+});
+test('thaw survives restart and replays only with its current grant',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ grants.set(ctxA,who('red','a',[G,F,'workspace.thaw']));
+ const thaw={...freeze('a','thaw-new',8),kind:'workspace.thaw'};
+ const workspace={workspaceId:'a',epoch:9,active:true};
+ assert.equal((await api.handle(ctxA,freeze())).ok,true);
+ assert.deepEqual(await api.handle(ctxA,{...thaw,requestId:'r1'}),conflict);
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace});
+ close(api);
+ const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace});
+ assert.deepEqual(await next.handle(ctxA,thaw),{ok:true,replayed:true,workspace});
+ grants.set(ctxA,who('red','a',[G,F]));
+ assert.deepEqual(await next.handle(ctxA,thaw),denial);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,'workspace.thaw']);
 });

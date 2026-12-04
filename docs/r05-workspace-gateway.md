@@ -5,7 +5,10 @@ This is the first offline API slice, not a network listener or a production iden
 The v1 request envelope accepts exactly:
 - {version: 1, kind: "workspace.get", workspaceId}
 - {version: 1, kind: "workspace.freeze", workspaceId, requestId, expectedEpoch}
+- {version: 1, kind: "workspace.thaw", workspaceId, requestId, expectedEpoch}
 
 Reads expose only workspaceId, epoch and active. Cross-tenant, unassigned and missing targets return the same denial. Freezing changes desired state and increments the workspace epoch, committing state, operation and outbox atomically. It does not stop a VM, terminate a session or dispatch anything. Authorization is checked again against the locked store state and precedes replay. Scoped request IDs avoid tenant collisions. Global revision, owner and secret references stay internal. Stale/changed writes fail without creating an outbox event. A replay returns the prior accepted projection, not a fresh read.
+
+Thaw is the converse desired-state change: it requires its own workspace.thaw grant, an inactive workspace and the current epoch, records an operation and outbox entry, then projects active=true with the next epoch. A freeze grant alone never permits thaw. Stale or already-active requests conflict without new writes; exact retries require current permission. This is control-plane intent only, not VM start or session restoration.
 
 No storage migration is required. Rollback means stopping use of the gateway, not undoing committed desired state; reconcile any such state with the trusted store operator. Before pilot: real identity and scope verification, end-to-end revoke/expiry acceptance, durable effect handling and audit, restore, and independent review.
