@@ -59,3 +59,24 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('delivery identities reject lossy SQLite text before SQL and preserve valid Unicode',t=>{
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const never=()=>{throw Error('unexpected verifier')};
+ for(const bad of ['a\0b','\ud800','\udc00','x'.repeat(129),'😀'.repeat(65)]){
+  for(const key of ['id','tenant','kind']){
+   const malformed={...event,[key]:bad};
+   assert.deepEqual(reserveDelivery(noSQL,never,malformed,'worker'),rejected);
+   assert.deepEqual(finishDelivery(noSQL,never,malformed,'worker',digest),rejected);
+  }
+  assert.deepEqual(reserveDelivery(noSQL,never,event,bad),rejected);
+  assert.deepEqual(finishDelivery(noSQL,never,event,bad,digest),rejected);
+ }
+ const db=fixture(t),id='😀'.repeat(64),consumer='é'.repeat(128);
+ const unicode={id,tenant:'租户',kind:'move',revision:3};
+ db.prepare('INSERT INTO outbox (id,tenant,kind,revision) VALUES (?,?,?,?)').run(id,unicode.tenant,unicode.kind,unicode.revision);
+ assert.deepEqual(reserveDelivery(db,verify,unicode,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,e=>{assert.deepEqual(e,{...unicode,consumer,digest});return true},unicode,consumer,digest),{ok:true,replayed:false});
+ assert.deepEqual({...db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').get()},{id,consumer,receipt_digest:digest});
+ assert.deepEqual(finishDelivery(db,verify,unicode,consumer,digest),{ok:true,replayed:true});
+});
