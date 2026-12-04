@@ -280,10 +280,11 @@ test('POSIX CLI rejects evidence pathname replacement after descriptor validatio
   const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
   writeFileSync(replacement,bad);
   // Swap only on the final pathname check, after the second descriptor fstat.
+  // Match size and timestamps independently of the real dev/ino identity.
   writeFileSync(preload,[
-   "const fs=require('node:fs');const lstat=fs.lstatSync;let checks=0;",
+   "const fs=require('node:fs');const lstat=fs.lstatSync;let checks=0,original;",
    "const target="+JSON.stringify(target)+",replacement="+JSON.stringify(replacement)+";",
-   "fs.lstatSync=(path,...args)=>{if(path===target&&++checks===2){fs.renameSync(path,path+'.old');fs.renameSync(replacement,path);}return lstat(path,...args);};",
+   "fs.lstatSync=(path,...args)=>{if(path!==target)return lstat(path,...args);if(++checks===1){original=lstat(path,...args);return original;}if(checks===2){fs.renameSync(path,path+'.old');fs.renameSync(replacement,path);const stat=lstat(path,...args);if(stat.size!==original.size||(stat.dev===original.dev&&stat.ino===original.ino))throw Error('invalid identity probe');stat.mtimeMs=original.mtimeMs;stat.ctimeMs=original.ctimeMs;return stat;}return lstat(path,...args);};",
    "require('node:module').syncBuiltinESMExports();",
   ].join('\n'));
   const result=invoke('--require',preload);
