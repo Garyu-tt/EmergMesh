@@ -6,7 +6,7 @@ function checkCommand(command){
   encoding:'utf8',timeout:5000,killSignal:'SIGKILL',maxBuffer:65536,windowsHide:true
  });
  if(result.error||result.status!==0){
-  return {ok:false,reason:result.error?.code??'exit-'+result.status};
+  return {ok:false,reason:result.error?.code??(result.signal?'signal-'+result.signal:'exit-'+result.status)};
  }
  const version=result.stdout.trim().split(/\r?\n/)[0];
  return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
