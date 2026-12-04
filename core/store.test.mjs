@@ -227,6 +227,44 @@ if(process.argv[2]==='open-child'){
   assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
   assert.deepEqual(s.pending(),[]);
  });
+ test('policy cannot persist unrelated workspace changes or alter transition input',t=>{
+  const path=fixture(t);
+  const initial={workspaces:{...handlers.initial.workspaces,other:{tenant:'t2',owner:'n9',epoch:1,active:true}}};
+  const s=new ControlStore(path,{...handlers,initial,authorize:(subject,request,state)=>{
+   const allowed=handlers.authorize(subject,request,state);
+   state.workspaces.other.owner='unexpected';
+   state.workspaces.w.epoch=99;
+   return allowed;
+  }});
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.snapshot().state.workspaces.other,initial.workspaces.other);
+   assert.equal(s.snapshot().state.workspaces.w.epoch,2);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+   assert.equal(s.pending().length,1);
+   assert.equal(s.execute(actor,req()).replayed,true);
+   assert.equal(s.snapshot().revision,1);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,handlers);
+  try{
+   assert.deepEqual(reopened.snapshot().state.workspaces.other,initial.workspaces.other);
+   assert.equal(reopened.snapshot().state.workspaces.w.epoch,2);
+   assert.equal(reopened.pending().length,1);
+  }finally{reopened.close()}
+ });
+ test('policy mutations cannot turn a rejected transition into a commit',t=>{
+  const s=new ControlStore(fixture(t),{...handlers,authorize:(_subject,_request,state)=>{
+   state.workspaces.w.epoch=99;
+   return true;
+  }});
+  try{
+   const r=req();
+   assert.equal(s.execute(actor,{...r,args:{...r.args,epoch:99}}).reason,'transition_rejected');
+   assert.equal(s.snapshot().revision,0);
+   assert.equal(s.snapshot().state.workspaces.w.epoch,1);
+   assert.deepEqual(s.pending(),[]);
+  }finally{s.close()}
+ });
  for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
   const path=fixture(t);const init=new ControlStore(path,handlers);init.close();
   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'crash-child',path,phase],{timeout:10000});
