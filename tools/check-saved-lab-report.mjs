@@ -37,15 +37,16 @@ export function checkReport(report,expectedNode) {
 function readText(path,limit,ignoreBOM=false) {
  const stat=lstatSync(path);
  if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- // On Linux, do not follow a replacement symlink or block opening a FIFO.
- const flags=process.platform==='linux'?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
+ // On POSIX, refuse to follow a replacement symlink or block opening a FIFO.
+ const posix=process.platform!=='win32';
+ if(posix&&(!constants.O_NOFOLLOW||!constants.O_NONBLOCK))throw Error('safe evidence open flags unavailable');
+ const flags=posix?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
  const fd=openSync(path,flags);
  try {
   const opened=fstatSync(fd);
   const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
-  if(!opened.isFile()||opened.size!==stat.size||
-     (process.platform!=='win32'&&
-      (opened.dev!==stat.dev||opened.ino!==stat.ino||!sameMetadata(stat,opened))))throw Error('evidence file changed');
+  if(!opened.isFile()||!sameMetadata(stat,opened)||
+     (posix&&(opened.dev!==stat.dev||opened.ino!==stat.ino)))throw Error('evidence file changed');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
