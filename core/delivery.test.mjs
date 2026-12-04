@@ -71,7 +71,20 @@ test('nested delivery attempts cannot end the outer verification transaction',t=
  for(const completed of [false,true]){
   const before=snapshot();
   for(const attempt of attempts){
-   assert.throws(()=>finishDelivery(db,attempt,event,'worker',digest),/within a transaction/);
+   // Inject a real write immediately after the outer BEGIN succeeds, before
+   // the verifier runs; the nested call uses the same native connection.
+   const outer={prepare:db.prepare.bind(db),exec(sql){
+    db.exec(sql);
+    if(sql==='BEGIN IMMEDIATE')assert.equal(db.prepare("UPDATE outbox SET kind='probe' WHERE id='second'").run().changes,1);
+   }};
+   let failedCalls=0;
+   assert.throws(()=>finishDelivery(outer,()=>{
+    failedCalls++;
+    assert.equal(db.prepare("SELECT kind FROM outbox WHERE id='second'").get().kind,'probe');
+    assert.equal(db.prepare("UPDATE delivery_receipts SET consumer='probe' WHERE id='second'").run().changes,1);
+    return attempt();
+   },event,'worker',digest),/within a transaction/);
+   assert.equal(failedCalls,1);
    assert.deepEqual(snapshot(),before);
    assert.equal(db.isTransaction,false);
   }
