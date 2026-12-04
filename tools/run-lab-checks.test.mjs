@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 
@@ -237,11 +237,25 @@ for(const exitCode of [0,7])test(`documented shell preserves evidence for native
  const script=join(root,windows?'capture.ps1':'capture.sh');
  writeFileSync(script,windows?`$ErrorActionPreference = 'Stop'\n$PSNativeCommandUseErrorActionPreference = $true\n${match[1]}\nif (-not $PSNativeCommandUseErrorActionPreference -or $ErrorActionPreference -ne 'Stop') { throw 'caller preference changed' }\n`: `set -eu\n${match[1]}\n`);
  const env={...process.env};delete env.NODE_TEST_CONTEXT;
- const result=spawnSync(windows?'pwsh':'sh',windows?['-NoProfile','-NonInteractive','-File',script]:[script],{cwd,env,encoding:'utf8',timeout:15000,windowsHide:true});
+ const capture=()=>spawnSync(windows?'pwsh':'sh',windows?['-NoProfile','-NonInteractive','-File',script]:[script],{cwd,env,encoding:'utf8',timeout:15000,windowsHide:true});
+ const result=capture();
  assert.ifError(result.error);assert.equal(result.signal,null);
  assert.equal(result.status,windows?0:exitCode,result.stderr);
  const evidence=join(root,'evidence');
  assert.deepEqual(JSON.parse(readFileSync(join(evidence,'gates.json'),'utf8')),{exitCode});
  assert.equal(readFileSync(join(evidence,'gates.stderr'),'utf8').trim(),'fixture stderr');
  assert.equal(readFileSync(join(evidence,'exit-code.txt'),'utf8').trim(),String(exitCode));
+ if(exitCode!==0){
+  // A second run must retain the original failed evidence, not replace
+  // it with the output of a later program invocation.
+  const files=['gates.json','gates.stderr','exit-code.txt'].map(file=>join(evidence,file));
+  const saved=files.map(file=>readFileSync(file));
+  writeFileSync(join(tools,'run-lab-checks.mjs'),"import {writeFileSync} from 'node:fs'; writeFileSync('relaunched','yes'); console.log('{}');\n");
+  const repeat=capture();
+  assert.ifError(repeat.error);
+  assert.equal(repeat.signal,null);
+  assert.equal(repeat.status,1,repeat.stderr);
+  assert.equal(existsSync(join(cwd,'relaunched')),false);
+  files.forEach((file,index)=>assert.deepEqual(readFileSync(file),saved[index]));
+ }
 });
