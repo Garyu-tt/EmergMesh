@@ -10,13 +10,39 @@ const denied=()=>({ok:false,reason:'denied'});
 const invalid=()=>({ok:false,reason:'invalid_request'});
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(x);
 const epoch=x=>Number.isSafeInteger(x)&&x>=0;
+const plain=value=>value!==null&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype;
+const MAX_GRANTS=256;
+function field(record,key){
+ const descriptor=Object.getOwnPropertyDescriptor(record,key);
+ return descriptor?.enumerable&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
+}
 function decode(input){
- if(!input||Object.getPrototypeOf(input)!==Object.prototype)return null;
- const {kind,version,workspaceId,requestId,expectedEpoch}=input;
+ if(!plain(input))return null;
+ const kind=field(input,'kind'),version=field(input,'version'),workspaceId=field(input,'workspaceId');
  if(version!==1||(kind!==GET&&kind!==FREEZE)||!id(workspaceId))return null;
- if(Object.keys(input).sort().join(',')!==publicKeys[kind].join(','))return null;
- if(kind===FREEZE&&(!id(requestId)||!epoch(expectedEpoch)))return null;
+ const keys=Reflect.ownKeys(input);
+ const expected=publicKeys[kind];
+ if(keys.length!==expected.length||!expected.every(k=>keys.includes(k)))return null;
+ if(kind===GET)return {kind,workspaceId};
+ const requestId=field(input,'requestId'),expectedEpoch=field(input,'expectedEpoch');
+ if(!id(requestId)||!epoch(expectedEpoch))return null;
  return {kind,workspaceId,requestId,expectedEpoch};
+}
+function boundedPrincipal(value){
+ if(!plain(value))return null;
+ const actor=field(value,'id'),tenant=field(value,'tenant'),grants=field(value,'grants');
+ if(!id(actor)||!id(tenant)||!Array.isArray(grants))return null;
+ const length=Object.getOwnPropertyDescriptor(grants,'length')?.value;
+ if(!Number.isSafeInteger(length)||length<0||length>MAX_GRANTS)return null;
+ const result=[];
+ for(let i=0;i<length;i++){
+  const grant=field(grants,String(i));
+  if(!plain(grant))return null;
+  const kind=field(grant,'kind'),workspaceId=field(grant,'workspaceId');
+  if((kind!==GET&&kind!==FREEZE)||!id(workspaceId))return null;
+  result.push({kind,workspaceId});
+ }
+ return {id:actor,tenant,grants:result};
 }
 function workspace(state,key){
  const set=state?.workspaces;
@@ -58,9 +84,8 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
    if(!request)return invalid();
    let principal;
    try{
-    const p=await verifyPrincipal(context);
-    if(!id(p?.id)||!id(p.tenant)||!Array.isArray(p.grants))return denied();
-    principal={id:p.id,tenant:p.tenant,grants:p.grants.map(g=>({kind:g?.kind,workspaceId:g?.workspaceId}))};
+    principal=boundedPrincipal(await verifyPrincipal(context));
+    if(!principal)return denied();
    }catch{return denied()}
    const {kind,workspaceId,expectedEpoch}=request;
    try{

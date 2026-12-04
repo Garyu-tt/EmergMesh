@@ -90,3 +90,34 @@ test('verifier failure and invalid grants fail closed without creating effects',
  assert.deepEqual(await api.handle(ctxA,freeze()),denial);
  assert.deepEqual(counts(),[0,0]);
 });
+
+test('request fields must be enumerable own data and match the exact protocol shape',async t=>{
+ const {api,counts}=setup(t);
+ let calls=0;
+ const descriptor=Object.defineProperty(freeze(),'expectedEpoch',{enumerable:true,get(){calls++;return 7}});
+ const hidden=Object.defineProperty(get(),'note',{value:'synthetic'});
+ const tagged={...get(),[Symbol('synthetic')]:true};
+ for(const input of [descriptor,hidden,tagged]){
+  assert.deepEqual(await api.handle(ctxA,input),invalid);
+ }
+ assert.equal(calls,0);
+ assert.deepEqual(counts(),[0,0]);
+});
+test('verifier grant normalization is bounded and never uses malformed grants',async t=>{
+ const {api,grants,counts}=setup(t);
+ const complete=who('red','a');
+ const validGrant=complete.grants[0];
+ grants.set(ctxA,{...complete,grants:Array.from({length:256},()=>validGrant)});
+ assert.equal((await api.handle(ctxA,get())).ok,true);
+ const tooMany=[...Array.from({length:256},()=>validGrant),validGrant];
+ const sparse=[validGrant,,validGrant];
+ const invalidGrant={kind:'unknown',workspaceId:'a'};
+ let read=0;
+ const computed={kind:G,get workspaceId(){read++;return 'a'}};
+ for(const list of [tooMany,sparse,[validGrant,invalidGrant],[computed]]){
+  grants.set(ctxA,{...complete,grants:list});
+  assert.deepEqual(await api.handle(ctxA,get()),denial);
+ }
+ assert.equal(read,0);
+ assert.deepEqual(counts(),[0,0]);
+});
