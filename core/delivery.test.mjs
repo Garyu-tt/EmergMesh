@@ -78,3 +78,30 @@ test('reservation refuses a silently suppressed receipt insert and permits retry
  assert.deepEqual(snapshot().receipts,[Object.assign(Object.create(null),{id:'first',consumer:'worker',receipt_digest:digest}),...before.receipts]);
  db.exec('BEGIN IMMEDIATE; ROLLBACK');
 });
+
+test('reservation verifies the actual pending claim and event after INSERT',async t=>{
+ for(const [name,mutation] of [
+  ['deleted',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['reassigned',"UPDATE delivery_receipts SET consumer='intruder' WHERE id=NEW.id"],
+  ['completed',`UPDATE delivery_receipts SET receipt_digest='${digest}' WHERE id=NEW.id`],
+  ['delivered',"UPDATE outbox SET delivered=1 WHERE id=NEW.id"],
+  ['changed identity',"UPDATE outbox SET tenant='wrong' WHERE id=NEW.id"]
+ ])await t.test(name,sub=>{
+  const db=fixture(sub),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+  const before=snapshot();
+  db.exec(`CREATE TRIGGER corrupt_reservation AFTER INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN ${mutation}; END`);
+  assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec('DROP TRIGGER corrupt_reservation');
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot().outbox,before.outbox.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{delivered:1}):row));
+  assert.deepEqual(snapshot().receipts,[Object.assign(Object.create(null),{id:'first',consumer:'worker',receipt_digest:digest}),...before.receipts]);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ });
+});
