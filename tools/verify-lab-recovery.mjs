@@ -69,12 +69,23 @@ function evidence(path){
   return {state,operations,outbox,reservations};
  });
 }
+// Compare complete logical rows, including the state payload and replay
+// fingerprint/result/actor omitted by the compact fixture assertions above.
+// The drill owns all writers, so no concurrent mutation occurs during these reads.
+function durableRows(path){
+ return withDb(path,{readOnly:true},db=>({
+  state:db.prepare('SELECT * FROM control_state ORDER BY id').all().map(row),
+  operations:db.prepare('SELECT * FROM operations ORDER BY revision').all().map(row),
+  outbox:db.prepare('SELECT * FROM outbox ORDER BY revision').all().map(row),
+  receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all().map(row)
+ }));
+}
 const operation=({id,tenant,revision})=>({id,tenant,revision});
 
 try{
  mkdirSync(primary);mkdirSync(isolated);
  const writer=openWorkspaceGateway(source,{initial,verifyPrincipal});
- let snapshot, artifactDigest;
+ let snapshot, durableSnapshot, artifactDigest;
  try{
   withDb(source,{},db=>db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get());
   assert.deepEqual(await writer.handle(east,freeze('desk-east','first')),
@@ -87,7 +98,9 @@ try{
    assert.deepEqual(store.finishDelivery(completedEvent,consumer,digest),{ok:true,replayed:false});
   });
   assert.ok(statSync(source+'-wal').size>32,'expected committed frames in the live WAL');
+  durableSnapshot=durableRows(source);
   withDb(source,{readOnly:true},db=>db.prepare('VACUUM INTO ?').run(artifact));
+  assert.deepEqual(durableRows(artifact),durableSnapshot,'backup must preserve every committed row value');
   assert.equal(existsSync(artifact+'-wal'),false);
   snapshot=evidence(artifact);
   const ops=[pendingEvent,completedEvent].map(operation);
@@ -97,6 +110,7 @@ try{
   artifactDigest=sha256(readFileSync(artifact));
   assert.equal((await writer.handle(west,freeze('desk-later','later'))).ok,true);
   assert.equal(evidence(source).state,3);
+  assert.notDeepEqual(durableRows(source),durableSnapshot,'later source commit must change durable evidence');
  }finally{writer.close()}
 
  renameSync(primary,join(root,'source-offline'));
@@ -112,6 +126,7 @@ try{
  assert.equal(existsSync(rejected+'-wal'),false);
  assert.equal(existsSync(rejected+'-shm'),false);
  assert.deepEqual(evidence(copyVerified(artifact,restored,artifactDigest)),snapshot);
+ assert.deepEqual(durableRows(restored),durableSnapshot,'restored rows must match the backup boundary');
  withDelivery(restored,store=>{
   assert.deepEqual(store.pending().map(row),[pendingEvent]);
   assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reconcile'});
@@ -133,10 +148,11 @@ try{
    {ok:true,replayed:true,workspace:{workspaceId:'desk-west',active:false,epoch:1}});
  }finally{ready.close()}
  assert.deepEqual(evidence(restored),snapshot,'replay must not modify the journal, outbox or receipt records');
+ assert.deepEqual(durableRows(restored),durableSnapshot,'replay must not modify any durable row value');
  assert.equal(sha256(readFileSync(artifact)),artifactDigest,'restore must leave the backup artifact unchanged');
  console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
   journalRows:2,outboxRows:2,sourcePathUnavailable:true,outboxReservation:'reconcile',completedReceipt:'replay_and_conflict',
-  backupUnchanged:true,shortTransferRefused:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
+  backupUnchanged:true,completeRowsPreserved:true,shortTransferRefused:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
 }finally{
  rmSync(root,{recursive:true,force:true});
 }
