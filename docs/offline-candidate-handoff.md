@@ -21,7 +21,7 @@ node --test core/store.test.mjs api/workspace-gateway.test.mjs core/wal-snapshot
 node tools/verify-lab-recovery.mjs
 ```
 
-If the selected commit uses a shared acceptance command, run that command instead of the baseline list. Do not assume proposed scripts exist. Independently record the workspace evidence: scoped read, desired-state freeze, replay after restart, and a different tenant denied. The baseline gateway and recovery suites exercise these with synthetic identities and storage; a human workspace with remote desktop, microphone and SIP is **not run** by those suites.
+If the selected commit uses a shared acceptance command, run that command instead of the baseline list. Do not assume proposed scripts exist. Independently record the workspace evidence: scoped read, desired-state freeze, replay after restart, and a different tenant denied. Where included in the selected commit, record synthetic grant revocation in the operator walkthrough: the list becomes empty, get and retry are denied, and restoring the grant allows the original replay without a new state transition. The baseline gateway and recovery suites exercise these with synthetic identities and storage; a human workspace with remote desktop, microphone and SIP is **not run** by those suites.
 
 The recovery drill must show that the restored copy opens without the original database path, that an unresolved delivery stays in reconciliation, and that replay does not duplicate the command. An offline freeze changes desired state, not a real workspace or session. Record the first failing check and exact error; do not mask a failure by switching to a different SHA.
 
