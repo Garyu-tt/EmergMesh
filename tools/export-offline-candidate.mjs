@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {closeSync, createReadStream, mkdtempSync, lstatSync, openSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {basename, dirname, join} from 'node:path';
+import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const [commit, ...rest] = process.argv.slice(2);
@@ -37,8 +37,9 @@ async function exportCandidate(commit) {
  // Git archive uses uncommitted repository info/attributes even without
  // --worktree-attributes. Refuse this override rather than silently exporting
  // different content for the same commit. Global/system attributes are disabled.
- const attributes = git(['rev-parse','--path-format=absolute','--git-path','info/attributes']).replace(/\r?\n$/,'');
- const attrStat = lstatSync(attributes,{throwIfNoEntry:false});
+ const attributes = git(['rev-parse','--path-format=relative','--git-path','info/attributes']).replace(/\r?\n$/,'');
+ if (!attributes || isAbsolute(attributes)) throw Error('expected repository attributes path relative to the checkout');
+ const attrStat = lstatSync(resolve(cwd,attributes),{throwIfNoEntry:false});
  if (attrStat && (!attrStat.isFile() || attrStat.size !== 0)) {
   throw Error('repository info/attributes must be absent or empty');
  }
