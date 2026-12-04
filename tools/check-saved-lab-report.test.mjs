@@ -151,6 +151,11 @@ test('CLI rejects nested duplicate keys but permits repeated names in separate o
  const valid=JSON.stringify(record());
  const cases=[
   ['{"note":"first","n\\u006fte":"second"}',false],
+  [String.raw`{"😀":1,"\ud83d\ude00":2}`,false],
+  [String.raw`{"a\\b":1,"a\u005cb":2}`,false],
+  [String.raw`{"a\"b":1,"a\u0022b":2}`,false],
+  [String.raw`{"é":1,"e\u0301":2}`,true],
+  [String.raw`{"text":"} { \"note\": 2", "note":1}`,true],
   ['{"rows":[{"note":1,"note":2}]}',false],
   ['{"note":1,"rows":[{"note":2},{"note":3}],"text":"{\\"note\\":4}"}',true],
  ];
