@@ -34,3 +34,6 @@ jobs:
 
       - name: Run persistent control-store crash tests
         run: node --test core/store.test.mjs core/workspace-boundary.test.mjs
+
+      - name: Verify independent synthetic recovery
+        run: node tools/verify-lab-recovery.mjs
