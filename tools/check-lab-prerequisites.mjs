@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 
 function checkCommand(command){
  const result=spawnSync(command,['--version'],{
-  encoding:'utf8',timeout:5000,maxBuffer:65536,windowsHide:true
+  encoding:'utf8',timeout:5000,killSignal:'SIGKILL',maxBuffer:65536,windowsHide:true
  });
  if(result.error||result.status!==0){
   return {ok:false,reason:result.error?.code??'exit-'+result.status};

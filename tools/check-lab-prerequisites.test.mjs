@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -63,4 +63,19 @@ test('preflight reports unavailable commands on Linux', {skip:process.platform!=
  const unavailable=report(fixture(t,process.versions.node)([],{...process.env,PATH:empty}),1);
  for(const key of ['git','tar'])assert.deepEqual(unavailable[key],{ok:false,reason:'ENOENT'});
  assert.equal(unavailable.sqlite.ok,true);
+});
+
+test('preflight forcibly stops a version probe that ignores SIGTERM on Linux', {skip:process.platform!=='linux'}, t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-stalled-probe-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const started=join(bin,'started');
+ const terminated=join(bin,'term');
+ // Self-exit is a safety net even when testing the original broken implementation.
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\nconst {writeFileSync}=require('node:fs');\nprocess.on('SIGTERM',()=>writeFileSync(${JSON.stringify(terminated)},''));\nwriteFileSync(${JSON.stringify(started)},'');\nsetTimeout(()=>{},8000);\n`,{mode:0o700});
+ const checks=report(fixture(t,process.versions.node)([],{...process.env,PATH:bin}),1);
+ assert.equal(existsSync(started),true);
+ assert.deepEqual(checks.git,{ok:false,reason:'ETIMEDOUT'});
+ assert.equal(existsSync(terminated),false,'timed-out probe must not receive catchable SIGTERM');
+ assert.deepEqual(checks.tar,{ok:false,reason:'ENOENT'});
+ assert.equal(checks.sqlite.ok,true);
 });
