@@ -594,6 +594,13 @@ if(process.argv[2]==='race-child'){
   const invalid=encoding==='UTF-8'?[0xff]:encoding==='UTF-16le'?[0,0xd8]:[0xd8,0];
   return Buffer.concat([encodedText(encoding,before),Buffer.from(invalid),encodedText(encoding,after)]);
  }
+ // A blob parameter cast to TEXT can use the statement's UTF-8 encoding
+ // before conversion to the database encoding. A synthetic hex literal
+ // preserves the exact malformed bytes in UTF-16 fixtures too.
+ function injectEncoded(db,table,column,bytes){
+  db.exec("UPDATE "+table+" SET "+column+"=CAST(X'"+bytes.toString('hex')+"' AS TEXT)");
+  assert.deepEqual(Buffer.from(db.prepare("SELECT CAST("+column+" AS BLOB) AS bytes FROM "+table).get().bytes),bytes);
+ }
  function seedEncoded(path,encoding){
   const db=new DatabaseSync(path);
   try{
@@ -618,16 +625,15 @@ if(process.argv[2]==='race-child'){
     db.exec('PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=OFF');
     if(target==='state'||target==='result'){
      const bytes=malformedText(encoding,'{"ok":true,"value":"','"}');
-     const sql=target==='state'?'UPDATE control_state SET payload=CAST(? AS TEXT)':'UPDATE operations SET result=CAST(? AS TEXT)';
-     db.prepare(sql).run(bytes);
+     injectEncoded(db,target==='state'?'control_state':'operations',target==='state'?'payload':'result',bytes);
      error=target==='state'?'invalid_control_state':'invalid_operation_result';
     }else if(target==='consumer'){
-     db.prepare('UPDATE delivery_receipts SET consumer=CAST(? AS TEXT)').run(malformedText(encoding,'worker'));
+     injectEncoded(db,'delivery_receipts','consumer',malformedText(encoding,'worker'));
      error='invalid_delivery_receipt_consumer';
     }else{
      const bytes=malformedText(encoding,'identity');
-     db.prepare('UPDATE operations SET '+target+'=CAST(? AS TEXT)').run(bytes);
-     if(target!=='actor')db.prepare('UPDATE outbox SET '+target+'=CAST(? AS TEXT)').run(bytes);
+     injectEncoded(db,'operations',target,bytes);
+     if(target!=='actor')injectEncoded(db,'outbox',target,bytes);
      error='invalid_operation_identity';
     }
     assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);
@@ -661,7 +667,7 @@ if(process.argv[2]==='race-child'){
   const db=new DatabaseSync(path);
   try{
    if(version===1)db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
-   db.prepare('UPDATE control_state SET payload=CAST(? AS TEXT)').run(malformedText('UTF-8','{"value":"','"}'));
+   injectEncoded(db,'control_state','payload',malformedText('UTF-8','{"value":"','"}'));
   }finally{db.close()}
   const bytes=readFileSync(path);
   assert.throws(()=>new ControlStore(path,handlers),/invalid_control_state/);
