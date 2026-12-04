@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {ControlStore} from './store.mjs';
+
+const actor={id:'admin',tenant:'t1',allowed:true};
+const handlers={
+ initial:{workspaces:{w:{tenant:'t1',owner:'n1',epoch:1,active:true}}},
+ authorize:(s,r,state)=>s.allowed===true&&state.workspaces[r.args?.workspace]?.tenant===s.tenant,
+ transition:(state,kind,args)=>{
+  const w=state.workspaces[args.workspace];
+  if(!w?.active||w.epoch!==args.epoch)return {ok:false};
+  if(kind==='move'){if(args.fenced!==true)return {ok:false};w.owner=args.target;w.epoch++;return {ok:true,epoch:w.epoch}}
+  if(kind==='freeze'){w.active=false;return {ok:true}}
+  if(kind==='fault'){w.owner='corrupt';throw Error('injected')}
+  return {ok:false}
+ }
+};
+const req=(id='move',expectedRevision=0)=>({id,kind:'move',expectedRevision,args:{workspace:'w',epoch:1,target:'n2',fenced:true}});
+function fixture(t){const dir=mkdtempSync(join(tmpdir(),'emergmesh-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));return join(dir,'control.sqlite')}
+function use(t,path){const s=new ControlStore(path,handlers);t.after(()=>s.close());return s}
+if(process.argv[2]==='crash-child'){
+ const s=new ControlStore(process.argv[3],handlers);
+ s.execute(actor,req(),{faultHook:phase=>{if(phase===process.argv[4])process.kill(process.pid,'SIGKILL')}});
+ process.exit(0);
+}else{
+ test('durable commit and reopen, replay does not repeat effect',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);assert.equal(s.execute(actor,req()).revision,1);s.close();
+  const r=use(t,path);assert.equal(r.snapshot().state.workspaces.w.owner,'n2');assert.equal(r.execute(actor,req()).replayed,true);assert.equal(r.pending().length,1);assert.equal(r.snapshot().revision,1);
+ });
+ test('authorization precedes replay and tenant isolation',t=>{
+  const s=use(t,fixture(t));assert.equal(s.execute(actor,req()).ok,true);assert.equal(s.execute({...actor,allowed:false},req()).reason,'authorization');assert.equal(s.execute({...actor,tenant:'t2'},req()).reason,'authorization');
+ });
+ test('ID collision and stale revision',t=>{
+  const s=use(t,fixture(t));s.execute(actor,req());assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');assert.equal(s.execute(actor,req('new')).reason,'revision_conflict');
+ });
+ test('two connections serialize optimistic changes',t=>{
+  const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
+ });
+ test('exception rolls back all records',t=>{
+  const s=use(t,fixture(t));assert.throws(()=>s.execute(actor,{...req(),kind:'fault'}),/injected/);assert.equal(s.snapshot().state.workspaces.w.owner,'n1');assert.equal(s.snapshot().revision,0);assert.equal(s.pending().length,0);
+ });
+ test('unfenced move does not commit',t=>{
+  const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
+ });
+ test('outbox acknowledgement persists',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());assert.equal(s.acknowledge('move',2),false);assert.equal(s.acknowledge('move',1),true);s.close();const r=use(t,path);assert.equal(r.pending().length,0);assert.equal(r.acknowledge('move',1),true);
+ });
+ for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
+  const path=fixture(t);const init=new ControlStore(path,handlers);init.close();
+  const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'crash-child',path,phase],{timeout:10000});
+  assert.equal(child.signal,'SIGKILL',String(child.stderr));const r=use(t,path);
+  const committed=phase==='after_commit';
+  assert.equal(r.snapshot().revision,committed?1:0);assert.equal(r.pending().length,committed?1:0);assert.equal(r.snapshot().state.workspaces.w.owner,committed?'n2':'n1');
+  const retry=r.execute(actor,req());assert.equal(retry.ok,true);assert.equal(retry.replayed===true,committed);assert.equal(r.snapshot().revision,1);assert.equal(r.pending().length,1);
+ });
+}
