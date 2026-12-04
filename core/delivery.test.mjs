@@ -67,25 +67,37 @@ test('delivery verifies only exact events and their durable claimant',t=>{
  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
  const calls=[];
  const verifier=e=>{calls.push(e);return true};
- const refuse=(input,claimant)=>{
+ const assertClosed=()=>db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ const unchanged=(op,expected)=>{
   const before=snapshot(),count=calls.length;
-  assert.deepEqual(finishDelivery(db,verifier,input,claimant,digest),rejected);
+  assert.deepEqual(op(),expected);
   assert.equal(calls.length,count);
   assert.deepEqual(snapshot(),before);
-  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  assertClosed();
  };
+ const refuse=(input,claimant)=>unchanged(()=>finishDelivery(db,verifier,input,claimant,digest),rejected);
  refuse(event,consumer); // no reservation
  assert.deepEqual(reserveDelivery(db,verifier,event,consumer),{ok:true,state:'reserved'});
  assert.deepEqual(reserveDelivery(db,verifier,second,'other-worker'),{ok:true,state:'reserved'});
  assert.deepEqual(calls,[]);
+ const secondRows=()=>Object.fromEntries(Object.entries(snapshot()).map(([table,rows])=>[table,rows.filter(row=>row.id===second.id)]));
+ const secondBefore=secondRows();
+ assert.equal(secondBefore.receipts[0].consumer,'other-worker');
  for(const replayed of [false,true]){
-  for(const wrong of wrongEvents)refuse(wrong,consumer);
+  for(const wrong of wrongEvents){
+   unchanged(()=>reserveDelivery(db,verifier,wrong,consumer),rejected);
+   refuse(wrong,consumer);
+  }
+  unchanged(()=>reserveDelivery(db,verifier,event,'other-worker'),{ok:true,state:replayed?'delivered':'reconcile'});
   refuse(event,'other-worker');
   refuse(second,consumer);
-  const count=calls.length;
+  const count=calls.length,before=snapshot();
   assert.deepEqual(finishDelivery(db,verifier,event,consumer,digest),{ok:true,replayed});
+  assertClosed();
+  if(replayed)assert.deepEqual(snapshot(),before);
   assert.deepEqual(calls.slice(count),[{...event,consumer,digest}]);
-  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
-  assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='second'").get().receipt_digest,null);
+  assert.deepEqual(secondRows(),secondBefore);
+  assert.equal(secondBefore.outbox[0].delivered,0);
+  assert.equal(secondBefore.receipts[0].receipt_digest,null);
  }
 });
