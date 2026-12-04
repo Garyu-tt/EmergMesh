@@ -541,3 +541,34 @@ test('CLI closes evidence descriptors when post-read metadata checks throw',t=>{
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
+
+test('CLI closes evidence descriptors when files grow past their cap during read',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-growth-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const [target,original,limit] of [[file,report,16384],[side,status,32]]){
+  writeFileSync(file,report);writeFileSync(side,status);
+  const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
+  assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.ok(original.length<limit);
+  const extra=limit+1-original.length;
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched,grown=false;",
+   "const target="+JSON.stringify(target)+", extra="+extra+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target&&watched===undefined)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&!grown){grown=true;fs.appendFileSync(target,Buffer.alloc(extra,32));}return read(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('synthetic evidence descriptor closed\\n');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr,'synthetic evidence descriptor closed\nSaved lab report not accepted: evidence file exceeds '+limit+' bytes\n');
+  // Only the injected append may change either fixture.
+  const grown=Buffer.concat([original,Buffer.alloc(extra,32)]);
+  assert.deepEqual(readFileSync(file),target===file?grown:report);
+  assert.deepEqual(readFileSync(side),target===side?grown:status);
+ }
+});
