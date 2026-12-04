@@ -6,11 +6,13 @@ test('local lab runner includes every gate and reports success only at the end',
  const calls=[], logs=[];
  const status=runAcceptance({runStage:args=>{calls.push(args);return {status:0}},log:s=>logs.push(s)});
  assert.equal(status,0);
- assert.deepEqual(calls.map(args=>args[0]),[
-  'tools/check-architecture.mjs','sim/test.mjs','--test','tools/verify-lab-recovery.mjs'
+ assert.deepEqual(calls,[
+  ['tools/check-architecture.mjs'],
+  ['sim/test.mjs'],
+  ['--test','core/store.test.mjs','api/workspace-gateway.test.mjs',
+   'core/receipt-atomicity.test.mjs','tools/run-lab-checks.test.mjs'],
+  ['tools/verify-lab-recovery.mjs']
  ]);
- assert.ok(calls[2].includes('core/store.test.mjs'));
- assert.ok(calls[2].includes('api/workspace-gateway.test.mjs'));
  assert.equal(logs.at(-1),'PASS: all four offline gates');
 });
 test('lab runner stops on the first nonzero exit, signal or launch failure',()=>{

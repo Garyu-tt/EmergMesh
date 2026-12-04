@@ -3,10 +3,11 @@ import {resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
+// When an accepted gate is added, update this list and its exact coverage regression.
 const stages=[
  ['architecture',['tools/check-architecture.mjs']],
  ['simulation',['sim/test.mjs']],
- ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','tools/run-lab-checks.test.mjs']],
+ ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/receipt-atomicity.test.mjs','tools/run-lab-checks.test.mjs']],
  ['standalone recovery',['tools/verify-lab-recovery.mjs']]
 ];
 const run=args=>spawnSync(process.execPath,args,{cwd:root,stdio:'inherit',timeout:60_000,windowsHide:true});
