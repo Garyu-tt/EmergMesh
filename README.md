@@ -15,3 +15,7 @@ Core principles: desired/observed separation, authoritative adapters, tenant iso
 ## Run the synthetic recovery drill
 
 Run `node tools/verify-lab-recovery.mjs` on Node 22.16.0. See the [lab recovery contract](docs/r04-recovery-drill.md) for its checks and limits. The drill uses the active R05 workspace gateway and no real database.
+
+## Walk through one synthetic workspace
+
+Run `node tools/verify-workspace-walkthrough.mjs` on Node 22.16.0. It takes no arguments and uses a fresh temporary database. The JSON report shows the initial workspace, a denied cross-tenant read, the desired-state freeze, its replay after reopening, and the unchanged second tenant. It exits nonzero on any mismatch. No VM, network transport, production identity or outbox dispatch is exercised. For an independent backup-and-restore check, use the recovery drill above.
