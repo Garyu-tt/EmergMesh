@@ -15,3 +15,7 @@ Core principles: desired/observed separation, authoritative adapters, tenant iso
 ## Run the synthetic recovery drill
 
 Run `node tools/verify-lab-recovery.mjs` on Node 22.16.0. See the [lab recovery contract](docs/r04-recovery-drill.md) for its checks and limits. The drill uses the active R05 workspace gateway and no real database.
+
+## Run the complete offline acceptance suite
+
+Run `node tools/run-lab-checks.mjs` on Node 22.16.0. It runs the same four gates as GitHub CI: architecture, simulation, persistent store and gateway, and the standalone recovery drill. It stops at the first failure and exits nonzero. All fixtures are synthetic; passing is not deployment approval.
