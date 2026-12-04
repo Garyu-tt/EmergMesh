@@ -87,3 +87,33 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(readFileSync(side,'utf8'),value);
  }
 });
+
+test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-byte-limit-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'), side=join(dir,'exit-code.txt');
+ const report={...record(),diagnostics:{note:'é'}};
+ const emptyPadding=Buffer.byteLength(JSON.stringify(report)+'\n');
+ assert.ok(emptyPadding<16_384);
+ report.diagnostics.note+='x'.repeat(16_384-emptyPadding);
+ const exact=JSON.stringify(report)+'\n';
+ assert.equal(Buffer.byteLength(exact),16_384);
+ assert.equal(exact.length,16_383);
+ writeFileSync(side,'0\r\n');
+ for(const [source,pass] of [[exact,true],[exact+' ',false]]){
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass){
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  }else{
+   assert.equal(source.length,16_384);
+   assert.equal(Buffer.byteLength(source),16_385);
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/evidence file within 16384 bytes/);
+  }
+  assert.deepEqual(readFileSync(file),Buffer.from(source));
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
