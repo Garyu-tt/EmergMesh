@@ -26,3 +26,7 @@ a pre-effect checkpoint as a dispatch source; reconcile with the external
 authority first. Real adapter verification, expiry, takeover policy and
 outer dispatch protocol are not implemented. Do not deploy or equate these
 tests with exactly-once external execution.
+
+## Reopen consistency gate
+
+Existing v0/v1/v2 lab databases are checked inside the bootstrap writer transaction before version changes or WAL configuration. Journal and outbox must have matching IDs, tenant, kind and revision; foreign references and contradictory receipt/delivery pairs are refused. A historical delivered row without a receipt remains closed. A pending row with an unresolved claim remains pending and must be reconciled. No automatic repair, receipt fabrication or redispatch is permitted. Refusal leaves the database unchanged by the migration; preserve the original artifact, investigate offline and use a verified recovery copy if needed. This is a consistency tripwire, not a complete corruption or external-effect proof. Full-table validation at open is appropriate for this lab; measure cost and define operational bounds before production use. No schema or protocol version change; code rollback is a revert, not an instruction to open a known inconsistent database.

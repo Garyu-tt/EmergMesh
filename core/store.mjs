@@ -22,6 +22,22 @@ function exactSchema(rows,tables){
  return rows.length===tables.size && rows.every(row =>
   row.type==='table' && tables.has(row.name) && sqlShape(row.sql)===sqlShape(tables.get(row.name)));
 }
+// Validate durable cross-table invariants before accepting or migrating a store.
+// Historical delivered events need not have a receipt, but a present receipt
+// must agree with the delivered flag. Never repair ambiguous effects implicitly.
+function checkDurableState(db,version){
+ if(db.prepare('PRAGMA foreign_key_check').get())
+  throw Error(version===SCHEMA_VERSION?'invalid_durable_references':'invalid_legacy_references');
+ if(db.prepare(`SELECT 1 FROM operations AS op LEFT JOIN outbox AS ob ON ob.id=op.id
+  WHERE ob.id IS NULL OR op.tenant<>ob.tenant OR op.kind<>ob.kind OR op.revision<>ob.revision
+  LIMIT 1`).get()||db.prepare(`SELECT 1 FROM outbox AS ob LEFT JOIN operations AS op ON op.id=ob.id
+  WHERE op.id IS NULL LIMIT 1`).get())throw Error('invalid_outbox_identity');
+ if(version===SCHEMA_VERSION&&db.prepare(`SELECT 1 FROM delivery_receipts AS dr
+  JOIN outbox AS ob ON ob.id=dr.id
+  WHERE (ob.delivered=0 AND dr.receipt_digest IS NOT NULL)
+     OR (ob.delivered=1 AND dr.receipt_digest IS NULL)
+  LIMIT 1`).get())throw Error('invalid_delivery_receipt_state');
+}
 function openSchema(db,initial){
  // One writer owns the check and the migration. No DDL, journal mode change, or
  // version stamp occurs before we know this is an empty or recognized database.
@@ -44,7 +60,7 @@ function openSchema(db,initial){
    const state=db.prepare('SELECT id,revision,payload FROM control_state WHERE id=1').get();
    if(!state||!Number.isSafeInteger(state.revision)||state.revision<0)throw Error('invalid_control_state');
    try{JSON.parse(state.payload)}catch{throw Error('invalid_control_state')}
-   if(version!==SCHEMA_VERSION&&db.prepare('PRAGMA foreign_key_check').get())throw Error('invalid_legacy_references');
+   checkDurableState(db,version);
   }
   if(version!==SCHEMA_VERSION){
    db.exec(deliverySql);
