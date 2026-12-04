@@ -11,3 +11,7 @@ Core principles: desired/observed separation, authoritative adapters, tenant iso
 ## Engineering constitution
 
 [Lex Mechanicus](docs/engineering-standard.md) and [contributor rules](AGENTS.md) define mandatory architecture and acceptance gates. The R04 core is a laboratory storage prototype; production readiness has not been established.
+
+## Run the synthetic recovery drill
+
+Run `node tools/verify-lab-recovery.mjs` on Node 22.16.0. See the [lab recovery contract](docs/r04-recovery-drill.md) for its checks and limits. The drill does not use a real database.
