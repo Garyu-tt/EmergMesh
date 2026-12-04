@@ -59,3 +59,37 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('nested delivery attempts cannot end the outer verification transaction',t=>{
+ const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ let nestedCalls=0;
+ const nestedVerify=()=>{nestedCalls++;return true};
+ const attempts=[()=>reserveDelivery(db,nestedVerify,second,'other'),()=>finishDelivery(db,nestedVerify,second,'other',digest)];
+ for(const completed of [false,true]){
+  const before=snapshot();
+  for(const attempt of attempts){
+   assert.throws(()=>finishDelivery(db,attempt,event,'worker',digest),/within a transaction/);
+   assert.deepEqual(snapshot(),before);
+   assert.equal(db.isTransaction,false);
+  }
+  let calls=0;
+  const check=()=>{
+   calls++;
+   for(const attempt of attempts){
+    assert.throws(attempt,/within a transaction/);
+    assert.equal(db.isTransaction,true);
+    assert.deepEqual(snapshot(),before);
+   }
+   return true;
+  };
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:completed});
+  assert.equal(calls,1);
+  assert.equal(nestedCalls,0);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot().map(rows=>rows.filter(row=>row.id==='second')),before.map(rows=>rows.filter(row=>row.id==='second')));
+ }
+ assert.deepEqual(finishDelivery(db,verify,second,'other',digest),{ok:true,replayed:false});
+});
