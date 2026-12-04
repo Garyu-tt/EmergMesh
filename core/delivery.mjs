@@ -1,8 +1,11 @@
 import {isPromise,isProxy} from 'node:util/types';
 // Internal control-plane authority. No transport or adapter is invoked here.
 export const deliverySql=`CREATE TABLE delivery_receipts (id TEXT NOT NULL PRIMARY KEY REFERENCES outbox(id), consumer TEXT NOT NULL, receipt_digest TEXT CHECK(receipt_digest IS NULL OR (length(receipt_digest)=64 AND receipt_digest NOT GLOB '*[^0-9a-f]*')))`;
+// SQLite TEXT identities must round-trip through the Node binding: NUL can
+// truncate reads, and lone UTF-16 surrogates are replaced during UTF-8 encoding.
+export const isStoredIdentity=x=>typeof x==='string'&&x.length>0&&!x.includes('\0')&&x.isWellFormed();
 // Shared by the journal producer and the delivery consumer.
-export const isDeliveryId=x=>typeof x==='string'&&x.length>0&&x.length<=128;
+export const isDeliveryId=x=>isStoredIdentity(x)&&x.length<=128;
 const rejected=(reason='rejected')=>({ok:false,reason});
 // Accept SQLite's null-prototype rows and ordinary data records only. Never
 // read accessor properties or reflect on proxies supplied by the caller.
