@@ -58,6 +58,11 @@ async function replayWorker(moduleUrl) {
   const current=await gateway.handle(token,{...common,kind:kinds[0]});
   assert.deepEqual(await gateway.handle(token,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[current.workspace]});
   principal={...principal,grants:fullGrants};
+  // A historical request ID must not authorize a different payload, even
+  // when its new epoch would otherwise allow a fresh freeze.
+  const conflict={ok:false,reason:'conflict'};
+  assert.deepEqual(await gateway.handle(token,{...freezeRequest,expectedEpoch:current.workspace.epoch}),conflict);
+  assert.deepEqual(await gateway.handle(token,{...freezeRequest,kind:kinds[2],expectedEpoch:thawRequest.expectedEpoch}),conflict);
   const freeze=await gateway.handle(token,freezeRequest);
   const thaw=await gateway.handle(token,thawRequest);
   assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
