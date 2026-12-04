@@ -71,6 +71,10 @@ function checkDurableState(db,version){
   WHERE op.id IS NULL LIMIT 1`).get())throw Error('invalid_outbox_identity');
  // SQLite length/GLOB may ignore text after a raw NUL, and the CHECK
  // can admit BLOBs. Refuse malformed stored digests before any JS read.
+ // CHECK constraints may have been bypassed by an offline writer. A flag
+ // outside 0/1 can disappear from pending() without being delivered.
+ if(db.prepare("SELECT 1 FROM outbox WHERE typeof(delivered)<>'integer' OR delivered NOT IN (0,1) LIMIT 1").get())
+  throw Error('invalid_outbox_delivery_flag');
  if(version===SCHEMA_VERSION&&db.prepare(`SELECT 1 FROM delivery_receipts
   WHERE receipt_digest IS NOT NULL AND (typeof(receipt_digest)<>'text'
    OR instr(receipt_digest,char(0))>0 OR length(receipt_digest)<>64
