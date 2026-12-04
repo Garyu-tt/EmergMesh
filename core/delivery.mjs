@@ -1,7 +1,8 @@
 import {isPromise,isProxy} from 'node:util/types';
 // Internal control-plane authority. No transport or adapter is invoked here.
 export const deliverySql=`CREATE TABLE delivery_receipts (id TEXT NOT NULL PRIMARY KEY REFERENCES outbox(id), consumer TEXT NOT NULL, receipt_digest TEXT CHECK(receipt_digest IS NULL OR (length(receipt_digest)=64 AND receipt_digest NOT GLOB '*[^0-9a-f]*')))`;
-const id=x=>typeof x==='string'&&x.length>0&&x.length<=128;
+// Shared by the journal producer and the delivery consumer.
+export const isDeliveryId=x=>typeof x==='string'&&x.length>0&&x.length<=128;
 const rejected=(reason='rejected')=>({ok:false,reason});
 // Accept SQLite's null-prototype rows and ordinary data records only. Never
 // read accessor properties or reflect on proxies supplied by the caller.
@@ -18,7 +19,7 @@ function decodeEvent(input){
   if(!d||!d.enumerable||!Object.hasOwn(d,'value'))return null;
   e[k]=d.value;
  }
- return id(e.id)&&id(e.tenant)&&id(e.kind)&&Number.isSafeInteger(e.revision)&&e.revision>0?e:null;
+ return isDeliveryId(e.id)&&isDeliveryId(e.tenant)&&isDeliveryId(e.kind)&&Number.isSafeInteger(e.revision)&&e.revision>0?e:null;
 }
 function eventRow(db,e){
  return db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox WHERE id=? AND tenant=? AND kind=? AND revision=?')
@@ -33,7 +34,7 @@ function write(db,fn){
  catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
 }
 export function reserveDelivery(db,verify,event,consumer){
- if(typeof verify!=='function'||!id(consumer))return rejected();
+ if(typeof verify!=='function'||!isDeliveryId(consumer))return rejected();
  const snapshot=decodeEvent(event);
  if(!snapshot)return rejected();
  return write(db,()=>{
@@ -46,7 +47,7 @@ export function reserveDelivery(db,verify,event,consumer){
  });
 }
 export function finishDelivery(db,verify,event,consumer,digest){
- if(typeof verify!=='function'||!id(consumer)||typeof digest!=='string'||digest.length!==64||!/^[a-f0-9]{64}$/.test(digest))
+ if(typeof verify!=='function'||!isDeliveryId(consumer)||typeof digest!=='string'||digest.length!==64||!/^[a-f0-9]{64}$/.test(digest))
   return rejected();
  const snapshot=decodeEvent(event);
  if(!snapshot)return rejected();
