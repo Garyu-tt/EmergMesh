@@ -397,7 +397,7 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(counts(),[1,1]);
 });
 
-test('a delayed thaw does not activate a workspace after a different thaw and refreeze',async t=>{
+test('a delayed thaw does not activate a workspace after a different thaw and refreeze',{timeout:5000},async t=>{
  const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
  const second=reopen();
  const T='workspace.thaw';
@@ -408,15 +408,20 @@ test('a delayed thaw does not activate a workspace after a different thaw and re
  grants.set(ctxA,operator);
  grants.set(viewer,{...operator,id:'second-operator'});
  assert.deepEqual(await second.handle(viewer,freeze('a','initial-freeze',7)),applied(8,false));
- let resolveIdentity;
- grants.set(ctxA,new Promise(resolve=>{resolveIdentity=resolve}));
+ let resolveIdentity,signalEntered;
+ const entered=new Promise(resolve=>{signalEntered=resolve});
+ const identity=new Promise(resolve=>{resolveIdentity=resolve});
+ // The async verifier adopts this thenable only after it receives ctxA.
+ grants.set(ctxA,{then(resolve,reject){signalEntered();return identity.then(resolve,reject)}});
  const stale=thaw('delayed-thaw',8);
  const pending=api.handle(ctxA,stale);
  try{
+  await entered;
   assert.deepEqual(await second.handle(viewer,thaw('other-thaw',8)),applied(9,true));
   assert.deepEqual(await second.handle(viewer,freeze('a','refreeze',9)),applied(10,false));
  }finally{resolveIdentity(operator)}
  assert.deepEqual(await pending,conflict);
+ assert.deepEqual(await second.handle(viewer,get()),{ok:true,workspace:state(10,false)});
  assert.deepEqual(counts(),[3,3]);
  assert.deepEqual(outboxKinds(),[F,T,F]);
  close(second);close(api);
