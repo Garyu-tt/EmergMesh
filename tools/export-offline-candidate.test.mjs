@@ -92,3 +92,62 @@ test('refuses an extracted source nested inside an unrelated Git checkout', t =>
  assert.match(result.stderr,/expected a Git checkout rooted at the tool directory/);
  assert.deepEqual(readdirSync(root),before);
 });
+
+test('times out a SIGTERM-ignoring archive process and removes partial evidence', {skip:process.platform !== 'linux'}, t => {
+ const root = realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-export-timeout-')));
+ t.after(() => rmSync(root,{recursive:true,force:true}));
+ const repo = join(root,'fixture');
+ const script = join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const git = (...args) => execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000}).trim();
+ git('init','-q');
+ git('config','commit.gpgsign','false');
+ git('config','user.name','Offline test');
+ git('config','user.email','fixture@example.invalid');
+ git('commit','--allow-empty','-qm','timeout fixture');
+ const commit = git('rev-parse','HEAD');
+ const bin = join(root,'bin');
+ mkdirSync(bin);
+ writeFileSync(join(bin,'git'),`#!/usr/bin/env node
+const {writeFileSync} = require('node:fs');
+const {spawnSync} = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.includes('archive')) {
+ process.on('SIGTERM', () => writeFileSync(process.env.FIXTURE_TERM,'term'));
+ writeFileSync(args.find(a => a.startsWith('--output=')).slice(9),'partial');
+ writeFileSync(process.env.FIXTURE_STARTED,'started');
+ setTimeout(() => process.exit(1),2500);
+} else {
+ const child = spawnSync('git',args,{stdio:'inherit',env:{...process.env,PATH:process.env.FIXTURE_PATH}});
+ process.exit(child.status ?? 1);
+}
+`,{mode:0o755});
+ // Shorten only the archive call for this test; assert its real budget first.
+ const preload = join(root,'short-timeout.cjs');
+ writeFileSync(preload,`const cp = require('node:child_process');
+const original = cp.execFileSync;
+cp.execFileSync = (file,args,options) => {
+ if (file === 'git' && args.includes('archive')) {
+  require('node:assert/strict').equal(options.timeout,30000);
+  options = {...options,timeout:1000};
+ }
+ return original(file,args,options);
+};
+require('node:module').syncBuiltinESMExports();
+`);
+ const started = join(root,'started');
+ const term = join(root,'term');
+ const before = readdirSync(root);
+ const result = spawnSync(process.execPath,['--require',preload,script,commit],{
+  cwd:root,encoding:'utf8',timeout:10000,killSignal:'SIGKILL',
+  env:{...process.env,PATH:bin+':'+process.env.PATH,FIXTURE_PATH:process.env.PATH,
+   FIXTURE_STARTED:started,FIXTURE_TERM:term,TMPDIR:root,TEMP:root,TMP:root}
+ });
+ assert.ifError(result.error);
+ assert.equal(result.status,1,result.stderr);
+ assert.equal(result.stdout,'');
+ assert.match(result.stderr,/ETIMEDOUT/);
+ assert.equal(readFileSync(started,'utf8'),'started');
+ assert.deepEqual(readdirSync(root).sort(),[...before,'started'].sort());
+});
