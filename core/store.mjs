@@ -1,5 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {initializeSchema} from './schema.mjs';
 
 function canonical(v){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
@@ -14,14 +15,9 @@ export class ControlStore {
   this.#authorize=authorize;this.#transition=transition;
   this.#db=new DatabaseSync(path);
   try{
-   this.#db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
-   this.#db.exec(`CREATE TABLE IF NOT EXISTS control_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>=0), payload TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE);
-CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY REFERENCES operations(id), tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1))); `);
-   if(!this.#db.prepare('SELECT id FROM control_state WHERE id=1').get()){
-    if(initial===undefined)throw Error('initial_state_required');
-    this.#db.prepare('INSERT OR IGNORE INTO control_state VALUES(1,0,?)').run(canonical(initial));
-   }
+   this.#db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
+   initializeSchema(this.#db,initial===undefined ? undefined : ()=>canonical(initial));
+   this.#db.exec('PRAGMA journal_mode=WAL;');
   }catch(e){this.#db.close();throw e}
  }
  // Internal trusted operator view only. Never expose this raw snapshot to tenants.

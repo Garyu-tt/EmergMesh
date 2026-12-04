@@ -6,6 +6,8 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {CONTROL_APPLICATION_ID,CONTROL_SCHEMA_VERSION} from './schema.mjs';
 
 const actor={id:'admin',tenant:'t1',allowed:true};
 const handlers={
@@ -75,6 +77,60 @@ if(process.argv[2]==='crash-child'){
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{s.execute(actor,req());assert.equal(s.acknowledge('move',2),false);assert.equal(s.acknowledge('move',1),true)}finally{s.close()}
   const r=use(t,path);assert.equal(r.pending().length,0);assert.equal(r.acknowledge('move',1),true);
+ });
+ test('adopt exact v0 without replacing the persisted journal or outbox',t=>{
+  const path=fixture(t);
+  const initialStore=new ControlStore(path,handlers);
+  try{assert.equal(initialStore.execute(actor,req()).ok,true)}finally{initialStore.close()}
+  const raw=new DatabaseSync(path);
+  try{
+   assert.equal(raw.prepare('PRAGMA application_id').get().application_id,CONTROL_APPLICATION_ID);
+   assert.equal(raw.prepare('PRAGMA user_version').get().user_version,CONTROL_SCHEMA_VERSION);
+   raw.exec('PRAGMA application_id=0; PRAGMA user_version=0;');
+  }finally{raw.close()}
+  const migrated=use(t,path);
+  assert.equal(migrated.snapshot().revision,1);
+  assert.equal(migrated.execute(actor,req()).replayed,true);
+  assert.deepEqual(migrated.pending().map(x=>[x.id,x.revision]),[['move',1]]);
+  const peer=use(t,path);assert.equal(peer.snapshot().state.workspaces.w.owner,'n2');
+ });
+ test('reject a foreign database and leave its content and journal mode intact',t=>{
+  const path=fixture(t);
+  const raw=new DatabaseSync(path);
+  try{
+   raw.exec('CREATE TABLE notes(v TEXT); INSERT INTO notes VALUES (\'keep\');');
+   assert.throws(()=>new ControlStore(path,handlers),/unrecognized_control_layout/);
+   assert.equal(raw.prepare('SELECT v FROM notes').get().v,'keep');
+   assert.equal(raw.prepare('PRAGMA application_id').get().application_id,0);
+   assert.equal(raw.prepare('PRAGMA user_version').get().user_version,0);
+   assert.equal(raw.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   raw.exec('PRAGMA application_id=123;');
+   assert.throws(()=>new ControlStore(path,handlers),/foreign_control_database/);
+  }finally{raw.close()}
+ });
+ test('reject future and altered formats instead of initializing or downgrading',t=>{
+  const path=fixture(t);
+  const first=new ControlStore(path,handlers);first.close();
+  const raw=new DatabaseSync(path);
+  try{
+   raw.exec('PRAGMA user_version=99;');
+   assert.throws(()=>new ControlStore(path,handlers),/unsupported_control_schema/);
+   assert.equal(raw.prepare('PRAGMA user_version').get().user_version,99);
+   raw.exec('PRAGMA user_version=1; CREATE VIEW extra AS SELECT * FROM control_state;');
+   assert.throws(()=>new ControlStore(path,handlers),/unrecognized_control_layout/);
+   assert.equal(raw.prepare('SELECT revision FROM extra').get().revision,0);
+  }finally{raw.close()}
+ });
+ test('failed initialization rolls back schema, version and application identifier',t=>{
+  const path=fixture(t);
+  assert.throws(()=>new ControlStore(path,{...handlers,initial:()=>null}),/invalid_json/);
+  const raw=new DatabaseSync(path);
+  try{
+   assert.equal(raw.prepare('PRAGMA application_id').get().application_id,0);
+   assert.equal(raw.prepare('PRAGMA user_version').get().user_version,0);
+   assert.equal(raw.prepare('SELECT count(*) AS n FROM sqlite_schema').get().n,0);
+  }finally{raw.close()}
+  assert.equal(use(t,path).snapshot().revision,0);
  });
  for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
   const path=fixture(t);const init=new ControlStore(path,handlers);init.close();
