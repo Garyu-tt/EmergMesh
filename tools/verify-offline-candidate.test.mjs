@@ -8,10 +8,10 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import test from 'node:test';
 
 const script = fileURLToPath(new URL('./verify-offline-candidate.mjs',import.meta.url));
-function fixture(t,objectFormat) {
+function fixture(t,objectFormat,copyName='copy') {
  const root = mkdtempSync(join(tmpdir(),'emergmesh-verify-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
- const repo=join(root,'repo'),dir=join(root,'copy');
+ const repo=join(root,'repo'),dir=join(root,copyName);
  mkdirSync(repo);mkdirSync(dir);
  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
  git('init','-q',...(objectFormat?['--object-format='+objectFormat]:[]));git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
@@ -175,15 +175,19 @@ test('documented extraction mkdir accepts literal paths and refuses reuse',t=>{
 });
 
 // Execute the exact PowerShell guide on Windows using a real synthetic Git tar.
-test('documented Windows extraction handles literal paths and refuses reused destinations',{skip:process.platform!=='win32'},t=>{
- const f=fixture(t);
+test('documented Windows extraction handles non-ASCII literal paths and refuses reused destinations',{skip:process.platform!=='win32'},t=>{
+ const f=fixture(t,undefined,"v\u00e9rifi\u00e9 [copy] O'Brien");
+ const manifest=readFileSync(f.manifest);
+ const verified=f.run();
+ assert.ifError(verified.error);assert.equal(verified.status,0,verified.stderr);
+ assert.deepEqual(JSON.parse(verified.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
  const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
  const block=guide.match(/^    \$archive = Read-Host[^\r\n]*\r?\n(?:    [^\r\n]+\r?\n)*/m);
  assert.ok(block,'documented PowerShell block missing');
  const script="$ErrorActionPreference='Stop'\nfunction Read-Host([string]$Prompt) { if ($Prompt -eq 'Absolute verified archive path') { return $env:EM_TEST_ARCHIVE }; if ($Prompt -eq 'Absolute new extraction directory path') { return $env:EM_TEST_DESTINATION }; throw 'Unexpected prompt' }\n"+block[0].replace(/^    /gm,'');
  const encoded=Buffer.from(script,'utf16le').toString('base64');
- const archive=join(f.dir,"verified [copy] O'Brien.tar");renameSync(f.archive,archive);
- const destination=join(f.dir,"new [copy] O'Brien");
+ const archive=f.archive;
+ const destination=join(f.dir,"r\u00e9sultat [new] O'Brien");
  const run=path=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,EM_TEST_ARCHIVE:archive,EM_TEST_DESTINATION:path}});
  const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
  assert.equal(readFileSync(join(destination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
@@ -195,4 +199,6 @@ test('documented Windows extraction handles literal paths and refuses reused des
  }
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+ assert.deepEqual(readFileSync(f.manifest),manifest);
 });
