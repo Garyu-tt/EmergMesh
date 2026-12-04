@@ -242,6 +242,43 @@ if(process.argv[2]==='open-child'){
  test('authorization precedes replay and tenant isolation',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,req()).ok,true);assert.equal(s.execute({...actor,allowed:false},req()).reason,'authorization');assert.equal(s.execute({...actor,tenant:'t2'},req()).reason,'authorization');
  });
+ test('command getters are read once and replay matches the applied payload',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   let reads=0,ids=0;
+   const r={...req(),get id(){return ++ids===1?'move':'changed'},get args(){return {...req().args,target:++reads===1?'n2':'n3'}}};
+   assert.equal(s.execute(actor,r).ok,true);
+   assert.equal(reads,1);assert.equal(ids,1);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+   assert.equal(s.pending()[0].id,'move');
+   assert.equal(s.execute(actor,req()).replayed,true);
+   assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');
+  }finally{s.close()}
+ });
+ test('policy cannot change the command used for the transition and journal',t=>{
+  const path=fixture(t),original=req();
+  const s=new ControlStore(path,{...handlers,authorize:(subject,request,state)=>{
+   const allowed=handlers.authorize(subject,request,state);
+   original.id='changed';original.kind='fault';original.expectedRevision=99;original.args.target='n3';
+   request.id='also-changed';request.args.target='n4';
+   return allowed;
+  }});
+  try{
+   assert.equal(s.execute(actor,original).ok,true);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+   assert.deepEqual(s.pending().map(x=>[x.id,x.kind]),[['move','move']]);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,handlers);
+  try{assert.equal(reopened.execute(actor,req()).replayed,true);assert.equal(reopened.snapshot().revision,1)}finally{reopened.close()}
+ });
+ test('throwing payload and request getters leave the journal unchanged',t=>{
+  const s=new ControlStore(fixture(t),handlers);
+  try{
+   assert.equal(s.execute(actor,{...req(),get args(){throw Error('bad args')}}).reason,'invalid_payload');
+   assert.equal(s.execute(actor,{...req(),get id(){throw Error('bad id')}}).reason,'invalid');
+   assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  }finally{s.close()}
+ });
  test('ID collision and stale revision',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');assert.equal(s.execute(actor,req('new')).reason,'revision_conflict');
  });
