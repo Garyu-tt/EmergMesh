@@ -12,10 +12,16 @@ Focused acceptance: `node --test tools/verify-offline-candidate.test.mjs`.
 
 ## Extract a verified copy on Windows
 
-In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. In these commands, $archive is the absolute path to the already verified copy and $destination is the absolute path to the empty lab directory.
+In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. Replace both example absolute paths below with the actual path to the already verified tar and a new, nonexistent extraction directory whose parent exists. Run only after verification succeeded; do not reuse even an empty destination.
 
+    $archive = 'C:\lab\verified copy\candidate.tar'
+    $destination = 'C:\lab\extracted candidate'
     $nativeTar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (-not (Test-Path -LiteralPath $archive -PathType Leaf -ErrorAction Stop)) { throw 'Verified archive not found' }
+    if (-not (Test-Path -LiteralPath $nativeTar -PathType Leaf -ErrorAction Stop)) { throw 'Windows system tar not found' }
+    if (Test-Path -LiteralPath $destination -ErrorAction Stop) { throw 'Choose a new extraction directory' }
+    New-Item -ItemType Directory -Path $destination -ErrorAction Stop | Out-Null
     & $nativeTar -xf $archive -C $destination
     if ($LASTEXITCODE -ne 0) { throw "Candidate extraction failed: $LASTEXITCODE" }
 
-Run the documented acceptance from the resulting EmergMesh directory, not the tools checkout. Do not retry with another tar after a verification failure.
+Run the documented acceptance from the resulting EmergMesh directory, not the tools checkout. Do not extract after a verification failure. If extraction fails, do not run acceptance on the partial tree; choose a new destination for any retry.
