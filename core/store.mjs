@@ -78,7 +78,7 @@ function exactSchema(rows,tables){
 // Validate durable cross-table invariants before accepting or migrating a store.
 // Historical delivered events need not have a receipt, but a present receipt
 // must agree with the delivered flag. Never repair ambiguous effects implicitly.
-function checkDurableState(db,version,revision){
+function checkDurableState(db,version,revision,decoder){
  if(db.prepare('PRAGMA foreign_key_check').get())
   throw Error(version===SCHEMA_VERSION?'invalid_durable_references':'invalid_legacy_references');
  if(db.prepare(`SELECT 1 FROM operations AS op LEFT JOIN outbox AS ob ON ob.id=op.id
@@ -99,15 +99,19 @@ function checkDurableState(db,version,revision){
   typeof(tenant)<>'text' OR instr(tenant,char(0))>0 OR
   typeof(kind)<>'text' OR instr(kind,char(0))>0 OR
   typeof(actor)<>'text' OR instr(actor,char(0))>0 LIMIT 1`).get())throw Error('invalid_operation_identity');
- for(const {id,tenant,kind,actor} of db.prepare('SELECT id,tenant,kind,actor FROM operations').iterate())
-  if(!isDeliveryId(id)||!isDeliveryId(tenant)||!isDeliveryId(kind)||!isStoredIdentity(actor))throw Error('invalid_operation_identity');
+ for(const row of db.prepare('SELECT CAST(id AS BLOB) AS id, CAST(tenant AS BLOB) AS tenant, CAST(kind AS BLOB) AS kind, CAST(actor AS BLOB) AS actor FROM operations').iterate()){
+  try{
+   if(!isDeliveryId(decoder.decode(row.id))||!isDeliveryId(decoder.decode(row.tenant))||
+    !isDeliveryId(decoder.decode(row.kind))||!isStoredIdentity(decoder.decode(row.actor)))throw Error('invalid_identity');
+  }catch{throw Error('invalid_operation_identity')}
+ }
  // Reject invalid persisted replay results before migration or WAL setup.
  // SQL detects raw NUL before the SQLite binding can truncate the string.
  if(db.prepare("SELECT 1 FROM operations WHERE typeof(result)<>'text' OR instr(result,char(0))>0 LIMIT 1").get())
   throw Error('invalid_operation_result');
- for(const {result} of db.prepare('SELECT result FROM operations').iterate()){
+ for(const {result} of db.prepare('SELECT CAST(result AS BLOB) AS result FROM operations').iterate()){
   let decoded;
-  try{decoded=parseDurableJson(result)}catch{throw Error('invalid_operation_result')}
+  try{decoded=parseDurableJson(decoder.decode(result))}catch{throw Error('invalid_operation_result')}
   if(!decoded||typeof decoded!=='object'||Array.isArray(decoded)||!Object.hasOwn(decoded,'ok')||decoded.ok!==true)
    throw Error('invalid_operation_result');
  }
@@ -156,17 +160,23 @@ function openSchema(db,initial){
    // a malformed payload to valid JSON. Also refuse unexpected extra state rows.
    if(db.prepare("SELECT 1 FROM control_state WHERE id<>1 OR typeof(payload)<>'text' OR instr(payload,char(0))>0 LIMIT 1").get())
     throw Error('invalid_control_state');
-   const state=db.prepare('SELECT id,revision,payload FROM control_state WHERE id=1').get();
+   // Node SQLite may replace malformed encoded TEXT with U+FFFD on read.
+   // Read original bytes using the database encoding, preserving real U+FFFD
+   // and BOM characters, and reject malformed sequences before migration.
+   const decoder=new TextDecoder(db.prepare('PRAGMA encoding').get().encoding,{fatal:true,ignoreBOM:true});
+   const state=db.prepare('SELECT id,revision,CAST(payload AS BLOB) AS payload FROM control_state WHERE id=1').get();
    if(!state||!Number.isSafeInteger(state.revision)||state.revision<0)throw Error('invalid_control_state');
-   try{parseDurableJson(state.payload)}catch{throw Error('invalid_control_state')}
-   checkDurableState(db,version,state.revision);
+   try{parseDurableJson(decoder.decode(state.payload))}catch{throw Error('invalid_control_state')}
+   checkDurableState(db,version,state.revision,decoder);
    if(version===SCHEMA_VERSION){
     // Refuse raw NUL and BLOB before the binding converts claimant identity.
     if(db.prepare("SELECT 1 FROM delivery_receipts WHERE typeof(consumer)<>'text' OR instr(consumer,char(0))>0 LIMIT 1").get())
      throw Error('invalid_delivery_receipt_consumer');
     // Match the writer's UTF-16 length bound, not SQLite's code-point count.
-    for(const {consumer} of db.prepare('SELECT consumer FROM delivery_receipts').iterate())
-     if(!isDeliveryId(consumer))throw Error('invalid_delivery_receipt_consumer');
+    for(const {consumer} of db.prepare('SELECT CAST(consumer AS BLOB) AS consumer FROM delivery_receipts').iterate()){
+     try{if(!isDeliveryId(decoder.decode(consumer)))throw Error('invalid_identity')}
+     catch{throw Error('invalid_delivery_receipt_consumer')}
+    }
    }
   }
   if(version!==SCHEMA_VERSION){
