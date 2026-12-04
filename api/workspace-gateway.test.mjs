@@ -72,6 +72,43 @@ test('same request ID is independent per tenant without exposing global revision
  assert.deepEqual(blue,{ok:true,replayed:false,workspace:{workspaceId:'b',epoch:8,active:false}});
  assert.deepEqual(counts(),[2,2]);
 });
+test('same-tenant actors have separate replay namespaces; one actor cannot retarget an ID',async t=>{
+ const {api,counts,grants,close,reopen}=setup(t);
+ const other=Object.freeze({});
+ grants.set(ctxA,{...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]});
+ grants.set(other,{...who('red','c'),id:'other-operator'});
+ const a={workspaceId:'a',epoch:8,active:false};
+ const c={workspaceId:'c',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:a});
+ assert.deepEqual(await api.handle(ctxA,freeze('c')),conflict);
+ assert.deepEqual(await api.handle(ctxA,get('c')),{ok:true,workspace:{workspaceId:'c',epoch:7,active:true}});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(other,freeze('c')),{ok:true,replayed:false,workspace:c});
+ assert.deepEqual(counts(),[2,2]);
+ close(api);const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await next.handle(other,freeze('c')),{ok:true,replayed:true,workspace:c});
+ assert.deepEqual(await next.handle(ctxA,freeze('c')),conflict);
+ assert.deepEqual(await next.handle(other,freeze()),denial);
+ assert.deepEqual(counts(),[2,2]);
+});
+test('pending identity verification cannot retarget a captured request',async t=>{
+ const {api,counts,grants}=setup(t);
+ const principal={...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]};
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const request=freeze();
+ const pending=api.handle(ctxA,request);
+ request.workspaceId='c';request.requestId='changed';request.expectedEpoch=6;
+ release(principal);
+ const changed={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await pending,{ok:true,replayed:false,workspace:changed});
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(await api.handle(ctxA,get('c')),{ok:true,workspace:{workspaceId:'c',epoch:7,active:true}});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(ctxA,freeze('c','changed')),{ok:true,replayed:false,workspace:{workspaceId:'c',epoch:8,active:false}});
+ assert.deepEqual(counts(),[2,2]);
+});
 test('stale commands, altered retries and revoked replay do not mutate state',async t=>{
  const {api,counts,grants}=setup(t);
  assert.deepEqual(await api.handle(ctxA,freeze('a','r0',6)),conflict);
