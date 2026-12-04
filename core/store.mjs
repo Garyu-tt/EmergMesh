@@ -4,7 +4,17 @@ import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 function canonical(v){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
- if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';
+ if(Array.isArray(v)){
+  // JSON arrays must have an own data value at every index. map skips holes
+  // and can be overridden, changing the persisted value or request identity.
+  const length=v.length,items=[];
+  for(let i=0;i<length;i++){
+   const entry=Object.getOwnPropertyDescriptor(v,String(i));
+   if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
+   items.push(canonical(entry.value));
+  }
+  return '['+items.join(',')+']';
+ }
  if(v&&Object.getPrototypeOf(v)===Object.prototype)return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
  throw Error('invalid_json');
 }
