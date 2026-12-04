@@ -111,6 +111,11 @@ function checkDurableState(db,version,revision){
   WHERE (ob.delivered=0 AND dr.receipt_digest IS NOT NULL)
      OR (ob.delivered=1 AND dr.receipt_digest IS NULL)
   LIMIT 1`).get())throw Error('invalid_delivery_receipt_state');
+ // Replay compares this value to a SHA-256 hex digest. A raw NUL suffix
+ // can disappear at the SQLite-to-JS boundary and falsely match a request.
+ if(db.prepare(`SELECT 1 FROM operations WHERE typeof(fingerprint)<>'text'
+  OR instr(fingerprint,char(0))>0 OR length(fingerprint)<>64
+  OR fingerprint GLOB '*[^0-9a-f]*' LIMIT 1`).get())throw Error('invalid_operation_fingerprint');
 }
 function openSchema(db,initial){
  // One writer owns the check and the migration. No DDL, journal mode change, or
