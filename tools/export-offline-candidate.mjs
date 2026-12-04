@@ -24,7 +24,7 @@ async function exportCandidate(commit) {
  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
  env.GIT_NO_LAZY_FETCH = '1';
  const git = (args, options = {}) => execFileSync('git',['--no-replace-objects',...args],
-  {cwd, env, encoding:'utf8', windowsHide:true, timeout:30000, ...options});
+  {cwd, env, encoding:'utf8', windowsHide:true, timeout:30000, killSignal:'SIGKILL', ...options});
 
  // An extracted source directory can be inside an unrelated Git checkout.
  // Refuse parent discovery before reading an object or creating an archive.
@@ -44,7 +44,7 @@ async function exportCandidate(commit) {
  const file = 'EmergMesh-'+commit+'.tar';
  const path = join(dir,file);
  try {
-  git(['archive','--format=tar','--prefix=EmergMesh/','--output='+path,commit]);
+  git(['-c','tar.umask=0002','archive','--format=tar','--prefix=EmergMesh/','--output='+path,commit]);
   const fd = openSync(path,'r');
   try {
    if (git(['get-tar-commit-id'],{stdio:[fd,'pipe','pipe']}).trim() !== commit) {

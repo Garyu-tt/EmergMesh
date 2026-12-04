@@ -30,4 +30,4 @@ P2: advanced autonomy, voice conversion/translation benchmarking, broad automati
 ## Release evidence
 Each milestone records exact SHA, requirements and pass/fail/blocked evidence, actual runtime versions, CI run, reviewer, residual risks, rollback and supported scope. Security/recovery/isolation defects are stop-ship. Set quantitative SLOs from measured lab baseline and business constraints; do not fabricate measurements. All servers remain untouched unless explicitly approved. Branch remains draft until independent acceptance and merge authorization. 
 
-For the December 7 lab checkpoint, use the [offline candidate operator handoff](offline-candidate-handoff.md). Capture the evidence in the [offline lab acceptance record](offline-lab-acceptance-record.md).
+For the December 7 lab checkpoint, use the [offline candidate operator handoff](offline-candidate-handoff.md). Capture the evidence in the [offline lab acceptance record](offline-lab-acceptance-record.md). Use the [P0 evidence and pilot scope checklist](p0-scope-evidence.md) to keep laboratory results separate from the pilot decision.

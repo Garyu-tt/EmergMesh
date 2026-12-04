@@ -366,3 +366,33 @@ test('delayed verification cannot freeze an active workspace at an obsolete epoc
  assert.deepEqual(counts(),[3,3]);
  assert.deepEqual(outboxKinds(),[F,'workspace.thaw',F]);
 });
+
+test('closing a gateway during identity verification prevents a late write even after reopening',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const request=freeze('a','pending-at-close');
+ const principal=who('red','a');
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,request);
+ let restored;
+ try{
+  close(api);
+  restored=reopen();
+  grants.set(ctxA,principal);
+  assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+  assert.deepEqual(counts(),[0,0]);
+ }finally{release(principal)}
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.deepEqual(counts(),[0,0]);
+ // A fresh request through the reopened gateway can still succeed and replay.
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(restored);
+ const final=reopen();
+ assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+});
