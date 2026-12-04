@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,writeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
@@ -23,8 +23,30 @@ const handlers={
  }
 };
 const req=(id='move',expectedRevision=0)=>({id,kind:'move',expectedRevision,args:{workspace:'w',epoch:1,target:'n2',fenced:true}});
-function fixture(t){const dir=mkdtempSync(join(tmpdir(),'emergmesh-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));return join(dir,'control.sqlite')}
-function use(t,path){const s=new ControlStore(path,handlers);t.after(()=>s.close());return s}
+const cleanup = new WeakMap();
+function fixture(t) {
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-'));
+ const stores=[];
+ cleanup.set(t,stores);
+ t.after(()=>{
+  try {
+   for(const store of stores.reverse()) store.close();
+  } finally {
+   rmSync(dir,{recursive:true,force:true});
+  }
+ });
+ return join(dir,'control.sqlite');
+}
+function use(t,path){
+ const s=new ControlStore(path,handlers);
+ cleanup.get(t).push(s);
+ return s;
+}
+function inspect(t,path){
+ const db=new DatabaseSync(path,{readOnly:true});
+ cleanup.get(t).push(db);
+ return db;
+}
 // Independent fixture for the released, unversioned R04 SQL layout.
 function legacy(db){
  db.exec(`CREATE TABLE IF NOT EXISTS control_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>=0), payload TEXT NOT NULL);
@@ -38,12 +60,18 @@ if(process.argv[2]==='open-child'){
  s.close();
 }else if(process.argv[2]==='crash-child'){
  const s=new ControlStore(process.argv[3],handlers);
- s.execute(actor,req(),{faultHook:phase=>{if(phase===process.argv[4])process.kill(process.pid,'SIGKILL')}});
+ s.execute(actor,req(),{faultHook:phase=>{
+  if(phase!==process.argv[4])return;
+  // A synchronous marker identifies the exact crash boundary without closing SQLite.
+  writeSync(1,'crash-phase:'+phase+'\n');
+  process.kill(process.pid,'SIGKILL');
+ }});
+ s.close();
  process.exit(0);
 }else{
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
-  const db=new DatabaseSync(path,{readOnly:true});t.after(()=>db.close());
+  const db=inspect(t,path);
   assert.deepEqual(meta(db),[0x454d4347,1]);
   assert.equal(s.snapshot().revision,0);
  });
@@ -61,7 +89,7 @@ if(process.argv[2]==='open-child'){
   assert.equal(s.execute(actor,req()).replayed,true);
   assert.equal(s.snapshot().revision,1);
   assert.deepEqual(s.pending(),[]);
-  const db=new DatabaseSync(path,{readOnly:true});t.after(()=>db.close());
+  const db=inspect(t,path);
   assert.deepEqual(meta(db),[0x454d4347,1]);
  });
  for(const [label,sql,error] of [
@@ -85,7 +113,7 @@ if(process.argv[2]==='open-child'){
    child.once('close',code=>code===0?resolve(result.trim()):reject(Error(error||String(code))));
   });
   assert.deepEqual(await Promise.all(Array.from({length:4},open)),['0','0','0','0']);
-  const db=new DatabaseSync(path,{readOnly:true});t.after(()=>db.close());
+  const db=inspect(t,path);
   assert.deepEqual(meta(db),[0x454d4347,1]);
  });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
@@ -98,7 +126,8 @@ if(process.argv[2]==='open-child'){
   assert.deepEqual(readFileSync(path),bytes);
  });
  test('durable commit and reopen, replay does not repeat effect',t=>{
-  const path=fixture(t),s=new ControlStore(path,handlers);assert.equal(s.execute(actor,req()).revision,1);s.close();
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).revision,1)}finally{s.close()}
   const r=use(t,path);assert.equal(r.snapshot().state.workspaces.w.owner,'n2');assert.equal(r.execute(actor,req()).replayed,true);assert.equal(r.pending().length,1);assert.equal(r.snapshot().revision,1);
  });
  test('authorization precedes replay and tenant isolation',t=>{
@@ -117,12 +146,24 @@ if(process.argv[2]==='open-child'){
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
  test('outbox acknowledgement persists',t=>{
-  const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());assert.equal(s.acknowledge('move',2),false);assert.equal(s.acknowledge('move',1),true);s.close();const r=use(t,path);assert.equal(r.pending().length,0);assert.equal(r.acknowledge('move',1),true);
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{s.execute(actor,req());assert.equal(s.acknowledge('move',2),false);assert.equal(s.acknowledge('move',1),true)}finally{s.close()}
+  const r=use(t,path);assert.equal(r.pending().length,0);assert.equal(r.acknowledge('move',1),true);
  });
  for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
   const path=fixture(t);const init=new ControlStore(path,handlers);init.close();
   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'crash-child',path,phase],{timeout:10000});
-  assert.equal(child.signal,'SIGKILL',String(child.stderr));const r=use(t,path);
+  assert.ifError(child.error);
+  assert.equal(String(child.stdout).trim(),'crash-phase:'+phase,String(child.stderr));
+  // Windows forcefully terminates but reports an exit code, not a POSIX signal.
+  if(process.platform==='win32'){
+   assert.equal(child.signal,null);
+   assert.equal(child.status,1,String(child.stderr));
+  }else{
+   assert.equal(child.signal,'SIGKILL',String(child.stderr));
+   assert.equal(child.status,null);
+  }
+  const r=use(t,path);
   const committed=phase==='after_commit';
   assert.equal(r.snapshot().revision,committed?1:0);assert.equal(r.pending().length,committed?1:0);assert.equal(r.snapshot().state.workspaces.w.owner,committed?'n2':'n1');
   const retry=r.execute(actor,req());assert.equal(retry.ok,true);assert.equal(retry.replayed===true,committed);assert.equal(r.snapshot().revision,1);assert.equal(r.pending().length,1);
