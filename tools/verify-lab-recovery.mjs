@@ -5,6 +5,7 @@ import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,realpathSync,ren
 import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
+import {ControlStore} from '../core/store.mjs';
 import {openWorkspaceGateway} from '../api/workspace-gateway.mjs';
 
 assert.equal(process.argv.length,2,'The synthetic drill takes no arguments.');
@@ -33,6 +34,12 @@ function withDb(path,options,fn){
  try{return fn(db)}finally{db.close()}
 }
 const row=data=>({...data});
+const id=createHash('sha256').update(JSON.stringify([1,'east','operator','first'])).digest('hex');
+const event={id,tenant:'east',kind:'workspace.freeze',revision:1};
+function reserve(path){
+ const store=new ControlStore(path,{authorize:()=>false,transition:()=>({ok:false}),verifyReceipt:()=>false});
+ try{return store.reserveDelivery(event,'synthetic-consumer')}finally{store.close()}
+}
 function evidence(path){
  return withDb(path,{readOnly:true},db=>{
   assert.deepEqual(db.prepare('PRAGMA integrity_check').all().map(row),[{integrity_check:'ok'}]);
@@ -40,7 +47,8 @@ function evidence(path){
   const state=db.prepare('SELECT revision FROM control_state WHERE id=1').get().revision;
   const operations=db.prepare('SELECT id,tenant,revision FROM operations ORDER BY revision').all().map(row);
   const outbox=db.prepare('SELECT id,tenant,revision,delivered FROM outbox ORDER BY revision').all().map(row);
-  return {state,operations,outbox};
+  const reservations=db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts ORDER BY id').all().map(row);
+  return {state,operations,outbox,reservations};
  });
 }
 
@@ -52,13 +60,14 @@ try{
   withDb(source,{},db=>db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get());
   assert.deepEqual(await writer.handle(east,freeze('desk-east','first')),
    {ok:true,replayed:false,workspace:{workspaceId:'desk-east',active:false,epoch:1}});
+  assert.deepEqual(reserve(source),{ok:true,state:'reserved'});
   assert.ok(statSync(source+'-wal').size>32,'expected committed frames in the live WAL');
   withDb(source,{readOnly:true},db=>db.prepare('VACUUM INTO ?').run(artifact));
   assert.equal(existsSync(artifact+'-wal'),false);
   snapshot=evidence(artifact);
-  const id=createHash('sha256').update(JSON.stringify([1,'east','operator','first'])).digest('hex');
   const op={id,tenant:'east',revision:1};
-  assert.deepEqual(snapshot,{state:1,operations:[op],outbox:[{...op,delivered:0}]});
+  assert.deepEqual(snapshot,{state:1,operations:[op],outbox:[{...op,delivered:0}],
+   reservations:[{id,consumer:'synthetic-consumer',receipt_digest:null}]});
   assert.equal((await writer.handle(west,freeze('desk-west','later'))).ok,true);
   assert.equal(evidence(source).state,2);
  }finally{writer.close()}
@@ -67,6 +76,7 @@ try{
  assert.equal(existsSync(source),false,'the original path must be unavailable');
  copyFileSync(artifact,restored,constants.COPYFILE_EXCL);
  assert.deepEqual(evidence(restored),snapshot);
+ assert.deepEqual(reserve(restored),{ok:true,state:'reconcile'});
 
  const ready=openWorkspaceGateway(restored,{verifyPrincipal});
  try{
@@ -78,7 +88,7 @@ try{
  }finally{ready.close()}
  assert.deepEqual(evidence(restored),snapshot,'replay must not append an operation or an outbox record');
  console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:1,laterSourceRevision:2,
-  journalRows:1,outboxRows:1,sourcePathUnavailable:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
+  journalRows:1,outboxRows:1,sourcePathUnavailable:true,outboxReservation:'reconcile',integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
 }finally{
  rmSync(root,{recursive:true,force:true});
 }

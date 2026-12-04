@@ -8,11 +8,12 @@ Test suite exercises close/reopen, stale revisions across two connections, autho
 
 SQLite is a local authority prototype, not a distributed database or network filesystem backend. Do not copy a live DB file without WAL-aware backup. Production local store needs schema migration, permissions, encrypted backup, integrity/recovery checks, bounded retention, secure secret references, trusted evidence, per-tenant API, durable inbox and independent effect reconciliation. Global ownership needs actual distributed coordination; do not replicate SQLite files as consensus. Test abrupt power loss on real storage separately. Integrating full R03 facade into trusted command routing is next; current tests use minimal workspace transitions, not all modules. Node SQLite is experimental in selected runtime. Reevaluate runtime patch version and production database before pilot.
 
-## Schema identity and v0 → v1 upgrade
+## Schema identity and upgrade
 
 The only writable format is SQLite application ID `0x454d4347` (EMCG) and
-`user_version=1`. An unversioned database is either empty or must match the
-original three-table R04 schema exactly. Migration takes a SQLite writer lock,
+`user_version=2`. An unversioned database is either empty or must match the
+original three-table R04 schema exactly. A branded v1 database must match
+the same three-table layout before adding the delivery receipt table. Migration takes a SQLite writer lock,
 checks the schema, singleton state and foreign-key references, and stamps both
 header fields in one transaction without rewriting the domain rows. Wrong
 application ID, newer version, unexpected objects and incomplete state stop

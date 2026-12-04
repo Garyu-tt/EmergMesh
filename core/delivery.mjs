@@ -1,0 +1,51 @@
+// Internal control-plane authority. No transport or adapter is invoked here.
+export const deliverySql=`CREATE TABLE delivery_receipts (id TEXT NOT NULL PRIMARY KEY REFERENCES outbox(id), consumer TEXT NOT NULL, receipt_digest TEXT CHECK(receipt_digest IS NULL OR (length(receipt_digest)=64 AND receipt_digest NOT GLOB '*[^0-9a-f]*')))`;
+const id=x=>typeof x==='string'&&x.length>0&&x.length<=128;
+const rejected=(reason='rejected')=>({ok:false,reason});
+function valid(e,c){
+ return id(e?.id)&&id(e?.tenant)&&id(e?.kind)&&Number.isSafeInteger(e?.revision)&&e.revision>0&&id(c);
+}
+function eventRow(db,e){
+ return db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox WHERE id=? AND tenant=? AND kind=? AND revision=?')
+  .get(e.id,e.tenant,e.kind,e.revision);
+}
+function claimRow(db,id){
+ return db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(id);
+}
+function write(db,fn){
+ db.exec('BEGIN IMMEDIATE');
+ try{const result=fn();db.exec('COMMIT');return result}
+ catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
+}
+export function reserveDelivery(db,verify,event,consumer){
+ if(typeof verify!=='function'||!valid(event,consumer))return rejected();
+ return write(db,()=>{
+  const e=eventRow(db,event);
+  if(!e)return rejected();
+  if(e.delivered===1)return {ok:true,state:'delivered'};
+  if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
+  db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer);
+  return {ok:true,state:'reserved'};
+ });
+}
+export function finishDelivery(db,verify,event,consumer,digest){
+ if(typeof verify!=='function'||!valid(event,consumer)||typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest))
+  return rejected();
+ return write(db,()=>{
+  const e=eventRow(db,event);
+  if(!e)return rejected();
+  const c=claimRow(db,e.id);
+  if(!c||c.consumer!==consumer)return rejected();
+  const evidence=Object.freeze({id:e.id,tenant:e.tenant,kind:e.kind,revision:e.revision,consumer,digest});
+  const verified=verify(evidence);
+  if(verified instanceof Promise)verified.catch(()=>{});
+  if(verified!==true)return rejected('unverified');
+  if(e.delivered===1)return c.receipt_digest===digest?{ok:true,replayed:true}:rejected('receipt_conflict');
+  if(c.receipt_digest!==null)throw Error('outbox_receipt_invariant');
+  if(db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=? AND receipt_digest IS NULL').run(digest,e.id).changes!==1)
+   throw Error('outbox_receipt_invariant');
+  if(db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND delivered=0').run(e.id).changes!==1)
+   throw Error('outbox_receipt_invariant');
+  return {ok:true,replayed:false};
+ });
+}
