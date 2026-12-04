@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync,readdirSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readdirSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -47,4 +47,46 @@ syncBuiltinESMExports();
  assert.match(fault.stderr,/synthetic recovery cleanup failure/);
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
+});
+
+test('synthetic operator entry points refuse caller-supplied paths before allocating fixtures',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-operator-no-input-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'fixture-create-probe.mjs');
+ // The two entry points create their disposable root with mkdtempSync.
+ // Intercept it before either module loads, even if a fixture would be cleaned up.
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+fs.mkdtempSync=function(){throw Error('fixture creation probe reached')};
+syncBuiltinESMExports();
+`,{flag:'wx'});
+ const candidate=join(root,'operator copy.sqlite');
+ const original=Buffer.from('synthetic fixture: do not open or change');
+ writeFileSync(candidate,original,{flag:'wx'});
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const cases=[
+  [drill,1,/The synthetic drill takes no arguments/],
+  [fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url)),2,/Usage:.*no arguments/],
+ ];
+ for (const [entry,code,diagnostic] of cases) {
+  const invoke=args=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,entry,...args],{
+   cwd:root,env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  const control=invoke([]);
+  assert.ifError(control.error);
+  assert.equal(control.signal,null);
+  assert.notEqual(control.status,0);
+  assert.match(control.stderr,/fixture creation probe reached/);
+  const result=invoke([candidate]);
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.doesNotMatch(result.stderr,/fixture creation probe reached/);
+  assert.equal(result.status,code,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,diagnostic);
+  assert.deepEqual(readdirSync(root).sort(),['fixture-create-probe.mjs','operator copy.sqlite']);
+  assert.deepEqual(readFileSync(candidate),original);
+ }
 });
