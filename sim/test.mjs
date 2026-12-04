@@ -9,6 +9,7 @@ import {runAutopilotTests} from './autopilot.mjs';
 import {runLifecycleTests} from './lifecycle.mjs';
 import {runSipTests} from './telephony.mjs';
 import {runEconomyTests} from './economy.mjs';
-const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests(),...runSipTests(),...runEconomyTests()];
+import {runModuleTests} from './modules.mjs';
+const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests(),...runSipTests(),...runEconomyTests(),...runModuleTests()];
 for(const t of tests)console.log('PASS '+t);
 console.log(tests.length+' tests passed');
