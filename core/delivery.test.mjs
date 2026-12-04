@@ -78,7 +78,13 @@ test('delivery verifies only exact events and their durable claimant',t=>{
  const refuse=(input,claimant)=>unchanged(()=>finishDelivery(db,verifier,input,claimant,digest),rejected);
  refuse(event,consumer); // no reservation
  assert.deepEqual(reserveDelivery(db,verifier,event,consumer),{ok:true,state:'reserved'});
+ assertClosed();
  assert.deepEqual(reserveDelivery(db,verifier,second,'other-worker'),{ok:true,state:'reserved'});
+ assertClosed();
+ assert.deepEqual(snapshot().receipts.map(row=>({...row})),[
+  {id:event.id,consumer,receipt_digest:null},
+  {id:second.id,consumer:'other-worker',receipt_digest:null}
+ ]);
  assert.deepEqual(calls,[]);
  const secondRows=()=>Object.fromEntries(Object.entries(snapshot()).map(([table,rows])=>[table,rows.filter(row=>row.id===second.id)]));
  const secondBefore=secondRows();
@@ -94,7 +100,11 @@ test('delivery verifies only exact events and their durable claimant',t=>{
   const count=calls.length,before=snapshot();
   assert.deepEqual(finishDelivery(db,verifier,event,consumer,digest),{ok:true,replayed});
   assertClosed();
-  if(replayed)assert.deepEqual(snapshot(),before);
+  if(!replayed){
+   before.outbox.find(row=>row.id===event.id).delivered=1;
+   before.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+  }
+  assert.deepEqual(snapshot(),before);
   assert.deepEqual(calls.slice(count),[{...event,consumer,digest}]);
   assert.deepEqual(secondRows(),secondBefore);
   assert.equal(secondBefore.outbox[0].delivered,0);
