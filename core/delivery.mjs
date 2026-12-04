@@ -1,3 +1,4 @@
+import {isPromise} from 'node:util/types';
 // Internal control-plane authority. No transport or adapter is invoked here.
 export const deliverySql=`CREATE TABLE delivery_receipts (id TEXT NOT NULL PRIMARY KEY REFERENCES outbox(id), consumer TEXT NOT NULL, receipt_digest TEXT CHECK(receipt_digest IS NULL OR (length(receipt_digest)=64 AND receipt_digest NOT GLOB '*[^0-9a-f]*')))`;
 const id=x=>typeof x==='string'&&x.length>0&&x.length<=128;
@@ -38,7 +39,7 @@ export function finishDelivery(db,verify,event,consumer,digest){
   if(!c||c.consumer!==consumer)return rejected();
   const evidence=Object.freeze({id:e.id,tenant:e.tenant,kind:e.kind,revision:e.revision,consumer,digest});
   const verified=verify(evidence);
-  if(verified instanceof Promise)verified.catch(()=>{});
+  if(isPromise(verified))Promise.prototype.then.call(verified,undefined,()=>{});
   if(verified!==true)return rejected('unverified');
   if(e.delivered===1)return c.receipt_digest===digest?{ok:true,replayed:true}:rejected('receipt_conflict');
   if(c.receipt_digest!==null)throw Error('outbox_receipt_invariant');

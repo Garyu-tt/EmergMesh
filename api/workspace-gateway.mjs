@@ -1,9 +1,10 @@
 import {createHash} from 'node:crypto';
 import {ControlStore} from '../core/store.mjs';
 
-const GET='workspace.get', FREEZE='workspace.freeze', THAW='workspace.thaw';
+const GET='workspace.get', FREEZE='workspace.freeze', THAW='workspace.thaw', LIST='workspace.list';
 const isWrite=kind=>kind===FREEZE||kind===THAW;
 const writeKeys=['expectedEpoch','kind','requestId','version','workspaceId'];
+const MAX_LIST_GRANTS=256;
 const publicKeys={
  [GET]:['kind','version','workspaceId'],
  [FREEZE]:writeKeys,
@@ -15,6 +16,12 @@ const id=x=>typeof x==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(x);
 const epoch=x=>Number.isSafeInteger(x)&&x>=0;
 function decode(input){
  if(!input||Object.getPrototypeOf(input)!==Object.prototype)return null;
+ const kindField=Object.getOwnPropertyDescriptor(input,'kind');
+ if(kindField?.value===LIST){
+  const versionField=Object.getOwnPropertyDescriptor(input,'version');
+  return kindField.enumerable&&versionField?.enumerable&&versionField.value===1&&
+   Reflect.ownKeys(input).length===2 ? {kind:LIST} : null;
+ }
  const {kind,version,workspaceId,requestId,expectedEpoch}=input;
  if(version!==1||(kind!==GET&&!isWrite(kind))||!id(workspaceId))return null;
  if(Object.keys(input).sort().join(',')!==publicKeys[kind].join(','))return null;
@@ -35,6 +42,13 @@ function allowed(p,kind,key,state){
  return w?.tenant===p.tenant&&grant(p,kind,key);
 }
 function project(key,w){return {workspaceId:key,epoch:w.epoch,active:w.active}}
+function assignedWorkspaces(principal,state){
+ const keys=new Set(principal.grants.filter(g=>g.kind===GET&&id(g.workspaceId)).map(g=>g.workspaceId));
+ return [...keys].sort().flatMap(key=>{
+  const w=workspace(state,key);
+  return w?.tenant===principal.tenant ? [project(key,w)] : [];
+ });
+}
 function trustedTransition(state,kind,args,p){
  if(!isWrite(kind)||!allowed(p,kind,args.workspaceId,state))return {ok:false};
  const w=workspace(state,args.workspaceId);
@@ -62,13 +76,21 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
    if(!request)return invalid();
    let principal;
    try{
-    const p=await verifyPrincipal(context);
-    if(!id(p?.id)||!id(p.tenant)||!Array.isArray(p.grants))return denied();
-    principal={id:p.id,tenant:p.tenant,grants:p.grants.map(g=>({kind:g?.kind,workspaceId:g?.workspaceId}))};
+    const {id:subjectId,tenant,grants}=(await verifyPrincipal(context))??{};
+    if(!id(subjectId)||!id(tenant)||!Array.isArray(grants))return denied();
+    const normalize=g=>({kind:g?.kind,workspaceId:g?.workspaceId});
+    if(request.kind===LIST){
+     const count=grants.length;
+     if(!Number.isSafeInteger(count)||count<0||count>MAX_LIST_GRANTS)return denied();
+     const scoped=[];
+     for(let i=0;i<count;i++)scoped.push(normalize(grants[i]));
+     principal={id:subjectId,tenant,grants:scoped};
+    }else principal={id:subjectId,tenant,grants:grants.map(normalize)};
    }catch{return denied()}
    const {kind,workspaceId,expectedEpoch}=request;
    try{
     const snapshot=store.snapshot();
+    if(kind===LIST)return {ok:true,workspaces:assignedWorkspaces(principal,snapshot.state)};
     if(!allowed(principal,kind,workspaceId,snapshot.state))return denied();
     if(kind===GET)return {ok:true,workspace:project(workspaceId,workspace(snapshot.state,workspaceId))};
     const r=store.execute(principal,{id:operationId(principal,request),kind,
