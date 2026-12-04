@@ -26,7 +26,9 @@ jobs:
         with:
           node-version: '22.16.0'
       - name: Check production architecture boundaries
-        run: node tools/check-architecture.mjs
+        run: |
+          node tools/check-architecture.mjs
+          node --test tools/check-architecture.test.mjs
       - name: Run offline model suite
         run: |
           node --version
