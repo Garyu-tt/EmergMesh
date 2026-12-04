@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {isPromise} from 'node:util/types';
+import {isPromise,isProxy} from 'node:util/types';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 // A transaction must never await a trusted handler. Observe rejected native
@@ -13,8 +13,25 @@ function asynchronous(value){
 
 function canonical(v){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
- if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';
- if(v&&Object.getPrototypeOf(v)===Object.prototype)return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
+ // Reject proxies before inspecting shape, including revoked array proxies.
+ if(isProxy(v))throw Error('invalid_json');
+ if(Array.isArray(v)){
+  // JSON arrays must have an own data value at every index. Never call map
+  // on caller-owned arrays; it can skip holes or be overridden.
+  const length=v.length,items=[];
+  for(let i=0;i<length;i++){
+   const entry=Object.getOwnPropertyDescriptor(v,String(i));
+   if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
+   items.push(canonical(entry.value));
+  }
+  return '['+items.join(',')+']';
+ }
+ if(v&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype){
+  const fields=Reflect.ownKeys(v);
+  const descriptors=Object.getOwnPropertyDescriptors(v);
+  if(fields.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
+  return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value)).join(',')+'}';
+ }
  throw Error('invalid_json');
 }
 const TABLES = new Map([
