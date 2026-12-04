@@ -79,7 +79,7 @@ export class ControlStore {
   try{
    const snap=this.snapshot();
    // This function is a trusted internal policy hook, not client-supplied evidence.
-   if(this.#authorize(subject,req,snap.state)!==true){this.#db.exec('ROLLBACK');return deny('authorization')}
+   if(this.#authorize(subject,req,structuredClone(snap.state))!==true){this.#db.exec('ROLLBACK');return deny('authorization')}
    const prior=this.#db.prepare('SELECT fingerprint,result,revision FROM operations WHERE id=?').get(req.id);
    if(prior){this.#db.exec('ROLLBACK');return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:JSON.parse(prior.result),revision:prior.revision}:deny('id_conflict')}
    if(snap.revision!==req.expectedRevision){this.#db.exec('ROLLBACK');return deny('revision_conflict')}
