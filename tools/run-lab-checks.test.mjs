@@ -10,7 +10,7 @@ test('local lab runner includes every gate and reports success only at the end',
   ['tools/check-architecture.mjs'],
   ['sim/test.mjs'],
   ['--test','core/store.test.mjs','api/workspace-gateway.test.mjs',
-   'core/receipt-atomicity.test.mjs','tools/run-lab-checks.test.mjs'],
+   'core/receipt-atomicity.test.mjs','core/wal-snapshot.test.mjs','tools/run-lab-checks.test.mjs'],
   ['tools/verify-lab-recovery.mjs']
  ]);
  assert.equal(logs.at(-1),'PASS: all four offline gates');
