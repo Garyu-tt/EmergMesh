@@ -150,6 +150,39 @@ if(process.argv[2]==='open-child'){
  test('exception rolls back all records',t=>{
   const s=use(t,fixture(t));assert.throws(()=>s.execute(actor,{...req(),kind:'fault'}),/injected/);assert.equal(s.snapshot().state.workspaces.w.owner,'n1');assert.equal(s.snapshot().revision,0);assert.equal(s.pending().length,0);
  });
+ // Inject a statement failure after earlier writes, not merely a transition exception.
+ for(const [table,journalBefore] of [['operations',0],['outbox',1]])test('command rolls back when '+table+' insert fails',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   const db=new DatabaseSync(path);
+   try{
+    db.exec(`CREATE TRIGGER command_sql_fault BEFORE INSERT ON ${table} BEGIN
+     SELECT CASE WHEN (SELECT revision FROM control_state WHERE id=1)<>1
+      OR (SELECT count(*) FROM operations)<>${journalBefore}
+      THEN RAISE(ABORT,'unexpected command SQL boundary') END;
+     SELECT RAISE(ABORT,'injected command SQL failure');
+    END;`);
+    assert.throws(()=>s.execute(actor,req()),/injected command SQL failure/);
+    assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+    assert.deepEqual(s.pending(),[]);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+    // Remove the fixture-only trigger before reopening the exact-schema store.
+    db.exec('DROP TRIGGER command_sql_fault');
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.snapshot().state.workspaces.w.owner,'n2');
+  assert.equal(reopened.snapshot().revision,1);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
