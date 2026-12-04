@@ -718,3 +718,31 @@ test('Linux CLI refuses existing symlink evidence without any target open',{skip
   }
  }
 });
+
+test('CLI refuses already oversized regular evidence before opening it',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-existing-oversize-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'open.trace');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ for(const [target,limit] of [[file,16384],[side,32]]){
+  writeFileSync(file,report);writeFileSync(side,status);writeFileSync(trace,'');
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync;const target="+JSON.stringify(target)+",trace="+JSON.stringify(trace)+";",
+   "fs.openSync=(path,...args)=>{if(path===target)fs.appendFileSync(trace,'open\\n');return open(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:15000});
+  const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
+  assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(trace,'utf8'),'open\n');
+  for(const size of [limit+1,limit*2]){
+   const oversized=Buffer.alloc(size,0x20);
+   writeFileSync(target,oversized);writeFileSync(trace,'');
+   const refused=invoke();assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+   assert.equal(refused.stdout,'');assert.equal(refused.stderr,'Saved lab report not accepted: expected a regular evidence file within '+limit+' bytes\n');
+   assert.equal(readFileSync(trace,'utf8'),'');assert.equal(lstatSync(target).isFile(),true);
+   assert.deepEqual(readFileSync(target),oversized);
+   assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
+  }
+ }
+});
