@@ -189,6 +189,34 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ test('command producer refuses identities outside the delivery contract before authorization',t=>{
+  const path=fixture(t);let policyCalls=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>{policyCalls++;return true},transition:()=>({ok:true}),verifyReceipt:()=>true});
+  cleanup.get(t).push(s);
+  const long='x'.repeat(129),limit='x'.repeat(128);
+  const command={id:limit,kind:limit,expectedRevision:0,args:{}};
+  const principal={id:'actor',tenant:limit};
+  for(const [subject,request] of [
+   [{...principal,tenant:long},command],
+   [principal,{...command,id:long}],
+   [principal,{...command,kind:long}]
+  ])assert.deepEqual(s.execute(subject,request),{ok:false,reason:'invalid'});
+  assert.equal(policyCalls,0);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{}});
+  assert.deepEqual(s.pending(),[]);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  assert.equal(s.execute(principal,command).ok,true);
+  const [pending]=s.pending();
+  assert.equal(pending.id,limit);assert.equal(pending.kind,limit);assert.equal(pending.tenant,limit);
+  assert.deepEqual(s.reserveDelivery(pending,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(pending,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(s.pending(),[]);
+  const reopened=new ControlStore(path,{authorize:()=>true,transition:()=>({ok:true}),verifyReceipt:()=>true});
+  cleanup.get(t).push(reopened);
+  assert.equal(reopened.execute(principal,command).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(pending,'worker',receipt),{ok:true,replayed:true});
+ });
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
   const db=inspect(t,path);

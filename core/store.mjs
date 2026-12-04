@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {isPromise,isProxy} from 'node:util/types';
-import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
+import {deliverySql,reserveDelivery,finishDelivery,isDeliveryId} from './delivery.mjs';
 
 // A transaction must never await a trusted handler. Observe rejected native
 // promises so accidental async handlers cannot also terminate the process.
@@ -119,12 +119,12 @@ export class ControlStore {
   try{
    subjectJson=canonical(subject);
    identity=JSON.parse(subjectJson);
-   if(!identity||Array.isArray(identity)||typeof identity.id!=='string'||!identity.id||typeof identity.tenant!=='string'||!identity.tenant)return deny('invalid');
+   if(!identity||Array.isArray(identity)||typeof identity.id!=='string'||!identity.id||!isDeliveryId(identity.tenant))return deny('invalid');
   }catch{return deny('invalid')}
   let command;
   try{
    const {id,kind,expectedRevision}=req??{};
-   if(typeof id!=='string'||!id||typeof kind!=='string'||!kind||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)return deny('invalid');
+   if(!isDeliveryId(id)||!isDeliveryId(kind)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)return deny('invalid');
    command={id,kind,expectedRevision};
   }catch{return deny('invalid')}
   let fingerprint,argsJson;
