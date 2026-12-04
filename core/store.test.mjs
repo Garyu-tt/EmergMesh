@@ -217,6 +217,48 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(principal,command).replayed,true);
   assert.deepEqual(reopened.finishDelivery(pending,'worker',receipt),{ok:true,replayed:true});
  });
+ test('lossy SQLite identities are refused before command authorization or delivery writes',t=>{
+  const path=fixture(t);let policyCalls=0,verifyCalls=0;
+  const opts={initial:{},authorize:()=>{policyCalls++;return true},transition:()=>({ok:true}),verifyReceipt:()=>{verifyCalls++;return true}};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const principal={id:'actor-😀',tenant:'tenant-東京'};
+  const command={id:'cmd-😀',kind:'kind-é',expectedRevision:0,args:{}};
+  const invalid=['a\0b','a\ud800b','a\udc00b'];
+  for(const bad of invalid){
+   for(const [subject,request] of [
+    [{...principal,id:bad},command],[{...principal,tenant:bad},command],
+    [principal,{...command,id:bad}],[principal,{...command,kind:bad}]
+   ])assert.deepEqual(s.execute(subject,request),{ok:false,reason:'invalid'});
+  }
+  assert.equal(policyCalls,0);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{}});assert.deepEqual(s.pending(),[]);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  assert.equal(s.execute(principal,command).ok,true);
+  const [pending]=s.pending();
+  assert.deepEqual({...pending},{id:command.id,kind:command.kind,tenant:principal.tenant,revision:1});
+  assert.equal(db.prepare('SELECT actor FROM operations').get().actor,principal.id);
+  for(const bad of invalid){
+   for(const key of ['id','kind','tenant']){
+    assert.equal(s.reserveDelivery({...pending,[key]:bad},'worker').ok,false);
+    assert.equal(s.finishDelivery({...pending,[key]:bad},'worker',receipt).ok,false);
+   }
+   assert.equal(s.reserveDelivery(pending,bad).ok,false);
+   assert.equal(s.finishDelivery(pending,bad,receipt).ok,false);
+  }
+  assert.equal(verifyCalls,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  const consumer='worker-🧰';
+  assert.deepEqual(s.reserveDelivery(pending,consumer),{ok:true,state:'reserved'});
+  assert.equal(db.prepare('SELECT consumer FROM delivery_receipts').get().consumer,consumer);
+  for(const bad of invalid)assert.equal(s.finishDelivery(pending,bad,receipt).ok,false);
+  assert.equal(verifyCalls,0);
+  assert.deepEqual(s.finishDelivery(pending,consumer,receipt),{ok:true,replayed:false});
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.equal(reopened.execute(principal,command).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(pending,consumer,receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+ });
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
   const db=inspect(t,path);
