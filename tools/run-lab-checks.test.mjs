@@ -225,11 +225,11 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
 
 // Execute the literal documentation, not a duplicate of its capture logic.
 for(const exitCode of [0,7])test(`documented shell preserves evidence for native exit ${exitCode}`,t=>{
- const root=mkdtempSync(join(tmpdir(),'emergmesh shell '));
+ const root=mkdtempSync(join(tmpdir(),'emergmesh [résumé] shell '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const cwd=join(root,'source'),tools=join(cwd,'tools');
  mkdirSync(tools,{recursive:true});
- writeFileSync(join(tools,'run-lab-checks.mjs'),`if(process.argv[2]!=='--report')throw Error('missing report option');\nconsole.log(JSON.stringify({exitCode:${exitCode}}));\nconsole.error('fixture stderr');\nprocess.exitCode=${exitCode};\n`);
+ writeFileSync(join(tools,'run-lab-checks.mjs'),`if(process.argv[2]!=='--report')throw Error('missing report option');\nconsole.log(JSON.stringify({exitCode:${exitCode}}));\nconsole.error('fixture stderr: résumé');\nprocess.exitCode=${exitCode};\n`);
  const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8');
  const windows=process.platform==='win32';
  const pattern=windows?/```powershell\r?\n([\s\S]*?)\r?\n```/:/```sh\r?\n([\s\S]*?)\r?\n```/;
@@ -242,8 +242,8 @@ for(const exitCode of [0,7])test(`documented shell preserves evidence for native
  assert.ifError(result.error);assert.equal(result.signal,null);
  assert.equal(result.status,windows?0:exitCode,result.stderr);
  const evidence=join(root,'evidence');
- assert.deepEqual(JSON.parse(readFileSync(join(evidence,'gates.json'),'utf8')),{exitCode});
- assert.equal(readFileSync(join(evidence,'gates.stderr'),'utf8').trim(),'fixture stderr');
+ assert.deepEqual(readFileSync(join(evidence,'gates.json')),Buffer.from(JSON.stringify({exitCode})+'\n'));
+ assert.deepEqual(readFileSync(join(evidence,'gates.stderr')),Buffer.from('fixture stderr: résumé\n'));
  assert.equal(readFileSync(join(evidence,'exit-code.txt'),'utf8').trim(),String(exitCode));
  if(exitCode!==0){
   // A second run must retain the original failed evidence, not replace
