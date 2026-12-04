@@ -259,6 +259,45 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.finishDelivery(pending,consumer,receipt),{ok:true,replayed:true});
   assert.deepEqual(reopened.pending(),[]);
  });
+ test('transition success cannot be supplied by an array or inherited flag',t=>{
+  const path=fixture(t);let outcome;
+  const opts={initial:{},authorize:()=>true,transition:state=>{state.changed=true;return outcome}};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'result',kind:'result',expectedRevision:0,args:{}};
+  const disguisedArray=Object.assign(Object.setPrototypeOf([1],Object.prototype),{ok:true});
+  for(outcome of [Object.assign([1],{ok:true}),disguisedArray,Object.create({ok:true}),null,{ok:false}]){
+   assert.deepEqual(s.execute(actor,command),{ok:false,reason:'transition_rejected'});
+   assert.deepEqual(s.snapshot(),{revision:0,state:{}});assert.deepEqual(s.pending(),[]);
+  }
+  const db=inspect(t,path);assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  outcome={ok:true};assert.equal(s.execute(actor,command).ok,true);
+ });
+ test('transition success rejects getters and proxies without invoking traps',t=>{
+  const path=fixture(t);let reads=0,outcome;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:state=>{state.changed=true;return outcome}});
+  cleanup.get(t).push(s);
+  const command={id:'result',kind:'result',expectedRevision:0,args:{}};
+  const revoked=Proxy.revocable({ok:true},{});revoked.revoke();
+  for(outcome of [{get ok(){reads++;return true}},new Proxy({ok:true},{get(){reads++;return true}}),revoked.proxy,Object.defineProperty({},'ok',{value:true})]){
+   assert.throws(()=>s.execute(actor,command),/invalid_json/);
+   assert.deepEqual(s.snapshot(),{revision:0,state:{}});assert.deepEqual(s.pending(),[]);
+  }
+  assert.equal(reads,0);
+  const db=inspect(t,path);assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+ });
+ test('initial success returns the same canonical result as durable replay after reopen',t=>{
+  const path=fixture(t);
+  const outcome=Object.freeze({ok:true,negativeZero:-0,items:[1]});
+  const opts={initial:{},authorize:()=>true,transition:()=>outcome};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'result',kind:'result',expectedRevision:0,args:{}};
+  const first=s.execute(actor,command);
+  assert.deepEqual(first,{ok:true,result:{ok:true,negativeZero:0,items:[1]},revision:1});
+  assert.notEqual(first.result,outcome);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.execute(actor,command),{...first,replayed:true});
+  assert.equal(reopened.pending().length,1);
+ });
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
   const db=inspect(t,path);

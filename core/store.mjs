@@ -34,6 +34,17 @@ function canonical(v){
  }
  throw Error('invalid_json');
 }
+// A successful transition must be an ordinary JSON record with its own ok
+// flag. Inspect descriptors before reading any caller-controlled property.
+function successfulResultJson(result){
+ if(isProxy(result))throw Error('invalid_json');
+ if(!result||typeof result!=='object'||Array.isArray(result)||Object.getPrototypeOf(result)!==Object.prototype)return null;
+ const ok=Object.getOwnPropertyDescriptor(result,'ok');
+ if(!ok)return null;
+ if(!Object.hasOwn(ok,'value'))throw Error('invalid_json');
+ if(ok.value!==true)return null;
+ return canonical(result);
+}
 const TABLES = new Map([
  ['control_state', `CREATE TABLE control_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>=0), payload TEXT NOT NULL)`],
  ['operations', `CREATE TABLE operations (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE)`],
@@ -143,17 +154,20 @@ export class ControlStore {
    if(prior){this.#db.exec('ROLLBACK');return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:JSON.parse(prior.result),revision:prior.revision}:deny('id_conflict')}
    if(snap.revision!==command.expectedRevision){this.#db.exec('ROLLBACK');return deny('revision_conflict')}
    const result=this.#transition(snap.state,command.kind,JSON.parse(argsJson),JSON.parse(subjectJson));
-   if(asynchronous(result)||result?.ok!==true){this.#db.exec('ROLLBACK');return deny('transition_rejected')}
+   if(asynchronous(result)){this.#db.exec('ROLLBACK');return deny('transition_rejected')}
+   const resultJson=successfulResultJson(result);
+   if(resultJson===null){this.#db.exec('ROLLBACK');return deny('transition_rejected')}
+   const durableResult=JSON.parse(resultJson);
    const revision=snap.revision+1;
    if(!Number.isSafeInteger(revision))throw Error('revision_overflow');
    const updated=this.#db.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1 AND revision=?').run(revision,canonical(snap.state),snap.revision);
    if(updated.changes!==1)throw Error('revision_conflict');
-   this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,canonical(result),revision);
+   this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
    this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,identity.tenant,command.kind,revision);
    faultHook?.('before_commit');
    this.#db.exec('COMMIT');committed=true;
    faultHook?.('after_commit');
-   return {ok:true,result,revision};
+   return {ok:true,result:durableResult,revision};
   }catch(e){if(!committed){try{this.#db.exec('ROLLBACK')}catch{}}throw e}
  }
  pending(){return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision').all()}
