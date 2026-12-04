@@ -707,7 +707,7 @@ test('CLI refuses malformed UTF-8 even across traced one-byte reads',t=>{
  writeFileSync(side,status);
  writeFileSync(preload,[
   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync,tracked=new Map();",
-  "fs.openSync=(path,...args)=>{if(path===process.argv[3])throw Error('unexpected sidecar open');const fd=open(path,...args);if(path===process.argv[2])tracked.set(fd,[]);return fd;};",
+  "fs.openSync=(path,...args)=>{if(path===process.argv[3]){fs.appendFileSync(process.env.EVIDENCE_READ_TRACE,JSON.stringify('unexpected sidecar open')+'\\n');throw Error('unexpected sidecar open');}const fd=open(path,...args);if(path===process.argv[2])tracked.set(fd,[]);return fd;};",
   "fs.readSync=(fd,buffer,offset,length,position)=>{const counts=tracked.get(fd),n=read(fd,buffer,offset,counts?Math.min(length,1):length,position);if(counts)counts.push(n);return n;};",
   "fs.closeSync=fd=>{const counts=tracked.get(fd);close(fd);tracked.delete(fd);if(counts)fs.appendFileSync(process.env.EVIDENCE_READ_TRACE,JSON.stringify(counts)+'\\n');};",
   "require('node:module').syncBuiltinESMExports();",
