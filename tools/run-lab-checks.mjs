@@ -6,6 +6,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 // When an accepted gate is added, update this list and its exact coverage regression.
 const stages=[
  ['architecture',['tools/check-architecture.mjs']],
+ ['architecture regressions',['--test','tools/check-architecture.test.mjs']],
  ['simulation',['sim/test.mjs']],
  ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs']],
  ['standalone recovery',['tools/verify-lab-recovery.mjs']]
@@ -23,7 +24,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error}
    return Number.isInteger(result.status)&&result.status>0?result.status:1;
   }
  }
- log('PASS: all four offline gates');
+ log('PASS: all '+stages.length+' offline gates');
  return 0;
 }
 

@@ -1,4 +1,4 @@
-import {readdirSync,readFileSync,existsSync} from 'node:fs';
+import {readdirSync,readFileSync,lstatSync} from 'node:fs';
 import {resolve,relative,dirname,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -6,7 +6,11 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const production=['core','domain','adapters','api','ui'];
 const forbidden=new Set(['sim','lab','fixtures','tests','legacy']);
 function walk(path){
- if(!existsSync(path))return [];
+ // Inspect the directory itself, not just its children: existsSync follows links.
+ const entry=lstatSync(path,{throwIfNoEntry:false});
+ if(!entry)return [];
+ if(entry.isSymbolicLink())throw Error('symlink in production tree: '+path);
+ if(!entry.isDirectory())throw Error('non-directory in production tree: '+path);
  return readdirSync(path,{withFileTypes:true}).flatMap(e=>{
   const p=resolve(path,e.name);
   if(e.isSymbolicLink())throw Error('symlink in production tree: '+p);
