@@ -24,6 +24,8 @@ Run `node tools/verify-workspace-walkthrough.mjs` on Node 22.16.0. It takes no a
 
 Run `node tools/run-lab-checks.mjs` on Node 22.16.0 from any working directory (using the script's path). The same entry point runs in GitHub CI: architecture and its regressions, simulation, persistent store and gateway, operator walkthrough, independent recovery, and candidate archive export/verification (requires Git and tar). It stops at the first failure and exits nonzero. All fixtures are synthetic; passing is not deployment approval.
 
+For diagnostic evidence, add `--report` to emit a single version-1 JSON report on stdout (child diagnostics remain on stderr). Each executed gate includes `durationMs`, rounded monotonic elapsed milliseconds including process startup/shutdown; failed gates also have a duration, and unexecuted gates omit it. Compare matching stages and environments to investigate slow Windows or Linux runs; these are diagnostic measurements, not a performance guarantee. Exit status, gate order and timeout budgets are unchanged.
+
 ## Prepare and verify offline candidate evidence
 
 See [exact-commit source export](docs/offline-candidate-archive.md) and [independent evidence verification](docs/offline-candidate-verification.md). The archive is source-only and the digest must be obtained from a separately trusted acceptance record; this is not deployment approval.
