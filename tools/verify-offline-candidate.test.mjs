@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+
+const script = fileURLToPath(new URL('./verify-offline-candidate.mjs',import.meta.url));
+function fixture(t) {
+ const root = mkdtempSync(join(tmpdir(),'emergmesh-verify-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'repo'),dir=join(root,'copy');
+ mkdirSync(repo);mkdirSync(dir);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q');git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
+ writeFileSync(join(repo,'tracked.txt'),'synthetic\n');git('add','tracked.txt');git('commit','-qm','fixture');
+ const commit=git('rev-parse','HEAD'),name='EmergMesh-'+commit+'.tar',archive=join(dir,name);
+ git('archive','--format=tar','--prefix=EmergMesh/','--output='+archive,commit);
+ const bytes=readFileSync(archive),sha256=createHash('sha256').update(bytes).digest('hex');
+ const m={version:1,mode:'offline-source-only',commit,archive:name,bytes:bytes.length,sha256};
+ const manifest=join(dir,'manifest.json');
+ const save=()=>writeFileSync(manifest,JSON.stringify(m));save();
+ const run=(c=commit,h=sha256)=>spawnSync(process.execPath,[script,dir,c,h],{cwd:root,encoding:'utf8',timeout:15000,windowsHide:true});
+ const refuse=(r,pattern,status=1)=>{assert.ifError(r.error);assert.equal(r.status,status,r.stderr);assert.equal(r.stdout,'');assert.match(r.stderr,pattern);};
+ return {dir,archive,bytes,m,manifest,save,run,refuse,commit,sha256};
+}
+test('verifies a copied candidate without extraction or modification',t=>{
+ const f=fixture(t),before=readFileSync(f.manifest),r=f.run();
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),before);
+});
+test('refuses untrusted digest and abbreviated commit',t=>{
+ const f=fixture(t);f.refuse(f.run(f.commit,'0'.repeat(64)),/manifest mismatch/);f.refuse(f.run('HEAD'),/Usage/,2);
+});
+test('refuses traversal, unsupported version and oversized manifest',t=>{
+ const f=fixture(t);f.m.archive='../outside.tar';f.save();f.refuse(f.run(),/manifest mismatch/);
+ f.m.archive='EmergMesh-'+f.commit+'.tar';f.m.version=2;f.save();f.refuse(f.run(),/manifest mismatch/);
+ writeFileSync(f.manifest,' '.repeat(4097));f.refuse(f.run(),/manifest too large/);
+});
+test('refuses truncated and same-length modified tar',t=>{
+ const f=fixture(t);writeFileSync(f.archive,f.bytes.subarray(0,-1));f.refuse(f.run(),/size mismatch/);
+ const changed=Buffer.from(f.bytes);changed[changed.length-1]^=1;writeFileSync(f.archive,changed);f.refuse(f.run(),/digest mismatch/);
+});
+test('refuses a different embedded commit even with a matching digest',t=>{
+ const f=fixture(t),other='0'.repeat(f.commit.length);
+ const name='EmergMesh-'+other+'.tar';writeFileSync(join(f.dir,name),f.bytes);f.m.commit=other;f.m.archive=name;f.save();
+ f.refuse(f.run(other),/embedded commit mismatch/);
+});
