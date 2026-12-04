@@ -236,11 +236,24 @@ try{
   assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reconcile'});
  });
  assert.deepEqual(durableRows(restored),finishedRows,'receipt replay must preserve all durable rows');
+ // Recheck the completed restore, not just the original copied snapshot.
+ const final=evidence(restored);
+ assert.deepEqual(final,{...resumed,outbox:resumed.outbox.map(e=>e.id===thawEvent.id?{...e,delivered:1}:e),
+  reservations:finishedRows.receipts});
+ // The moved source is still an independent fixture; no restored write or
+ // synthetic receipt may have altered its later committed history.
+ assert.deepEqual(durableRows(join(root,'source-offline',basename(source))),laterSourceRows,
+  'restored operations must not modify the moved source');
  assert.equal(existsSync(source),false);
  assert.equal(sha256(readFileSync(artifact)),artifactDigest,'restore must leave the backup artifact unchanged');
  console.log(JSON.stringify({ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
   journalRows:2,outboxRows:2,sourcePathUnavailable:true,outboxReservation:'reconcile',completedReceipt:'replay_and_conflict',
-  backupUnchanged:true,restoredThaw:{revision:3,replayed:true,dispatched:false},completeRowsPreserved:true,shortTransferRefused:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
+  backupUnchanged:true,restoredThaw:{revision:3,replayed:true,dispatched:false},completeRowsPreserved:true,
+  finalRestore:{revision:final.state,journalRows:final.operations.length,outboxRows:final.outbox.length,
+   pendingRows:final.outbox.filter(e=>e.delivered===0).length,completedRows:final.outbox.filter(e=>e.delivered===1).length,
+   reservedReceipts:final.reservations.filter(e=>e.receipt_digest===null).length,
+   completedReceipts:final.reservations.filter(e=>e.receipt_digest!==null).length,
+   integrity:'ok',sourceRowsUnchanged:true},shortTransferRefused:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'}));
 }finally{
  rmSync(root,{recursive:true,force:true});
 }
