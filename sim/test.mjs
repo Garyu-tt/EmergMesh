@@ -11,6 +11,7 @@ import {runSipTests} from './telephony.mjs';
 import {runEconomyTests} from './economy.mjs';
 import {runModuleTests} from './modules.mjs';
 import {runIntegrationTests} from './integration.mjs';
-const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests(),...runSipTests(),...runEconomyTests(),...runModuleTests(),...runIntegrationTests()];
+import {runFaultTests} from './transactions.mjs';
+const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests(),...runSipTests(),...runEconomyTests(),...runModuleTests(),...runIntegrationTests(),...runFaultTests()];
 for(const t of tests)console.log('PASS '+t);
 console.log(tests.length+' tests passed');
