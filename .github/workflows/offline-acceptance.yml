@@ -37,3 +37,6 @@ jobs:
 
       - name: Verify independent synthetic recovery
         run: node tools/verify-lab-recovery.mjs
+
+      - name: Verify reproducible offline source export
+        run: node --test tools/export-offline-candidate.test.mjs
