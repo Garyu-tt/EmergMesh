@@ -28,5 +28,5 @@ jobs:
           node --version
           node sim/test.mjs
 
-      - name: Run persistent control-store crash tests
-        run: node --test core/store.test.mjs
+      - name: Run persistent store and workspace gateway tests
+        run: node --test core/store.test.mjs api/workspace-gateway.test.mjs
