@@ -583,6 +583,90 @@ if(process.argv[2]==='race-child'){
     assert.equal(value,42);
    }finally{reopened.close()}
   });
+ // SQLite's TEXT binding may decode malformed byte sequences as a different
+ // valid string. Inject raw encoded bytes without going through JS strings.
+ function encodedText(encoding,text){
+  if(encoding==='UTF-8')return Buffer.from(text);
+  const bytes=Buffer.from(text,'utf16le');
+  return encoding==='UTF-16be'?bytes.swap16():bytes;
+ }
+ function malformedText(encoding,before,after=''){
+  const invalid=encoding==='UTF-8'?[0xff]:encoding==='UTF-16le'?[0,0xd8]:[0xd8,0];
+  return Buffer.concat([encodedText(encoding,before),Buffer.from(invalid),encodedText(encoding,after)]);
+ }
+ function seedEncoded(path,encoding){
+  const db=new DatabaseSync(path);
+  try{
+   db.exec("PRAGMA encoding='"+encoding+"'");
+   legacy(db);
+   db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+   assert.equal(db.prepare('PRAGMA encoding').get().encoding,encoding);
+  }finally{db.close()}
+ }
+ for(const encoding of ['UTF-8','UTF-16le','UTF-16be']){
+  const targets=encoding==='UTF-8'?['state','result','id','tenant','kind','actor','consumer']:['state','result','consumer'];
+  for(const target of targets)test('reopen refuses malformed '+encoding+' '+target+' without repair',t=>{
+   const path=fixture(t);seedEncoded(path,encoding);
+   const s=new ControlStore(path,handlers);
+   try{
+    assert.equal(s.execute(actor,req()).ok,true);
+    if(target==='consumer')assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   }finally{s.close()}
+   const db=new DatabaseSync(path);
+   let error;
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=OFF');
+    if(target==='state'||target==='result'){
+     const bytes=malformedText(encoding,'{"ok":true,"value":"','"}');
+     const sql=target==='state'?'UPDATE control_state SET payload=CAST(? AS TEXT)':'UPDATE operations SET result=CAST(? AS TEXT)';
+     db.prepare(sql).run(bytes);
+     error=target==='state'?'invalid_control_state':'invalid_operation_result';
+    }else if(target==='consumer'){
+     db.prepare('UPDATE delivery_receipts SET consumer=CAST(? AS TEXT)').run(malformedText(encoding,'worker'));
+     error='invalid_delivery_receipt_consumer';
+    }else{
+     const bytes=malformedText(encoding,'identity');
+     db.prepare('UPDATE operations SET '+target+'=CAST(? AS TEXT)').run(bytes);
+     if(target!=='actor')db.prepare('UPDATE outbox SET '+target+'=CAST(? AS TEXT)').run(bytes);
+     error='invalid_operation_identity';
+    }
+    assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);
+   }finally{db.close()}
+   const bytes=readFileSync(path);
+   assert.throws(()=>new ControlStore(path,handlers),new RegExp(error));
+   assert.deepEqual(readFileSync(path),bytes);
+  });
+  test('valid '+encoding+' replacement, BOM and astral characters survive reopen and replay',t=>{
+   const path=fixture(t);seedEncoded(path,encoding);
+   const value='\uFEFF\uFFFD\u{1F600}';
+   const subject={id:value,tenant:value};
+   const command={id:value,kind:value,expectedRevision:0,args:{value}};
+   const opts={authorize:()=>true,transition:state=>{state.value=value;return {ok:true,value}},verifyReceipt:()=>true};
+   const s=new ControlStore(path,opts);
+   const delivery={id:value,tenant:value,kind:value,revision:1};
+   try{
+    assert.deepEqual(s.execute(subject,command),{ok:true,result:{ok:true,value},revision:1});
+    assert.deepEqual(s.reserveDelivery(delivery,value),{ok:true,state:'reserved'});
+   }finally{s.close()}
+   const reopened=new ControlStore(path,opts);
+   try{
+    assert.equal(reopened.snapshot().state.value,value);
+    assert.deepEqual(reopened.execute(subject,command),{ok:true,replayed:true,result:{ok:true,value},revision:1});
+    assert.deepEqual(reopened.finishDelivery(delivery,value,receipt),{ok:true,replayed:false});
+   }finally{reopened.close()}
+  });
+ }
+ for(const version of [0,1])test('legacy v'+version+' refuses malformed UTF-8 state before migration',t=>{
+  const path=fixture(t);seedEncoded(path,'UTF-8');
+  const db=new DatabaseSync(path);
+  try{
+   if(version===1)db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   db.prepare('UPDATE control_state SET payload=CAST(? AS TEXT)').run(malformedText('UTF-8','{"value":"','"}'));
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_control_state/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  // A malformed fingerprint must not be truncated to a valid replay identity.
  for(const version of [0,1,2])for(const [label,expression] of [
   ['NUL suffix',"fingerprint||char(0)||'suffix'"],
