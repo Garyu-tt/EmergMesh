@@ -71,7 +71,16 @@ test('nested delivery attempts cannot end the outer verification transaction',t=
  for(const completed of [false,true]){
   const before=snapshot();
   for(const attempt of attempts){
-   assert.throws(()=>finishDelivery(db,attempt,event,'worker',digest),/within a transaction/);
+   let writes=0;
+   const writeThenNest=()=>{
+    assert.equal(db.isTransaction,true);
+    writes+=db.prepare("UPDATE outbox SET kind='temporary' WHERE id='second'").run().changes;
+    writes+=db.prepare("UPDATE delivery_receipts SET consumer='temporary' WHERE id='second'").run().changes;
+    assert.notDeepEqual(snapshot(),before);
+    return attempt();
+   };
+   assert.throws(()=>finishDelivery(db,writeThenNest,event,'worker',digest),/within a transaction/);
+   assert.equal(writes,2);
    assert.deepEqual(snapshot(),before);
    assert.equal(db.isTransaction,false);
   }
