@@ -52,7 +52,15 @@ function readText(path,limit,ignoreBOM=false) {
 }
 
 function parseReport(source){
-  const report=JSON.parse(source);
+  // The producer serializes millisecond counters as nonnegative decimal
+  // integers. Keep lexical checks separate from value/range validation.
+  const nonCanonicalTiming=new WeakSet();
+  const report=JSON.parse(source,function(key,value,context){
+   if ((key==='durationMs'||key==='timeoutMs') && typeof value==='number' &&
+       (typeof context?.source!=='string'||!/^(?:0|[1-9][0-9]*)$/.test(context.source)))
+    nonCanonicalTiming.add(this);
+   return value;
+  });
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
   // while allowing identical names in different stage or diagnostic objects.
   const objects=[];
@@ -65,6 +73,8 @@ function parseReport(source){
     seen.add(key);
    }
   }
+  if(Array.isArray(report?.stages) && report.stages.some(stage=>nonCanonicalTiming.has(stage)))
+   throw Error('stage timing must use decimal integer notation');
   return report;
 }
 

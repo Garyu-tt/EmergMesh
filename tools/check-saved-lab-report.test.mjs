@@ -78,6 +78,27 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.match(result.stderr,/duplicate report key/);
   assert.deepEqual(readFileSync(file),Buffer.from(ambiguous),'ambiguous report must stay byte-identical');
  }
+ // A raw report may contain more precision than the Number parsed by JS.
+ const timings=record();
+ timings.stages[0].durationMs=1;
+ timings.stages[0].timeoutMs=60000;
+ timings.stages[0].futureDiagnostic={durationMs:0.25};
+ const canonical=JSON.stringify(timings);
+ const badTimings=[
+  canonical.replace('"durationMs":1','"durationMs":1.0000000000000001'),
+  canonical.replace('"timeoutMs":60000','"timeoutMs":6e4'),
+ ];
+ for(const raw of badTimings){
+  assert.notEqual(raw,canonical);
+  writeFileSync(file,raw);
+  const result=invoke(file);
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/stage timing must use decimal integer notation/);
+  assert.equal(readFileSync(file,'utf8'),raw);
+ }
+ writeFileSync(file,canonical);
+ assert.equal(invoke(file).status,0,'unknown nested diagnostics retain their format');
  writeFileSync(file,valid);
  const ok=invoke(file);
  assert.equal(ok.status,0,ok.stderr);
