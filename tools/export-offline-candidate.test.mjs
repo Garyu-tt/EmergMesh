@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import test from 'node:test';
 
-test('exports the pinned committed tree twice from an unrelated cwd', t => {
+for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectFormat} committed tree twice from an unrelated cwd`, t => {
  const parent = realpathSync(tmpdir());
  const root = realpathSync(mkdtempSync(join(parent,'emergmesh-export-test-')));
  assert.equal(dirname(root),parent);
@@ -16,7 +16,7 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
  mkdirSync(dirname(script),{recursive:true});
  copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
  const git = (...args) => execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
- git('init','-q');
+ git('init','-q','--object-format='+objectFormat);
  git('config','core.autocrlf','false');
  git('config','commit.gpgsign','false');
  git('config','user.name','Offline test');
@@ -26,6 +26,7 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
  git('add','tracked.txt');
  git('commit','-qm','first fixture');
  const pinned = git('rev-parse','HEAD');
+ assert.match(pinned,objectFormat==='sha256'?/^[a-f0-9]{64}$/:/^[a-f0-9]{40}$/);
  writeFileSync(tracked,'later commit\n');
  git('commit','-qam','later fixture');
  writeFileSync(tracked,'dirty\n');
@@ -34,7 +35,7 @@ test('exports the pinned committed tree twice from an unrelated cwd', t => {
   cwd:root, encoding:'utf8', timeout:15000, windowsHide:true,
   env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
  });
- for (const [input,status] of [['HEAD',2],[pinned.slice(0,8),2],['0'.repeat(40),1], [git('rev-parse','HEAD:tracked.txt'),1]]) {
+ for (const [input,status] of [['HEAD',2],[pinned.slice(0,8),2],['0'.repeat(pinned.length),1], [git('rev-parse','HEAD:tracked.txt'),1]]) {
   const result = run(input);
   assert.ifError(result.error);
   assert.equal(result.status,status,result.stderr);
