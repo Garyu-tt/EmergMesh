@@ -245,8 +245,8 @@ for(const exitCode of [0,7])test(`documented shell preserves evidence for native
  assert.deepEqual(JSON.parse(readFileSync(join(evidence,'gates.json'),'utf8')),{exitCode});
  assert.equal(readFileSync(join(evidence,'gates.stderr'),'utf8').trim(),'fixture stderr');
  assert.equal(readFileSync(join(evidence,'exit-code.txt'),'utf8').trim(),String(exitCode));
- if(exitCode!==0){
-  // A second run must retain the original failed evidence, not replace
+ {
+  // A second run must retain the original evidence, successful or failed, not replace
   // it with the output of a later program invocation.
   const files=['gates.json','gates.stderr','exit-code.txt'].map(file=>join(evidence,file));
   const saved=files.map(file=>readFileSync(file));
