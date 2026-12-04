@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {closeSync, createReadStream, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {closeSync, createReadStream, mkdtempSync, lstatSync, openSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -23,7 +23,8 @@ async function exportCandidate(commit) {
  // Always use the repository containing this tool, not caller-selected Git inputs.
  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
  env.GIT_NO_LAZY_FETCH = '1';
- const git = (args, options = {}) => execFileSync('git',['--no-replace-objects',...args],
+ env.GIT_ATTR_NOSYSTEM = '1';
+ const git = (args, options = {}) => execFileSync('git',['--no-replace-objects','-c','core.attributesFile=',...args],
   {cwd, env, encoding:'utf8', windowsHide:true, timeout:30000, killSignal:'SIGKILL', ...options});
 
  // An extracted source directory can be inside an unrelated Git checkout.
@@ -32,6 +33,15 @@ async function exportCandidate(commit) {
  // (Git for Windows and Node may spell the same directory differently).
  const location = git(['rev-parse','--is-inside-work-tree','--show-prefix']).replace(/\r\n/g,'\n');
  if (location !== 'true\n\n') throw Error('expected a Git checkout rooted at the tool directory');
+
+ // Git archive uses uncommitted repository info/attributes even without
+ // --worktree-attributes. Refuse this override rather than silently exporting
+ // different content for the same commit. Global/system attributes are disabled.
+ const attributes = git(['rev-parse','--path-format=absolute','--git-path','info/attributes']).replace(/\r?\n$/,'');
+ const attrStat = lstatSync(attributes,{throwIfNoEntry:false});
+ if (attrStat && (!attrStat.isFile() || attrStat.size !== 0)) {
+  throw Error('repository info/attributes must be absent or empty');
+ }
 
  if (git(['cat-file','-t',commit]).trim() !== 'commit') {
   throw Error('expected the exact ID of a local commit, not a tag or other object');
