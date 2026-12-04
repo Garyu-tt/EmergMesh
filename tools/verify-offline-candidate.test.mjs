@@ -167,8 +167,9 @@ test('documented extraction mkdir accepts literal paths and refuses reuse',t=>{
  const sentinel=join(destination,'sentinel');writeFileSync(sentinel,'keep');
  const file=join(root,'file');writeFileSync(file,'keep file');
  const missing=join(root,'missing','child');
- for(const path of [destination,file,missing]){
-  const bad=run(path);assert.ifError(bad.error);assert.equal(bad.status,1,bad.stderr);
+ for(const [path,diagnostic] of [[destination,/EEXIST/],[file,/EEXIST/],[missing,/ENOENT/]]){
+  const bad=run(path);assert.ifError(bad.error);assert.equal(bad.signal,null);assert.equal(bad.status,1,bad.stderr);
+  assert.match(bad.stderr,diagnostic);
  }
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(root,'missing')),false);
@@ -184,15 +185,29 @@ test('documented Windows extraction handles literal paths and refuses reused des
  const encoded=Buffer.from(script,'utf16le').toString('base64');
  const archive=join(f.dir,"verified [copy] O'Brien.tar");renameSync(f.archive,archive);
  const destination=join(f.dir,"new [copy] O'Brien");
- const run=path=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,EM_TEST_ARCHIVE:archive,EM_TEST_DESTINATION:path}});
+ const run=(path,input=archive)=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{cwd:f.dir,encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,EM_TEST_ARCHIVE:input,EM_TEST_DESTINATION:path}});
  const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
- assert.equal(readFileSync(join(destination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ const tracked=join(destination,'EmergMesh','tracked.txt');
+ assert.equal(readFileSync(tracked,'utf8'),'synthetic\n');
+ writeFileSync(tracked,'local edit: do not overwrite\n');
  const existing=join(f.dir,'existing');mkdirSync(existing);
  const sentinel=join(existing,'sentinel');writeFileSync(sentinel,'keep');
  const file=join(f.dir,'file');writeFileSync(file,'keep file');
- for(const path of [destination,existing,file]){
-  const bad=run(path);assert.ifError(bad.error);assert.notEqual(bad.status,0,bad.stderr);
- }
+ const refuse=(bad,diagnostic)=>{
+  assert.ifError(bad.error);assert.equal(bad.signal,null);assert.notEqual(bad.status,0,bad.stderr);
+  assert.match(bad.stderr,diagnostic);
+ };
+ for(const path of [destination,existing,file])refuse(run(path),/Choose a new extraction directory/);
+ assert.equal(readFileSync(tracked,'utf8'),'local edit: do not overwrite\n');
+ const fresh=join(f.dir,'must not be created');
+ const relative='relative destination';
+ refuse(run(fresh,"verified [copy] O'Brien.tar"),/Use absolute local drive paths/);
+ refuse(run(relative),/Use absolute local drive paths/);
+ refuse(run(fresh,join(f.dir,'missing.tar')),/Verified archive not found/);
+ refuse(run(fresh,f.dir),/Verified archive not found/);
+ assert.equal(existsSync(fresh),false);
+ assert.equal(existsSync(join(f.dir,relative)),false);
+ assert.deepEqual(readFileSync(archive),f.bytes);
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
 });
