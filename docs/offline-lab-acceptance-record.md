@@ -20,6 +20,34 @@ The checksum is for the specific transferred tar, not a separate CI export. Do n
 
 Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JSON document on stdout and leaves the detailed logs on stderr. It uses the same gates and exit code as the ordinary run; after the first failed stage the rest are marked `not_run`. Keep the raw logs as evidence and record the exact commit separately. The JSON is not an independent sign-off.
 
+Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. A missing or unreadable report is not a pass, even if other output looks successful.
+
+PowerShell 7:
+
+```powershell
+$evidence = New-Item -ItemType Directory -Path ../evidence -ErrorAction Stop
+node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
+$gateExit = $LASTEXITCODE
+Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit
+```
+
+POSIX shell:
+
+```sh
+(
+  mkdir ../evidence || exit 1
+  if node tools/run-lab-checks.mjs --report > ../evidence/gates.json 2> ../evidence/gates.stderr; then
+    gate_exit=0
+  else
+    gate_exit=$?
+  fi
+  printf '%s\n' "$gate_exit" > ../evidence/exit-code.txt || exit 1
+  exit "$gate_exit"
+)
+```
+
+A complete pass requires exit code zero, the expected report version, and all seven stages marked `pass`. A nonzero exit stays a failure even if a partial report has some passing stages. Record the exact tested commit in the source and transfer section; the gate report does not identify the commit.
+
 Set each row to **PASS**, **FAIL**, or **NOT RUN**. Record the command and evidence location; keep the first actual error on failure. If an older commit does not include a gate, mark it NOT RUN rather than inheriting evidence.
 
 | Stage | Status | Evidence |
