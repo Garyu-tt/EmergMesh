@@ -25,15 +25,5 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.16.0'
-      - name: Check production architecture boundaries
-        run: node tools/check-architecture.mjs
-      - name: Run offline model suite
-        run: |
-          node --version
-          node sim/test.mjs
-
-      - name: Run persistent store and workspace gateway tests
-        run: node --test core/store.test.mjs api/workspace-gateway.test.mjs
-
-      - name: Verify independent synthetic recovery
-        run: node tools/verify-lab-recovery.mjs
+      - name: Run all offline acceptance gates
+        run: node tools/run-lab-checks.mjs

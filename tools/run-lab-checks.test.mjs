@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {runAcceptance} from './run-lab-checks.mjs';
+
+test('local lab runner includes every gate and reports success only at the end',()=>{
+ const calls=[], logs=[];
+ const status=runAcceptance({runStage:args=>{calls.push(args);return {status:0}},log:s=>logs.push(s)});
+ assert.equal(status,0);
+ assert.deepEqual(calls.map(args=>args[0]),[
+  'tools/check-architecture.mjs','sim/test.mjs','--test','tools/verify-lab-recovery.mjs'
+ ]);
+ assert.ok(calls[2].includes('core/store.test.mjs'));
+ assert.ok(calls[2].includes('api/workspace-gateway.test.mjs'));
+ assert.equal(logs.at(-1),'PASS: all four offline gates');
+});
+test('lab runner stops on the first nonzero exit, signal or launch failure',()=>{
+ for(const [failure,wanted] of [[{status:7},7],[{status:null,signal:'SIGTERM'},1],[{status:null,error:Error('synthetic launch failure')},1]]){
+  const calls=[], logs=[], errors=[];
+  assert.equal(runAcceptance({runStage:args=>{calls.push(args);return calls.length===2?failure:{status:0}},
+   log:s=>logs.push(s),error:s=>errors.push(s)}),wanted);
+  assert.equal(calls.length,2);
+  assert.match(errors[0],/^FAILED: simulation/);
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
+ }
+});
