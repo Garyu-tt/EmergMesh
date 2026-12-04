@@ -331,6 +331,42 @@ if(process.argv[2]==='race-child'){
   const bytes=readFileSync(path);assert.throws(()=>new ControlStore(path,handlers),new RegExp(error));
   assert.deepEqual(readFileSync(path),bytes);
  });
+ // Simulate offline corruption without changing the recognized table layout.
+ for(const version of [0,1,2])for(const [label,sql] of [
+  ['NUL-truncated JSON', "UPDATE control_state SET payload=CAST(X'7B7D0078' AS TEXT)"],
+  ['BLOB payload', "UPDATE control_state SET payload=X'7B7D'"],
+  ['malformed JSON', "UPDATE control_state SET payload='{'"],
+  ['unexpected state row', "PRAGMA ignore_check_constraints=ON; INSERT INTO control_state VALUES(2,0,'{}')"],
+  ['missing state row', "DELETE FROM control_state"]
+ ])test('v'+version+' refuses '+label+' before opening or migration',t=>{
+  const path=fixture(t);
+  if(version===2)new ControlStore(path,handlers).close();
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   if(version!==2){
+    legacy(db);
+    db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+    if(version===1)db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   }
+   db.exec(sql);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_control_state/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('escaped NUL in valid JSON survives migration and reopen',t=>{
+  const path=fixture(t),db=new DatabaseSync(path);
+  const initial={value:'a\0b'};
+  try{
+   legacy(db);
+   db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(initial));
+  }finally{db.close()}
+  for(let i=0;i<2;i++){
+   const store=new ControlStore(path,handlers);
+   try{assert.deepEqual(store.snapshot(),{revision:0,state:initial})}finally{store.close()}
+  }
+ });
  test('concurrent openers converge on the same v0 migration',async t=>{
   const path=fixture(t),old=new DatabaseSync(path);legacy(old);
   old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));old.close();

@@ -94,6 +94,10 @@ function openSchema(db,initial){
    db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(payload);
   }else{
    if(!exactSchema(rows,version===SCHEMA_VERSION?CURRENT_TABLES:TABLES))throw Error('unexpected_schema');
+   // Check storage before converting SQLite TEXT to JS: embedded NUL can truncate
+   // a malformed payload to valid JSON. Also refuse unexpected extra state rows.
+   if(db.prepare("SELECT 1 FROM control_state WHERE id<>1 OR typeof(payload)<>'text' OR instr(payload,char(0))>0 LIMIT 1").get())
+    throw Error('invalid_control_state');
    const state=db.prepare('SELECT id,revision,payload FROM control_state WHERE id=1').get();
    if(!state||!Number.isSafeInteger(state.revision)||state.revision<0)throw Error('invalid_control_state');
    try{JSON.parse(state.payload)}catch{throw Error('invalid_control_state')}
