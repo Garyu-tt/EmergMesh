@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync,rmSync,writeFileSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const drill=fileURLToPath(new URL('./verify-lab-recovery.mjs',import.meta.url));
 
@@ -42,7 +42,7 @@ syncBuiltinESMExports();
  assert.equal(normal.status,0,normal.stderr);
  assert.equal(JSON.parse(normal.stdout).ok,true);
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
- const fault=run(['--import',preload]);
+ const fault=run(['--import',pathToFileURL(preload).href]);
  assert.notEqual(fault.status,0);
  assert.match(fault.stderr,/synthetic recovery cleanup failure/);
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
