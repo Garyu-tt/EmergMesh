@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,lstatSync,mkdtempSync,readFileSync,readlinkSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -181,5 +181,43 @@ test('CLI rejects nested duplicate keys but permits repeated names in separate o
   }
   assert.deepEqual(readFileSync(file),Buffer.from(source));
   assert.deepEqual(readFileSync(side),Buffer.from('0\n'));
+ }
+});
+
+test('CLI refuses symbolic links to otherwise valid evidence files',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-links-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const reportLink=join(dir,'report-link.json'),sideLink=join(dir,'side-link.txt');
+ const source=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\r\n');
+ writeFileSync(file,source); writeFileSync(side,status);
+ try{
+  symlinkSync(file,reportLink,'file');
+  symlinkSync(side,sideLink,'file');
+ }catch(error){
+  if(process.platform==='win32'&&['EPERM','EACCES'].includes(error.code)){
+   t.skip('Windows runner cannot create file symlinks'); return;
+  }
+  throw error;
+ }
+ const invoke=(...args)=>spawnSync(process.execPath,[cli,...args],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const control=invoke(file,side);
+ assert.ifError(control.error);
+ assert.equal(control.status,0,control.stderr);
+ assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ const reportTarget=readlinkSync(reportLink),sideTarget=readlinkSync(sideLink);
+ for(const [args,limit] of [[[reportLink,side],16384],[[file,sideLink],32]]){
+  const refused=invoke(...args);
+  assert.ifError(refused.error);
+  assert.equal(refused.signal,null);
+  assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.ok(refused.stderr.includes('regular evidence file within '+limit+' bytes'),refused.stderr);
+  assert.deepEqual(readFileSync(file),source);
+  assert.deepEqual(readFileSync(side),status);
+  assert.equal(lstatSync(reportLink).isSymbolicLink(),true);
+  assert.equal(lstatSync(sideLink).isSymbolicLink(),true);
+  assert.equal(readlinkSync(reportLink),reportTarget);
+  assert.equal(readlinkSync(sideLink),sideTarget);
  }
 });
