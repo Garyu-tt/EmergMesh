@@ -52,6 +52,15 @@ syncBuiltinESMExports();
 test('synthetic operator entry points refuse caller-supplied paths before allocating fixtures',t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh-operator-no-input-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'fixture-create-probe.mjs');
+ // The two entry points create their disposable root with mkdtempSync.
+ // Intercept it before either module loads, even if a fixture would be cleaned up.
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+fs.mkdtempSync=function(){throw Error('fixture creation probe reached')};
+syncBuiltinESMExports();
+`,{flag:'wx'});
  const candidate=join(root,'operator copy.sqlite');
  const original=Buffer.from('synthetic fixture: do not open or change');
  writeFileSync(candidate,original,{flag:'wx'});
@@ -62,15 +71,22 @@ test('synthetic operator entry points refuse caller-supplied paths before alloca
   [fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url)),2,/Usage:.*no arguments/],
  ];
  for (const [entry,code,diagnostic] of cases) {
-  const result=spawnSync(process.execPath,[entry,candidate],{
+  const invoke=args=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,entry,...args],{
    cwd:root,env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
   });
+  const control=invoke([]);
+  assert.ifError(control.error);
+  assert.equal(control.signal,null);
+  assert.notEqual(control.status,0);
+  assert.match(control.stderr,/fixture creation probe reached/);
+  const result=invoke([candidate]);
   assert.ifError(result.error);
   assert.equal(result.signal,null);
+  assert.doesNotMatch(result.stderr,/fixture creation probe reached/);
   assert.equal(result.status,code,result.stderr);
   assert.equal(result.stdout,'');
   assert.match(result.stderr,diagnostic);
-  assert.deepEqual(readdirSync(root),['operator copy.sqlite']);
+  assert.deepEqual(readdirSync(root).sort(),['fixture-create-probe.mjs','operator copy.sqlite']);
   assert.deepEqual(readFileSync(candidate),original);
  }
 });
