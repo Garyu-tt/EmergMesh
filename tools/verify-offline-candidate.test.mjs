@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {execFileSync,spawnSync} from 'node:child_process';
+import {execFile,execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -195,4 +195,27 @@ test('documented Windows extraction handles literal paths and refuses reused des
  }
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
+});
+
+// A fresh destination may be claimed by just one of several competing processes.
+test('documented extraction mkdir admits one process for a fresh destination',async t=>{
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(command,'documented mkdir command missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-extract-race-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const destination=join(root,"race [copy] O'Brien");
+ const run=()=>new Promise(resolve=>{
+  execFile(process.execPath,['-e',command[1],'--',destination],{encoding:'utf8',timeout:10000,windowsHide:true},(error,stdout,stderr)=>resolve({error,stdout,stderr}));
+ });
+ const results=await Promise.all(Array.from({length:6},run));
+ assert.equal(results.filter(r=>!r.error).length,1);
+ for(const r of results){
+  if(!r.error) continue;
+  assert.equal(r.error.code,1,r.stderr);
+  assert.match(r.stderr,/EEXIST/);
+ }
+ assert.deepEqual(readdirSync(root),["race [copy] O'Brien"]);
+ assert.ok(statSync(destination).isDirectory());
+ assert.deepEqual(readdirSync(destination),[]);
 });
