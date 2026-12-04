@@ -87,3 +87,32 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(readFileSync(side,'utf8'),value);
  }
 });
+
+test('CLI rejects replacement of a regular report between lstat and open',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-report-replace-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),replacement=join(dir,'replacement.json'),preload=join(dir,'replace.cjs');
+ const valid=JSON.stringify(record())+'\\n';
+ // A different size ensures detection even on Windows, where inode identity
+ // from path and handle stat is not reliably comparable.
+ writeFileSync(file,'invalid');
+ writeFileSync(replacement,valid);
+ writeFileSync(preload,`const fs=require('node:fs');
+ const original=fs.openSync;
+ fs.openSync=(path,...args)=>{
+  if(path===${JSON.stringify(file)}){
+   fs.renameSync(path,path+'.old');
+   fs.renameSync(${JSON.stringify(replacement)},path);
+  }
+  return original(path,...args);
+ };
+ require('node:module').syncBuiltinESMExports();
+ `);
+ const result=spawnSync(process.execPath,['--require',preload,cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(result.error);
+ assert.equal(result.status,1,result.stderr);
+ assert.equal(result.stdout,'');
+ assert.match(result.stderr,/evidence file changed/);
+ assert.equal(readFileSync(file,'utf8'),valid);
+ assert.equal(readFileSync(file+'.old','utf8'),'invalid');
+});
