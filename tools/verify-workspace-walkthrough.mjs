@@ -12,7 +12,7 @@ if (process.argv.length !== 2) {
 }
 
 async function walkthrough() {
- const GET = 'workspace.get', FREEZE = 'workspace.freeze', LIST = 'workspace.list';
+ const GET = 'workspace.get', FREEZE = 'workspace.freeze', THAW = 'workspace.thaw', LIST = 'workspace.list';
  const red = Object.freeze({}), blue = Object.freeze({});
  const grants = (workspaceId, kinds) => kinds.map(kind => ({kind, workspaceId}));
  const principals = new Map([
@@ -78,9 +78,27 @@ async function walkthrough() {
   const replayAfterRegrant = await gateway.handle(red,freeze);
   assert.deepEqual(replayAfterRegrant,replay);
   assert.deepEqual(await gateway.handle(red,list),assignedAfter);
+  const thaw = {version:1, kind:THAW, workspaceId:'lab-red', requestId:'lab-thaw', expectedEpoch:2};
+  const withoutGrant = await gateway.handle(red,thaw);
+  assert.deepEqual(withoutGrant,denied);
+  principals.set(red,{...authorizedRed,grants:[...authorizedRed.grants,{kind:THAW,workspaceId:'lab-red'}]});
+  const staleThaw = await gateway.handle(red,{...thaw,expectedEpoch:1});
+  assert.deepEqual(staleThaw,{ok:false,reason:'conflict'});
+  const thawed = {workspaceId:'lab-red',epoch:3,active:true};
+  const desiredStateThaw = await gateway.handle(red,thaw);
+  assert.deepEqual(desiredStateThaw,{ok:true,replayed:false,workspace:thawed});
+  gateway.close();
+  gateway = undefined;
+  gateway = openWorkspaceGateway(database,{verifyPrincipal});
+  const thawReplay = await gateway.handle(red,thaw);
+  assert.deepEqual(thawReplay,{ok:true,replayed:true,workspace:thawed});
+  assert.deepEqual(await gateway.handle(red,freeze),replay);
+  assert.deepEqual(await gateway.handle(red,list),{ok:true,workspaces:[thawed]});
+  assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
   results = {version:1, mode:'synthetic-offline', read, assignedBefore, assignedAfter, crossTenantRead,
    desiredStateFreeze:frozen, replayAfterReopen:replay, persisted, otherTenant,
-   revocation:{listedAfterRevocation, readAfterRevocation, replayAfterRevocation, replayAfterRegrant}};
+   revocation:{listedAfterRevocation, readAfterRevocation, replayAfterRevocation, replayAfterRegrant},
+   thaw:{withoutGrant,staleThaw,desiredStateThaw,thawReplay}};
  } finally {
   try {gateway?.close()}
   finally {rmSync(dir,{recursive:true,force:true})}
