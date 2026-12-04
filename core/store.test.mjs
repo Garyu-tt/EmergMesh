@@ -245,6 +245,39 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,handlers),/invalid_legacy_references/);
   assert.deepEqual(readFileSync(path),bytes);
  });
+ // Synthetic offline corruption: valid DDL alone must not authorize dispatch.
+ for(const [label,sql,error] of [
+  ['missing outbox', "DELETE FROM outbox WHERE id='move'", 'invalid_outbox_identity'],
+  ['wrong tenant', "UPDATE outbox SET tenant='other' WHERE id='move'", 'invalid_outbox_identity'],
+  ['wrong kind', "UPDATE outbox SET kind='freeze' WHERE id='move'", 'invalid_outbox_identity'],
+  ['wrong revision', "UPDATE outbox SET revision=2 WHERE id='move'", 'invalid_outbox_identity'],
+  ['null outbox identity', "UPDATE outbox SET id=NULL WHERE id='move'", 'invalid_outbox_identity'],
+  ['orphan receipt', "INSERT INTO delivery_receipts VALUES('absent','worker',NULL)", 'invalid_durable_references'],
+  ['pending with receipt', "INSERT INTO delivery_receipts VALUES('move','worker','"+receipt+"')", 'invalid_delivery_receipt_state'],
+  ['delivered with unresolved claim', "INSERT INTO delivery_receipts VALUES('move','worker',NULL); UPDATE outbox SET delivered=1", 'invalid_delivery_receipt_state']
+ ])test('v2 reopen rejects '+label+' without repair',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA foreign_keys=OFF; PRAGMA journal_mode=DELETE;');
+   db.exec(sql);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),new RegExp(error));
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('v1 mismatched outbox is refused before migration',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  try{
+   legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+   old.exec("INSERT INTO operations VALUES('move','t1','admin','move','f','{\"ok\":true}',1); INSERT INTO outbox VALUES('move','other','move',1,0)");
+  }finally{old.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_outbox_identity/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  test('durable commit and reopen, replay does not repeat effect',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{assert.equal(s.execute(actor,req()).revision,1)}finally{s.close()}
