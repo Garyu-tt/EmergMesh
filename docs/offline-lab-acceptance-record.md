@@ -117,6 +117,18 @@ If setup fails or the run is interrupted before a gate fails, record that
 error or interruption separately rather than inventing a failed gate.
 Mark unreached gates NOT RUN and leave the lab disposition BLOCKED.
 
+For a supported version-1 machine-readable report, record the first `fail`
+stage's exact `name`, `failureKind` (`timeout`, `launch`, `signal` or
+`exit`), `durationMs` and `timeoutMs` from `gates.json`, together with the
+matching first `FAILED:` diagnostic and its location in `gates.stderr`.
+Record the separately saved process exit code from `exit-code.txt` and
+the report's `exitCode` independently. Do not infer a timeout merely from
+elapsed time or turn a wrapper/capture error into a child exit. For every
+later stage record its `not_run` status; a timeout budget alone does not
+mean that stage ran. If any of these observations is absent or unreadable,
+record the missing evidence explicitly, retaining the raw files; do not
+fabricate a failure category or treat a partial report as an accepted run.
+
 Record the workflow run ID, attempt number and individual job URL for
 each OS (or state explicitly that an attempt number is unavailable).
 Keep earlier failure logs and later rerun results as separate records,
