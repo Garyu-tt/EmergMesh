@@ -396,3 +396,35 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('invalid public envelopes never invoke the trusted identity verifier', async t => {
+ const G='workspace.get', F='workspace.freeze', T='workspace.thaw';
+ let calls=0, traps=0;
+ const trap=()=>{traps++;throw Error('unexpected trap')};
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-envelope-'));
+ let api;
+ t.after(()=>{try{api?.close()}finally{rmSync(dir,{recursive:true,force:true})}});
+ api=openWorkspaceGateway(join(dir,'db'),{
+  initial:{workspaces:{a:{tenant:'red',epoch:7,active:true}}},
+  verifyPrincipal:async()=>{calls++;return {id:'operator',tenant:'red',grants:[{kind:G,workspaceId:'a'}]}}
+ });
+ const get={version:1,kind:G,workspaceId:'a'};
+ const write={version:1,kind:F,workspaceId:'a',requestId:'r1',expectedEpoch:7};
+ const list={version:1,kind:'workspace.list'};
+ for(const input of [null,[],Object.create(get),{...get,workspaceId:'a b'},
+  {...get,version:'1'}, {...list,workspaceId:'a'}, {...write,expectedEpoch:NaN},
+  {...write,kind:T,expectedEpoch:Number.MAX_SAFE_INTEGER+1}, {...write,requestId:''},
+  Object.defineProperty({...get},'workspaceId',{enumerable:true,get:trap}),
+  new Proxy(get,{getPrototypeOf:trap,ownKeys:trap,getOwnPropertyDescriptor:trap,get:trap})]){
+  assert.deepEqual(await api.handle({},input),{ok:false,reason:'invalid_request'});
+  assert.equal(calls,0);
+ }
+ assert.equal(traps,0);
+ assert.deepEqual(await api.handle({},get),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.equal(calls,1);
+ // Valid but unauthorized writes reach the verifier and must not change state.
+ assert.deepEqual(await api.handle({},write),{ok:false,reason:'denied'});
+ assert.equal(calls,2);
+ assert.deepEqual(await api.handle({},get),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.equal(calls,3);
+});
