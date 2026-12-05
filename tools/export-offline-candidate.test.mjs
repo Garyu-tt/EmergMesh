@@ -296,3 +296,39 @@ require('node:module').syncBuiltinESMExports();
  assert.equal(readFileSync(started,'utf8'),'started');
  assert.deepEqual(readdirSync(root).sort(),[...before,'started'].sort());
 });
+
+test('removes candidate archive and partial manifest after manifest write failure', t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-export-manifest-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture'),script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const fixtureEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,env:fixtureEnv,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q');git('config','commit.gpgsign','false');git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');
+ writeFileSync(join(repo,'tracked.txt'),'committed\n');git('add','tracked.txt');git('commit','-qm','manifest fixture');
+ const commit=git('rev-parse','HEAD'),preload=join(root,'manifest-failure.cjs');
+ writeFileSync(preload,`const fs=require('node:fs'), path=require('node:path');
+ const original=fs.writeFileSync;
+ fs.writeFileSync=(file,data,options)=>{
+  if(path.basename(file)==='manifest.json'){
+   require('node:assert/strict').equal(options.flag,'wx');
+   require('node:assert/strict').ok(fs.statSync(path.join(path.dirname(file),'EmergMesh-'++"JSON.stringify(commit)"+String.raw+'.tar')).size>0);
+   original(file,'partial',options);
+   throw Object.assign(new Error('injected manifest write failure'),{code:'EIO'});
+  }
+  return original(file,data,options);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=(args)=>spawnSync(process.execPath,[...args,script,commit],{cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,env:{...fixtureEnv,TMPDIR:root,TEMP:root,TMP:root}});
+ const before=readdirSync(root).sort();
+ const failed=run(['--require',preload]);
+ assert.ifError(failed.error);assert.equal(failed.status,1,failed.stderr);assert.equal(failed.stdout,'');
+ assert.match(failed.stderr,/injected manifest write failure/);assert.deepEqual(readdirSync(root).sort(),before);
+ const retry=run([]);assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ const {directory,...evidence}=JSON.parse(retry.stdout);
+ assert.equal(evidence.commit,commit);assert.deepEqual(evidence,JSON.parse(readFileSync(join(directory,'manifest.json'),'utf8')));
+ const archive=readFileSync(join(directory,evidence.archive));
+ assert.equal(evidence.bytes,archive.length);assert.equal(evidence.sha256,createHash('sha256').update(archive).digest('hex'));
+ assert.deepEqual(readdirSync(directory).sort(),[evidence.archive,'manifest.json'].sort());
+});
