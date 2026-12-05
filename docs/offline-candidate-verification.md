@@ -18,11 +18,12 @@ Use a POSIX shell on the supported Linux lab platform. Only after the trusted ve
 (
   mkdir -- "$destination" || exit 1
   tar -xf - -C "$destination" < "$archive" || exit 1
+  test ! -L "$destination/EmergMesh" || exit 1
   test -d "$destination/EmergMesh" || exit 1
 )
 ```
 
-Require exit 0 from the entire block before entering `"$destination/EmergMesh"` and running acceptance. The input redirection treats the archive path literally, and non-recursive `mkdir` refuses even an existing empty destination. On failure, do not use any partial tree; retain the verified archive and choose a different fresh destination for a retry. This is not safe extraction of arbitrary archives.
+The expected root must be a real directory, not a symbolic link. Require exit 0 from the entire block before entering `"$destination/EmergMesh"` and running acceptance. The input redirection treats the archive path literally, and non-recursive `mkdir` refuses even an existing empty destination. On failure, do not use any partial tree; retain the verified archive and choose a different fresh destination for a retry. This is not safe extraction of arbitrary archives.
 
 ## Extract a verified copy on Windows
 
@@ -39,7 +40,7 @@ In a native PowerShell session, use the Windows system tar explicitly. A differe
     if ($LASTEXITCODE -ne 0) { throw 'Could not exclusively create extraction directory' }
     node -e "const fs=require('node:fs');const cp=require('node:child_process');const [tar,archive,destination]=process.argv.slice(1);const fd=fs.openSync(archive,'r');try{const r=cp.spawnSync(tar,['-xf','-'],{cwd:destination,stdio:[fd,'inherit','inherit'],windowsHide:true});if(r.error)throw r.error;process.exitCode=r.status??1}finally{fs.closeSync(fd)}" -- $nativeTar $archive $destination
     if ($LASTEXITCODE -ne 0) { throw "Candidate extraction failed: $LASTEXITCODE" }
-    node -e "const fs=require('node:fs');const p=require('node:path');if(!fs.statSync(p.join(process.argv[1],'EmergMesh'),{throwIfNoEntry:false})?.isDirectory())process.exitCode=1" -- $destination
+    node -e "const fs=require('node:fs');const p=require('node:path');if(!fs.lstatSync(p.join(process.argv[1],'EmergMesh'),{throwIfNoEntry:false})?.isDirectory())process.exitCode=1" -- $destination
     if ($LASTEXITCODE -ne 0) { throw 'Expected EmergMesh extraction root directory' }
 
-Require the entire block to succeed, including the final EmergMesh directory check. Run the documented acceptance from the resulting EmergMesh directory, not the tools checkout. Do not extract after a verification failure. If extraction fails, do not run acceptance on the partial tree; choose a new destination for any retry.
+Require the entire block to succeed, including the final check that EmergMesh is a real directory, not a symbolic link or junction. Run the documented acceptance from the resulting EmergMesh directory, not the tools checkout. Do not extract after a verification failure. If extraction fails, do not run acceptance on the partial tree; choose a new destination for any retry.
