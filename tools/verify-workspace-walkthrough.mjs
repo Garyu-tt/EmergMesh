@@ -58,6 +58,14 @@ async function replayWorker(moduleUrl) {
   const current=await gateway.handle(token,{...common,kind:kinds[0]});
   assert.deepEqual(await gateway.handle(token,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[current.workspace]});
   principal={...principal,grants:fullGrants};
+  // A different actor in the same tenant has all grants but must not receive
+  // the original actor's historical results for these now-stale commands.
+  const authorized=principal;
+  principal={...authorized,id:'operator-red-other'};
+  assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
+  assert.deepEqual(await gateway.handle(token,freezeRequest),{ok:false,reason:'conflict'});
+  assert.deepEqual(await gateway.handle(token,thawRequest),{ok:false,reason:'conflict'});
+  principal=authorized;
   const freeze=await gateway.handle(token,freezeRequest);
   const thaw=await gateway.handle(token,thawRequest);
   assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
