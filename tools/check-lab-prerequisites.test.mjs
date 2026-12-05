@@ -116,6 +116,10 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
  const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1'};
  for(const [init,format,reason] of [
   ['process.exitCode=129','console.log("sha256")','sha256-init-exit-129'],
+  ['process.kill(process.pid,"SIGTERM")','console.log("sha256")','sha256-init-signal-SIGTERM'],
+  ['process.stderr.write("x".repeat(131072))','console.log("sha256")','sha256-init-ENOBUFS'],
+  ['','process.kill(process.pid,"SIGTERM")','sha256-format-signal-SIGTERM'],
+  ['','process.stderr.write("x".repeat(131072))','sha256-format-ENOBUFS'],
   ['','console.log("sha1")','sha256-format-mismatch'],
   ['','process.exitCode=3','sha256-format-exit-3'],
   ['','console.log("sha256")',null]
