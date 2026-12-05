@@ -191,9 +191,17 @@ test('documented Windows extraction handles non-ASCII literal paths and refuses 
  const encoded=Buffer.from(script,'utf16le').toString('base64');
  const archive=f.archive;
  const destination=join(f.dir,"r\u00e9sultat [new] O'Brien");
- const run=path=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,EM_TEST_ARCHIVE:archive,EM_TEST_DESTINATION:path}});
+ const run=(path,input=archive)=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,EM_TEST_ARCHIVE:input,EM_TEST_DESTINATION:path}});
  const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
  assert.equal(readFileSync(join(destination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ const wrongArchive=join(f.dir,'wrong-prefix.tar'),wrongDest=join(f.dir,'wrong-root');
+ execFileSync('git',['-C',join(f.dir,'..','repo'),'archive','--format=tar','--prefix=WrongRoot/','--output='+wrongArchive,f.commit],{timeout:10000});
+ const wrongBytes=readFileSync(wrongArchive);
+ const refused=run(wrongDest,wrongArchive);assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+ assert.ok(refused.stderr.includes('Expected EmergMesh extraction root directory'),refused.stderr);
+ assert.equal(readFileSync(join(wrongDest,'WrongRoot','tracked.txt'),'utf8'),'synthetic\n');
+ assert.equal(existsSync(join(wrongDest,'EmergMesh')),false);
+ assert.deepEqual(readFileSync(wrongArchive),wrongBytes);
  const existing=join(f.dir,'existing');mkdirSync(existing);
  const sentinel=join(existing,'sentinel');writeFileSync(sentinel,'keep');
  const file=join(f.dir,'file');writeFileSync(file,'keep file');
@@ -270,4 +278,22 @@ test('documented Linux extraction refuses a valid archive with the wrong root',{
  assert.equal(existsSync(join(f.dir,'missing')),false);
  assert.equal(readFileSync(join(good,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
  assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(wrong),wrongBytes);
+});
+
+// Exercise the actual documented Windows root gate independently of PowerShell.
+test('documented Windows post-tar root gate requires a directory',t=>{
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?\n    if \(\$LASTEXITCODE -ne 0\) \{ throw 'Expected EmergMesh extraction root directory' \}\r?$/m);
+ assert.ok(command,'documented Windows root gate missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-root-gate-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const good=join(root,"correct [copy] O'Brien"),wrong=join(root,'wrong'),file=join(root,'file');
+ for(const path of [good,wrong,file])mkdirSync(path);
+ mkdirSync(join(good,'EmergMesh'));mkdirSync(join(wrong,'WrongRoot'));
+ writeFileSync(join(file,'EmergMesh'),'not a directory');
+ for(const [path,status] of [[good,0],[wrong,1],[file,1],[join(root,'missing'),1]]){
+  const result=spawnSync(process.execPath,['-e',command[1],'--',path],{encoding:'utf8',timeout:10000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.status,status,result.stderr);
+ }
+ assert.equal(readFileSync(join(file,'EmergMesh'),'utf8'),'not a directory');
 });
