@@ -1052,3 +1052,28 @@ for(const objectFormat of ['sha1','sha256']) test(`rejects cross-format embedded
  const restored=f.run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.deepEqual(JSON.parse(restored.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+for(const objectFormat of ['sha1','sha256']) test(`rejects a distinct real commit with the same tree (${objectFormat})`,t=>{
+ const f=fixture(t,objectFormat),original=readFileSync(f.manifest),repo=join(f.dir,'..','repo');
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ const tree=git('rev-parse','HEAD^{tree}');
+ git('commit','--allow-empty','-qm','second identity');
+ const second=git('rev-parse','HEAD');
+ assert.notEqual(second,f.commit);assert.equal(git('rev-parse','HEAD^{tree}'),tree);
+ git('archive','--format=tar','--prefix=EmergMesh/','--output='+f.archive,second);
+ const candidateBytes=readFileSync(f.archive),candidateDigest=createHash('sha256').update(candidateBytes).digest('hex');
+ assert.notEqual(candidateDigest,f.sha256);
+ const probe=spawnSync('git',['get-tar-commit-id'],{input:candidateBytes,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(probe.error);assert.equal(probe.status,0,probe.stderr);assert.equal(probe.stdout.trim(),second);
+ f.m.bytes=candidateBytes.length;f.m.sha256=candidateDigest;f.save();
+ const manifest=readFileSync(f.manifest);
+ f.refuse(f.run(f.commit,candidateDigest),/embedded commit mismatch/);
+ assert.deepEqual(readFileSync(f.archive),candidateBytes);assert.deepEqual(readFileSync(f.manifest),manifest);
+ const alias='EmergMesh-'+second+'.tar',aliasPath=join(f.dir,alias);
+ writeFileSync(aliasPath,candidateBytes);f.m.commit=second;f.m.archive=alias;f.save();
+ const valid=f.run(second,candidateDigest);assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:second,sha256:candidateDigest,bytes:candidateBytes.length});
+ writeFileSync(f.archive,f.bytes);writeFileSync(f.manifest,original);rmSync(aliasPath);
+ const restored=f.run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
+ assert.deepEqual(JSON.parse(restored.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
