@@ -8,8 +8,11 @@ Copy this record for one disposable **synthetic** lab candidate. Use the [operat
 | --- | --- |
 | Exact accepted working-branch commit (40 hex characters) | |
 | Exact push workflow URL (not a pull-request preview) | |
-| Windows job URL, result and Node version | |
-| Linux job URL, result and Node version | |
+| Windows selected run ID, attempt number, job URL, result and Node version | |
+| Windows native checkout step and clean-source step outcomes and evidence | |
+| Linux selected run ID, attempt number, job URL, result and Node version | |
+| Linux native checkout step and clean-source step outcomes and evidence | |
+| Prior failed or interrupted attempts (separate run/attempt/job, first error and evidence location; attach history if needed) | |
 | Exported tar basename, size in bytes and independently recorded SHA-256 | |
 | Copied tar digest, embedded commit and trusted verifier result | |
 | Lab platform and exact Node, Git and tar versions | |
