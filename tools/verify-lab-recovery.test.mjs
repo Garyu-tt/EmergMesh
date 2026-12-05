@@ -115,3 +115,44 @@ syncBuiltinESMExports();
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
 });
+
+
+test('walkthrough rejects inconsistent delivered outbox evidence',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-journal-inconsistent-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'journal-inconsistent.mjs');
+ writeFileSync(preload,`
+import {StatementSync} from 'node:sqlite';
+const all=StatementSync.prototype.all;
+StatementSync.prototype.all=function(...args){
+ const rows=all.apply(this,args);
+ if(this.sourceSQL==='SELECT id,tenant,kind,revision,delivered FROM outbox ORDER BY revision'){
+  rows[0].delivered=1;
+  process.stderr.write('synthetic delivered outbox evidence\\n');
+ }
+ return rows;
+};
+`;
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const run=(args=[])=>{
+  const result=spawnSync(process.execPath,[...args,fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url))],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.deepEqual(readdirSync(root),['journal-inconsistent.mjs']);
+  return result;
+ };
+ const normal=run();
+ assert.equal(normal.status,0,normal.stderr);
+ assert.equal(JSON.parse(normal.stdout).journal.pendingOutbox,2);
+ const fault=run(['--import',pathToFileURL(preload).href]);
+ assert.notEqual(fault.status,0);
+ assert.match(fault.stderr,/synthetic delivered outbox evidence/);
+ assert.match(fault.stderr,/AssertionError/);
+ assert.equal(fault.stdout,'','inconsistent journal must not emit a success report');
+ const recovered=run();
+ assert.equal(recovered.status,0,recovered.stderr);
+ assert.deepEqual(JSON.parse(recovered.stdout),JSON.parse(normal.stdout));
+});
