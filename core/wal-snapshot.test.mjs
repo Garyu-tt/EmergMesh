@@ -22,7 +22,9 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
  const thawed = {workspaceId,epoch:2,active:true};
  const journal = db => ['operations','outbox'].map(table =>
   db.prepare('SELECT id,kind,revision FROM '+table+' ORDER BY revision').all());
- let laterJournal, firstImage;
+ const committedRows = db => ['operations','outbox'].map(table =>
+  db.prepare('SELECT * FROM '+table+' WHERE revision=1').all());
+ let laterJournal, firstImage, firstCommittedRows;
  const verifyPrincipal = c => c === context ? {
   id:'lab-operator',tenant:'lab',
   grants:['workspace.get','workspace.freeze','workspace.thaw'].map(kind => ({kind,workspaceId})),
@@ -41,6 +43,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    withDb(source,{},db => db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get());
    assert.deepEqual(await gateway.handle(context,freeze),{ok:true,replayed:false,workspace:committed});
    assert.ok(statSync(source+'-wal').size > 32,'expected committed WAL frames');
+   withDb(source,{readOnly:true},db => { firstCommittedRows=committedRows(db); });
 
    // This write is only a synthetic marker in a private fixture. It is never endorsed
    // by the gateway and is never committed. Snapshot only from a different connection.
@@ -50,17 +53,24 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
      writer.prepare('UPDATE control_state SET revision=2,payload=? WHERE id=1').run(JSON.stringify(initial));
      writer.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('uncommitted','lab','lab-operator','workspace.freeze','fixture','{}',2);
      writer.prepare('INSERT INTO outbox VALUES(?,?,?,?,?)').run('uncommitted','lab','workspace.freeze',2,0);
+     // Updating already committed rows must be invisible to the backup too.
+     assert.equal(writer.prepare('UPDATE operations SET result=? WHERE revision=1').run('{"uncommitted":true}').changes,1);
+     assert.equal(writer.prepare('UPDATE outbox SET delivered=1 WHERE revision=1').run().changes,1);
+     assert.equal(committedRows(writer)[0][0].result,'{"uncommitted":true}');
+     assert.equal(committedRows(writer)[1][0].delivered,1);
      assert.equal(revision(writer),2);
      assert.equal(writer.prepare("SELECT count(*) AS n FROM operations WHERE id='uncommitted'").get().n,1);
      assert.equal(writer.prepare("SELECT count(*) AS n FROM outbox WHERE id='uncommitted'").get().n,1);
      withDb(source,{readOnly:true},reader => {
       reader.exec('PRAGMA busy_timeout=1000');
       assert.equal(revision(reader),1);
+      assert.deepEqual(committedRows(reader),firstCommittedRows);
       reader.prepare('VACUUM INTO ?').run(artifact);
      });
      assert.equal(revision(writer),2,'backup must finish before writer rolls back');
     } finally {writer.exec('ROLLBACK')}
    });
+   withDb(source,{readOnly:true},db => assert.deepEqual(committedRows(db),firstCommittedRows));
    firstImage=readFileSync(artifact);
    assert.deepEqual(await gateway.handle(context,thaw),{ok:true,replayed:false,workspace:thawed});
    withDb(source,{readOnly:true},reader => {
@@ -78,6 +88,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
   assert.deepEqual(readFileSync(artifact),firstImage,'later commit and snapshot cannot change the first image');
   withDb(artifact,{readOnly:true},db => {
    assert.equal(revision(db),1);
+   assert.deepEqual(committedRows(db),firstCommittedRows);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
    for (const table of ['operations','outbox']) {
