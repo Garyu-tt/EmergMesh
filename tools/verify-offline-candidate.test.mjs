@@ -1101,3 +1101,33 @@ for(const objectFormat of ['sha1','sha256']) test(`annotated tag archives requir
  assert.deepEqual(readFileSync(f.archive),bytes);assert.deepEqual(readFileSync(f.manifest),acceptedManifest);
  assert.deepEqual(readFileSync(tagPath),bytes);
 });
+
+for(const objectFormat of ['sha1','sha256']) test(`nested annotated tags cannot substitute any intermediate object ID (${objectFormat})`,t=>{
+ const f=fixture(t,objectFormat),repo=join(f.dir,'..','repo');
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('-c','tag.gpgsign=false','tag','-a','inner','-m','inner fixture',f.commit);
+ git('-c','tag.gpgsign=false','-c','advice.nestedTag=false','tag','-a','outer','-m','outer fixture','refs/tags/inner');
+ const inner=git('rev-parse','refs/tags/inner'),outer=git('rev-parse','refs/tags/outer');
+ assert.equal(new Set([inner,outer,f.commit]).size,3);
+ assert.equal(git('cat-file','-t',inner),'tag');assert.equal(git('cat-file','-t',outer),'tag');
+ assert.equal(git('rev-parse','refs/tags/outer^{}'),f.commit);
+ assert.equal(git('cat-file','-p',outer).split('\n')[0],'object '+inner);
+ git('archive','--format=tar','--prefix=EmergMesh/','--output='+f.archive,'refs/tags/outer');
+ const bytes=readFileSync(f.archive),sha256=createHash('sha256').update(bytes).digest('hex');
+ const probe=spawnSync('git',['get-tar-commit-id'],{input:bytes,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(probe.error);assert.equal(probe.status,0,probe.stderr);assert.equal(probe.stdout.trim(),f.commit);
+ f.m.bytes=bytes.length;f.m.sha256=sha256;
+ for(const tag of [inner,outer]){
+  const name='EmergMesh-'+tag+'.tar',path=join(f.dir,name);
+  writeFileSync(path,bytes);f.m.commit=tag;f.m.archive=name;f.save();
+  const manifest=readFileSync(f.manifest);
+  f.refuse(f.run(tag,sha256),/embedded commit mismatch/);
+  assert.deepEqual(readFileSync(path),bytes);assert.deepEqual(readFileSync(f.manifest),manifest);
+ }
+ f.m.commit=f.commit;f.m.archive='EmergMesh-'+f.commit+'.tar';f.save();
+ const manifest=readFileSync(f.manifest),valid=f.run(f.commit,sha256);
+ assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256,bytes:bytes.length});
+ assert.deepEqual(readFileSync(f.archive),bytes);assert.deepEqual(readFileSync(f.manifest),manifest);
+ for(const tag of [inner,outer])assert.deepEqual(readFileSync(join(f.dir,'EmergMesh-'+tag+'.tar')),bytes);
+});
