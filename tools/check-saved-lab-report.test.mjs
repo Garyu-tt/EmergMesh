@@ -157,3 +157,31 @@ test('CLI requires exact root version and exit-code literals',t=>{
   const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
  }
 });
+
+
+test('CLI refuses coercible nonnumeric root header values but accepts nested diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-header-types-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const [key,values,diagnostic] of [
+  ['schemaVersion',['1',true,[1],['1'],null,{}],/expected a version-1 synthetic offline report/],
+  ['exitCode',['0','',false,[],[0],['0'],null,{}],/report exit code is not zero/],
+ ]) for(const value of values){
+  const r=record();r[key]=value;
+  const source=JSON.stringify(r);
+  writeFileSync(file,source);
+  const result=invoke();assert.ifError(result.error);
+  assert.equal(result.status,1,`${key}=${JSON.stringify(value)}: ${result.stderr}`);
+  assert.equal(result.stdout,'');assert.match(result.stderr,diagnostic);
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+ const r=record();
+ r.futureDiagnostic={schemaVersion:'1',exitCode:false};
+ r.stages[0].futureDiagnostic={schemaVersion:[1],exitCode:[]};
+ const source=JSON.stringify(r);writeFileSync(file,source);
+ const result=invoke();assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+ assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+});
