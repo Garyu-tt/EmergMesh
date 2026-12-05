@@ -73,6 +73,9 @@ export function finishDelivery(db,verify,event,consumer,digest){
    throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND delivered=0').run(e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
+  const persisted=claimRow(db,e.id),completed=eventRow(db,snapshot);
+  if(!persisted||persisted.consumer!==consumer||persisted.receipt_digest!==digest||!completed||completed.delivered!==1)
+   throw Error('outbox_receipt_invariant');
   return {ok:true,replayed:false};
  });
 }
