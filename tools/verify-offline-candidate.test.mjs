@@ -455,3 +455,40 @@ syncBuiltinESMExports();
  assert.equal(readFileSync(trace,'utf8'),'manifest-closed\narchive-open\n');
  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+test('archive close failure suppresses success even for valid evidence',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'archive-close.log'),preload=join(f.dir,'trace-archive-close.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const original=fs.open;
+fs.open=async function(path,...args){
+ const fd=await original.call(this,path,...args);
+ if(path===${JSON.stringify(f.archive)}){
+  const close=fd.close.bind(fd);
+  let closing=false;
+  fd.close=async function(){
+   if(closing) return close();
+   closing=true;
+   await close();
+   appendFileSync(${JSON.stringify(trace)},'archive-closed\\n');
+   if(process.env.EM_TEST_ARCHIVE_CLOSE_FAILURE==='1') throw Error('injected archive close failure');
+  };
+ }
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ const run=fail=>f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_ARCHIVE_CLOSE_FAILURE:fail?'1':'0'}});
+ for(const fail of [false,true,false]){
+  const result=run(fail);
+  if(fail) f.refuse(result,/injected archive close failure/);
+  else {
+   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }
+  assert.equal(readFileSync(trace,'utf8'),'archive-closed\n');rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
