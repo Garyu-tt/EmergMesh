@@ -243,3 +243,31 @@ test('documented tar stream propagates extraction and launch failures on Linux',
  assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(invalid),badBytes);
  assert.deepEqual(readFileSync(f.manifest),manifest);
 });
+
+// Execute the literal Linux shell recipe, including the post-tar root gate.
+test('documented Linux extraction refuses a valid archive with the wrong root',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t,undefined,"v\u00e9rifi\u00e9 [copy] O'Brien");
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const block=guide.match(/## Extract a verified copy on Linux\r?\n[\s\S]*?```sh\r?\n([\s\S]*?)\r?\n```/);
+ assert.ok(block,'documented Linux shell block missing');
+ const run=(archive,destination)=>spawnSync('sh',['-c',block[1]],{env:{...process.env,archive,destination},encoding:'utf8',timeout:15000});
+ const good=join(f.dir,"r\u00e9sultat [new] O'Brien");
+ const success=run(f.archive,good);assert.ifError(success.error);assert.equal(success.status,0,success.stderr);
+ assert.equal(readFileSync(join(good,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ const wrong=join(f.dir,'wrong-prefix.tar');
+ execFileSync('git',['-C',join(f.dir,'..','repo'),'archive','--format=tar','--prefix=WrongRoot/','--output='+wrong,f.commit],{timeout:10000});
+ const wrongBytes=readFileSync(wrong),wrongDest=join(f.dir,'wrong-root');
+ const refused=run(wrong,wrongDest);assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+ assert.equal(readFileSync(join(wrongDest,'WrongRoot','tracked.txt'),'utf8'),'synthetic\n');
+ assert.equal(existsSync(join(wrongDest,'EmergMesh')),false);
+ const empty=join(f.dir,'empty');mkdirSync(empty);
+ const missing=join(f.dir,'missing','child'),invalid=join(f.dir,'invalid.tar'),invalidDest=join(f.dir,'invalid-dest');
+ writeFileSync(invalid,'not a tar archive\n');
+ for(const [archive,destination] of [[f.archive,good],[f.archive,empty],[f.archive,missing],[invalid,invalidDest]]){
+  const failure=run(archive,destination);assert.ifError(failure.error);assert.equal(failure.status,1,failure.stderr);
+ }
+ assert.deepEqual(readdirSync(empty),[]);
+ assert.equal(existsSync(join(f.dir,'missing')),false);
+ assert.equal(readFileSync(join(good,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(wrong),wrongBytes);
+});
