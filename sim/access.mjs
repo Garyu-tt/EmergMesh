@@ -6,6 +6,12 @@ const d=s.devices.find(x=>x.id===g?.target);
 if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&issuer.actions?.includes(x)))return false;
 s.grants.push({...g,actions:[...new Set(g.actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
 
+// Expiry is evaluated against the same trusted clock evidence as grant authorization.
+// Missing or inconsistent grant evidence must not release an input controller.
+function expiredInput(s,x,now){
+const g=s.grants.find(g=>g.id===x.grant);
+return !!g&&g.target===x.target&&g.subject===x.subject&&g.task===x.task&&Number.isFinite(g.expires)&&now>=g.expires}
+
 function authorize(s,subject,r,env){
 const deny=reason=>({ok:false,reason});
 const d=s.devices.find(x=>x.id===r?.target),g=s.grants.find(x=>x.id===r?.grant);
@@ -16,12 +22,16 @@ if(subject.kind==="agent"&&env.agentIdentityVerified!==true)return deny("agent_i
 if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.task===r.task&&env.consent.session===r.session&&env.consent.actions?.includes(r.action)&&env.consent.expires>env.now))return deny("personal_consent");
 if(["screen","input"].includes(r.action)&&d.kind!=="agent_workspace"&&d.owner!==subject.id&&env.interactiveApproved!==true)return deny("interactive_approval");
 if(r.action==="repair"&&env.changeApproved!==true)return deny("change_approval");
-if(r.action==="input"&&s.sessions.some(x=>x.target===d.id&&x.id!==r.session&&x.active&&x.input))return deny("input_busy");
+if(r.action==="input"&&s.sessions.some(x=>x.target===d.id&&x.id!==r.session&&x.active&&x.input&&!expiredInput(s,x,env.now)))return deny("input_busy");
 return {ok:true}}
 
 function openSession(s,subject,r,env){
 if(!r?.session||s.sessions.some(x=>x.id===r.session))return {ok:false,reason:"session_id"};
 const a=authorize(s,subject,r,env);if(!a.ok)return a;
+// Close expired controllers only after successful authorization of a replacement.
+// Never change state for a denied request, or release controllers of other targets.
+if(r.action==="input")for(const x of s.sessions)if(x.target===r.target&&x.active&&x.input&&expiredInput(s,x,env.now)){
+x.active=false;s.journal.push({event:"expired",session:x.id,target:x.target,subject:x.subject,task:x.task})}
 s.sessions.push({id:r.session,target:r.target,subject:subject.id,grant:r.grant,task:r.task,input:r.action==="input",active:true});
 s.journal.push({event:"opened",session:r.session,target:r.target,subject:subject.id,task:r.task});return a}
 
@@ -67,6 +77,18 @@ const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDiges
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
+const expiry=createAccessState(),oldRequest={...r,session:"expired-input"},nextRequest={...r,grant:"replacement",session:"next-input"};
+check("expiry fixture old grant",issueGrant(expiry,issuer,{...g,expires:20},10));
+check("expiry fixture replacement grant",issueGrant(expiry,issuer,{...g,id:"replacement"},10));
+check("expiry fixture old controller",openSession(expiry,agent,oldRequest,env).ok);
+const journalBefore=expiry.journal.length;
+check("valid input controller blocks replacement",openSession(expiry,agent,nextRequest,{...env,now:19}).reason==="input_busy");
+check("denied request cannot release controller",!openSession(expiry,agent,nextRequest,{...env,now:20,policyFresh:false}).ok&&expiry.sessions[0].active&&expiry.journal.length===journalBefore);
+check("expired input does not authorize action",!execute(expiry,agent,oldRequest,{...env,now:20}).ok);
+check("expired controller permits replacement at expiry",openSession(expiry,agent,nextRequest,{...env,now:20}).ok);
+check("replacement closes and audits expired controller",!expiry.sessions[0].active&&expiry.sessions[1].active&&expiry.journal.length===journalBefore+2&&expiry.journal[journalBefore].event==="expired"&&expiry.journal[journalBefore].session===oldRequest.session&&expiry.journal[journalBefore+1].event==="opened");
+check("closed controller cannot regain input even with older clock evidence",!execute(expiry,agent,oldRequest,env).ok);
+check("replacement can execute input",execute(expiry,agent,nextRequest,{...env,now:21}).ok);
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
