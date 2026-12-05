@@ -152,3 +152,33 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+test('rejects malformed trust CLI arguments before accessing evidence',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-trust-cli-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const dir=join(root,'missing'),marker=join(root,'access'),preload=join(root,'trace.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+for(const name of ['lstat','open']){
+ const original=fs[name];
+ fs[name]=(...args)=>{appendFileSync(${JSON.stringify(marker)},name+'\\n');return original(...args);};
+}
+syncBuiltinESMExports();
+`);
+ const run=args=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,script,...args],{cwd:root,encoding:'utf8',timeout:15000,windowsHide:true});
+ const oid='a'.repeat(40),digest='b'.repeat(64);
+ const malformed=[[],[dir],[dir,oid],['',oid,digest],[dir,oid,digest,'extra'],[dir,oid,digest,'']];
+ for(const bad of ['', 'HEAD',oid.slice(1),oid+'a','a'.repeat(63),'a'.repeat(65),oid.toUpperCase(),'g'+oid.slice(1),oid+'\n'])malformed.push([dir,bad,digest]);
+ for(const bad of ['',digest.slice(1),digest+'b',digest.toUpperCase(),'g'+digest.slice(1),digest+'\n'])malformed.push([dir,oid,bad]);
+ for(const args of malformed){
+  const r=run(args);assert.ifError(r.error);assert.equal(r.status,2,JSON.stringify(args)+': '+r.stderr);
+  assert.equal(r.stdout,'');assert.match(r.stderr,/Usage:/);assert.equal(existsSync(marker),false);
+ }
+ for(const commit of [oid,'a'.repeat(64)]){
+  const r=run([dir,commit,digest]);assert.ifError(r.error);assert.equal(r.status,1,r.stderr);
+  assert.equal(r.stdout,'');assert.match(r.stderr,/ENOENT/);
+  assert.equal(readFileSync(marker,'utf8'),'lstat\n');rmSync(marker);
+ }
+ assert.equal(existsSync(dir),false);
+});
