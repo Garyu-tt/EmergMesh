@@ -187,3 +187,20 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
 });
+
+test('documented extraction mkdir refuses live and dangling symlinks',{skip:process.platform==='win32'},t=>{
+ const doc=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const line=doc.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(line,'documented mkdir command missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-extract-link-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const target=join(root,'target'),missing=join(root,'absent'),dest=join(root,"copy [link] ' test");
+ mkdirSync(target);const marker=join(target,'marker');writeFileSync(marker,'untouched');
+ const run=path=>spawnSync(process.execPath,['-e',line[1],'--',path],{encoding:'utf8',timeout:10000});
+ for(const link of [target,missing]){
+  symlinkSync(link,dest,'dir');const r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);
+  assert.ok(lstatSync(dest).isSymbolicLink());assert.equal(readFileSync(marker,'utf8'),'untouched');assert.equal(existsSync(missing),false);
+  rmSync(dest);
+ }
+ const r=run(dest);assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.ok(lstatSync(dest).isDirectory());assert.equal(readFileSync(marker,'utf8'),'untouched');
+});
