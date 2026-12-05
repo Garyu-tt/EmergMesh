@@ -25,13 +25,39 @@ Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JS
 
 Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. Preserve the three distinct raw files (`gates.json`, `gates.stderr`, and `exit-code.txt`) for every attempted run, including a legitimately empty `gates.stderr`. Record their locations. Missing or unreadable evidence leaves the lab BLOCKED even if other output looks successful; record a capture/transfer failure separately from a gate that actually failed. Do not reconstruct a missing file from the other two.
 
-PowerShell 7:
+PowerShell 7: preserve the native result even when the caller promotes nonzero exits to terminating errors. The script block changes that preference only for the gate command. Node opens both output files as literal paths and writes the original byte streams without PowerShell wildcard resolution or text conversion.
 
 ```powershell
 $evidence = New-Item -ItemType Directory -Path ../evidence -ErrorAction Stop
-node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
-$gateExit = $LASTEXITCODE
-Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit
+$node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$capture = @'
+const fs = require('node:fs');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const directory = process.argv[1];
+const out = fs.openSync(path.join(directory, 'gates.json'), 'wx');
+try {
+  const err = fs.openSync(path.join(directory, 'gates.stderr'), 'wx');
+  try {
+    const run = spawnSync(process.execPath, ['tools/run-lab-checks.mjs', '--report'],
+                         {stdio: ['ignore', out, err], windowsHide: true});
+    if (run.error) throw run.error;
+    if (!Number.isInteger(run.status)) throw Error('Offline checks did not return an exit code');
+    process.exitCode = run.status;
+  } finally {
+    fs.closeSync(err);
+  }
+} finally {
+  fs.closeSync(out);
+}
+'@
+$gateExit = & {
+  $PSNativeCommandUseErrorActionPreference = $false
+  & $node --input-type=commonjs -e $capture -- $evidence.FullName
+  $LASTEXITCODE
+}
+Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit -ErrorAction Stop
+if ($gateExit -ne 0) { throw "Offline gates exited $gateExit; retain the raw receipt." }
 ```
 
 POSIX shell:
