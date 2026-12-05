@@ -40,7 +40,15 @@ syncBuiltinESMExports();
  };
  const normal=run();
  assert.equal(normal.status,0,normal.stderr);
- assert.equal(JSON.parse(normal.stdout).ok,true);
+ // The saved evidence must expose each observation, not just a success flag.
+ assert.deepEqual(JSON.parse(normal.stdout),{
+  ok:true,mode:'synthetic-offline',snapshotRevision:2,laterSourceRevision:3,
+  journalRows:2,outboxRows:2,sourcePathUnavailable:true,outboxReservation:'reconcile',completedReceipt:'replay_and_conflict',
+  backupUnchanged:true,restoredThaw:{revision:3,replayed:true,dispatched:false},completeRowsPreserved:true,
+  finalRestore:{revision:3,journalRows:3,outboxRows:3,pendingRows:1,completedRows:2,reservedReceipts:1,
+   completedReceipts:2,integrity:'ok',sourceRowsUnchanged:true},shortTransferRefused:true,sameSizeTransferRefused:true,
+  rejectedCopiesRemoved:true,existingDestinationPreserved:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'
+ });
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
  const fault=run(['--import',pathToFileURL(preload).href]);
  assert.notEqual(fault.status,0);
