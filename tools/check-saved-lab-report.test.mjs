@@ -157,3 +157,28 @@ test('CLI requires exact root version and exit-code literals',t=>{
   const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
  }
 });
+
+test('CLI enforces safe integer timing boundaries after raw literal validation',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-safe-timing-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ for(const [key,min] of [['durationMs',0],['timeoutMs',1]]){
+  const r=record();
+  r.stages[0][key]=123456789;
+  const valid=JSON.stringify(r);
+  for(const [raw,accept] of [[String(min),true],['9007199254740990',true],
+   ['9007199254740991',true],['9007199254740992',false],['9007199254740993',false]]){
+   const source=valid.replace('"'+key+'":123456789','"'+key+'":'+raw);
+   assert.notEqual(source,valid);
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,accept?0:1,key+' '+raw+' '+result.stderr);
+   if(accept)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+   else{
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,key==='durationMs'?/invalid stage duration/:/invalid stage timeout/);
+   }
+   assert.equal(readFileSync(file,'utf8'),source);
+  }
+ }
+});
