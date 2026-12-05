@@ -430,3 +430,27 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('identifier grammar rejects malformed inputs and principals without consuming a replay ID',async t=>{
+ const {api,counts,grants,close,reopen}=setup(t);
+ const valid='A'+'.-_'.repeat(31)+'xy';
+ assert.equal(valid.length,96);
+ for(const bad of ['', '-first','_first','.first','a b','a\n','a/','aé',valid+'z']){
+  assert.deepEqual(await api.handle(ctxA,freeze('a',bad)),invalid);
+  assert.deepEqual(await api.handle(ctxA,get(bad)),invalid);
+  grants.set(ctxA,{...who('red','a'),id:bad});
+  assert.deepEqual(await api.handle(ctxA,freeze('a',valid)),denial);
+  grants.set(ctxA,who('red','a'));
+  assert.deepEqual(counts(),[0,0]);
+ }
+ grants.set(ctxA,{...who('red','a'),id:valid});
+ const request=freeze('a',valid);
+ const workspace={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace});
+ assert.deepEqual(counts(),[1,1]);
+ close(api);
+ const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace});
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace});
+ assert.deepEqual(counts(),[1,1]);
+});
