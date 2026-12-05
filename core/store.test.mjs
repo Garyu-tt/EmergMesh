@@ -89,6 +89,34 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('pending outbox retains revision order, delivered holes and unresolved claims on reopen',t=>{
+  const path=fixture(t);
+  const opts={initial:{count:0},authorize:()=>true,transition:state=>{state.count++;return {ok:true}},verifyReceipt:()=>true};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const rows=[
+   {id:'z-first',tenant:'t1',kind:'work',revision:1},
+   {id:'a-second',tenant:'t2',kind:'work',revision:2},
+   {id:'m-third',tenant:'t1',kind:'work',revision:3},
+   {id:'b-fourth',tenant:'t2',kind:'work',revision:4}
+  ];
+  for(const row of rows){
+   const result=s.execute({id:'worker',tenant:row.tenant},{id:row.id,kind:row.kind,expectedRevision:row.revision-1,args:{}});
+   assert.equal(result.ok,true);assert.equal(result.revision,row.revision);
+  }
+  const pending=store=>store.pending().map(row=>({...row}));
+  assert.deepEqual(pending(s),rows);
+  for(const row of [rows[1],rows[2]])assert.deepEqual(s.reserveDelivery(row,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(rows[1],'worker',receipt),{ok:true,replayed:false});
+  const expected=[rows[0],rows[2],rows[3]];
+  assert.deepEqual(pending(s),expected);
+  s.close();cleanup.get(t).pop();
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:4,state:{count:4}});
+  assert.deepEqual(pending(reopened),expected);
+  assert.deepEqual(reopened.reserveDelivery(rows[2],'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(reopened.finishDelivery(rows[1],'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(pending(reopened),expected);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
