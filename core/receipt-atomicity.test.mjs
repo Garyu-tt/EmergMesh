@@ -61,3 +61,29 @@ for(const [name,fault,expected] of [
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+test('AFTER UPDATE RAISE(FAIL) rolls back both completed delivery writes',t=>{
+ const db=new DatabaseSync(':memory:');
+ t.after(()=>db.close());
+ db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+ db.exec(deliverySql);
+ const event={id:'synthetic',tenant:'t1',kind:'freeze',revision:1};
+ const consumer='worker',digest='a'.repeat(64),verify=()=>true;
+ db.exec("INSERT INTO outbox VALUES ('synthetic','t1','freeze',1,0)");
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const state=()=>[db.prepare('SELECT * FROM outbox').all(),db.prepare('SELECT * FROM delivery_receipts').all()];
+ const before=state();
+ db.exec(`CREATE TEMP TRIGGER fail_after_delivery AFTER UPDATE OF delivered ON outbox BEGIN
+   SELECT CASE WHEN NEW.delivered<>1 OR (SELECT receipt_digest FROM delivery_receipts WHERE id=NEW.id) IS NOT '${digest}' THEN RAISE(ABORT,'writes_missing') END;
+   SELECT RAISE(FAIL,'injected_after_delivery');
+ END`);
+ // FAIL (unlike ABORT) preserves the statement's changes until rollback.
+ assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/injected_after_delivery/);
+ assert.deepEqual(state(),before);
+ db.exec('BEGIN IMMEDIATE; COMMIT; DROP TRIGGER fail_after_delivery');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ assert.equal(state()[0][0].delivered,1);
+ assert.equal(state()[1][0].receipt_digest,digest);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+});
