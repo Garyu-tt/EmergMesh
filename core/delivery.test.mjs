@@ -88,3 +88,36 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('delivery revision must be a positive safe integer without coercion',t=>{
+ let accesses=0,coercions=0;
+ const seen=[];
+ const noSQL=new Proxy({}, {get(){accesses++;throw Error('unexpected SQL access')}});
+ const check=e=>{seen.push(e);return true};
+ const boxed={valueOf(){coercions++;return 1},toString(){coercions++;return '1'}};
+ const invalid=[-1,-0,0,0.5,1.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,
+  '1',1n,true,null,undefined,new Number(1),boxed];
+ for(const revision of invalid){
+  const record={...event,revision};
+  assert.deepEqual(reserveDelivery(noSQL,check,record,'worker'),rejected);
+  assert.deepEqual(finishDelivery(noSQL,check,record,'worker',digest),rejected);
+ }
+ assert.deepEqual([accesses,coercions,seen.length],[0,0,0]);
+ const db=fixture(t),record={...event,revision:Number.MAX_SAFE_INTEGER};
+ db.prepare('UPDATE outbox SET revision=? WHERE id=?').run(record.revision,record.id);
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,check,record,'worker'),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot(),prior=seen.length;
+  for(const revision of invalid){
+   assert.deepEqual(reserveDelivery(db,check,{...record,revision},'worker'),rejected);
+   assert.deepEqual(finishDelivery(db,check,{...record,revision},'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+  assert.equal(seen.length,prior);
+  assert.equal(coercions,0);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(finishDelivery(db,check,record,'worker',digest),{ok:true,replayed});
+ }
+ assert.deepEqual(seen,Array.from({length:2},()=>({...record,consumer:'worker',digest})));
+});
