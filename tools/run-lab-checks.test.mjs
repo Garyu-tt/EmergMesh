@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,noisy=false}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -150,9 +150,12 @@ function cliFixture(t,{fail=false}={}){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path==='tools/check-architecture.mjs'&&fail
+   let code=path==='tools/check-architecture.mjs'&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
+   if(noisy&&path==='tools/check-architecture.mjs'){
+    code+='process.stdout.write(JSON.stringify({decoy:"child-stdout"})); process.stderr.write(JSON.stringify({decoy:"child-stderr"}));\n';
+   }
    writeFileSync(target,code);
   }
  }
@@ -221,4 +224,16 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('CLI report excludes unterminated JSON-looking child output on pass and failure',t=>{
+ for(const fail of [false,true]){
+  const result=cliFixture(t,{fail,noisy:true})('--report');
+  assert.equal(result.status,fail?7:0);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),fail?['fail',...Array(6).fill('not_run')]:Array(7).fill('pass'));
+  assert.doesNotMatch(result.stdout,/child-stdout|child-stderr/);
+  assert.ok(result.stderr.includes('{"decoy":"child-stdout"}'));
+  assert.ok(result.stderr.includes('{"decoy":"child-stderr"}'));
+ }
 });
