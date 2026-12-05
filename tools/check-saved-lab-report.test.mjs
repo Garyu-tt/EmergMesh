@@ -292,3 +292,30 @@ test('POSIX CLI rejects evidence pathname replacement after descriptor validatio
   assert.equal(readFileSync(target,'utf8'),bad);assert.equal(readFileSync(target+'.old','utf8'),good);
  }
 });
+
+
+test('CLI closes the evidence descriptor when a read throws after partial progress',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-read-error-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',timeout:5000});
+ const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+ assert.equal(JSON.parse(control.stdout).processExitVerified,true);
+ for(const target of [file,side])for(const partial of [false,true]){
+  writeFileSync(hook,[
+   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync,close=fs.closeSync;let fd,reads=0;",
+   "const target="+JSON.stringify(target)+",partial="+JSON.stringify(partial)+";",
+   "fs.openSync=(path,...args)=>{const n=open(path,...args);if(path===target)fd=n;return n;};",
+   "fs.readSync=(n,buffer,offset,length,position)=>{if(n!==fd)return read(n,buffer,offset,length,position);if(partial&&reads++===0){const count=read(n,buffer,offset,1,position);if(count!==1)throw Error('fixture did not read one byte');process.stderr.write('partial read\\n');return count;}throw Error('injected evidence read failure');};",
+   "fs.closeSync=n=>{const result=close(n);if(n===fd){fd=undefined;process.stderr.write('reader closed\\n');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke('--require',hook);assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.equal(result.stderr,(partial?'partial read\n':'')+'reader closed\nSaved lab report not accepted: injected evidence read failure\n');
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+});
