@@ -120,6 +120,7 @@ async function walkthrough() {
   assert.deepEqual(crossTenantRead,{ok:false,reason:'denied'});
   const frozen = await gateway.handle(red,freeze);
   assert.deepEqual(frozen,{ok:true,replayed:false,workspace:redAfter});
+  const afterFreeze = durableSnapshot(database);
   gateway.close();
   gateway = undefined;
 
@@ -164,8 +165,10 @@ async function walkthrough() {
   assert.deepEqual(staleThaw,{ok:false,reason:'conflict'});
   assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:true,workspace:redAfter});
   const thawed = {workspaceId:'lab-red',epoch:3,active:true};
+  assert.deepEqual(durableSnapshot(database),afterFreeze,'freeze reopen, replay and denied requests must preserve durable rows');
   const desiredStateThaw = await gateway.handle(red,thaw);
   assert.deepEqual(desiredStateThaw,{ok:true,replayed:false,workspace:thawed});
+  const afterThaw = durableSnapshot(database);
   gateway.close();
   gateway = undefined;
   gateway = openWorkspaceGateway(database,{verifyPrincipal});
@@ -192,6 +195,7 @@ async function walkthrough() {
   gateway.close();
   gateway = undefined;
   const beforeRestart = durableSnapshot(database);
+  assert.deepEqual(beforeRestart,afterThaw,'thaw reopen, replay and denied requests must preserve durable rows');
   const restartedProcess = freshProcessReplay(dir,replay,thawReplay,{ok:true,workspace:thawed});
   assert.deepEqual(durableSnapshot(database),beforeRestart,'fresh process replay must preserve durable rows');
   const journal = journalEvidence(database);
