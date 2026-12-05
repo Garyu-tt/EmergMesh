@@ -433,3 +433,35 @@ test('a delayed thaw does not activate a workspace after a different thaw and re
  assert.deepEqual(counts(),[4,4]);
  assert.deepEqual(outboxKinds(),[F,T,F,T]);
 });
+
+test('own workspace names shadowing Object.prototype remain scoped across reopen',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-own-keys-'));
+ const path=join(dir,'db');
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const readKeys=['valueOf','constructor','hasOwnProperty','toString','constructor'];
+ const readGrants=readKeys.map(workspaceId=>({kind:'workspace.get',workspaceId}));
+ const cfg={initial:{workspaces:{
+  constructor:{tenant:'red',epoch:3,active:true,secretRef:'synthetic'},
+  toString:{tenant:'red',epoch:4,active:false},
+  valueOf:{tenant:'blue',epoch:5,active:true}
+ }},verifyPrincipal:async tenant=>({id:'operator',tenant,grants:readGrants})};
+ const list={version:1,kind:'workspace.list'};
+ const ownConstructor={workspaceId:'constructor',epoch:3,active:true};
+ const ownToString={workspaceId:'toString',epoch:4,active:false};
+ const ownValueOf={workspaceId:'valueOf',epoch:5,active:true};
+ for(let pass=0;pass<2;pass++){
+  const api=openWorkspaceGateway(path,cfg);
+  try{
+   assert.deepEqual(await api.handle('red',list),{ok:true,workspaces:[ownConstructor,ownToString]});
+   assert.deepEqual(await api.handle('blue',list),{ok:true,workspaces:[ownValueOf]});
+   assert.deepEqual(await api.handle('red',get('constructor')),{ok:true,workspace:ownConstructor});
+   assert.deepEqual(await api.handle('red',get('toString')),{ok:true,workspace:ownToString});
+   assert.deepEqual(await api.handle('blue',get('valueOf')),{ok:true,workspace:ownValueOf});
+   for(const [tenant,key] of [['red','valueOf'],['blue','constructor'],['blue','toString'],['red','hasOwnProperty'],['blue','hasOwnProperty']])
+    assert.deepEqual(await api.handle(tenant,get(key)),denial);
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0)}
+   finally{db.close()}
+  }finally{api.close()}
+ }
+});
