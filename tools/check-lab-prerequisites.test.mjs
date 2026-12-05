@@ -170,8 +170,8 @@ test('preflight rejects unusable tar despite a valid version on Linux',{skip:pro
  for(const [body,reason] of [
   ['','tar-probe-ENOENT'],
   ['process.exitCode=7','tar-create-exit-7'],
-  ['if(process.argv[2]==="-xf")process.exitCode=8','tar-extract-exit-8'],
-  ['if(process.argv[2]==="-xf"){const fs=require("node:fs");fs.mkdirSync("restored/source");fs.writeFileSync("restored/source/probe.bin",Buffer.from([0,65,10,254]));}','tar-content-mismatch']
+  ['if(process.argv[2]==="-cf")require("node:fs").writeFileSync("probe.tar","archive");else if(process.argv[2]==="-xf")process.exitCode=8','tar-extract-exit-8'],
+  ['if(process.argv[2]==="-cf")require("node:fs").writeFileSync("probe.tar","archive");else if(process.argv[2]==="-xf"){const fs=require("node:fs");fs.mkdirSync("restored/source");fs.writeFileSync("restored/source/probe.bin",Buffer.from([0,65,10,254]));}','tar-content-mismatch']
  ]){
   put('tar',`if(process.env.TAR_OPTIONS!==undefined)process.exit(99);if(process.argv[2]==="--version")console.log("synthetic tar version");else{${body}}`);
   const checks=report(run([],env),1);
@@ -182,4 +182,35 @@ test('preflight rejects unusable tar despite a valid version on Linux',{skip:pro
  put('tar',tarStub);
  assert.equal(report(run([],env),0).tar.ok,true);
  assert.deepEqual(readdirSync(scratch),[]);
+});
+
+test('preflight refuses non-materialized or nonregular tar archives before extraction on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-archive-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),extracted=join(root,'extracted');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="rev-parse")console.log("sha256");');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const [create,reason] of [
+  ['','tar-probe-ENOENT'],
+  ['fs.writeFileSync("probe.tar","");','tar-archive-invalid'],
+  ['fs.mkdirSync("probe.tar");','tar-archive-invalid'],
+  ['fs.symlinkSync("source/probe.bin","probe.tar");','tar-archive-invalid'],
+  ['fs.copyFileSync("source/probe.bin","probe.tar");',null]
+ ]){
+  rmSync(extracted,{force:true});
+  put('tar','const fs=require("node:fs");const op=process.argv[2];'
+   +'if(op==="--version")console.log("synthetic tar version");'
+   +'else if(op==="-cf"){'+create+'}'
+   +'else if(op==="-xf"){fs.writeFileSync('+JSON.stringify(extracted)+',"yes");'
+   +'fs.mkdirSync("restored/source");fs.copyFileSync("source/probe.bin","restored/source/probe.bin");}'
+   +'else process.exitCode=2;');
+  const checks=report(run([],env),reason?1:0);
+  assert.deepEqual(checks.tar,reason?{ok:false,version:'synthetic tar version',reason}:{ok:true,version:'synthetic tar version'});
+  assert.equal(checks.git.ok,true);
+  assert.equal(existsSync(extracted),reason===null);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
 });
