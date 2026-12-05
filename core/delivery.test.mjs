@@ -105,3 +105,32 @@ test('reservation verifies the actual pending claim and event after INSERT',asyn
   db.exec('BEGIN IMMEDIATE; ROLLBACK');
  });
 });
+
+test('completion verifies the actual durable claim and event after UPDATE',async t=>{
+ for(const [name,mutation] of [
+  ['deleted receipt',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['reassigned receipt',"UPDATE delivery_receipts SET consumer='intruder' WHERE id=NEW.id"],
+  ['changed digest',`UPDATE delivery_receipts SET receipt_digest='${'b'.repeat(64)}' WHERE id=NEW.id`],
+  ['cleared digest',"UPDATE delivery_receipts SET receipt_digest=NULL WHERE id=NEW.id"],
+  ['reset delivery',"UPDATE outbox SET delivered=0 WHERE id=NEW.id"],
+  ['changed identity',"UPDATE outbox SET tenant='wrong' WHERE id=NEW.id"]
+ ])await t.test(name,sub=>{
+  const db=fixture(sub),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+  const before=snapshot();
+  db.exec(`CREATE TRIGGER corrupt_completion AFTER UPDATE OF delivered ON outbox WHEN NEW.id='first' AND NEW.delivered=1 BEGIN ${mutation}; END`);
+  assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec('DROP TRIGGER corrupt_completion');
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const completed={outbox:before.outbox.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{delivered:1}):row),receipts:before.receipts.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{receipt_digest:digest}):row)};
+  assert.deepEqual(snapshot(),completed);
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),completed);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ });
+});
