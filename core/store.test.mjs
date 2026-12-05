@@ -89,6 +89,28 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('outer command envelope refuses executable fields before policy or durable replay',t=>{
+  let reads=0,traps=0,policy=0,transitions=0;
+  const path=fixture(t);
+  const opts={initial:{},authorize:()=>{policy++;return true},transition:()=>{transitions++;return {ok:true}}};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command=req();
+  assert.equal(s.execute(actor,command).ok,true);
+  const bad=[];
+  for(const key of Object.keys(command)){
+   bad.push(Object.defineProperty({...command},key,{enumerable:true,get(){reads++;return command[key]}}));
+   bad.push(Object.defineProperty({...command},key,{enumerable:false,value:command[key]}));
+   const missing={...command};delete missing[key];bad.push(missing);
+  }
+  bad.push(new Proxy(command,{get(){traps++;throw Error('get')},getPrototypeOf(){traps++;throw Error('proto')},getOwnPropertyDescriptor(){traps++;throw Error('descriptor')}}));
+  const revoked=Proxy.revocable(command,{});revoked.revoke();bad.push(revoked.proxy,Object.create(command));
+  for(const malformed of bad)assert.deepEqual(s.execute(actor,malformed),{ok:false,reason:'invalid'});
+  assert.equal(reads,0);assert.equal(traps,0);assert.equal(policy,1);assert.equal(transitions,1);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+  assert.equal(inspect(t,path).prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  assert.equal(s.execute(actor,Object.assign(Object.create(null),command)).replayed,true);
+  assert.equal(transitions,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
