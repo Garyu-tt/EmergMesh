@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -144,4 +144,30 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
  }
+});
+
+test('real Git preflight isolates caller repository and configuration',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-git-env-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),caller=join(root,'caller.git');
+ mkdirSync(scratch);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const init=spawnSync('git',['init','--bare','--object-format=sha1','--template=',caller],{
+  cwd:root,env:{...clean,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(root,'no-config')},encoding:'utf8',timeout:5000,windowsHide:true
+ });
+ assert.ifError(init.error);
+ assert.equal(init.status,0,init.stderr);
+ const config=join(caller,'config'),original=readFileSync(config);
+ const global=join(root,'global.conf');
+ writeFileSync(global,'[core]\n\tbare = true\n');
+ const globalBytes=readFileSync(global);
+ const env={...clean,TMPDIR:scratch,TMP:scratch,TEMP:scratch,GIT_DIR:caller,
+  GIT_DEFAULT_HASH:'sha1',GIT_CONFIG_GLOBAL:global,GIT_CONFIG_COUNT:'1',
+  GIT_CONFIG_KEY_0:'core.repositoryFormatVersion',GIT_CONFIG_VALUE_0:'99'};
+ const checks=report(fixture(t,process.versions.node)([],env),0);
+ assert.equal(checks.git.ok,true);
+ assert.deepEqual(readFileSync(config),original);
+ assert.deepEqual(readFileSync(global),globalBytes);
+ // fixture(t) is created by the parent outside the child-only temp environment.
+ assert.deepEqual(readdirSync(scratch),[]);
 });
