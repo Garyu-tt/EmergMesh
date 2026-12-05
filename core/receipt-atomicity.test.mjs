@@ -64,7 +64,7 @@ for(const [name,fault,expected] of [
 
 // Unlike a statement failure, a deferred foreign key violation is detected
 // at COMMIT, after both receipt and delivery flag writes have succeeded.
-test('receipt transaction rolls back on deferred constraint failure at commit',()=>{
+for(const reopen of [true,false])test('receipt transaction rolls back on deferred constraint failure at commit; '+(reopen?'reopen':'same connection'),()=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-commit-'));
  const path=join(dir,'fixture.sqlite');
  const event={id:'event',tenant:'t1',kind:'freeze',revision:1};
@@ -94,7 +94,8 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   assert.deepEqual(state(),[null,0,0]);
   // Prove rollback ended the failed transaction, not merely that close undid it.
   db.exec('BEGIN IMMEDIATE; COMMIT');
-  db.close();db=undefined;open();
+  // Exercise both durable reopen and recovery without replacing the handle.
+  if(reopen){db.close();db=undefined;open()}else db.exec('DROP TRIGGER fail_commit');
   assert.deepEqual(state(),[null,0,0]);
   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
