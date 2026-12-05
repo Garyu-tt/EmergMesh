@@ -26,6 +26,11 @@ function checkGit(){
   const dir=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-'));
   try{
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+   // Preserve POSIX executable lookup relative to the original caller cwd.
+   if(process.platform!=='win32'&&env.PATH!==undefined){
+    const prefix=process.cwd().replace(/\/$/,'')+'/';
+    env.PATH=env.PATH.split(':').map(entry=>entry.startsWith('/')?entry:prefix+entry).join(':');
+   }
    const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
    // Even git --version may parse the caller's Git configuration.
    version=checkCommand('git',options);
