@@ -18,8 +18,7 @@ function checkCommand(command){
  return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
 }
 
-// The candidate roundtrip gate uses both Git object formats. A version string
-// alone cannot establish that a locally installed Git supports SHA-256.
+// Probe the actual Git archive/embedded-commit contract in both object formats.
 function checkGit(){
  const version=checkCommand('git');
  if(!version.ok)return version;
@@ -28,16 +27,31 @@ function checkGit(){
   try{
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
    const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
-   const fail=reason=>({...version,ok:false,reason});
-   const init=runCommand('git',['init','--bare','--object-format=sha256','--template=','.'],options);
-   if(init.error||init.status!==0)return fail('sha256-init-'+failureReason(init));
-   const format=runCommand('git',['rev-parse','--show-object-format'],options);
-   if(format.error||format.status!==0)return fail('sha256-format-'+failureReason(format));
-   if(format.stdout.trim()!=='sha256')return fail('sha256-format-mismatch');
+   for(const kind of ['sha1','sha256']){
+    const repo=join(dir,kind);mkdirSync(repo);
+    const opts={...options,cwd:repo};
+    const fail=reason=>({...version,ok:false,reason:kind+'-'+reason});
+    const init=runCommand('git',['init','--bare','--object-format='+kind,'--template=','.'],opts);
+    if(init.error||init.status!==0)return fail('init-'+failureReason(init));
+    const format=runCommand('git',['rev-parse','--show-object-format'],opts);
+    if(format.error||format.status!==0)return fail('format-'+failureReason(format));
+    if(format.stdout.trim()!==kind)return fail('format-mismatch');
+    const tree=runCommand('git',['mktree'],{...opts,input:''});
+    if(tree.error||tree.status!==0)return fail('mktree-'+failureReason(tree));
+    const commit=runCommand('git',['-c','user.name=Offline probe','-c','user.email=probe@example.invalid','commit-tree',tree.stdout.trim()],{...opts,input:'synthetic archive probe\n'});
+    if(commit.error||commit.status!==0)return fail('commit-'+failureReason(commit));
+    const id=commit.stdout.trim();
+    if(!(kind==='sha1'?/^[0-9a-f]{40}$/:/^[0-9a-f]{64}$/).test(id))return fail('commit-id-invalid');
+    const archive=runCommand('git',['archive','--format=tar',id],{...opts,encoding:null});
+    if(archive.error||archive.status!==0)return fail('archive-'+failureReason(archive));
+    const embedded=runCommand('git',['get-tar-commit-id'],{...opts,input:archive.stdout});
+    if(embedded.error||embedded.status!==0)return fail('archive-id-'+failureReason(embedded));
+    if(embedded.stdout.trim()!==id)return fail('archive-id-mismatch');
+   }
    return version;
   }finally{rmSync(dir,{recursive:true,force:true})}
  }catch(error){
-  return {...version,ok:false,reason:'sha256-probe-'+(error.code??'failed')};
+  return {...version,ok:false,reason:'git-probe-'+(error.code??'failed')};
  }
 }
 
