@@ -61,3 +61,40 @@ for(const [name,fault,expected] of [
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// Synthetic AFTER triggers deliberately alter rows despite successful SQL changes counts.
+{
+const event={id:'event',tenant:'t1',kind:'freeze',revision:1};
+const consumer='worker',digest='a'.repeat(64),verify=()=>true;
+const changes=[
+ ['consumer',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+ ['digest',`UPDATE delivery_receipts SET receipt_digest='${'b'.repeat(64)}' WHERE id=NEW.id`],
+ ['tenant',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"],
+ ['kind',"UPDATE outbox SET kind='other' WHERE id=NEW.id"],
+ ['revision','UPDATE outbox SET revision=2 WHERE id=NEW.id']
+];
+for(const phase of ['reserve','finish'])for(const [name,sql] of [...changes,
+ ['delivered',`UPDATE outbox SET delivered=${phase==='reserve'?1:0} WHERE id=NEW.id`]])
+ test(`${phase} rejects altered persisted ${name}`,()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+   db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER UNIQUE NOT NULL, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+   db.exec(deliverySql);
+   db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+   const reserve=()=>reserveDelivery(db,verify,event,consumer);
+   const finish=()=>finishDelivery(db,verify,event,consumer,digest);
+   if(phase==='finish')assert.deepEqual(reserve(),{ok:true,state:'reserved'});
+   const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+   const before=snapshot();
+   db.exec(`CREATE TEMP TRIGGER corrupt_row AFTER ${phase==='reserve'?'INSERT ON delivery_receipts':'UPDATE OF delivered ON outbox WHEN NEW.delivered=1'} BEGIN ${sql}; END`);
+   assert.throws(phase==='reserve'?reserve:finish,/outbox_receipt_invariant/);
+   assert.deepEqual(snapshot(),before);
+   db.exec('DROP TRIGGER corrupt_row; BEGIN IMMEDIATE; COMMIT');
+   assert.deepEqual(reserve(),{ok:true,state:phase==='reserve'?'reserved':'reconcile'});
+   assert.deepEqual(finish(),{ok:true,replayed:false});
+   assert.deepEqual(finish(),{ok:true,replayed:true});
+   assert.deepEqual({...db.prepare('SELECT * FROM outbox').get()},{...event,delivered:1});
+   assert.deepEqual({...db.prepare('SELECT * FROM delivery_receipts').get()},{id:event.id,consumer,receipt_digest:digest});
+  }finally{db.close()}
+ });
+}
