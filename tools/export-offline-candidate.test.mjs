@@ -296,3 +296,64 @@ require('node:module').syncBuiltinESMExports();
  assert.equal(readFileSync(started,'utf8'),'started');
  assert.deepEqual(readdirSync(root).sort(),[...before,'started'].sort());
 });
+
+// Fail closed after allocating an export directory, both before and after
+// private Git metadata is removed. Use actual Git for the positive controls.
+for (const objectFormat of ['sha1','sha256']) test(`removes partial ${objectFormat} exports after archive failure or wrong embedded commit`, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-export-failure-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture'), script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const gitEnv=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^GIT_/i.test(k)));
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,env:gitEnv,encoding:'utf8',timeout:10000}).trim();
+ git('init','-q','--template=','--object-format='+objectFormat);
+ git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');
+ git('config','commit.gpgsign','false');
+ const tracked=join(repo,'tracked.txt');
+ writeFileSync(tracked,'first\n');git('add','tracked.txt');git('commit','-qm','first');
+ const pinned=git('rev-parse','HEAD');
+ writeFileSync(tracked,'second\n');git('commit','-qam','second');
+ const other=git('rev-parse','HEAD');
+ const preload=join(root,'archive-failure.cjs');
+ const run=(mode)=>spawnSync(process.execPath,[...(mode?['--require',preload]:[]),script,pinned],{
+  cwd:root,env:{...gitEnv,TMPDIR:root,TEMP:root,TMP:root,FIXTURE_MODE:mode||''},
+  encoding:'utf8',timeout:15000,windowsHide:true
+ });
+ writeFileSync(preload,`const cp=require('node:child_process');
+const fs=require('node:fs');
+const original=cp.execFileSync;
+cp.execFileSync=(file,args,options)=>{
+ if(file==='git' && args.includes('archive')){
+  if(process.env.FIXTURE_MODE==='partial'){
+   fs.writeFileSync(args.find(a=>a.startsWith('--output=')).slice(9),'partial archive');
+   return original(file,[...args.slice(0,-1),'--invalid-fixture-option'],options);
+  }
+  if(process.env.FIXTURE_MODE==='wrong-commit'){
+   return original(file,[...args.slice(0,-1),${JSON.stringify(other)}],options);
+  }
+ }
+ return original(file,args,options);
+};
+require('node:module').syncBuiltinESMExports();
+`);
+ const control=run();
+ assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+ const first=JSON.parse(control.stdout);
+ assert.equal(first.commit,pinned);
+ for(const [mode,diagnostic] of [['partial',/invalid-fixture-option/],['wrong-commit',/archive commit does not match the requested commit/]]){
+  const before=readdirSync(root).sort();
+  const rejected=run(mode);
+  assert.ifError(rejected.error);assert.equal(rejected.signal,null);
+  assert.equal(rejected.status,1,rejected.stderr);assert.equal(rejected.stdout,'');
+  assert.match(rejected.stderr,diagnostic);
+  assert.deepEqual(readdirSync(root).sort(),before);
+  assert.equal(git('rev-parse','HEAD'),other);
+  assert.equal(readFileSync(tracked,'utf8'),'second\n');
+  assert.equal(createHash('sha256').update(readFileSync(join(first.directory,first.archive))).digest('hex'),first.sha256);
+ }
+ const repeat=run();
+ assert.ifError(repeat.error);assert.equal(repeat.status,0,repeat.stderr);
+ const last=JSON.parse(repeat.stdout);
+ assert.equal(last.commit,pinned);assert.equal(last.sha256,first.sha256);
+});
