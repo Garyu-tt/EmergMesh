@@ -222,3 +222,35 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('CLI resolves gates from its source root rather than the caller directory',t=>{
+ const temp=mkdtempSync(join(tmpdir(),'emergmesh cwd '));
+ t.after(()=>rmSync(temp,{recursive:true,force:true}));
+ const root=join(temp,'source'),caller=join(temp,'caller');
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ mkdirSync(caller);
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates){
+  for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+   for(const [base,code] of [[root,'console.log("source gate");\n'],[caller,'console.error("wrong caller gate"); process.exitCode=97;\n']]){
+    const target=join(base,path);
+    mkdirSync(dirname(target),{recursive:true});
+    writeFileSync(target,code);
+   }
+  }
+ }
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,[runner,'--report'],{cwd:caller,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.equal(result.status,0,result.stderr);
+ const report=JSON.parse(result.stdout);
+ assert.equal(report.exitCode,0);
+ assert.deepEqual(report.stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.match(result.stderr,/source gate/);
+ assert.doesNotMatch(result.stderr,/wrong caller gate/);
+});
