@@ -222,3 +222,35 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('every gate and failure kind reports only the executed prefix',async t=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway',
+  'operator walkthrough','standalone recovery','candidate evidence'];
+ const budgets=[60000,60000,60000,120000,60000,60000,60000];
+ const failures=[
+  ['exit',()=>({status:7}),7,'exit 7'],
+  ['launch',()=>({status:null,error:Object.assign(Error('synthetic launch'),{code:'ENOENT'})}),1,'synthetic launch'],
+  ['signal',()=>({status:null,signal:'SIGTERM'}),1,'SIGTERM'],
+  ['timeout',()=>({status:null,signal:'SIGKILL',error:Object.assign(Error('synthetic timeout'),{code:'ETIMEDOUT'})}),1,'synthetic timeout'],
+ ];
+ for(const [index,name] of names.entries())for(const [kind,makeFailure,code,detail] of failures){
+  await t.test(name+' / '+kind,()=>{
+   const logs=[],errors=[],reports=[],calls=[];
+   let ticks=0;
+   const status=runAcceptance({
+    now:()=>ticks++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r),
+    runStage:(args,budget)=>{calls.push(budget);return calls.length===index+1?makeFailure():{status:0}}
+   });
+   assert.equal(status,code);
+   assert.deepEqual(calls,budgets.slice(0,index+1));
+   assert.deepEqual(logs,['EmergMesh offline acceptance on '+process.version,...names.slice(0,index+1).map(n=>'Checking '+n)]);
+   assert.deepEqual(errors,['FAILED: '+name+' ('+detail+')']);
+   assert.equal(ticks,2*(index+1));
+   assert.equal(reports.length,1);
+   assert.equal(reports[0].exitCode,code);
+   assert.deepEqual(reports[0].stages,names.map((n,i)=>({name:n,timeoutMs:budgets[i],
+    status:i<index?'pass':i===index?'fail':'not_run',
+    ...(i<=index?{durationMs:1}:{}),...(i===index?{failureKind:kind}:{})})));
+  });
+ }
+});
