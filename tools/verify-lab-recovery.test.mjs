@@ -58,14 +58,40 @@ test('synthetic operator entry points refuse caller-supplied paths before alloca
  writeFileSync(preload,`
 import fs from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const sentinel=resolve(process.env.EMERGMESH_TEST_SENTINEL);
+for (const method of ['openSync','readFileSync']) {
+ const original=fs[method];
+ fs[method]=function(path,...args){
+  const value=path instanceof URL?fileURLToPath(path):Buffer.isBuffer(path)?path.toString():path;
+  if(typeof value==='string'&&resolve(value)===sentinel){
+   // Emit before throwing so a caught error cannot hide the attempt.
+   process.stderr.write('sentinel access probe reached: '+method+'\\n');
+   throw Error('sentinel access refused');
+  }
+  return original.call(this,path,...args);
+ };
+}
 fs.mkdtempSync=function(){throw Error('fixture creation probe reached')};
 syncBuiltinESMExports();
 `,{flag:'wx'});
  const candidate=join(root,'operator copy.sqlite');
  const original=Buffer.from('synthetic fixture: do not open or change');
  writeFileSync(candidate,original,{flag:'wx'});
- const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root,EMERGMESH_TEST_SENTINEL:candidate};
  delete env.NODE_TEST_CONTEXT;
+ // Positive controls prove both wrappers see named ESM imports and the exact path.
+ for(const method of ['openSync','readFileSync']){
+  const probe=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,'--input-type=module','--eval',
+   `import {${method}} from 'node:fs'; ${method}(process.env.EMERGMESH_TEST_SENTINEL,'r');`],{
+   cwd:root,env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(probe.error);
+  assert.equal(probe.signal,null);
+  assert.notEqual(probe.status,0);
+  assert.match(probe.stderr,new RegExp('sentinel access probe reached: '+method));
+ }
  const cases=[
   [drill,1,/The synthetic drill takes no arguments/],
   [fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url)),2,/Usage:.*no arguments/],
@@ -83,6 +109,7 @@ syncBuiltinESMExports();
   assert.ifError(result.error);
   assert.equal(result.signal,null);
   assert.doesNotMatch(result.stderr,/fixture creation probe reached/);
+  assert.doesNotMatch(result.stderr,/sentinel access probe reached/);
   assert.equal(result.status,code,result.stderr);
   assert.equal(result.stdout,'');
   assert.match(result.stderr,diagnostic);
