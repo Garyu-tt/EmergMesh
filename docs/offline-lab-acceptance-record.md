@@ -79,6 +79,10 @@ For the selected candidate, record each observation and its raw evidence locatio
 | Unresolved delivery remains in reconciliation | NOT RUN | |
 | Historical replay does not duplicate the command | NOT RUN | |
 | Incomplete synthetic transfer is refused before opening SQLite (where supported) | NOT RUN | |
+| Equal-length altered transfer is refused before SQLite open (`sameSizeTransferRefused`, where supported) | NOT RUN | |
+| Rejected copy files are removed (`rejectedCopiesRemoved`, where supported) | NOT RUN | |
+| Existing verified destination is preserved (`existingDestinationPreserved`, where supported) | NOT RUN | |
+| Final restored rows after synthetic thaw and receipt replay (`finalRestore`, where supported): revision 3, 3 journal rows, 3 outbox rows, 1 pending and 2 completed outbox rows, 1 reserved and 2 completed receipts, integrity `ok`, source rows unchanged | NOT RUN | |
 
 These observations do not authorize restoring any real database or imply physical power-loss recovery.
 
