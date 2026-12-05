@@ -264,3 +264,31 @@ test('POSIX CLI refuses a FIFO substituted at open without waiting for a writer'
  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
  assert.equal(readFileSync(file,'utf8'),valid);
 });
+
+test('CLI closes evidence and refuses a final pathname lookup failure',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-post-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),marker=join(dir,'closed');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+ for(const target of [file,side]){
+  rmSync(marker,{force:true});
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync,lstat=fs.lstatSync,close=fs.closeSync;",
+   "const target="+JSON.stringify(target)+",marker="+JSON.stringify(marker)+";let watched,bytes=0,failed=false;",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target){watched=fd;bytes=0;}return fd;};",
+   "fs.readSync=(fd,...args)=>{const n=read(fd,...args);if(fd===watched)bytes+=n;return n;};",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&watched!==undefined&&bytes>0){failed=true;throw Object.assign(Error('synthetic final path disappearance'),{code:'ENOENT'});}return lstat(path,...args);};",
+   "fs.closeSync=fd=>{const result=close(fd);if(fd===watched){watched=undefined;if(failed)fs.writeFileSync(marker,String(bytes),{flag:'wx'});}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,/synthetic final path disappearance/);
+  assert.equal(readFileSync(marker,'utf8'),String(Buffer.byteLength(target===file?valid:'0\n')));
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
