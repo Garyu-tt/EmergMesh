@@ -4,7 +4,7 @@ import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync} fro
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {pathToFileURL} from 'node:url';
+import {pathToFileURL,fileURLToPath} from 'node:url';
 
 function fixture(t){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
@@ -118,4 +118,32 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/store.JS',"module.exports=1;");
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
+
+test('file URL local authority and escaped filename delimiters preserve dependency classification',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-local-url-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const name of ['tools','core','sim'])mkdirSync(join(root,name));
+ const script=join(root,'tools','check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),script);
+ const importer=join(root,'core','store.mjs');
+ const cases=[
+  ['sim','model#v.mjs',false],
+  ['core','helper#v.test.mjs',false],
+  ['core','helper#v.mjs',true]
+ ];
+ for(const [dir,name,allowed] of cases){
+  const target=join(root,dir,name);
+  writeFileSync(target,'export const ok=true;');
+  for(const authority of ['localhost','LOCALHOST']){
+   const spec=pathToFileURL(target).href.replace(/^file:\/\//,`FILE://${authority}`)+'?rev=1#tag';
+   assert.equal(fileURLToPath(spec),target);
+   writeFileSync(importer,`import '${spec}';`);
+   const result=spawnSync(process.execPath,[script],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);
+   assert.equal(result.status,allowed?0:1,result.stdout+result.stderr);
+   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+  }
+  rmSync(target);
+ }
 });
