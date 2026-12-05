@@ -87,3 +87,33 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(readFileSync(side,'utf8'),value);
  }
 });
+
+test('CLI rejects malformed UTF-8 even inside otherwise valid additive diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const valid=JSON.stringify({...record(),futureDiagnostic:'UTF8_SENTINEL'});
+ const [prefix,suffix]=valid.split('UTF8_SENTINEL');
+ assert.notEqual(suffix,undefined);
+ const bytesFor=bytes=>Buffer.concat([Buffer.from(prefix),Buffer.from(bytes),Buffer.from(suffix)]);
+ const checkValid=()=>{
+  const bytes=bytesFor(Buffer.from('\uFFFD'));
+  writeFileSync(file,bytes);
+  const result=invoke();
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  assert.deepEqual(readFileSync(file),bytes);
+ };
+ checkValid();
+ for(const malformed of [[0xff],[0xc0,0xaf],[0xed,0xa0,0x80],[0xe2,0x82],[0xf4,0x90,0x80,0x80]]){
+  const bytes=bytesFor(malformed);
+  assert.doesNotThrow(()=>JSON.parse(bytes.toString('utf8')));
+  writeFileSync(file,bytes);
+  const result=invoke();
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.deepEqual(readFileSync(file),bytes);
+ }
+ checkValid();
+});
