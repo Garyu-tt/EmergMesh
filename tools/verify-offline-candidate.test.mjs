@@ -1052,3 +1052,22 @@ for(const objectFormat of ['sha1','sha256']) test(`rejects cross-format embedded
  const restored=f.run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.deepEqual(JSON.parse(restored.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+for(const objectFormat of ['sha1','sha256']) test(`rejects a real tree archive without an embedded commit (${objectFormat})`,t=>{
+ const f=fixture(t,objectFormat),original=readFileSync(f.manifest);
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ const repo=join(f.dir,'..','repo');
+ const tree=execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ execFileSync('git',['archive','--format=tar','--prefix=EmergMesh/','--output='+f.archive,tree],{cwd:repo,timeout:10000,windowsHide:true});
+ const treeBytes=readFileSync(f.archive),treeDigest=createHash('sha256').update(treeBytes).digest('hex');
+ assert.notEqual(treeDigest,f.sha256);
+ const probe=spawnSync('git',['get-tar-commit-id'],{input:treeBytes,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(probe.error);assert.equal(probe.status,1,probe.stderr);assert.equal(probe.stdout,'');
+ f.m.bytes=treeBytes.length;f.m.sha256=treeDigest;f.save();
+ const candidate=readFileSync(f.manifest);
+ f.refuse(f.run(f.commit,treeDigest),/git get-tar-commit-id/);
+ assert.deepEqual(readFileSync(f.archive),treeBytes);assert.deepEqual(readFileSync(f.manifest),candidate);
+ writeFileSync(f.archive,f.bytes);writeFileSync(f.manifest,original);
+ const restored=f.run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
+ assert.deepEqual(JSON.parse(restored.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
