@@ -152,3 +152,29 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+test('embedded commit probe must exit successfully and return only the trusted ID',t=>{
+ const f=fixture(t),before=readFileSync(f.manifest),preload=join(f.dir,'probe-exit.mjs');
+ for(const [output,status,diagnostic] of [
+  [f.commit+'\n',7,/Command failed/],
+  [f.commit+'\nunexpected\n',0,/embedded commit mismatch/],
+  ['',0,/embedded commit mismatch/],
+ ]){
+  const child='process.stdout.write('+JSON.stringify(output)+');process.exitCode='+status+';';
+  writeFileSync(preload,`import cp from 'node:child_process';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+const run=cp.execFileSync;
+cp.execFileSync=(file,args,options)=>{
+ assert.equal(file,'git');assert.deepEqual(args,['get-tar-commit-id']);
+ return run(process.execPath,['-e',${JSON.stringify(child)}],options);
+};
+syncBuiltinESMExports();
+`);
+  f.refuse(f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href]}),diagnostic);
+  assert.deepEqual(readFileSync(f.manifest),before);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
