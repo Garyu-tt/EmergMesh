@@ -396,3 +396,26 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('malformed public requests never invoke the trusted verifier',async t=>{
+ let calls=0;
+ const api=openWorkspaceGateway(':memory:',{
+  initial:{workspaces:{a:{tenant:'red',epoch:7,active:true}}},
+  verifyPrincipal:async context=>{calls++;assert.equal(context,ctxA);return who('red','a')}
+ });
+ t.after(()=>api.close());
+ const list={version:1,kind:'workspace.list'};
+ const malformed=[null,[],{...get(),version:2},{...get(),extra:1},get(''),
+  {...freeze(),expectedEpoch:-1},{...freeze(),requestId:''},
+  {...freeze(),kind:'workspace.thaw',expectedEpoch:1.5},
+  {...list,workspaceId:'a'},Object.defineProperty(get(),'kind',{get(){throw Error('getter')}})];
+ const expected={ok:true,workspace:{workspaceId:'a',epoch:7,active:true}};
+ for(let round=0;round<2;round++){
+  for(const request of malformed){
+   assert.deepEqual(await api.handle(ctxA,request),invalid);
+   assert.equal(calls,round);
+  }
+  assert.deepEqual(await api.handle(ctxA,get()),expected);
+  assert.equal(calls,round+1);
+ }
+});
