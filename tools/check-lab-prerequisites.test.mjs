@@ -86,7 +86,7 @@ test('preflight distinguishes signal, exit, empty and excessive version output o
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin};
  const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
- put('tar','console.log("synthetic tar version")');
+ put('tar',`if(process.argv[2]==='--version')console.log('synthetic tar version');else {const result=require('node:child_process').spawnSync('tar',process.argv.slice(2),{env:{...process.env,PATH:${JSON.stringify(process.env.PATH)}},stdio:'inherit'});process.exitCode=result.status??1;}`);
  for(const [body,reason] of [
   ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
   ['console.log("not a successful probe");process.exitCode=7','exit-7'],
@@ -111,7 +111,7 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
  const bin=join(root,'bin'),scratch=join(root,'scratch');
  mkdirSync(bin);mkdirSync(scratch);
  const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
- put('tar','console.log("synthetic tar version")');
+ put('tar',`if(process.argv[2]==='--version')console.log('synthetic tar version');else {const result=require('node:child_process').spawnSync('tar',process.argv.slice(2),{env:{...process.env,PATH:${JSON.stringify(process.env.PATH)}},stdio:'inherit'});process.exitCode=result.status??1;}`);
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1'};
  for(const [init,format,reason] of [
@@ -143,5 +143,26 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
+
+test('preflight requires a real tar roundtrip, not just a version banner',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-probe-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const [body,reason] of [
+  ['process.exitCode=4','tar-create-exit-4'],
+  ["if(process.argv[2]==='-xf')process.exitCode=5",'tar-extract-exit-5'],
+  ['','tar-probe-ENOENT'],
+  ["if(process.argv[2]==='-xf')require('node:fs').writeFileSync('payload.bin','wrong')",'tar-roundtrip-mismatch']
+ ]){
+  writeFileSync(join(bin,'tar'),`#!${process.execPath}\nif(process.argv[2]==='--version')console.log('synthetic tar version');else {${body}}\n`,{mode:0o700});
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.tar,{ok:false,version:'synthetic tar version',reason});
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
  }
 });
