@@ -145,3 +145,20 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight bounds tar stderr independently of a valid version line on Linux',{skip:process.platform!=='linux'},t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-tar-output-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin};
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\nif(process.argv[2]==='--version')console.log('synthetic git version');else if(process.argv[2]==='rev-parse')console.log('sha256');\n`,{mode:0o700});
+ for(const bytes of [0,32768,131072,0]){
+  writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconst fs=require('node:fs');fs.writeFileSync(1,'synthetic tar version\\n');fs.writeFileSync(2,Buffer.alloc(${bytes},120));\n`,{mode:0o700});
+  const overflow=bytes>65536;
+  const checks=report(run([],env),overflow?1:0);
+  assert.deepEqual(checks.tar,overflow?{ok:false,reason:'ENOBUFS'}:{ok:true,version:'synthetic tar version'});
+  assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+ }
+});
