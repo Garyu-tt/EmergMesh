@@ -25,12 +25,16 @@ Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JS
 
 Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. Preserve the three distinct raw files (`gates.json`, `gates.stderr`, and `exit-code.txt`) for every attempted run, including a legitimately empty `gates.stderr`. Record their locations. Missing or unreadable evidence leaves the lab BLOCKED even if other output looks successful; record a capture/transfer failure separately from a gate that actually failed. Do not reconstruct a missing file from the other two.
 
-PowerShell 7:
+PowerShell 7 (native-exit promotion is disabled only while capturing the child exit code):
 
 ```powershell
 $evidence = New-Item -ItemType Directory -Path ../evidence -ErrorAction Stop
-node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
-$gateExit = $LASTEXITCODE
+$node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$gateExit = & {
+  $PSNativeCommandUseErrorActionPreference = $false
+  & $node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
+  $LASTEXITCODE
+}
 Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit -ErrorAction Stop
 if ($gateExit -ne 0) { throw "Offline gates exited $gateExit; retain the raw receipt." }
 ```
