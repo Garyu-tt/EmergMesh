@@ -83,3 +83,25 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
+
+test('deferred verifier settlement cannot acknowledge or alter a later valid receipt',async t=>{
+ for(const rejectLater of [false,true]){
+  const db=fixture(t),consumer='worker';
+  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  for(const replayed of [false,true]){
+   let settle;
+   const pending=new Promise((resolve,reject)=>{settle=rejectLater?()=>reject(Error('late verifier rejection')):()=>resolve(true)});
+   const before=snapshot();
+   assert.deepEqual(finishDelivery(db,()=>pending,event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+   const accepted=snapshot();
+   settle();
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.deepEqual(snapshot(),accepted);
+   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  }
+ }
+});
