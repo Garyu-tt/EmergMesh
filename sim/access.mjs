@@ -32,9 +32,22 @@ const a=authorize(s,subject,r,env);if(!a.ok)return a;
 if(r.action==="input"&&!x.input)return {ok:false,reason:"input_session_required"};
 s.journal.push({event:"authorized_action",session:x.id,target:x.target,subject:x.subject,task:x.task,action:r.action});return a}
 
+function retireGrant(s,g){
+g.revoked=true;for(const x of s.sessions)if(x.grant===g.id)x.active=false}
+
 function revoke(s,issuer,id){
 const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(g.target))return false;
-g.revoked=true;for(const x of s.sessions)if(x.grant===id)x.active=false;return true}
+retireGrant(s,g);return true}
+
+// Synthetic emergency stop: the current human owner can retire the scoped
+// grant without delegation rights or a working guest route. This does not
+// claim to disconnect a real transport. Fresh access needs a fresh grant.
+function stopOwnedSession(s,subject,id){
+const x=s.sessions.find(x=>x.id===id),d=s.devices.find(d=>d.id===x?.target),g=s.grants.find(g=>g.id===x?.grant);
+if(!x||!d||!g||subject?.valid!==true||subject.kind!=="human"||!subject.id||subject.id!==d.owner||subject.tenant!==d.tenant||g.tenant!==d.tenant||g.target!==d.id)return false;
+if(g.revoked&&!x.active)return true;
+retireGrant(s,g);
+s.journal.push({event:"owner_stopped",session:x.id,target:x.target,subject:x.subject,task:x.task,actor:subject.id});return true}
 
 function validateWorkspace(w){
 if(!w||!w.id||!w.tenant||!w.owner||!["human","agent"].includes(w.ownerKind)||!["windows","linux"].includes(w.os)||!w.baseDigest||!w.profile||!w.recoveryPolicy)return false;
@@ -53,6 +66,25 @@ check("expired grant denied",!execute(s,agent,r,{...env,now:100}).ok);
 check("stale placement denied",!execute(s,agent,r,{...env,epoch:2}).ok);
 check("unverified agent denied",!execute(s,agent,r,{...env,agentIdentityVerified:false}).ok);
 check("revocation closes session",revoke(s,issuer,"g1")&&!execute(s,agent,r,env).ok);
+const owner={valid:true,id:"u1",tenant:"t1",kind:"human"};
+const stopped={...r,session:"stop-input",grant:"stop-grant"}, sibling={...stopped,session:"stop-diagnose",action:"diagnose"}, unrelated={...sibling,session:"other-diagnose",grant:"other-grant"};
+check("owner stop fixture",issueGrant(s,issuer,{...g,id:stopped.grant},10)&&issueGrant(s,issuer,{...g,id:unrelated.grant},10)&&openSession(s,agent,stopped,env).ok&&openSession(s,agent,sibling,env).ok&&openSession(s,agent,unrelated,env).ok);
+const beforeStop=JSON.stringify(s);
+check("owner stop refuses unknown session",!stopOwnedSession(s,owner,"missing"));
+check("owner stop refuses foreign tenant even with same owner ID",!stopOwnedSession(s,{...owner,tenant:"t2"},stopped.session));
+check("owner stop refuses another same-tenant human",!stopOwnedSession(s,{...owner,id:"other"},stopped.session));
+check("owner stop refuses agent claiming owner ID",!stopOwnedSession(s,{...owner,kind:"agent"},stopped.session));
+check("owner stop requires verified identity",!stopOwnedSession(s,{...owner,valid:false},stopped.session));
+check("denied owner stops change neither state nor audit",JSON.stringify(s)===beforeStop);
+const target=s.devices.find(d=>d.id===stopped.target);target.online=false;
+check("human owner can stop while guest is offline",stopOwnedSession(s,owner,stopped.session));
+check("stop audit identifies owner and stopped session",JSON.stringify(s.journal.at(-1))===JSON.stringify({event:"owner_stopped",session:stopped.session,target:stopped.target,subject:agent.id,task:stopped.task,actor:owner.id}));
+const afterStop=JSON.stringify(s);
+check("repeated owner stop is idempotent",stopOwnedSession(s,owner,stopped.session)&&JSON.stringify(s)===afterStop);
+target.online=true;
+check("stopped grant cannot execute or reopen",!execute(s,agent,stopped,env).ok&&!execute(s,agent,sibling,env).ok&&!openSession(s,agent,{...stopped,session:"retry-stop"},env).ok);
+check("owner stop preserves unrelated grant",execute(s,agent,unrelated,env).ok);
+check("fresh authorization can acquire released input",issueGrant(s,issuer,{...g,id:"fresh-stop-grant"},10)&&openSession(s,agent,{...stopped,session:"fresh-input",grant:"fresh-stop-grant"},env).ok);
 check("corporate laptop grant",issueGrant(s,issuer,{...g,id:"g3",target:"laptop-1"},10));
 check("corporate diagnostics independent of guest VM",openSession(s,agent,{...r,session:"s3",grant:"g3",target:"laptop-1",action:"diagnose"},env).ok);
 check("personal grant",issueGrant(s,issuer,{...g,id:"g4",target:"personal-1",actions:["screen"]},10));
@@ -69,4 +101,4 @@ check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
 return tests}
 
-export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
+export {createAccessState,issueGrant,authorize,openSession,execute,revoke,stopOwnedSession,validateWorkspace,runAccessTests};
