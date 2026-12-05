@@ -26,34 +26,75 @@ The checksum is for the specific transferred tar, not a separate CI export. Reco
 
 Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JSON document on stdout and leaves the detailed logs on stderr. It uses the same gates and exit code as the ordinary run; after the first failed stage the rest are marked `not_run`. Keep the raw logs as evidence and record the exact commit separately. The JSON is not an independent sign-off.
 
-Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. Preserve the three distinct raw files (`gates.json`, `gates.stderr`, and `exit-code.txt`) for every attempted run, including a legitimately empty `gates.stderr`. Record their locations. Missing or unreadable evidence leaves the lab BLOCKED even if other output looks successful; record a capture/transfer failure separately from a gate that actually failed. Do not reconstruct a missing file from the other two.
+Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep every file that was produced and the first error; a capture failure may leave an incomplete receipt. Preserve the three distinct raw files (`gates.json`, `gates.stderr`, and `exit-code.txt`) for every attempted run, including a legitimately empty `gates.stderr`. Record their locations. Missing or unreadable evidence leaves the lab BLOCKED even if other output looks successful; record a capture/transfer failure separately from a gate that actually failed. Do not reconstruct a missing file from the other two.
 
-PowerShell 7 (native-exit promotion is disabled only while capturing the child exit code):
+PowerShell 7: preserve the native result even when the caller promotes nonzero exits to terminating errors. The script block changes that preference only for the gate command. Node opens both output files as literal paths and writes the original byte streams without PowerShell wildcard resolution or text conversion. It creates the exit-code sidecar only after obtaining a native child exit status and closing both output streams. A wrapper failure without that status leaves incomplete evidence, not a fabricated gate exit code.
 
 ```powershell
 $evidence = New-Item -ItemType Directory -Path ../evidence -ErrorAction Stop
 $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$capture = @'
+const fs = require('node:fs');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const directory = process.argv[1];
+let status;
+const out = fs.openSync(path.join(directory, 'gates.json'), 'wx');
+try {
+  const err = fs.openSync(path.join(directory, 'gates.stderr'), 'wx');
+  try {
+    const run = spawnSync(process.execPath, ['tools/run-lab-checks.mjs', '--report'],
+                         {stdio: ['ignore', out, err], windowsHide: true});
+    if (run.error) throw run.error;
+    if (!Number.isInteger(run.status)) throw Error('Offline checks did not return an exit code');
+    status = run.status;
+  } finally {
+    fs.closeSync(err);
+  }
+} finally {
+  fs.closeSync(out);
+}
+fs.writeFileSync(path.join(directory, 'exit-code.txt'), `${status}\n`, {flag: 'wx'});
+process.exitCode = status;
+'@
 $gateExit = & {
   $PSNativeCommandUseErrorActionPreference = $false
-  & $node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
+  & $node --input-type=commonjs -e $capture -- $evidence.FullName
   $LASTEXITCODE
 }
-Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit -ErrorAction Stop
-if ($gateExit -ne 0) { throw "Offline gates exited $gateExit; retain the raw receipt." }
+if (-not (Test-Path -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -PathType Leaf)) { throw 'Capture failed before recording the native exit code; retain incomplete evidence.' }
+if ($gateExit -ne 0) { throw "Offline gates or capture exited $gateExit; retain the raw receipt." }
 ```
 
-POSIX shell:
+POSIX shell: use the same byte-preserving native capture. A missing child status leaves incomplete evidence rather than a shell-generated gate status.
 
 ```sh
 (
   mkdir ../evidence || exit 1
-  if node tools/run-lab-checks.mjs --report > ../evidence/gates.json 2> ../evidence/gates.stderr; then
-    gate_exit=0
-  else
-    gate_exit=$?
-  fi
-  printf '%s\n' "$gate_exit" > ../evidence/exit-code.txt || exit 1
-  exit "$gate_exit"
+  node --input-type=commonjs - ../evidence <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const directory = process.argv[2];
+let status;
+const out = fs.openSync(path.join(directory, 'gates.json'), 'wx');
+try {
+  const err = fs.openSync(path.join(directory, 'gates.stderr'), 'wx');
+  try {
+    const run = spawnSync(process.execPath, ['tools/run-lab-checks.mjs', '--report'],
+                         {stdio: ['ignore', out, err], windowsHide: true});
+    if (run.error) throw run.error;
+    if (!Number.isInteger(run.status)) throw Error('Offline checks did not return an exit code');
+    status = run.status;
+  } finally {
+    fs.closeSync(err);
+  }
+} finally {
+  fs.closeSync(out);
+}
+fs.writeFileSync(path.join(directory, 'exit-code.txt'), `${status}\n`, {flag: 'wx'});
+process.exitCode = status;
+NODE
 )
 ```
 
