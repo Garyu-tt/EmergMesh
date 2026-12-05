@@ -63,7 +63,8 @@ function checkNodeVersion(){
   return {ok:false,actual,reason:'pin-unreadable'};
  }
  if(!/^\d+\.\d+\.\d+$/.test(required))return {ok:false,actual,reason:'pin-invalid'};
- return {ok:actual===required,required,actual};
+ if(actual!==required)return {ok:false,required,actual,reason:'pin-mismatch'};
+ return {ok:true,required,actual};
 }
 
 if(process.argv.length!==2){
