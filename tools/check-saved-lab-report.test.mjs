@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,lstatSync,mkdtempSync,readFileSync,rmSync,symlinkSync,unlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -86,4 +86,45 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.deepEqual(JSON.parse(checked.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
   assert.equal(readFileSync(side,'utf8'),value);
  }
+});
+
+test('CLI refuses symlink evidence without modifying targets, then accepts regular files',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-link-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const target=join(dir,'original.json'),statusTarget=join(dir,'original.txt');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(target,valid);
+ writeFileSync(statusTarget,'0\n');
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const refuse=()=>{
+  const result=invoke();
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/expected a regular evidence file/);
+  assert.equal(readFileSync(target,'utf8'),valid);
+  assert.equal(readFileSync(statusTarget,'utf8'),'0\n');
+ };
+ writeFileSync(side,'0\n');
+ symlinkSync(target,file);
+ refuse();
+ assert.equal(lstatSync(file).isSymbolicLink(),true);
+ unlinkSync(file);
+ writeFileSync(file,valid);
+ unlinkSync(side);
+ symlinkSync(statusTarget,side);
+ refuse();
+ assert.equal(lstatSync(side).isSymbolicLink(),true);
+ assert.equal(readFileSync(file,'utf8'),valid);
+ unlinkSync(side);
+ const missing=join(dir,'missing.txt');
+ symlinkSync(missing,side);
+ refuse();
+ assert.equal(lstatSync(side).isSymbolicLink(),true);
+ assert.equal(existsSync(missing),false);
+ unlinkSync(side);
+ writeFileSync(side,'0\n');
+ const ok=invoke();
+ assert.equal(ok.status,0,ok.stderr);
+ assert.deepEqual(JSON.parse(ok.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
