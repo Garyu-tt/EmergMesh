@@ -93,3 +93,40 @@ test('nested delivery attempts cannot end the outer verification transaction',t=
  }
  assert.deepEqual(finishDelivery(db,verify,second,'other',digest),{ok:true,replayed:false});
 });
+
+test('direct delivery refusal preserves externally owned transactions',t=>{
+ const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ let calls=0;
+ const check=()=>{calls++;return true};
+ for(const end of ['ROLLBACK','COMMIT']){
+  const before=snapshot();
+  db.exec('BEGIN IMMEDIATE');
+  db.prepare('INSERT INTO delivery_receipts(id,consumer) VALUES (?,?)').run(second.id,'external');
+  const pending=snapshot();
+  assert.notDeepEqual(pending,before);
+  try{
+   const cases=[
+    [()=>reserveDelivery(db,check,second,'other'),true],
+    [()=>finishDelivery(db,check,event,'worker',digest),true],
+    [()=>reserveDelivery(db,check,{...second,revision:0},'other'),false],
+    [()=>finishDelivery(db,check,event,'worker','bad'),false],
+   ];
+   for(const [attempt,valid] of cases){
+    if(valid)assert.throws(attempt,/within a transaction/);
+    else assert.deepEqual(attempt(),rejected);
+    assert.equal(db.isTransaction,true);
+    assert.deepEqual(snapshot(),pending);
+    assert.equal(calls,0);
+   }
+   db.exec(end);
+  }finally{if(db.isTransaction)db.exec('ROLLBACK')}
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),end==='COMMIT'?pending:before);
+ }
+ assert.deepEqual(reserveDelivery(db,verify,second,'external'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,2);
+});
