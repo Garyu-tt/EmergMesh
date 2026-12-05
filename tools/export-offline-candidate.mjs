@@ -37,7 +37,8 @@ async function exportCandidate(commit) {
  // Git archive uses uncommitted repository info/attributes even without
  // --worktree-attributes. Refuse this override rather than silently exporting
  // different content for the same commit. Global/system attributes are disabled.
- const attributes = git(['rev-parse','--path-format=relative','--git-path','info/attributes']).replace(/\r?\n$/,'');
+ // Do not request --path-format: Git may resolve the final symlink before lstat.
+ const attributes = git(['rev-parse','--git-path','info/attributes']).replace(/\r?\n$/,'');
  // Git may return a fully qualified absolute path when a linked worktree
  // and its common directory are on different Windows drives.
  // Reject ambiguous Windows root-relative or drive-relative paths.
