@@ -119,3 +119,18 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects special entries instead of silently omitting them from production scans',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t);f.dir('core/nested');f.source('core/store.mjs');
+ for(const name of ['hidden.mjs','artifact']){
+  const path=join(f.root,'core','nested',name);
+  const made=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:10000});
+  assert.ifError(made.error);assert.equal(made.status,0,made.stderr);
+  rejected(f.run(),/non-regular entry in production tree/);
+  rmSync(path);
+  f.source('core/nested/'+name);
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,name.endsWith('.mjs')?/2 production source files checked/:/1 production source files checked/);
+  rmSync(path);
+ }
+});
