@@ -85,3 +85,33 @@ test('receipt verifier receives immutable evidence bound to the reserved event',
  assert.deepEqual(finishDelivery(db,verify,event,'worker',otherDigest),{ok:false,reason:'receipt_conflict'});
  assert.deepEqual(rows(),completed);
 });
+
+test('delivery revision is an exact positive safe integer before SQL',t=>{
+ const db=fixture(t);
+ const boundary={...event,id:'boundary',revision:Number.MAX_SAFE_INTEGER};
+ db.prepare('INSERT INTO outbox (id,tenant,kind,revision) VALUES (?,?,?,?)').run(boundary.id,boundary.tenant,boundary.kind,boundary.revision);
+ const rows=()=>db.prepare('SELECT o.*,r.consumer,r.receipt_digest FROM outbox o LEFT JOIN delivery_receipts r ON r.id=o.id ORDER BY o.id').all().map(x=>({...x}));
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const never=()=>{throw Error('unexpected verifier')};
+ const invalid=[0,-1,0.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,'1',1n,true,null,undefined,{valueOf(){throw Error('unexpected coercion')}}];
+ const initial=rows();
+ for(const revision of invalid){
+  const bad={...event,revision};
+  assert.deepEqual(reserveDelivery(noSQL,never,bad,'worker'),rejected);
+  assert.deepEqual(finishDelivery(noSQL,never,bad,'worker',digest),rejected);
+  assert.deepEqual(reserveDelivery(db,never,bad,'worker'),rejected);
+ }
+ assert.deepEqual(rows(),initial);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,boundary,'worker'),{ok:true,state:'reserved'});
+ const pending=rows();
+ for(const revision of invalid)assert.deepEqual(finishDelivery(db,never,{...event,revision},'worker',digest),rejected);
+ assert.deepEqual(finishDelivery(db,never,{...boundary,revision:boundary.revision-1},'worker',digest),rejected);
+ assert.deepEqual(rows(),pending);
+ const seen=[];
+ const check=e=>{seen.push(e);return true};
+ assert.deepEqual(finishDelivery(db,check,boundary,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,check,boundary,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(seen,Array(2).fill({...boundary,consumer:'worker',digest}));
+ assert.deepEqual(rows(),pending.map(r=>r.id===boundary.id?{...r,delivered:1,receipt_digest:digest}:r));
+});
