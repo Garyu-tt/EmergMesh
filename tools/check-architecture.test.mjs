@@ -119,3 +119,19 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('literal re-exports, dynamic imports and CommonJS require obey the dependency boundary',t=>{
+ const f=fixture(t);f.dir('core/nested');f.dir('sim');f.source('sim/model.mjs');
+ f.source('core/helper.mjs');
+ const forms=[s=>`export * from '${s}';`,s=>`export {ok} from '${s}';`,
+  s=>`const load=()=>import('${s}');`,s=>`const load=()=>require('${s}');`];
+ for(const form of forms){
+  for(const spec of ['../../sim/model.mjs','../../../outside.mjs']){
+   f.source('core/nested/store.mjs',form(spec));
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  f.source('core/nested/store.mjs',form('../helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/2 production source files checked/);
+ }
+});
