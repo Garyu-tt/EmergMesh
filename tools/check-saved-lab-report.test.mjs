@@ -275,17 +275,20 @@ test('CLI completes short reads but rejects premature EOF even for a valid prefi
  for(const target of [file,side]){
   const good=target===file?valid:'0\n';
   const hook=cap=>writeFileSync(preload,[
-   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync;let watched,remaining="+cap+";",
+   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync;let watched,remaining="+cap+",positiveReads=0;",
    "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path==="+JSON.stringify(target)+")watched=fd;else if(fd===watched)watched=undefined;return fd;};",
-   "fs.readSync=(fd,buf,off,len,pos)=>{if(fd!==watched)return read(fd,buf,off,len,pos);if(remaining===0)return 0;const n=read(fd,buf,off,Math.min(len,3,remaining),pos);remaining-=n;return n;};",
+   "fs.readSync=(fd,buf,off,len,pos)=>{if(fd!==watched)return read(fd,buf,off,len,pos);if(remaining===0)return 0;const n=read(fd,buf,off,Math.min(len,1,remaining),pos);if(n>0)positiveReads++;remaining-=n;return n;};",
+   "process.on('exit',()=>{if(positiveReads<2){process.stderr.write('expected multiple positive evidence reads\\n');process.exitCode=99;}});",
    "require('node:module').syncBuiltinESMExports();",
   ].join('\n'));
   writeFileSync(file,valid);writeFileSync(side,'0\n');
   hook('Infinity');const ok=invoke();assert.ifError(ok.error);assert.equal(ok.status,0,ok.stderr);
-  assert.equal(JSON.parse(ok.stdout).processExitVerified,true);
+  assert.deepEqual(JSON.parse(ok.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(readFileSync(file),Buffer.from(valid));assert.deepEqual(readFileSync(side),Buffer.from('0\n'));
   const bad=good+'x';writeFileSync(target,bad);hook(String(Buffer.byteLength(good)));
   const refused=invoke();assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
-  assert.equal(refused.stdout,'');assert.match(refused.stderr,/evidence file changed/);
-  assert.equal(readFileSync(target,'utf8'),bad);
+  assert.equal(refused.stdout,'');assert.equal(refused.stderr,'Saved lab report not accepted: evidence file changed\n');
+  assert.deepEqual(readFileSync(file),Buffer.from(target===file?bad:valid));
+  assert.deepEqual(readFileSync(side),Buffer.from(target===side?bad:'0\n'));
  }
 });
