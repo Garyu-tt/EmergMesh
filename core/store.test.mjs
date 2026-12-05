@@ -428,17 +428,18 @@ if(process.argv[2]==='race-child'){
   try{assert.equal(s.execute(actor,req()).revision,1)}finally{s.close()}
   const r=use(t,path);assert.equal(r.snapshot().state.workspaces.w.owner,'n2');assert.equal(r.execute(actor,req()).replayed,true);assert.equal(r.pending().length,1);assert.equal(r.snapshot().revision,1);
  });
- for(const [label,value] of [
+ for(const completed of [false,true])for(const [label,value] of [
   ['NUL suffix','worker\0other'],
   ['BLOB',Buffer.from('worker')],
   ['empty',''],
   ['overlong ASCII','x'.repeat(129)],
   ['overlong astral','😀'.repeat(65)]
- ])test('reopen rejects receipt consumer '+label+' without repair',t=>{
+ ])test('reopen rejects '+(completed?'completed':'reserved')+' receipt consumer '+label+' without repair',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{
    assert.equal(s.execute(actor,req()).ok,true);
    assert.equal(s.reserveDelivery(event,'worker').state,'reserved');
+   if(completed)assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   }finally{s.close()}
   const db=new DatabaseSync(path);
   try{
