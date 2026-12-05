@@ -296,3 +296,42 @@ require('node:module').syncBuiltinESMExports();
  assert.equal(readFileSync(started,'utf8'),'started');
  assert.deepEqual(readdirSync(root).sort(),[...before,'started'].sort());
 });
+
+// Exercise the object database path separately from the attributes path.
+for (const objectFormat of ['sha1','sha256']) test(`resolves and validates ${objectFormat} object database paths`, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-object-path-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture');
+ const script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,env,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--object-format='+objectFormat);
+ git('config','commit.gpgsign','false');git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');
+ writeFileSync(join(repo,'tracked.txt'),'synthetic\n');git('add','tracked.txt');git('commit','-qm','fixture');
+ const pinned=git('rev-parse','HEAD');
+ const preload=join(root,'object-path.cjs');
+ writeFileSync(preload,`const cp=require('node:child_process');
+ const original=cp.execFileSync;
+ cp.execFileSync=(file,args,options)=>{
+  if(file==='git' && args.includes('--git-path') && args.at(-1)==='objects')return process.env.EM_TEST_OBJECT_PATH+'\\n';
+  return original(file,args,options);
+ };
+ require('node:module').syncBuiltinESMExports();
+ `);
+ const run=(path)=>spawnSync(process.execPath,[...(path===undefined?[]:['--require',preload]),script,pinned],{
+  cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+  env:{...env,TMPDIR:root,TEMP:root,TMP:root,EM_TEST_OBJECT_PATH:path??''}
+ });
+ const baseline=run();assert.ifError(baseline.error);assert.equal(baseline.status,0,baseline.stderr);
+ const absolute=run(join(repo,'.git','objects'));assert.ifError(absolute.error);assert.equal(absolute.status,0,absolute.stderr);
+ const expected=JSON.parse(baseline.stdout), actual=JSON.parse(absolute.stdout);
+ assert.equal(actual.commit,pinned);assert.equal(actual.sha256,expected.sha256);
+ for(const path of (process.platform==='win32'?['','/objects','C:objects']:[''])) {
+  const before=readdirSync(root);const bad=run(path);
+  assert.ifError(bad.error);assert.equal(bad.signal,null);assert.equal(bad.status,1,bad.stderr);
+  assert.equal(bad.stdout,'');assert.match(bad.stderr,/expected an unambiguous repository object path/);
+  assert.deepEqual(readdirSync(root),before);
+ }
+});
