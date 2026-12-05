@@ -975,3 +975,29 @@ syncBuiltinESMExports();
   assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
+
+test('embedded Git probe strips caller GIT variables without mutating the caller environment',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ const trace=join(f.dir,'git-env.json'),preload=join(f.dir,'trace-git-env.mjs');
+ const injected={GIT_DIR:join(f.dir,'not-a-repository'),GIT_CONFIG_COUNT:'invalid',git_config_key_0:'synthetic.invalid',EM_TEST_SENTINEL:'preserve-me'};
+ writeFileSync(preload,`import cp from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const run=cp.execFileSync;
+cp.execFileSync=function(...args){
+ if(args[0]==='git' && args[1][0]==='get-tar-commit-id'){
+  const env=args[2].env;
+  appendFileSync(${JSON.stringify(trace)},JSON.stringify({gitKeys:Object.keys(env).filter(k=>/^GIT_/i.test(k)),sentinel:env.EM_TEST_SENTINEL,callerDir:process.env.GIT_DIR,callerCount:process.env.GIT_CONFIG_COUNT,callerLower:process.env.git_config_key_0})+'\\n');
+ }
+ return run.apply(this,args);
+};
+syncBuiltinESMExports();
+`);
+ const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^GIT_/i.test(k))),...injected};
+ const r=f.run(undefined,undefined,{env,args:['--import',pathToFileURL(preload).href]});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ const records=readFileSync(trace,'utf8').trimEnd().split('\n').map(line=>JSON.parse(line));
+ assert.deepEqual(records,[{gitKeys:[],sentinel:injected.EM_TEST_SENTINEL,callerDir:injected.GIT_DIR,callerCount:injected.GIT_CONFIG_COUNT,callerLower:injected.git_config_key_0}]);
+ assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
