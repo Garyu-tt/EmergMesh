@@ -664,3 +664,41 @@ syncBuiltinESMExports();
   assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
+
+test('initial pathname stat faults refuse before opening the affected evidence',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'initial-stat.log'),preload=join(f.dir,'trace-initial-stat.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const label=path=>path===${JSON.stringify(f.manifest)}?'manifest':path===${JSON.stringify(f.archive)}?'archive':null;
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const seen=new Set(),lstat=fs.lstat,open=fs.open;
+fs.lstat=async function(path,...args){
+ const name=label(path),result=await lstat.call(this,path,...args);
+ if(name&&!seen.has(name)){
+  seen.add(name);record(name+'-lstat');
+  if(process.env.EM_TEST_LSTAT_FAIL===name) throw Error('injected '+name+' lstat failure');
+ }
+ return result;
+};
+fs.open=async function(path,...args){
+ const name=label(path);
+ if(name) record(name+'-open');
+ return open.call(this,path,...args);
+};
+syncBuiltinESMExports();
+`);
+ for(const fail of ['', 'manifest', 'archive', '']){
+  const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_LSTAT_FAIL:fail}});
+  if(fail) f.refuse(result,new RegExp('injected '+fail+' lstat failure'));
+  else {
+   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }
+  const expected=fail==='manifest'?'manifest-lstat\n':fail==='archive'?'manifest-lstat\nmanifest-open\narchive-lstat\n':'manifest-lstat\nmanifest-open\narchive-lstat\narchive-open\n';
+  assert.equal(readFileSync(trace,'utf8'),expected);
+  rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
