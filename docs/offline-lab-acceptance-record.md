@@ -16,6 +16,10 @@ Copy this record for one disposable **synthetic** lab candidate. Use the [operat
 | Exported tar basename, size in bytes and independently recorded SHA-256 | |
 | Copied tar digest, embedded commit and trusted verifier result | |
 | Lab platform and exact Node, Git and tar versions | |
+| Automated prerequisite check (PASS / FAIL / NOT RUN), exact trusted tools SHA, process exit and raw JSON evidence location | |
+| Manual fallback prerequisite checks (Node pin, in-memory SQLite, Git and tar, and Git SHA-256 support where required): individual results and evidence locations | |
+
+Before export or verification, record the prerequisite check from the trusted tools checkout separately from the candidate gates. Where available, retain the complete raw `schemaVersion: 1`, `mode: synthetic-offline-preflight` JSON and the actual process exit. Require exit zero, top-level `ok: true`, and `checks.node`, `checks.sqlite`, `checks.git`, and `checks.tar` each with `ok: true`. Preserve the reported versions (Node `actual` and `required`); a Git version string alone does not establish SHA-256 object-format support. For a legacy checker without the SHA-256 probe, record that capability separately if required by the candidate. For a candidate without the automated checker, mark it NOT RUN and record the actual manual checks instead; do not infer a pass. A failed or missing required prerequisite leaves the lab BLOCKED before transfer.
 
 The checksum is for the specific transferred tar, not a separate CI export. Do not take the expected checksum or commit solely from the received manifest. If copied bytes or embedded commit do not match the trusted record, stop before extraction and mark the lab **BLOCKED**.
 
