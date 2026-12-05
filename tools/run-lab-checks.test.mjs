@@ -224,7 +224,7 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
 });
 
 // Execute the literal documentation, not a duplicate of its capture logic.
-for(const exitCode of [0,7])test(`documented shell preserves evidence for native exit ${exitCode}`,t=>{
+for(const lineEnding of process.platform==='win32'?['checkout']:['LF','CRLF'])for(const exitCode of [0,7])test(`documented shell preserves evidence for native exit ${exitCode} (${lineEnding})`,t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh [résumé] shell '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const cwd=join(root,'source'),tools=join(cwd,'tools');
@@ -233,7 +233,8 @@ for(const exitCode of [0,7])test(`documented shell preserves evidence for native
  const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8');
  const windows=process.platform==='win32';
  const pattern=windows?/```powershell\r?\n([\s\S]*?)\r?\n```/:/```sh\r?\n([\s\S]*?)\r?\n```/;
- const match=(windows?doc:doc.replace(/\r\n/g,'\n')).match(pattern);assert.ok(match,'documented capture recipe missing');
+ const input=windows?doc:doc.replace(/\r?\n/g,lineEnding==='CRLF'?'\r\n':'\n');
+ const match=(windows?input:input.replace(/\r\n/g,'\n')).match(pattern);assert.ok(match,'documented capture recipe missing');
  const script=join(root,windows?'capture.ps1':'capture.sh');
  writeFileSync(script,windows?`$ErrorActionPreference = 'Stop'\n$PSNativeCommandUseErrorActionPreference = $true\n${match[1]}\nif (-not $PSNativeCommandUseErrorActionPreference -or $ErrorActionPreference -ne 'Stop') { throw 'caller preference changed' }\n`: `set -eu\n${match[1]}\n`);
  const env={...process.env};delete env.NODE_TEST_CONTEXT;
