@@ -1001,3 +1001,38 @@ syncBuiltinESMExports();
  assert.deepEqual(records,[{gitKeys:[],sentinel:injected.EM_TEST_SENTINEL,callerDir:injected.GIT_DIR,callerCount:injected.GIT_CONFIG_COUNT,callerLower:injected.git_config_key_0}]);
  assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+test('malformed trusted pins and argument counts refuse before evidence filesystem access',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ const trace=join(f.dir,'argument-access.jsonl'),preload=join(f.dir,'trace-argument-access.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+for(const name of ['lstat','open']) {
+ const call=fs[name];
+ fs[name]=function(...args){
+  appendFileSync(${JSON.stringify(trace)},JSON.stringify([name,String(args[0])])+'\\n');
+  return call.apply(this,args);
+ };
+}
+syncBuiltinESMExports();
+`);
+ const run=args=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,script,...args],{cwd:f.dir,encoding:'utf8',timeout:15000,windowsHide:true});
+ const {dir,commit,sha256}=f;
+ const invalid=[[],[dir],[dir,commit],['',commit,sha256],[dir,commit,sha256,'extra'],
+  [dir,commit.slice(0,-1),sha256],[dir,'A'.repeat(40),sha256],[dir,'g'.repeat(64),sha256],
+  [dir,commit,sha256.slice(0,-1)],[dir,commit,'A'.repeat(64)],[dir,commit,'g'.repeat(64)],
+  [dir,commit+'\n',sha256],[dir,commit,sha256+'\n']];
+ for(const args of invalid){
+  f.refuse(run(args),/Usage:/,2);
+  assert.equal(existsSync(trace),false,JSON.stringify(args));
+ }
+ const valid=run([dir,commit,sha256]);
+ assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit,sha256,bytes:f.bytes.length});
+ const records=readFileSync(trace,'utf8').trimEnd().split('\n').map(line=>JSON.parse(line));
+ assert.deepEqual(records.filter(([op])=>op==='open'),[['open',f.manifest],['open',f.archive]]);
+ assert.ok(records.some(([op,path])=>op==='lstat'&&path===f.manifest));
+ assert.ok(records.some(([op,path])=>op==='lstat'&&path===f.archive));
+ assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
