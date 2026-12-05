@@ -1016,7 +1016,9 @@ fs.open=async function(path,...args){
  if(path!==${JSON.stringify(f.archive)})return handle;
  const fd=handle.fd,stream=handle.createReadStream.bind(handle),close=handle.close.bind(handle);
  record('open',fd);
- handle.createReadStream=function(...args){record('stream',handle.fd);return stream(...args);};
+ handle.createReadStream=function(...args){record('stream',handle.fd);
+  if(args[0]?.start!==0 || args[0]?.autoClose!==false)throw Error('archive hashing requires start:0 and autoClose:false');
+  return stream(...args);};
  let closing=false;
  handle.close=async function(...args){if(closing)return close(...args);closing=true;const result=await close(...args);record('close',fd);return result;};
  return handle;
