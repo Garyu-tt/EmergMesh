@@ -79,14 +79,18 @@ syncBuiltinESMExports();
   assert.equal(control.signal,null);
   assert.notEqual(control.status,0);
   assert.match(control.stderr,/fixture creation probe reached/);
-  const result=invoke([candidate]);
-  assert.ifError(result.error);
-  assert.equal(result.signal,null);
-  assert.doesNotMatch(result.stderr,/fixture creation probe reached/);
-  assert.equal(result.status,code,result.stderr);
-  assert.equal(result.stdout,'');
-  assert.match(result.stderr,diagnostic);
-  assert.deepEqual(readdirSync(root).sort(),['fixture-create-probe.mjs','operator copy.sqlite']);
-  assert.deepEqual(readFileSync(candidate),original);
+  // Even an empty or option-looking argument must never enter the drill.
+  for (const args of [[candidate],[''],['--help'],['--'],['--',candidate],[candidate,'extra']]) {
+   const result=invoke(args);
+   const label=JSON.stringify(args);
+   assert.ifError(result.error);
+   assert.equal(result.signal,null,label);
+   assert.doesNotMatch(result.stderr,/fixture creation probe reached/,label);
+   assert.equal(result.status,code,label+': '+result.stderr);
+   assert.equal(result.stdout,'',label);
+   assert.match(result.stderr,diagnostic,label);
+   assert.deepEqual(readdirSync(root).sort(),['fixture-create-probe.mjs','operator copy.sqlite']);
+   assert.deepEqual(readFileSync(candidate),original);
+  }
  }
 });
