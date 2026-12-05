@@ -833,3 +833,54 @@ syncBuiltinESMExports();
   assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),bytes);
  }
 });
+
+test('stream creation and iteration failures close the archive without invoking Git',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ const trace=join(f.dir,'archive-stream-fault.log'),preload=join(f.dir,'trace-archive-stream-fault.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import cp from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const mode=process.env.EMERGMESH_TEST_STREAM_FAULT;
+const open=fs.open,run=cp.execFileSync;
+cp.execFileSync=function(...args){
+ if(args[0]==='git' && args[1][0]==='get-tar-commit-id')record('probe');
+ return run.apply(this,args);
+};
+fs.open=async function(path,...args){
+ const fd=await open.call(this,path,...args);
+ if(path!==${JSON.stringify(f.archive)})return fd;
+ const stream=fd.createReadStream.bind(fd),close=fd.close.bind(fd);
+ let closing=false;
+ fd.createReadStream=function(...args){
+  record('stream');
+  if(mode==='create')throw Error('injected stream creation failure');
+  const s=stream(...args);
+  if(mode==='read'){
+   const iterate=s[Symbol.asyncIterator].bind(s);
+   s[Symbol.asyncIterator]=async function*(){
+    for await(const chunk of iterate())yield chunk;
+    throw Error('injected stream iteration failure');
+   };
+  }
+  return s;
+ };
+ fd.close=async function(){if(closing)return close();closing=true;await close();record('closed');};
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ for(const [mode,pattern,expected] of [
+  ['ok',null,'stream\nprobe\nclosed\n'],
+  ['create',/injected stream creation failure/,'stream\nclosed\n'],
+  ['read',/injected stream iteration failure/,'stream\nclosed\n'],
+  ['ok',null,'stream\nprobe\nclosed\n'],
+ ]){
+  const r=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EMERGMESH_TEST_STREAM_FAULT:mode}});
+  if(pattern)f.refuse(r,pattern);
+  else {assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});}
+  assert.equal(readFileSync(trace,'utf8'),expected);rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
