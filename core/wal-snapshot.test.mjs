@@ -56,6 +56,12 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
      withDb(source,{readOnly:true},reader => {
       reader.exec('PRAGMA busy_timeout=1000');
       assert.equal(revision(reader),1);
+      const unavailable=join(root,'missing-parent');
+      const rejected=join(unavailable,'snapshot.sqlite');
+      assert.throws(()=>reader.prepare('VACUUM INTO ?').run(rejected));
+      assert.equal(existsSync(unavailable),false);
+      assert.equal(revision(reader),1);
+      assert.equal(revision(writer),2);
       reader.prepare('VACUUM INTO ?').run(artifact);
      });
      assert.equal(revision(writer),2,'backup must finish before writer rolls back');
