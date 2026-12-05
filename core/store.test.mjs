@@ -89,6 +89,42 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('cyclic initial values are refused as invalid JSON without tagging the database',t=>{
+  const path=fixture(t),initial={};initial.self=initial;
+  assert.throws(()=>new ControlStore(path,{...handlers,initial}),{name:'Error',message:'invalid_json'});
+  const db=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+ });
+ test('cyclic command payload is refused but shared acyclic values preserve replay identity',t=>{
+  const path=fixture(t),s=use(t,path),command=req();
+  const cycle=[];cycle.push({cycle});
+  command.args.extra=cycle;
+  assert.deepEqual(s.execute(actor,command),{ok:false,reason:'invalid_payload'});
+  assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  const shared={x:1};
+  command.args.extra=[shared,shared];
+  assert.equal(s.execute(actor,command).ok,true);
+  command.args.extra=[{x:1},{x:1}];
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+ });
+ for(const target of ['state','result'])test('cyclic transition '+target+' rolls back without changing revision',t=>{
+  const path=fixture(t);
+  const s=new ControlStore(path,{...handlers,transition:state=>{
+   const result={ok:true};
+   if(target==='state')state.cycle=state;else result.cycle=result;
+   return result;
+  }});
+  try{
+   assert.throws(()=>s.execute(actor,req()),{name:'Error',message:'invalid_json'});
+   assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  }finally{s.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.execute(actor,req()).ok,true);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
