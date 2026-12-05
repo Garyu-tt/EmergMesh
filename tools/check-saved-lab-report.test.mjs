@@ -117,3 +117,33 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('duplicate saved-report keys are scoped to their own JSON objects',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-object-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const prefix=JSON.stringify(record()).slice(0,-1)+',"diagnostics":';
+ const cases=[
+  ['[{"value":1},{"value":2}]',true],
+  ['{"value":{"value":1},"text":"{\\\"value\\\":2}"}',true],
+  ['{"value":1,"value":2}',false],
+  ['[{"value":1,"v\\u0061lue":2}]',false],
+  ['{"outer":{"value":1,"value":2},"value":3}',false],
+  ['{"outer":{},"outer":[]}',false],
+ ];
+ for(const [diagnostics,pass] of cases){
+  const source=prefix+diagnostics+'}\n';
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/duplicate report key/);
+  }
+  assert.equal(readFileSync(file,'utf8'),source);
+ }
+});
