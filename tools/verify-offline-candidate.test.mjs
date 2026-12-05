@@ -1101,3 +1101,21 @@ for(const objectFormat of ['sha1','sha256']) test(`annotated tag archives requir
  assert.deepEqual(readFileSync(f.archive),bytes);assert.deepEqual(readFileSync(f.manifest),acceptedManifest);
  assert.deepEqual(readFileSync(tagPath),bytes);
 });
+
+for(const objectFormat of ['sha1','sha256']) test(`same commit does not substitute for the exact trusted archive digest (${objectFormat})`,t=>{
+ const f=fixture(t,objectFormat),original=readFileSync(f.manifest),repo=join(f.dir,'..','repo');
+ execFileSync('git',['archive','--format=tar','--prefix=Different/','--output='+f.archive,f.commit],{cwd:repo,timeout:10000,windowsHide:true});
+ const alternate=readFileSync(f.archive),hash=createHash('sha256').update(alternate).digest('hex');
+ assert.equal(alternate.length,f.bytes.length);assert.notEqual(hash,f.sha256);
+ const probe=spawnSync('git',['get-tar-commit-id'],{input:alternate,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(probe.error);assert.equal(probe.status,0,probe.stderr);assert.equal(probe.stdout.trim(),f.commit);
+ f.refuse(f.run(),/archive digest mismatch/);
+ assert.deepEqual(readFileSync(f.archive),alternate);assert.deepEqual(readFileSync(f.manifest),original);
+ f.m.sha256=hash;f.save();const alternateManifest=readFileSync(f.manifest);
+ f.refuse(f.run(),/manifest mismatch/);
+ assert.deepEqual(readFileSync(f.archive),alternate);assert.deepEqual(readFileSync(f.manifest),alternateManifest);
+ writeFileSync(f.archive,f.bytes);writeFileSync(f.manifest,original);
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),original);
+});
