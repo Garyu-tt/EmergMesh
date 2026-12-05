@@ -31,7 +31,8 @@ PowerShell 7:
 $evidence = New-Item -ItemType Directory -Path ../evidence -ErrorAction Stop
 node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
 $gateExit = $LASTEXITCODE
-Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit
+Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit -ErrorAction Stop
+if ($gateExit -ne 0) { throw "Offline gates exited $gateExit; retain the raw receipt." }
 ```
 
 POSIX shell:
