@@ -106,3 +106,58 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// A COMMIT fault must also roll back collateral writes made inside that
+// transaction, without discarding earlier committed history or requiring reopen.
+test('deferred receipt commit fault preserves other tenant and permits same-connection retry',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-commit-tenant-'));
+ const path=join(dir,'fixture.sqlite');
+ const pending={id:'pending',tenant:'t1',kind:'freeze',revision:1};
+ const other={id:'completed',tenant:'t2',kind:'thaw',revision:2};
+ const claimant='worker-one',otherClaimant='worker-two';
+ const digest='a'.repeat(64),otherDigest='b'.repeat(64);
+ const verify=e=>[pending,other].some((item,index)=>e.id===item.id&&e.tenant===item.tenant&&
+  e.kind===item.kind&&e.revision===item.revision&&e.consumer===(index?otherClaimant:claimant)&&e.digest===(index?otherDigest:digest));
+ let db;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.exec('CREATE TABLE guard_parent (id INTEGER PRIMARY KEY); CREATE TABLE commit_guard (id INTEGER REFERENCES guard_parent(id) DEFERRABLE INITIALLY DEFERRED)');
+  const insert=db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)');
+  for(const e of [pending,other])insert.run(e.id,e.tenant,e.kind,e.revision);
+  assert.deepEqual(reserveDelivery(db,verify,pending,claimant),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,other,otherClaimant),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,other,otherClaimant,otherDigest),{ok:true,replayed:false});
+  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY revision').all(),
+   receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),
+   guard:db.prepare('SELECT * FROM commit_guard ORDER BY id').all()});
+  const before=snapshot();
+  db.exec(`CREATE TEMP TRIGGER fail_commit_tenant AFTER UPDATE OF delivered ON outbox WHEN NEW.id='pending'
+   BEGIN
+    SELECT CASE WHEN NEW.delivered<>1 OR (SELECT receipt_digest FROM delivery_receipts WHERE id=NEW.id) IS NOT '${digest}'
+     THEN RAISE(ABORT,'delivery_writes_missing') END;
+    UPDATE delivery_receipts SET consumer='wrong-worker' WHERE id='completed';
+    UPDATE outbox SET kind='freeze' WHERE id='completed';
+    INSERT INTO commit_guard VALUES(1);
+   END`);
+  assert.throws(()=>finishDelivery(db,verify,pending,claimant,digest),/FOREIGN KEY constraint failed/);
+  assert.deepEqual(snapshot(),before);
+  db.exec('DROP TRIGGER fail_commit_tenant');
+  assert.deepEqual(finishDelivery(db,verify,other,otherClaimant,otherDigest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(reserveDelivery(db,verify,pending,claimant),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,pending,claimant,digest),{ok:true,replayed:false});
+  const expected={outbox:before.outbox.map(row=>Object.assign(Object.create(null),row,row.id===pending.id?{delivered:1}:{})),
+   receipts:before.receipts.map(row=>Object.assign(Object.create(null),row,row.id===pending.id?{receipt_digest:digest}:{})),guard:[]};
+  assert.deepEqual(snapshot(),expected);
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(snapshot(),expected);
+  assert.deepEqual(finishDelivery(db,verify,pending,claimant,digest),{ok:true,replayed:true});
+  assert.deepEqual(finishDelivery(db,verify,other,otherClaimant,otherDigest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),expected);
+ }finally{
+  try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
