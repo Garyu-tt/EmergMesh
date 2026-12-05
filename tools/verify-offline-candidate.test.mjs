@@ -492,3 +492,44 @@ syncBuiltinESMExports();
   assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
+
+test('archive stat failure closes the handle and suppresses success',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'archive-stat.log'),preload=join(f.dir,'trace-archive-stat.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const original=fs.open;
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+fs.open=async function(path,...args){
+ const fd=await original.call(this,path,...args);
+ if(path===${JSON.stringify(f.archive)}){
+  const stat=fd.stat.bind(fd),close=fd.close.bind(fd);
+  let count=0,closing=false;
+  fd.stat=async function(...args){
+   record('stat-'+(++count));
+   if(count===Number(process.env.EM_TEST_ARCHIVE_STAT_FAIL)) throw Error('injected archive stat failure');
+   return stat(...args);
+  };
+  fd.close=async function(){
+   if(closing) return close();
+   closing=true;
+   await close();record('closed');
+  };
+ }
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ for(const failAt of [0,1,2,3,0]){
+  const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_ARCHIVE_STAT_FAIL:String(failAt)}});
+  if(failAt) f.refuse(result,/injected archive stat failure/);
+  else {
+   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }
+  const expected=Array.from({length:failAt||3},(_,i)=>'stat-'+(i+1)).concat('closed').join('\n')+'\n';
+  assert.equal(readFileSync(trace,'utf8'),expected);rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
