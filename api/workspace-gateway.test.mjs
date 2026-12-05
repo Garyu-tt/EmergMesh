@@ -430,3 +430,29 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('overlapping workspace lists retain their own verified principals when resolved in reverse order',async t=>{
+ const {api,grants,counts}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const entered=new Set(),release=new Map();
+ for(const context of [ctxA,ctxB]){
+  const gate=new Promise(resolve=>release.set(context,resolve));
+  grants.set(context,{then(resolve,reject){entered.add(context);gate.then(resolve,reject)}});
+ }
+ let firstSettled=false;
+ const first=api.handle(ctxA,list).then(value=>{firstSettled=true;return value});
+ const second=api.handle(ctxB,list);
+ try{
+  await Promise.resolve();
+  assert.deepEqual(entered,new Set([ctxA,ctxB]));
+  release.get(ctxB)({id:'operator',tenant:'blue',grants:[{kind:G,workspaceId:'b'},{kind:G,workspaceId:'a'}]});
+  assert.deepEqual(await second,{ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
+  assert.equal(firstSettled,false);
+  assert.deepEqual(counts(),[0,0]);
+ }finally{
+  release.get(ctxB)(null);
+  release.get(ctxA)({id:'operator',tenant:'red',grants:[{kind:G,workspaceId:'c'},{kind:G,workspaceId:'b'},{kind:F,workspaceId:'a'}]});
+ }
+ assert.deepEqual(await first,{ok:true,workspaces:[{workspaceId:'c',epoch:7,active:true}]});
+ assert.deepEqual(counts(),[0,0]);
+});
