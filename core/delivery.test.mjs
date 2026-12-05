@@ -105,3 +105,29 @@ test('reservation verifies the actual pending claim and event after INSERT',asyn
   db.exec('BEGIN IMMEDIATE; ROLLBACK');
  });
 });
+
+test('completion checks the persisted claim and delivered event before commit',async t=>{
+ for(const [name,table,mutation] of [
+  ['deleted receipt','delivery_receipts',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['reassigned receipt','delivery_receipts',"UPDATE delivery_receipts SET consumer='intruder' WHERE id=NEW.id"],
+  ['rewritten digest','delivery_receipts',`UPDATE delivery_receipts SET receipt_digest='${'b'.repeat(64)}' WHERE id=NEW.id`],
+  ['reset delivery','outbox',"UPDATE outbox SET delivered=0 WHERE id=NEW.id"],
+  ['changed event identity','outbox',"UPDATE outbox SET tenant='wrong' WHERE id=NEW.id"],
+  ['late receipt rewrite','outbox',"UPDATE delivery_receipts SET receipt_digest=NULL WHERE id=NEW.id"]
+ ])await t.test(name,sub=>{
+  const db=fixture(sub);
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,{id:'second',tenant:'t2',kind:'move',revision:2},'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+  const before=snapshot();
+  db.exec(`CREATE TRIGGER corrupt_completion AFTER UPDATE ON ${table} WHEN NEW.id='first' BEGIN ${mutation}; END`);
+  assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+  db.exec('DROP TRIGGER corrupt_completion');
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot().outbox,before.outbox.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{delivered:1}):row));
+  assert.deepEqual(snapshot().receipts,before.receipts.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{receipt_digest:digest}):row));
+ });
+});
