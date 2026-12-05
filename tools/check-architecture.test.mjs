@@ -119,3 +119,18 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks resolved directory aliases outside scanned production roots',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ f.link('sim','alias');f.link('core','ordinary');
+ for(const spec of ['../alias/model.mjs','../%61lias/model.mjs?cache=1',pathToFileURL(join(f.root,'alias','model.mjs')).href]){
+  f.source('core/store.mjs',`import '${spec}';`);
+  const load=spawnSync(process.execPath,[join(f.root,'core','store.mjs')],{encoding:'utf8'});
+  assert.equal(load.status,0,load.stderr);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const spec of ['../ordinary/helper.mjs','../ordinary/helper.mjs#v','./missing.mjs']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
