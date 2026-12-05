@@ -187,3 +187,22 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
 });
+
+test('invalid verifier CLI arguments fail before touching candidate evidence',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-invalid-cli-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const absent=join(root,'not-created'),commit='a'.repeat(40),digest='b'.repeat(64);
+ const run=args=>spawnSync(process.execPath,[script,...args],{cwd:root,encoding:'utf8',timeout:10000,windowsHide:true});
+ const cases=[[],[absent],[absent,commit],['',commit,digest],
+  [absent,'',digest],[absent,commit,''],[absent,commit,digest,'extra'],
+  ...['HEAD','a'.repeat(39),'a'.repeat(41),'a'.repeat(63),'a'.repeat(65),'A'.repeat(40),commit+'\n',' '+commit].map(c=>[absent,c,digest]),
+  ...['b'.repeat(63),'b'.repeat(65),'B'.repeat(64),digest+'\n',' '+digest,'g'.repeat(64)].map(h=>[absent,commit,h])];
+ for(const args of cases){
+  const r=run(args);assert.ifError(r.error);assert.equal(r.status,2,JSON.stringify(args)+': '+r.stderr);
+  assert.equal(r.stdout,'');assert.match(r.stderr,/^Usage:/);assert.equal(existsSync(absent),false);
+ }
+ for(const c of [commit,'a'.repeat(64)]){
+  const r=run([absent,c,digest]);assert.ifError(r.error);assert.equal(r.status,1,r.stderr);
+  assert.equal(r.stdout,'');assert.match(r.stderr,/ENOENT/);assert.equal(existsSync(absent),false);
+ }
+});
