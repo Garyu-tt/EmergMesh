@@ -1,19 +1,15 @@
 // Synthetic operator drill only. Never accepts paths, inventory, or secrets.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,truncateSync,writeFileSync} from 'node:fs';
-import {basename,dirname,join} from 'node:path';
-import {tmpdir} from 'node:os';
+import {constants,copyFileSync,existsSync,mkdirSync,readFileSync,renameSync,rmSync,statSync,truncateSync,writeFileSync} from 'node:fs';
+import {basename,join} from 'node:path';
+import {createSyntheticFixtureRoot} from './synthetic-fixture-root.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {ControlStore} from '../core/store.mjs';
 import {openWorkspaceGateway} from '../api/workspace-gateway.mjs';
 
 assert.equal(process.argv.length,2,'The synthetic drill takes no arguments.');
-const temp=realpathSync(tmpdir());
-const prefix='emergmesh-recovery-';
-const root=realpathSync(mkdtempSync(join(temp,prefix)));
-assert.equal(dirname(root),temp);
-assert.ok(basename(root).startsWith(prefix));
+const root=createSyntheticFixtureRoot('emergmesh-recovery-');
 const primary=join(root,'primary');
 const isolated=join(root,'isolated');
 const artifact=join(root,'snapshot.sqlite');
