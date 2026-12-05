@@ -19,14 +19,19 @@ function economics(costs,revenue,activeDesks){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||!work.tenant)return {ok:false,reason:"invalid"};
+ if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant.trim()||work.tenant!==work.tenant.trim())return {ok:false,reason:"invalid"};
+ const ids=new Set();
+ for(const n of candidates){
+  if(!n||typeof n.id!=="string"||!n.id.trim()||n.id!==n.id.trim()||ids.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
+  ids.add(n.id);
+ }
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&n.tenants?.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&Array.isArray(n.tenants)&&n.tenants.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
+ const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
- if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
+ if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
 }
 
@@ -51,6 +56,15 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ check("ambiguous candidate identity blocked",recommendPlacement(w,[n,{...b,id:n.id}],p).reason==="invalid_candidate_identity");
+ check("duplicate identity blocks preservation too",recommendPlacement({...w,running:true,current:"a"},[n,{...b,id:n.id}],p).reason==="invalid_candidate_identity");
+ for(const id of [null,42,""," "," a"]){check("invalid candidate id "+String(id),recommendPlacement(w,[n,{...b,id}],p).reason==="invalid_candidate_identity");}
+ check("tenant substring is not a grant",recommendPlacement(w,[{...b,tenants:"other-t1"}],p).reason==="no_safe_capacity");
+ check("malformed tenant request rejected",recommendPlacement({...w,tenant:42},[n],p).reason==="invalid");
+ const upper={...n,id:"Z"},lower={...n,id:"a"};
+ check("cost and latency ties use stable code-unit identity order",recommendPlacement(w,[upper,lower],p).node==="Z"&&recommendPlacement(w,[lower,upper],p).node==="Z");
+ const unknown={...lower,marginalCents:null};
+ check("unknown-cost candidates have stable order",JSON.stringify(recommendPlacement(w,[unknown,upper],p))===JSON.stringify(recommendPlacement(w,[upper,unknown],p)));
  return tests;
 }
 
