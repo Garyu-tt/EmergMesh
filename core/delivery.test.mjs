@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {runInNewContext} from 'node:vm';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -80,6 +81,31 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   // node:test fails the test if a rejection escapes the synchronous verifier.
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(thenReads,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+});
+
+test('delivery refuses cross-realm promises without reading their own then property',async t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ let reads=0;
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const expression of ['Promise.resolve(true)','Promise.reject(new Error("foreign rejection"))']){
+   for(const shadow of [false,true]){
+    const result=runInNewContext(expression);
+    assert.equal(result instanceof Promise,false);
+    if(shadow)Object.defineProperty(result,'then',{get(){reads++;throw Error('unexpected own then access')}});
+    let calls=0;
+    assert.deepEqual(finishDelivery(db,()=>{calls++;return result},event,consumer,digest),{ok:false,reason:'unverified'});
+    assert.equal(calls,1);
+    assert.deepEqual(snapshot(),before);
+    db.exec('BEGIN IMMEDIATE; ROLLBACK');
+   }
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(reads,0);
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
