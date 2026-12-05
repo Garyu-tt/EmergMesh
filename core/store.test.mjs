@@ -916,7 +916,7 @@ if(process.argv[2]==='race-child'){
   const s=use(t,fixture(t));assert.throws(()=>s.execute(actor,{...req(),kind:'fault'}),/injected/);assert.equal(s.snapshot().state.workspaces.w.owner,'n1');assert.equal(s.snapshot().revision,0);assert.equal(s.pending().length,0);
  });
  // Inject a statement failure after earlier writes, not merely a transition exception.
- for(const [table,journalBefore] of [['operations',0],['outbox',1]])test('command rolls back when '+table+' insert fails',t=>{
+ for(const [table,journalBefore] of [['operations',0],['outbox',1]])for(const mode of ['ABORT','IGNORE'])test('command rolls back when '+table+' insert fails ('+mode+')',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{
    const db=new DatabaseSync(path);
@@ -925,9 +925,10 @@ if(process.argv[2]==='race-child'){
      SELECT CASE WHEN (SELECT revision FROM control_state WHERE id=1)<>1
       OR (SELECT count(*) FROM operations)<>${journalBefore}
       THEN RAISE(ABORT,'unexpected command SQL boundary') END;
-     SELECT RAISE(ABORT,'injected command SQL failure');
+     SELECT ${mode==='ABORT'?"RAISE(ABORT,'injected command SQL failure')":"RAISE(IGNORE)"};
     END;`);
-    assert.throws(()=>s.execute(actor,req()),/injected command SQL failure/);
+    assert.throws(()=>s.execute(actor,req()),mode==='ABORT'?/injected command SQL failure/:
+     table==='operations'?/operation_insert_invariant/:/outbox_insert_invariant/);
     assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
     assert.deepEqual(s.pending(),[]);
     assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
