@@ -133,3 +133,26 @@ test('passed stages reject contradictory known diagnostics but permit older v1 r
  r.stages[0].futureDiagnostic={note:'accepted'};
  assert.equal(checkReport(r,pin).passedStages,7);
 });
+
+test('validates known diagnostics independently for every stage and preserves unrelated nested data',()=>{
+ const names=record().stages.map(stage=>stage.name);
+ for(const [index,name] of names.entries()){
+  for(const [key,value,prefix] of [
+   ['failureKind',null,'passed stage contains failureKind: '],
+   ['durationMs',-1,'invalid stage duration: '],
+   ['durationMs',Number.MAX_SAFE_INTEGER+1,'invalid stage duration: '],
+   ['timeoutMs',0,'invalid stage timeout: '],
+   ['timeoutMs',Number.MAX_SAFE_INTEGER+1,'invalid stage timeout: '],
+  ]){
+   const r=record();
+   r.stages[index][key]=value;
+   assert.throws(()=>checkReport(r,pin),{message:prefix+name});
+  }
+  const r=record();
+  Object.assign(r.stages[index],{
+   durationMs:Number.MAX_SAFE_INTEGER,timeoutMs:Number.MAX_SAFE_INTEGER,
+   futureDiagnostic:{failureKind:'example',durationMs:-1,timeoutMs:0},
+  });
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+});
