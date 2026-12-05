@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -158,4 +158,32 @@ test('real Git SHA-256 preflight ignores caller repository and config overrides'
  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
  assert.equal(existsSync(caller),false);
  assert.deepEqual(readdirSync(scratch),[]);
+});
+
+test('every Git probe phase uses one sanitized cwd and cleans it on version refusal',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-all-phases-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),git_test_marker:'caller'};
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar');\n`,{mode:0o700});
+ for(const versionExit of [0,7]){
+  writeFileSync(trace,'');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}\nconst fs=require('node:fs');\nconst path=require('node:path');\nconst cwd=process.cwd();\nconst phase=process.argv[2];\nfs.appendFileSync(${JSON.stringify(trace)},JSON.stringify({phase,cwd,gitKeys:Object.keys(process.env).filter(k=>/^GIT_/i.test(k)).sort(),global:process.env.GIT_CONFIG_GLOBAL,system:process.env.GIT_CONFIG_NOSYSTEM})+'\\n');\nif(phase==='--version'){console.log('synthetic git');process.exitCode=${versionExit};}\nelse if(phase==='rev-parse')console.log('sha256');\n`,{mode:0o700});
+  const checks=report(run([],env),versionExit?1:0);
+  assert.deepEqual(checks.git,versionExit?{ok:false,reason:'exit-7'}:{ok:true,version:'synthetic git'});
+  const rows=readFileSync(trace,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(rows.map(row=>row.phase),versionExit?['--version']:['--version','init','rev-parse']);
+  const cwd=rows[0].cwd;
+  assert.equal(join(cwd,'..'),scratch);
+  for(const row of rows){
+   assert.equal(row.cwd,cwd);
+   assert.deepEqual(row.gitKeys,['GIT_CONFIG_GLOBAL','GIT_CONFIG_NOSYSTEM']);
+   assert.equal(row.global,join(cwd,'no-global-config'));
+   assert.equal(row.system,'1');
+  }
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(existsSync(env.GIT_DIR),false);
+ }
 });
