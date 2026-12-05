@@ -85,3 +85,28 @@ test('receipt verifier receives immutable evidence bound to the reserved event',
  assert.deepEqual(finishDelivery(db,verify,event,'worker',otherDigest),{ok:false,reason:'receipt_conflict'});
  assert.deepEqual(rows(),completed);
 });
+
+test('completed receipt replay and conflict require fresh immutable verification',t=>{
+ const db=fixture(t),consumer='worker',otherDigest='b'.repeat(64);
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,other,'other'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const completed=snapshot();
+ for(const [requested,verified,expected] of [
+  [digest,true,{ok:true,replayed:true}],
+  [otherDigest,true,{ok:false,reason:'receipt_conflict'}],
+  [digest,false,{ok:false,reason:'unverified'}],
+  [otherDigest,false,{ok:false,reason:'unverified'}],
+ ]){
+  const seen=[];
+  const caller={...event};
+  assert.deepEqual(finishDelivery(db,e=>{seen.push(e);Object.assign(caller,other);return verified},caller,consumer,requested),expected);
+  assert.deepEqual(seen,[{...event,consumer,digest:requested}]);
+  assert.equal(Object.isFrozen(seen[0]),true);
+  assert.deepEqual(snapshot(),completed);
+  assert.equal(db.isTransaction,false);
+ }
+ assert.deepEqual(finishDelivery(db,verify,other,'other',otherDigest),{ok:true,replayed:false});
+});
