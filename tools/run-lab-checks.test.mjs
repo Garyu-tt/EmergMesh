@@ -222,3 +222,35 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('every gate records only the first failure for all four failure kinds',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway',
+  'operator walkthrough','standalone recovery','candidate evidence'];
+ const failures=[
+  [{status:null,signal:'SIGTERM',error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},'timeout',1],
+  [{status:null,error:Object.assign(Error('missing'),{code:'ENOENT'})},'launch',1],
+  [{status:null,signal:'SIGTERM'},'signal',1],
+  [{status:7},'exit',7],
+ ];
+ for(const [failure,kind,exitCode] of failures)for(let stop=0;stop<names.length;stop++){
+  const reports=[],errors=[],logs=[],budgets=[];
+  let tick=0;
+  const status=runAcceptance({
+   runStage:(_args,budget)=>{budgets.push(budget);return budgets.length===stop+1?failure:{status:0}},
+   now:()=>++tick,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r),
+  });
+  assert.equal(status,exitCode);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,exitCode);
+  assert.deepEqual(reports[0].stages,names.map((name,index)=>({
+   name,status:index<stop?'pass':index===stop?'fail':'not_run',timeoutMs:index===3?120_000:60_000,
+   ...(index<=stop?{durationMs:1}:{}),...(index===stop?{failureKind:kind}:{}),
+  })),`${kind} at ${names[stop]}`);
+  assert.deepEqual(budgets,names.slice(0,stop+1).map((_,index)=>index===3?120_000:60_000));
+  assert.equal(tick,2*(stop+1));
+  assert.equal(errors.length,1);
+  assert.ok(errors[0].startsWith('FAILED: '+names[stop]+' ('));
+  assert.deepEqual(logs.filter(s=>s.startsWith('Checking ')),names.slice(0,stop+1).map(n=>'Checking '+n));
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
+ }
+});
