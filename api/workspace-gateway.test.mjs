@@ -433,3 +433,40 @@ test('a delayed thaw does not activate a workspace after a different thaw and re
  assert.deepEqual(counts(),[4,4]);
  assert.deepEqual(outboxKinds(),[F,T,F,T]);
 });
+
+test('a delayed committed thaw retry requires current grant and preserves a later refreeze',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen(),T='workspace.thaw';
+ const operator=who('red','a',[G,F,T]);
+ grants.set(ctxA,operator);
+ grants.set(viewer,{...operator,id:'second-operator'});
+ const thaw={...freeze('a','committed-thaw',8),kind:T};
+ const thawed={workspaceId:'a',epoch:9,active:true};
+ const refrozen={workspaceId:'a',epoch:10,active:false};
+ assert.deepEqual(await api.handle(ctxA,freeze('a','initial-freeze')),{
+  ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:thawed});
+ let entered=false,release;
+ const gate=new Promise(resolve=>{release=resolve});
+ grants.set(ctxA,{then(resolve,reject){entered=true;gate.then(resolve,reject)}});
+ const pending=api.handle(ctxA,thaw);
+ try{
+  await Promise.resolve();
+  assert.equal(entered,true);
+  assert.deepEqual(await second.handle(viewer,freeze('a','later-refreeze',9)),
+   {ok:true,replayed:false,workspace:refrozen});
+ }finally{release(who('red','a',[G]))}
+ assert.deepEqual(await pending,denial);
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+ close(api);close(second);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await restored.handle(ctxA,thaw),denial);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:refrozen});
+ grants.set(ctxA,operator);
+ assert.deepEqual(await restored.handle(ctxA,thaw),{ok:true,replayed:true,workspace:thawed});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:refrozen});
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+});
