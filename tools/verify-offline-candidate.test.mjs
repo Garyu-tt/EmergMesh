@@ -1037,3 +1037,20 @@ syncBuiltinESMExports();
  assert.deepEqual(records,['open','stream','git','close'].map(phase=>({phase,fd})));
  assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+for(const format of ['sha1','sha256']) test(`refuses a genuine Git tree archive without embedded commit (${format})`,t=>{
+ const f=fixture(t,format),original=readFileSync(f.manifest);
+ const control=()=>{const r=f.run();assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});};
+ control();
+ // git archive of a tree (rather than a commit) has the same tracked files but no commit ID.
+ execFileSync('git',['archive','--format=tar','--prefix=EmergMesh/','--output='+f.archive,'HEAD^{tree}'],{cwd:join(f.dir,'..','repo'),timeout:10000,windowsHide:true});
+ const bytes=readFileSync(f.archive),sha256=createHash('sha256').update(bytes).digest('hex');
+ const probe=spawnSync('git',['get-tar-commit-id'],{input:bytes,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(probe.error);assert.equal(probe.status,1,probe.stderr);assert.equal(probe.stdout,'');
+ f.m.bytes=bytes.length;f.m.sha256=sha256;f.save();
+ const manifest=readFileSync(f.manifest);
+ f.refuse(f.run(f.commit,sha256),/Command failed: git get-tar-commit-id/);
+ assert.deepEqual(readFileSync(f.archive),bytes);assert.deepEqual(readFileSync(f.manifest),manifest);
+ writeFileSync(f.archive,f.bytes);writeFileSync(f.manifest,original);control();
+});
