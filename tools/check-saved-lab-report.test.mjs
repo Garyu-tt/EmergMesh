@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -288,4 +288,23 @@ test('CLI completes short reads but rejects premature EOF even for a valid prefi
   assert.equal(refused.stdout,'');assert.match(refused.stderr,/evidence file changed/);
   assert.equal(readFileSync(target,'utf8'),bad);
  }
+});
+
+test('CLI requires a valid trusted pin beside the checker, not in the caller cwd',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-pin-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools'),caller=join(dir,'caller');
+ mkdirSync(tools);mkdirSync(caller);
+ const checker=join(tools,'check-saved-lab-report.mjs'),trusted=join(dir,'.node-version');
+ const file=join(caller,'gates.json'),side=join(caller,'exit-code.txt');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(checker,readFileSync(cli));writeFileSync(file,valid);writeFileSync(side,'0\n');
+ writeFileSync(join(caller,'.node-version'),pin.slice(1)+'\n');
+ const invoke=()=>{const result=spawnSync(process.execPath,[checker,file,side],{cwd:caller,encoding:'utf8',windowsHide:true,timeout:5000});assert.ifError(result.error);assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');return result};
+ const absent=invoke();assert.equal(absent.status,1,absent.stderr);assert.equal(absent.stdout,'');assert.match(absent.stderr,/ENOENT/);
+ for(const invalid of ['',pin,pin.slice(1)+' extra','22.16']){
+  writeFileSync(trusted,invalid);const result=invoke();assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);
+ }
+ writeFileSync(trusted,'0.0.0\n');const mismatch=invoke();assert.equal(mismatch.status,1,mismatch.stderr);assert.equal(mismatch.stdout,'');assert.match(mismatch.stderr,/report Node version does not match the trusted pin/);
+ writeFileSync(trusted,pin.slice(1)+'\n');const good=invoke();assert.equal(good.status,0,good.stderr);assert.equal(JSON.parse(good.stdout).processExitVerified,true);
 });
