@@ -58,6 +58,18 @@ A complete pass requires exit code zero, the expected report version, and all se
 
 For an automated format check, run `node <trusted-checkout>/tools/check-saved-lab-report.mjs <evidence>/gates.json <evidence>/exit-code.txt` from the already reviewed tools checkout, substituting and quoting all three paths. It checks the ordered seven-stage pass, zero report exit code and the pinned Node version, and rejects duplicate JSON properties. The checker accepts a JSON-only invocation for format diagnostics, but for lab acceptance supply the second argument (`exit-code.txt`) and require the separately saved process exit code to be zero. A missing or unreadable exit-code file leaves the lab BLOCKED; a JSON-only pass is insufficient. This checks the saved files, not actual execution, archive bytes, commit or operator identity; verify those separately. Use a stable, trusted evidence directory.
 
+### Optional raw receipt transfer inventory
+
+If the raw evidence is copied to another approved location, record the original and copied byte counts and SHA-256 digests independently for each file. Use `sha256sum` on POSIX or `Get-FileHash -Algorithm SHA256 -LiteralPath <file>` and `(Get-Item -LiteralPath <file>).Length` on PowerShell, substituting the actual literal paths. Keep the source and copied locations distinct; do not replace original evidence with a copied file or reconstruct a missing receipt.
+
+| Raw file | Original path / bytes / SHA-256 | Copied path / bytes / SHA-256 |
+| --- | --- | --- |
+| `gates.json` | | |
+| `gates.stderr` (zero bytes is valid) | | |
+| `exit-code.txt` | | |
+
+A missing file or a mismatch means the copied receipt cannot establish the run; retain the originals and record the transfer failure separately. Matching digests establish byte equality only, not execution, approval, or identity. The existing saved-report check and independent acceptance still apply.
+
 Set each row to **PASS**, **FAIL**, or **NOT RUN**. Record the command and evidence location; keep the first actual error on failure. If an older commit does not include a gate, mark it NOT RUN rather than inheriting evidence.
 
 | Stage | Status | Evidence |
