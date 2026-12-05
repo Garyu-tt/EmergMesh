@@ -12,8 +12,8 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
  assert.equal(dirname(root),parent);
  const primary = join(root,'primary');
  const source = join(primary,'control.sqlite');
- const artifact = join(root,'snapshot.sqlite');
- const laterArtifact = join(root,'later-snapshot.sqlite');
+ const artifact = join(root,"operator's first snapshot.sqlite");
+ const laterArtifact = join(root,"operator's later snapshot.sqlite");
  const context = Symbol('offline operator');
  const workspaceId = 'lab-workspace';
  const get = {version:1,kind:'workspace.get',workspaceId};
