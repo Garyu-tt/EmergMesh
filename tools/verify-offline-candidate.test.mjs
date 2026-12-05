@@ -152,3 +152,40 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+test('refuses a FIFO or symlink substituted immediately before candidate open',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t);
+ for(const path of [f.manifest,f.archive]){
+  const before=readFileSync(path),original=path+'.original';
+  const preload=join(f.dir,'replace-before-open.mjs');
+  const trace=join(f.dir,'open-trace');
+  for(const kind of ['fifo','symlink']){
+   writeFileSync(preload,`import fs from 'node:fs/promises';
+import {renameSync,symlinkSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+const real=fs.open;
+fs.open=async (path,...args)=>{
+ if(path===${JSON.stringify(path)}){
+  renameSync(path,${JSON.stringify(original)});
+  if(${JSON.stringify(kind)}==='fifo') execFileSync('mkfifo',[path]);
+  else symlinkSync(${JSON.stringify(original)},path);
+  writeFileSync(${JSON.stringify(trace)},'replaced');
+ }
+ return real(path,...args);
+};
+syncBuiltinESMExports();
+`);
+   f.refuse(f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href]}),kind==='fifo'?/file changed/:/ELOOP/);
+   assert.equal(readFileSync(trace,'utf8'),'replaced');
+   const stat=lstatSync(path);
+   assert.ok(kind==='fifo'?stat.isFIFO():stat.isSymbolicLink());
+   assert.deepEqual(readFileSync(original),before);
+   const other=path===f.manifest?f.archive:f.manifest;
+   if(other===f.archive) assert.deepEqual(readFileSync(other),f.bytes);
+   else assert.deepEqual(JSON.parse(readFileSync(other,'utf8')),f.m);
+   rmSync(path);renameSync(original,path);rmSync(trace);
+   const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+  }
+ }
+});
