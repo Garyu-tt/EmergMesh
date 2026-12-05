@@ -19,7 +19,7 @@ function fixture(t){
 function invalidRecords(){
  let reads=0;
  const accessor={...event,get id(){reads++;return 'second'}};
- const proxy=new Proxy(event,{get(){reads++;throw Error('unexpected get')},ownKeys(){reads++;throw Error('unexpected ownKeys')},getPrototypeOf(){reads++;throw Error('unexpected getPrototypeOf')}});
+ const proxy=new Proxy(event,{get(){reads++;throw Error('unexpected get')},ownKeys(){reads++;throw Error('unexpected ownKeys')},getPrototypeOf(){reads++;throw Error('unexpected getPrototypeOf')},getOwnPropertyDescriptor(){reads++;throw Error('unexpected descriptor')}});
  const hidden=Object.defineProperty({...event},'id',{enumerable:false});
  const symbol={...event,[Symbol('extra')]:true};
  const revoked=Proxy.revocable(event,{});revoked.revoke();
@@ -28,11 +28,15 @@ function invalidRecords(){
 
 test('malformed delivery records are rejected before any SQL or caller getter',()=>{
  const {records,reads}=invalidRecords();
- const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ let sqlAccesses=0,verifierCalls=0;
+ const noSQL=new Proxy({}, {get(){sqlAccesses++;throw Error('unexpected SQL access')}});
+ const never=()=>{verifierCalls++;throw Error('unexpected verifier')};
  for(const input of records){
-  assert.deepEqual(reserveDelivery(noSQL,verify,input,'worker'),rejected);
-  assert.deepEqual(finishDelivery(noSQL,verify,input,'worker',digest),rejected);
+  assert.deepEqual(reserveDelivery(noSQL,never,input,'worker'),rejected);
+  assert.deepEqual(finishDelivery(noSQL,never,input,'worker',digest),rejected);
  }
+ assert.equal(sqlAccesses,0);
+ assert.equal(verifierCalls,0);
  assert.equal(reads(),0);
 });
 
