@@ -77,6 +77,30 @@ if(process.argv[2]==='open-child'){
  s.close();
  process.exit(0);
 }else{
+ for(const mode of ['getter','setter'])test('nested array '+mode+' is refused without invoking accessors',t=>{
+  const path=fixture(t);let accesses=0,authorizations=0,transitions=0;
+  const values=()=>{
+   const inner=[];
+   Object.defineProperty(inner,'0',mode==='getter'?{get(){accesses++;return 7}}:{set(v){accesses++;}});
+   return [inner];
+  };
+  const opts={authorize:()=>{authorizations++;return true},transition:()=>{transitions++;return {ok:true}}};
+  assert.throws(()=>new ControlStore(path,{...opts,initial:{values:values()}}),/invalid_json/);
+  const db=new DatabaseSync(path);try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+  const s=new ControlStore(path,{...opts,initial:{values:[]}});cleanup.get(t).push(s);
+  const command={id:'array',kind:'array',expectedRevision:0,args:{values:values()}};
+  assert.deepEqual(s.execute(actor,command),{ok:false,reason:'invalid_payload'});
+  assert.equal(accesses,0);assert.equal(authorizations,0);assert.equal(transitions,0);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{values:[]}});assert.deepEqual(s.pending(),[]);
+  const dense={...command,args:{values:[[7]]}};
+  assert.equal(s.execute(actor,dense).ok,true);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.equal(reopened.execute(actor,dense).replayed,true);
+  assert.equal(transitions,1);assert.equal(reopened.pending().length,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
