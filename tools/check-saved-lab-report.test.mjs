@@ -128,3 +128,41 @@ test('CLI refuses symlink evidence without modifying targets, then accepts regul
  assert.equal(ok.status,0,ok.stderr);
  assert.deepEqual(JSON.parse(ok.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+test('CLI refuses named pipes for either evidence file without opening them',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-fifo-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const valid=JSON.stringify(record())+'\n';
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const fifo=path=>{
+  const made=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:5000});
+  assert.ifError(made.error);
+  assert.equal(made.status,0,made.stderr);
+  assert.equal(lstatSync(path).isFIFO(),true);
+ };
+ const refuse=path=>{
+  const result=invoke();
+  assert.ifError(result.error);
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/expected a regular evidence file/);
+  assert.equal(lstatSync(path).isFIFO(),true);
+ };
+ writeFileSync(side,'0\n');
+ fifo(file);
+ refuse(file);
+ assert.equal(readFileSync(side,'utf8'),'0\n');
+ unlinkSync(file);
+ writeFileSync(file,valid);
+ unlinkSync(side);
+ fifo(side);
+ refuse(side);
+ assert.equal(readFileSync(file,'utf8'),valid);
+ unlinkSync(side);
+ writeFileSync(side,'0\n');
+ const ok=invoke();
+ assert.ifError(ok.error);
+ assert.equal(ok.status,0,ok.stderr);
+ assert.deepEqual(JSON.parse(ok.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
