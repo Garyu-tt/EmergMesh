@@ -118,6 +118,8 @@ For a `--report` run, locate the standalone recovery JSON in the preserved raw `
 | Restored synthetic thaw replayed (`restoredThaw.replayed`: true) | NOT RUN | |
 | Restored synthetic thaw not dispatched (`restoredThaw.dispatched`: false) | NOT RUN | |
 
+The current recovery script also asserts that the moved source and restored branch reach the same revision through different event IDs, that reserving or finishing the source-only event on the restored copy is rejected, and that the rejected calls leave all durable rows unchanged. These are internal assertions of `tools/verify-lab-recovery.mjs`, not separately emitted JSON fields. Attribute them only to the exact reviewed script and its successful standalone recovery stage; record the raw stage location and source commit, or NOT RUN if that exact script was not executed. Do not treat `finalRestore.sourceRowsUnchanged` or `completeRowsPreserved` alone as proof of the source-only event refusals.
+
 These observations do not authorize restoring any real database or imply physical power-loss recovery.
 
 ### Record the first failure before comparing candidates
