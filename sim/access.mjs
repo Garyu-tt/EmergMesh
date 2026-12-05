@@ -3,7 +3,7 @@ return {devices:[{id:"vm-1",tenant:"t1",kind:"workspace",owner:"u1",epoch:1,onli
 
 function issueGrant(s,issuer,g,now){
 const d=s.devices.find(x=>x.id===g?.target);
-if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&issuer.actions?.includes(x)))return false;
+if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!Array.isArray(issuer.targets)||!issuer.targets.includes(d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&Array.isArray(issuer.actions)&&issuer.actions.includes(x)))return false;
 s.grants.push({...g,actions:[...new Set(g.actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
 
 function authorize(s,subject,r,env){
@@ -13,7 +13,7 @@ if(subject?.valid!==true||!subject.id||!["human","agent"].includes(subject.kind)
 if(subject.tenant!==d.tenant||g.tenant!==d.tenant||g.subject!==subject.id||g.target!==d.id||g.task!==r.task||!g.actions.includes(r.action)||!d.capabilities.includes(r.action))return deny("scope");
 if(g.revoked||env.now>=g.expires||env.policyFresh!==true||env.targetVerified!==true||env.epoch!==d.epoch||g.epoch!==d.epoch||!d.online)return deny("stale_or_unavailable");
 if(subject.kind==="agent"&&env.agentIdentityVerified!==true)return deny("agent_identity");
-if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.task===r.task&&env.consent.session===r.session&&env.consent.actions?.includes(r.action)&&env.consent.expires>env.now))return deny("personal_consent");
+if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.task===r.task&&env.consent.session===r.session&&Array.isArray(env.consent.actions)&&env.consent.actions.includes(r.action)&&Number.isFinite(env.consent.expires)&&env.consent.expires>env.now))return deny("personal_consent");
 if(["screen","input"].includes(r.action)&&d.kind!=="agent_workspace"&&d.owner!==subject.id&&env.interactiveApproved!==true)return deny("interactive_approval");
 if(r.action==="repair"&&env.changeApproved!==true)return deny("change_approval");
 if(r.action==="input"&&s.sessions.some(x=>x.target===d.id&&x.id!==r.session&&x.active&&x.input))return deny("input_busy");
@@ -33,12 +33,50 @@ if(r.action==="input"&&!x.input)return {ok:false,reason:"input_session_required"
 s.journal.push({event:"authorized_action",session:x.id,target:x.target,subject:x.subject,task:x.task,action:r.action});return a}
 
 function revoke(s,issuer,id){
-const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(g.target))return false;
+const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!Array.isArray(issuer.targets)||!issuer.targets.includes(g.target))return false;
 g.revoked=true;for(const x of s.sessions)if(x.grant===id)x.active=false;return true}
 
 function validateWorkspace(w){
 if(!w||!w.id||!w.tenant||!w.owner||!["human","agent"].includes(w.ownerKind)||!["windows","linux"].includes(w.os)||!w.baseDigest||!w.profile||!w.recoveryPolicy)return false;
 return ["ram","cpu","disk","gpu"].every(k=>Number.isFinite(w.minimum?.[k])&&Number.isFinite(w.maximum?.[k])&&w.minimum[k]>=0&&w.maximum[k]>=w.minimum[k])&&w.minimum.ram>0&&w.minimum.cpu>0&&w.minimum.disk>0}
+
+// Malformed policy evidence must deny without creating sessions or audit actions.
+function runMalformedAccessTests(){
+const s=createAccessState(),issuer={valid:true,tenant:'t1',canDelegate:true,targets:['personal-1'],actions:['screen']};
+const g={id:'g',target:'personal-1',subject:'a1',task:'task',actions:['screen'],expires:100};
+const agent={valid:true,id:'a1',tenant:'t1',kind:'agent'};
+const r={session:'s',grant:'g',target:'personal-1',task:'task',action:'screen'};
+const consent={active:true,owner:'u1',target:r.target,subject:agent.id,task:r.task,session:r.session,actions:['screen'],expires:50};
+const env={now:10,policyFresh:true,targetVerified:true,epoch:1,agentIdentityVerified:true,interactiveApproved:true,consent};
+const tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
+for(const [i,bad] of ['not-personal-1',{},null].entries()){
+ const fresh=createAccessState();
+ check('invalid issuer target scope '+i,issueGrant(fresh,{...issuer,targets:bad},g,10)===false&&fresh.grants.length===0);
+}
+for(const [i,bad] of ['not-screen',{},null].entries()){
+ const fresh=createAccessState();
+ check('invalid issuer action scope '+i,issueGrant(fresh,{...issuer,actions:bad},g,10)===false&&fresh.grants.length===0);
+}
+if(!issueGrant(s,issuer,g,10))throw Error('valid setup grant');
+const badConsent=[{actions:'not-screen'},{actions:{}},{actions:null},{expires:Infinity},{expires:'50'},{expires:10},{expires:NaN}];
+for(const [i,bad] of badConsent.entries()){
+ const fresh=createAccessState();if(!issueGrant(fresh,issuer,g,10))throw Error('valid setup grant');
+ const result=openSession(fresh,agent,r,{...env,consent:{...consent,...bad}});
+ check('malformed consent open '+i,result.ok===false&&result.reason==='personal_consent'&&fresh.sessions.length===0&&fresh.journal.length===0);
+}
+if(!openSession(s,agent,r,env).ok)throw Error('valid setup session');
+for(const [i,bad] of badConsent.entries()){
+ const before=s.journal.length,result=execute(s,agent,r,{...env,consent:{...consent,...bad}});
+ check('malformed consent execute '+i,result.ok===false&&result.reason==='personal_consent'&&s.journal.length===before);
+}
+for(const [i,bad] of ['not-personal-1',{},null].entries()){
+ const fresh=createAccessState();if(!issueGrant(fresh,issuer,g,10))throw Error('valid setup grant');
+ check('malformed revoke '+i,revoke(fresh,{...issuer,targets:bad},g.id)===false&&fresh.grants[0].revoked===false);
+}
+check('valid consent remains usable',execute(s,agent,r,env).ok);
+check('valid revoke closes session',revoke(s,issuer,g.id)===true&&s.sessions[0].active===false);
+return tests
+}
 
 function runAccessTests(){
 const s=createAccessState(),issuer={valid:true,tenant:"t1",canDelegate:true,targets:["vm-1","laptop-1","personal-1","agent-vm"],actions:["diagnose","repair","screen","input"]},agent={valid:true,id:"a1",tenant:"t1",kind:"agent"},env={now:10,policyFresh:true,targetVerified:true,epoch:1,agentIdentityVerified:true,interactiveApproved:true,changeApproved:true},g={id:"g1",target:"vm-1",subject:"a1",task:"ticket-1",actions:["diagnose","screen","input","repair"],expires:100},r={session:"s1",grant:"g1",target:"vm-1",task:"ticket-1",action:"input"};const tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
@@ -67,6 +105,6 @@ const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDiges
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
-return tests}
+return [...tests,...runMalformedAccessTests()]}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
