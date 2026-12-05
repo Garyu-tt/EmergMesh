@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -144,4 +144,47 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
  }
+});
+
+// A successful capability probe is not a successful preflight if its cleanup fails.
+test('Git probe cleanup failure is reported without suppressing other checks',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-probe-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),scratch=join(root,'scratch'),marker=join(root,'cleanup');
+ mkdirSync(tools);mkdirSync(scratch);
+ const script=join(tools,'check-lab-prerequisites.mjs'),preload=join(root,'fault.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node+'\n');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {basename,dirname} from 'node:path';
+import {syncBuiltinESMExports} from 'node:module';
+const remove=fs.rmSync;
+fs.rmSync=(path,options)=>{
+ if(dirname(path)===process.env.TMPDIR && basename(path).startsWith('emergmesh-git-probe-')){
+  fs.writeFileSync(${JSON.stringify(marker)},fs.readFileSync(path+'/config','utf8'));
+  throw Object.assign(new Error('synthetic cleanup failure'),{code:'EACCES'});
+ }
+ return remove(path,options);
+};
+syncBuiltinESMExports();
+`);
+ const env={...process.env,TMPDIR:scratch};
+ delete env.NODE_TEST_CONTEXT;
+ const invoke=args=>{
+  const result=spawnSync(process.execPath,[...args,script],{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  return {status:result.status,report:JSON.parse(result.stdout)};
+ };
+ const control=invoke([]);
+ assert.equal(control.status,0);assert.equal(control.report.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ const failure=invoke(['--import',preload]);
+ assert.equal(failure.status,1);assert.equal(failure.report.ok,false);
+ assert.equal(failure.report.schemaVersion,1);
+ assert.equal(failure.report.mode,'synthetic-offline-preflight');
+ assert.deepEqual(failure.report.checks.git,{ok:false,version:control.report.checks.git.version,reason:'sha256-probe-EACCES'});
+ for(const key of ['node','sqlite','tar'])assert.deepEqual(failure.report.checks[key],control.report.checks[key]);
+ assert.match(readFileSync(marker,'utf8'),/objectformat\s*=\s*sha256/i);
+ assert.equal(readdirSync(scratch).length,1,'fault must leave exactly the disposable probe');
 });
