@@ -193,12 +193,15 @@ function decodeCommandEnvelope(req){
  const proto=Object.getPrototypeOf(req);
  if(proto!==Object.prototype&&proto!==null)return null;
  const command={};
- for(const key of ['id','kind','expectedRevision','args']){
+ for(const key of ['id','kind','expectedRevision']){
   const field=Object.getOwnPropertyDescriptor(req,key);
   if(!field||!field.enumerable||!Object.hasOwn(field,'value'))return null;
   command[key]=field.value;
  }
  if(!isDeliveryId(command.id)||!isDeliveryId(command.kind)||!Number.isSafeInteger(command.expectedRevision)||command.expectedRevision<0)return null;
+ const args=Object.getOwnPropertyDescriptor(req,'args');
+ // Preserve the existing invalid_payload diagnostic for malformed args.
+ command.args=args&&args.enumerable&&Object.hasOwn(args,'value')?args.value:undefined;
  return command;
 }
 
