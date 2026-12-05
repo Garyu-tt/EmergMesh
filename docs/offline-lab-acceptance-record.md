@@ -78,14 +78,17 @@ For the selected candidate, record each observation and its raw evidence locatio
 | Restored synthetic copy opens without the original database path | NOT RUN | |
 | Unresolved delivery remains in reconciliation | NOT RUN | |
 | Historical replay does not duplicate the command | NOT RUN | |
-| Incomplete synthetic transfer is refused before opening SQLite (where supported) | NOT RUN | |
+| Incomplete synthetic transfer is refused before opening SQLite (`shortTransferRefused`, where supported) | NOT RUN | |
 | Equal-length altered transfer is refused before SQLite open (`sameSizeTransferRefused`, where supported) | NOT RUN | |
 | Rejected copy files are removed (`rejectedCopiesRemoved`, where supported) | NOT RUN | |
 | Existing verified destination is preserved (`existingDestinationPreserved`, where supported) | NOT RUN | |
 | Final restored revision after synthetic thaw and receipt replay (`finalRestore`, where supported): 3 | NOT RUN | |
 | Final restored journal: 3 rows | NOT RUN | |
-| Final restored outbox: 3 rows, 1 pending and 2 completed | NOT RUN | |
-| Final restored receipts: 1 reserved and 2 completed | NOT RUN | |
+| Final restored outbox: 3 rows total | NOT RUN | |
+| Final restored outbox: 1 pending row | NOT RUN | |
+| Final restored outbox: 2 completed rows | NOT RUN | |
+| Final restored receipts: 1 reserved receipt | NOT RUN | |
+| Final restored receipts: 2 completed receipts | NOT RUN | |
 | Final restored integrity: `ok` | NOT RUN | |
 | Final restore: source rows unchanged | NOT RUN | |
 
