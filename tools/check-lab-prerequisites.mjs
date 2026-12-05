@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -41,6 +41,31 @@ function checkGit(){
  }
 }
 
+// A version banner alone does not prove native tar can create and extract a candidate.
+function checkTar(){
+ const version=checkCommand('tar');
+ if(!version.ok)return version;
+ try{
+  const dir=mkdtempSync(join(tmpdir(),'emergmesh-tar-probe-'));
+  try{
+   const input=join(dir,'input'),restored=join(dir,'restored'),archive=join(dir,'probe.tar');
+   mkdirSync(input);mkdirSync(restored);
+   const bytes=Buffer.from([0,10,13,127,255]);
+   writeFileSync(join(input,'payload.bin'),bytes);
+   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>key.toUpperCase()!=='TAR_OPTIONS'));
+   const fail=reason=>({...version,ok:false,reason});
+   const create=runCommand('tar',['-cf',archive,'payload.bin'],{cwd:input,env});
+   if(create.error||create.status!==0)return fail('tar-create-'+failureReason(create));
+   const extract=runCommand('tar',['-xf',archive],{cwd:restored,env});
+   if(extract.error||extract.status!==0)return fail('tar-extract-'+failureReason(extract));
+   if(!readFileSync(join(restored,'payload.bin')).equals(bytes))return fail('tar-roundtrip-mismatch');
+   return version;
+  }finally{rmSync(dir,{recursive:true,force:true})}
+ }catch(error){
+  return {...version,ok:false,reason:'tar-probe-'+(error.code??'failed')};
+ }
+}
+
 async function checkSQLite(){
  try{
   const {DatabaseSync}=await import('node:sqlite');
@@ -71,7 +96,7 @@ if(process.argv.length!==2){
  process.exitCode=2;
 }else{
  const node=checkNodeVersion();
- const checks={node,sqlite:await checkSQLite(),git:checkGit(),tar:checkCommand('tar')};
+ const checks={node,sqlite:await checkSQLite(),git:checkGit(),tar:checkTar()};
  const ok=Object.values(checks).every(check=>check.ok);
  console.log(JSON.stringify({schemaVersion:1,mode:'synthetic-offline-preflight',ok,checks},null,2));
  if(!ok)process.exitCode=1;
