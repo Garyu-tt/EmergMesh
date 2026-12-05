@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 function fixture(t,pin){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-'));
@@ -143,5 +144,29 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
+
+test('Git capability preflight refuses an unusable scratch root and recovers',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-unusable-scratch-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),valid=join(root,'valid'),blocked=join(root,'blocked'),missing=join(root,'missing'),calls=join(root,'calls');
+ mkdirSync(bin);mkdirSync(valid);writeFileSync(blocked,'sentinel');
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('git',`const fs=require('node:fs'); const cmd=process.argv[2]; fs.appendFileSync(${JSON.stringify(calls)},cmd+'\\n'); if(cmd==='--version')console.log('synthetic git version');else if(cmd==='rev-parse')console.log('sha256');`);
+ put('tar','console.log("synthetic tar version")');
+ const cli=fileURLToPath(new URL('./check-lab-prerequisites.mjs',import.meta.url));
+ for(const [scratch,reason,expectedCalls] of [[missing,'sha256-probe-ENOENT','--version\n'],[blocked,'sha256-probe-ENOTDIR','--version\n'],[valid,null,'--version\ninit\nrev-parse\n']]){
+  writeFileSync(calls,'');
+  const result=spawnSync(process.execPath,[cli],{encoding:'utf8',timeout:30000,env:{...process.env,PATH:bin,TMPDIR:scratch}});
+  assert.ifError(result.error);assert.equal(result.status,reason?1:0,result.stderr);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.ok,!reason);
+  assert.deepEqual(report.checks.git,reason?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
+  assert.equal(report.checks.node.ok,true);assert.equal(report.checks.sqlite.ok,true);
+  assert.deepEqual(report.checks.tar,{ok:true,version:'synthetic tar version'});
+  assert.equal(readFileSync(calls,'utf8'),expectedCalls);
+  assert.equal(existsSync(missing),false);assert.equal(readFileSync(blocked,'utf8'),'sentinel');
+  assert.deepEqual(readdirSync(valid),[]);
  }
 });
