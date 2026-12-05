@@ -187,3 +187,37 @@ const result=run(process.argv.slice(2));process.exitCode=result.status??1;
  assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('all Git preflight subprocesses receive only isolated Git and home configuration',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-probe-all-env-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls.jsonl');
+ mkdirSync(bin);mkdirSync(scratch);
+ writeFileSync(join(bin,'git'),`#!${process.execPath}
+const {appendFileSync}=require('node:fs');
+const args=process.argv.slice(2);
+const isolated=Object.fromEntries(Object.entries(process.env).filter(([key])=>/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
+appendFileSync(${JSON.stringify(log)},JSON.stringify({args,cwd:process.cwd(),isolated,marker:process.env.EMERGMESH_TEST_MARKER})+'\\n');
+if(args[0]==='--version')console.log('synthetic git version');
+if(args[0]==='rev-parse')console.log('sha256');
+`,{mode:0o700});
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ const env={...process.env,PATH:bin,TMPDIR:scratch,HOME:join(root,'caller-home'),home:join(root,'lower-home'),
+  XDG_CONFIG_HOME:join(root,'caller-xdg'),xdg_config_home:join(root,'lower-xdg'),
+  GIT_DIR:join(root,'caller.git'),GIT_TEMPLATE_DIR:join(root,'template'),GIT_CONFIG_SYSTEM:join(root,'system'),
+  git_config_global:join(root,'lower-config'),GiT_DEFAULT_HASH:'sha1',EMERGMESH_TEST_MARKER:'retained'};
+ const checks=report(fixture(t,process.versions.node)([],env),0);
+ assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
+ assert.equal(checks.tar.ok,true);assert.equal(checks.sqlite.ok,true);
+ const calls=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+ assert.deepEqual(calls.map(call=>call.args),[['--version'],['init','--bare','--object-format=sha256','--template=','.'],['rev-parse','--show-object-format']]);
+ const dir=calls[0].cwd;
+ assert.ok(dir.startsWith(scratch+'/'));
+ for(const call of calls){
+  assert.equal(call.cwd,dir);
+  assert.deepEqual(call.isolated,{GIT_DIR:dir,HOME:dir,XDG_CONFIG_HOME:dir,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')});
+  assert.equal(call.marker,'retained');
+ }
+ assert.deepEqual(readdirSync(scratch),[]);
+ assert.equal(existsSync(env.GIT_DIR),false);
+});
