@@ -152,3 +152,28 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+test('rejects missing, extra and mistyped flat manifest fields without changing evidence',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ const candidates=[];
+ for(const field of Object.keys(f.m)){
+  const missing={...f.m};delete missing[field];candidates.push(missing);
+  candidates.push({...missing,unexpected:f.m[field]});
+  candidates.push({...f.m,[field]:null});
+  candidates.push({...f.m,[field]:[f.m[field]]});
+ }
+ candidates.push({...f.m,extra:true},{...f.m,version:'1'},
+  {...f.m,bytes:String(f.m.bytes)},{...f.m,bytes:0},{...f.m,bytes:-1},
+  {...f.m,bytes:1.5},{...f.m,bytes:Number.MAX_SAFE_INTEGER+1});
+ for(const candidate of candidates){
+  const bad=Buffer.from(JSON.stringify(candidate));writeFileSync(f.manifest,bad);
+  f.refuse(f.run(),/manifest mismatch/);
+  assert.deepEqual(readFileSync(f.manifest),bad);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+ writeFileSync(f.manifest,original);
+ const good=f.run();assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
+ assert.deepEqual(readFileSync(f.manifest),original);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+ console.log('manifest refusals:',candidates.length);
+});
