@@ -15,6 +15,7 @@ function walk(path){
  return readdirSync(path,{withFileTypes:true}).flatMap(e=>{
   const p=resolve(path,e.name);
   if(e.isSymbolicLink())throw Error('symlink in production tree: '+p);
+  if(!e.isDirectory()&&!e.isFile())throw Error('nonregular entry in production tree: '+p);
   return e.isDirectory()?walk(p):e.isFile()&&/\.[cm]?[jt]sx?$/i.test(e.name)&&!/\.(test|spec)\.[cm]?[jt]sx?$/i.test(e.name)?[p]:[];
  });
 }
