@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync} from 'node:fs';
+import {constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -79,10 +79,29 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
 
   renameSync(primary,join(root,'source-offline'));
   assert.equal(existsSync(source),false);
-  assert.equal(existsSync(artifact+'-wal'),false);
-  assert.equal(existsSync(laterArtifact+'-wal'),false);
+  for (const image of [artifact,laterArtifact]) {
+   for (const suffix of ['-wal','-shm','-journal']) assert.equal(existsSync(image+suffix),false);
+  }
   assert.deepEqual(readFileSync(artifact),firstImage,'later commit and snapshot cannot change the first image');
-  withDb(artifact,{readOnly:true},db => {
+
+  // Transfer only each database file into an independent fresh directory.
+  // Remove all source material inside the private fixture before recovery.
+  const firstDir=join(root,'first-restore'),laterDir=join(root,'later-restore');
+  mkdirSync(firstDir); mkdirSync(laterDir);
+  const firstCopy=join(firstDir,'control.sqlite'),laterCopy=join(laterDir,'control.sqlite');
+  const laterImage=readFileSync(laterArtifact);
+  copyFileSync(artifact,firstCopy,constants.COPYFILE_EXCL);
+  copyFileSync(laterArtifact,laterCopy,constants.COPYFILE_EXCL);
+  assert.deepEqual(readFileSync(firstCopy),firstImage);
+  assert.deepEqual(readFileSync(laterCopy),laterImage);
+  assert.throws(()=>copyFileSync(firstCopy,laterCopy,constants.COPYFILE_EXCL),{code:'EEXIST'});
+  assert.deepEqual(readFileSync(laterCopy),laterImage);
+  rmSync(artifact); rmSync(laterArtifact);
+  rmSync(join(root,'source-offline'),{recursive:true});
+  assert.equal(existsSync(artifact),false);
+  assert.equal(existsSync(laterArtifact),false);
+  assert.equal(existsSync(source),false);
+  withDb(firstCopy,{readOnly:true},db => {
    assert.equal(revision(db),1);
    assert.deepEqual(persisted(db),firstState);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
@@ -93,26 +112,26 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
     assert.notEqual(rows[0].id,'uncommitted');
    }
   });
-  const restored = openWorkspaceGateway(artifact,{verifyPrincipal});
+  const restored = openWorkspaceGateway(firstCopy,{verifyPrincipal});
   try {
    assert.deepEqual(await restored.handle(context,get),{ok:true,workspace:committed});
    assert.deepEqual(await restored.handle(context,freeze),{ok:true,replayed:true,workspace:committed});
   } finally {restored.close()}
-  withDb(artifact,{readOnly:true},db => assert.deepEqual(persisted(db),firstState));
-  withDb(laterArtifact,{readOnly:true},db => {
+  withDb(firstCopy,{readOnly:true},db => assert.deepEqual(persisted(db),firstState));
+  withDb(laterCopy,{readOnly:true},db => {
    assert.equal(revision(db),2);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
    assert.deepEqual(persisted(db),laterState);
   });
-  const later = openWorkspaceGateway(laterArtifact,{verifyPrincipal});
+  const later = openWorkspaceGateway(laterCopy,{verifyPrincipal});
   try {
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
    assert.deepEqual(await later.handle(context,freeze),{ok:true,replayed:true,workspace:committed});
    assert.deepEqual(await later.handle(context,thaw),{ok:true,replayed:true,workspace:thawed});
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
   } finally {later.close()}
-  withDb(laterArtifact,{readOnly:true},db => assert.deepEqual(persisted(db),laterState));
+  withDb(laterCopy,{readOnly:true},db => assert.deepEqual(persisted(db),laterState));
  } finally {
   rmSync(root,{recursive:true,force:true});
  }
