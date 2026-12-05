@@ -32,6 +32,19 @@ test('rejects failed, incomplete, duplicated, reordered or wrong-runtime evidenc
  }
 });
 
+test('rejects contradictory failure evidence on any passed stage',()=>{
+ for(const index of [0,3,6]){
+  for(const failureKind of ['timeout','launch','signal','exit',null,'future']){
+   const r=record();
+   r.stages[index].failureKind=failureKind;
+   assert.throws(()=>checkReport(r,pin),/passed stage carries failure evidence/);
+  }
+ }
+ const r=record();
+ r.stages[0].futureDiagnostic='example';
+ assert.equal(checkReport(r,pin).passedStages,7);
+});
+
 test('CLI refuses malformed, oversized, non-report, or missing files without writing them',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-report-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
