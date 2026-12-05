@@ -512,6 +512,38 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,handlers);
   try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
  });
+ // Duplicate decoded property names are ambiguous even when the last value
+ // would otherwise be accepted. Preserve bytes on refusal.
+ for(const target of ['state','result'])for(const payload of [
+  '{"ok":false,"ok":true}',
+  '{"ok":true,"nested":[{"x":1,"\\u0078":2}]}',
+  '{"ok":true,"nested":{"":1,"":2}}',
+  '{"ok":true,"nested":{"__proto__":1,"__proto__":2}}'
+ ])test('refuse duplicate durable '+target+': '+payload,t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   db.prepare(target==='state'?'UPDATE control_state SET payload=?':'UPDATE operations SET result=?').run(payload);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('same property names in separate durable objects remain valid',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const payload='{"ok":true,"nested":[{"x":1},{"x":2}]}';
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   db.prepare('UPDATE operations SET result=?').run(payload);
+  }finally{db.close()}
+  const reopened=new ControlStore(path,handlers);
+  try{assert.deepEqual(reopened.execute(actor,req()).result,JSON.parse(payload))}
+  finally{reopened.close()}
+ });
  // JSON exponent overflow parses without a syntax error but yields Infinity.
  for(const version of [0,1,2])for(const target of ['state','result'])for(const exponent of ['1e400','-1e400'])
   test('v'+version+' refuses non-finite persisted '+target+': '+exponent,t=>{
