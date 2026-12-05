@@ -11,9 +11,15 @@ import {openWorkspaceGateway} from '../api/workspace-gateway.mjs';
 assert.equal(process.argv.length,2,'The synthetic drill takes no arguments.');
 const temp=realpathSync(tmpdir());
 const prefix='emergmesh-recovery-';
-const root=realpathSync(mkdtempSync(join(temp,prefix)));
-assert.equal(dirname(root),temp);
-assert.ok(basename(root).startsWith(prefix));
+const ownedRoot=mkdtempSync(join(temp,prefix));
+const root=(()=>{
+ try{
+  const resolved=realpathSync(ownedRoot);
+  assert.equal(dirname(resolved),temp);
+  assert.ok(basename(resolved).startsWith(prefix));
+  return resolved;
+ }catch(error){rmSync(ownedRoot,{recursive:true,force:true});throw error;}
+})();
 const primary=join(root,'primary');
 const isolated=join(root,'isolated');
 const artifact=join(root,'snapshot.sqlite');
@@ -274,7 +280,7 @@ try{
    completedReceipts:final.reservations.filter(e=>e.receipt_digest!==null).length,
    integrity:'ok',sourceRowsUnchanged:true},shortTransferRefused:true,sameSizeTransferRefused:true,rejectedCopiesRemoved:true,existingDestinationPreserved:true,integrity:'ok',tenantIsolation:'pass',replayWithoutDuplicate:'pass'};
 }finally{
- rmSync(root,{recursive:true,force:true});
+ rmSync(ownedRoot,{recursive:true,force:true});
 }
 // Success is evidence of both the drill and its disposable fixture cleanup.
 console.log(JSON.stringify(report));
