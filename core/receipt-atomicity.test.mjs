@@ -71,11 +71,16 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
  const consumer='worker',digest='a'.repeat(64),verify=()=>true;
  let db;
  const open=()=>{db=new DatabaseSync(path);db.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL');};
- const state=()=>[
-  db.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,
-  db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,
-  db.prepare('SELECT count(*) AS n FROM commit_guard').get().n
+ const state=(connection=db)=>[
+  connection.prepare('SELECT consumer FROM delivery_receipts WHERE id=?').get(event.id).consumer,
+  connection.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,
+  connection.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,
+  connection.prepare('SELECT count(*) AS n FROM commit_guard').get().n
  ];
+ const independentState=()=>{
+  const reader=new DatabaseSync(path,{readOnly:true});
+  try{return state(reader)}finally{reader.close()}
+ };
  try{
   open();
   assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
@@ -91,17 +96,19 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
       INSERT INTO commit_guard VALUES(1);
     END`);
   assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/FOREIGN KEY constraint failed/);
-  assert.deepEqual(state(),[null,0,0]);
+  assert.deepEqual(state(),[consumer,null,0,0]);
+  assert.deepEqual(independentState(),[consumer,null,0,0]);
   // Prove rollback ended the failed transaction, not merely that close undid it.
   db.exec('BEGIN IMMEDIATE; COMMIT');
   db.close();db=undefined;open();
-  assert.deepEqual(state(),[null,0,0]);
+  assert.deepEqual(state(),[consumer,null,0,0]);
   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
-  assert.deepEqual(state(),[digest,1,0]);
+  assert.deepEqual(state(),[consumer,digest,1,0]);
+  assert.deepEqual(independentState(),[consumer,digest,1,0]);
   db.close();db=undefined;open();
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
-  assert.deepEqual(state(),[digest,1,0]);
+  assert.deepEqual(state(),[consumer,digest,1,0]);
  }finally{
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
