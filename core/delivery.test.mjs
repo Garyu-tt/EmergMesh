@@ -59,3 +59,41 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+// A trusted verifier cannot nest a second delivery transaction on the same connection.
+for(const nested of ['reserve','finish'])for(const recover of [false,true])test('reentrant '+nested+' verifier '+(recover?'caught':'propagated')+' preserves transaction ownership',t=>{
+ const db=fixture(t),other={id:'second',tenant:'t2',kind:'move',revision:2};
+ const otherDigest='b'.repeat(64);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ if(nested==='finish')assert.deepEqual(reserveDelivery(db,verify,other,'worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();let outerCalls=0,innerCalls=0;
+ const innerVerify=()=>{innerCalls++;return true};
+ const callback=()=>{
+  outerCalls++;
+  assert.equal(db.isTransaction,true);
+  const invoke=()=>nested==='reserve'?reserveDelivery(db,innerVerify,other,'worker'):finishDelivery(db,innerVerify,other,'worker',otherDigest);
+  if(!recover)return invoke();
+  assert.throws(invoke,/cannot start a transaction within a transaction/i);
+  assert.equal(db.isTransaction,true);
+  assert.deepEqual(snapshot(),before);
+  return true;
+ };
+ const finish=()=>finishDelivery(db,callback,event,'worker',digest);
+ if(recover)assert.deepEqual(finish(),{ok:true,replayed:false});
+ else{
+  assert.throws(finish,/cannot start a transaction within a transaction/i);
+  assert.deepEqual(snapshot(),before);
+ }
+ assert.equal(db.isTransaction,false);
+ assert.equal(outerCalls,1);assert.equal(innerCalls,0);
+ if(!recover)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const expected=snapshot();
+ assert.deepEqual(expected[0],[{...before[0][0],delivered:1},before[0][1]].map(row=>Object.assign(Object.create(null),row)));
+ assert.deepEqual(expected[1],[{...before[1][0],receipt_digest:digest},...before[1].slice(1)].map(row=>Object.assign(Object.create(null),row)));
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),expected);
+ if(nested==='reserve')assert.deepEqual(reserveDelivery(db,verify,other,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,other,'worker',otherDigest),{ok:true,replayed:false});
+ assert.equal(db.isTransaction,false);
+});
