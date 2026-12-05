@@ -77,6 +77,16 @@ If setup fails or the run is interrupted before a gate fails, record that
 error or interruption separately rather than inventing a failed gate.
 Mark unreached gates NOT RUN and leave the lab disposition BLOCKED.
 
+Record the workflow run ID, attempt number and individual job URL for
+each OS (or state explicitly that an attempt number is unavailable).
+Keep earlier failure logs and later rerun results as separate records,
+even when the commit is unchanged. A successful rerun does not rewrite
+the original failure; identify which exact attempt supplies the evidence
+for each required job. Do not use a PR merge-preview result as the
+accepted working-branch push or substitute a result from a different
+commit. If an attempt or job cannot be identified, mark its evidence
+incomplete rather than inferring a pass from the aggregate run status.
+
 For example, the [Linux run for PR #222](https://github.com/Garyu-tt/EmergMesh/actions/runs/47413672100/job/145323608627)
 failed in Storage and gateway: concurrent SQLite v0 migration reported
 `database is locked`. Candidate evidence was not reached and the
