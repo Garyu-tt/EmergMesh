@@ -139,6 +139,27 @@ accepted working-branch push or substitute a result from a different
 commit. If an attempt or job cannot be identified, mark its evidence
 incomplete rather than inferring a pass from the aggregate run status.
 
+Use a separate row for each job and step, even when the two jobs have the
+same step name. Copy the rows for each additional attempt. The status is
+the observed conclusion of that step, not the aggregate workflow status.
+
+| OS / job URL | Run ID / attempt / commit | Step | Status | Raw evidence or reason |
+| --- | --- | --- | --- | --- |
+| Windows | | Checkout gates | | |
+| Windows | | Clean-source repeat | | |
+| Linux | | Checkout gates | | |
+| Linux | | Clean-source repeat | | |
+
+Use PASS or FAIL only for a step with a recorded successful or failed
+execution. Use NOT RUN only when the evidence shows it was skipped or
+never reached. If a job was cancelled after a step started, record
+"interrupted" and the available partial logs in the evidence column;
+do not turn cancellation into a completed gate failure. If the step
+status or logs cannot be obtained, record "evidence unavailable" rather
+than claiming it was skipped. An interrupted or unverified required
+step leaves the lab disposition BLOCKED. A successful Windows step
+cannot fill an absent Linux step (or vice versa).
+
 For example, the [Linux run for PR #222](https://github.com/Garyu-tt/EmergMesh/actions/runs/47413672100/job/145323608627)
 failed in Storage and gateway: concurrent SQLite v0 migration reported
 `database is locked`. Candidate evidence was not reached and the
