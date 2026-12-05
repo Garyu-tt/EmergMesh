@@ -77,6 +77,8 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    });
   } finally {gateway.close()}
 
+  const offlineSource=join(root,'source-offline','control.sqlite');
+  const sourceImage=readFileSync(source);
   renameSync(primary,join(root,'source-offline'));
   assert.equal(existsSync(source),false);
   assert.equal(existsSync(artifact+'-wal'),false);
@@ -143,6 +145,8 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
   } finally {later.close()}
   withDb(laterArtifact,{readOnly:true},db => assert.deepEqual(persisted(db),laterState));
+  assert.equal(existsSync(primary),false,'restore must not recreate original directory');
+  assert.deepEqual(readFileSync(offlineSource),sourceImage,'restore must not modify offline source bytes');
  } finally {
   rmSync(root,{recursive:true,force:true});
  }
