@@ -320,3 +320,24 @@ test('documented Linux extraction refuses an archive with a symlink root',{skip:
  assert.equal(readFileSync(join(destination,'OtherRoot','marker'),'utf8'),'synthetic');
  assert.deepEqual(readFileSync(archive),before);
 });
+
+test('documented Linux extraction refuses a partial tree even when the expected root exists',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-partial-tar-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const source=join(root,'source');mkdirSync(source);mkdirSync(join(source,'EmergMesh'));
+ const payload=Buffer.alloc(4096,0x61);writeFileSync(join(source,'EmergMesh','payload'),payload);
+ const archive=join(root,'complete.tar'),truncated=join(root,'truncated.tar');
+ execFileSync('tar',['-cf',archive,'-C',source,'EmergMesh'],{timeout:10000});
+ const full=readFileSync(archive),partial=full.subarray(0,2048);writeFileSync(truncated,partial);
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const block=guide.match(/## Extract a verified copy on Linux\r?\n[\s\S]*?\x60\x60\x60sh\r?\n([\s\S]*?)\r?\n\x60\x60\x60/);
+ assert.ok(block,'documented Linux shell block missing');
+ const run=(archive,destination)=>spawnSync('sh',['-c',block[1]],{env:{...process.env,LC_ALL:'C',archive,destination},encoding:'utf8',timeout:15000});
+ const good=join(root,'good'),bad=join(root,'bad');
+ const success=run(archive,good);assert.ifError(success.error);assert.equal(success.status,0,success.stderr);
+ assert.deepEqual(readFileSync(join(good,'EmergMesh','payload')),payload);
+ const failure=run(truncated,bad);assert.ifError(failure.error);assert.equal(failure.signal,null);assert.equal(failure.status,1,failure.stderr);
+ assert.ok(lstatSync(join(bad,'EmergMesh')).isDirectory());
+ assert.match(failure.stderr,/unexpected EOF/i);
+ assert.deepEqual(readFileSync(archive),full);assert.deepEqual(readFileSync(truncated),partial);
+});
