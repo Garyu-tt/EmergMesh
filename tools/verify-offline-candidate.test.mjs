@@ -74,3 +74,27 @@ test('enforces the UTF-8 and exact manifest size boundary',t=>{
  f.refuse(f.run(),/encoded data|encoding|UTF-8/i);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+test('embedded commit probe isolates caller Git environment',t=>{
+ const f=fixture(t),preload=join(f.dir,'git-env-probe.mjs');
+ writeFileSync(preload,`
+import cp from 'node:child_process';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+const run=cp.execFileSync;
+cp.execFileSync=(file,args,options)=>{
+ assert.equal(file,'git');assert.deepEqual(args,['get-tar-commit-id']);
+ assert.equal(Object.keys(options.env).some(key=>/^GIT_/i.test(key)),false);
+ assert.equal(options.env.EMERGMESH_PROBE,'kept');
+ return run(file,args,options);
+};
+syncBuiltinESMExports();
+`);
+ const before=readFileSync(f.manifest);
+ const env={...process.env,GIT_DIR:join(f.dir,'missing-repo'),GIT_CONFIG_COUNT:'0',gIt_probe:'present',EMERGMESH_PROBE:'kept'};
+ const r=f.run(undefined,undefined,{env,args:['--import',pathToFileURL(preload).href]});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+ assert.deepEqual(readFileSync(f.manifest),before);
+});
