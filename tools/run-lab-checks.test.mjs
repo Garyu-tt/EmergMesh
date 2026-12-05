@@ -233,7 +233,7 @@ for(const exitCode of [0,7])test(`documented shell preserves evidence for native
  const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8');
  const windows=process.platform==='win32';
  const pattern=windows?/```powershell\r?\n([\s\S]*?)\r?\n```/:/```sh\r?\n([\s\S]*?)\r?\n```/;
- const match=doc.match(pattern);assert.ok(match,'documented capture recipe missing');
+ const match=(windows?doc:doc.replace(/\r\n/g,'\n')).match(pattern);assert.ok(match,'documented capture recipe missing');
  const script=join(root,windows?'capture.ps1':'capture.sh');
  writeFileSync(script,windows?`$ErrorActionPreference = 'Stop'\n$PSNativeCommandUseErrorActionPreference = $true\n${match[1]}\nif (-not $PSNativeCommandUseErrorActionPreference -or $ErrorActionPreference -ne 'Stop') { throw 'caller preference changed' }\n`: `set -eu\n${match[1]}\n`);
  const env={...process.env};delete env.NODE_TEST_CONTEXT;
