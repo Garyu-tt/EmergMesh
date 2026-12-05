@@ -358,12 +358,20 @@ test('documented Linux extraction does not invoke tar after mkdir or input redir
  assert.equal(readFileSync(trace,'utf8'),'called\n');rmSync(trace);
  assert.equal(readFileSync(join(good,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
  const occupied=join(f.dir,'occupied');mkdirSync(occupied);writeFileSync(join(occupied,'sentinel'),'keep');
+ const empty=join(f.dir,'empty');mkdirSync(empty);
+ const file=join(f.dir,'destination-file');writeFileSync(file,'keep file');
+ const linked=join(f.dir,'linked'),dangling=join(f.dir,'dangling'),absent=join(f.dir,'absent');
+ symlinkSync(occupied,linked);symlinkSync(absent,dangling);
+ const missingParent=join(f.dir,'missing-parent');
  const missingArchive=join(f.dir,'missing.tar'),fresh=join(f.dir,'fresh');
- for(const [archive,destination] of [[f.archive,occupied],[missingArchive,fresh]]){
+ for(const [archive,destination] of [[f.archive,occupied],[f.archive,empty],[f.archive,file],[f.archive,linked],[f.archive,dangling],[f.archive,join(missingParent,'child')],[missingArchive,fresh]]){
   const failure=run(archive,destination);assert.ifError(failure.error);assert.equal(failure.signal,null);assert.equal(failure.status,1,failure.stderr);
   assert.equal(existsSync(trace),false,'tar must not be invoked');
  }
  assert.deepEqual(readdirSync(occupied),['sentinel']);assert.equal(readFileSync(join(occupied,'sentinel'),'utf8'),'keep');
+ assert.deepEqual(readdirSync(empty),[]);assert.equal(readFileSync(file,'utf8'),'keep file');
+ assert.ok(lstatSync(linked).isSymbolicLink());assert.ok(lstatSync(dangling).isSymbolicLink());
+ assert.equal(existsSync(absent),false);assert.equal(existsSync(missingParent),false);
  assert.deepEqual(readdirSync(fresh),[]);assert.equal(existsSync(missingArchive),false);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
