@@ -119,3 +119,21 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects undecodable absolute ESM file URLs and still accepts a valid URL',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-url-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ mkdirSync(join(root,'tools'));mkdirSync(join(root,'core'));
+ const script=join(root,'tools','check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),script);
+ const helper=join(root,'core','helper.mjs');
+ writeFileSync(helper,'export const ok=true;');
+ const dir=pathToFileURL(join(root,'core')+'/').href;
+ for(const spec of [dir+'bad%ZZ.mjs',dir+'bad%2Fname.mjs',dir+'bad%FF.mjs',new URL(dir).pathname+'bad%ZZ.mjs',pathToFileURL(helper).href]){
+  writeFileSync(join(root,'core','store.mjs'),`import '${spec}';`);
+  const result=spawnSync(process.execPath,[script],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);
+  if(spec===pathToFileURL(helper).href){assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);}
+  else{assert.equal(result.status,1,result.stdout+result.stderr);assert.match(result.stderr,/Forbidden production dependencies/);assert.ok(result.stderr.includes(spec));}
+ }
+});
