@@ -103,20 +103,25 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
   // history without altering the later image, even at the same revision.
   const laterBytes=readFileSync(laterArtifact);
   const forkThaw={...thaw,requestId:'fork-only'};
+  let forkState;
   const fork=openWorkspaceGateway(artifact,{verifyPrincipal});
   try {
    assert.deepEqual(await fork.handle(context,forkThaw),{ok:true,replayed:false,workspace:thawed});
    assert.deepEqual(await fork.handle(context,get),{ok:true,workspace:thawed});
+   forkState=withDb(artifact,{readOnly:true},persisted);
    assert.deepEqual(await fork.handle(context,forkThaw),{ok:true,replayed:true,workspace:thawed});
+   withDb(artifact,{readOnly:true},db => assert.deepEqual(persisted(db),forkState));
    // The same transition from the other generation is not a local replay.
    assert.deepEqual(await fork.handle(context,thaw),{ok:false,reason:'conflict'});
    assert.deepEqual(await fork.handle(context,get),{ok:true,workspace:thawed});
+   withDb(artifact,{readOnly:true},db => assert.deepEqual(persisted(db),forkState));
   } finally {fork.close()}
   withDb(artifact,{readOnly:true},db => {
    assert.equal(revision(db),2);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
    const forked=persisted(db);
+   assert.deepEqual(forked,forkState);
    for (let i=0;i<forked.journal.length;i++) {
     const rows=forked.journal[i];
     assert.equal(rows.length,2);
