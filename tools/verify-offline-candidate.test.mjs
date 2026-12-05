@@ -211,3 +211,29 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
 });
+
+test('refuses noncanonical manifest field types and values without modifying evidence',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ const fields={
+  version:['1',true,null,[1],{},2],
+  mode:[null,0,true,[f.m.mode],{},'offline-source-only '],
+  commit:[null,0,true,[f.commit],{},f.commit+' '],
+  archive:[null,0,true,[f.m.archive],{},f.m.archive+' '],
+  sha256:[null,0,true,[f.sha256],{},f.sha256+' '],
+  bytes:[String(f.bytes.length),null,true,[f.bytes.length],{},0,-1,1.5,Number.MAX_SAFE_INTEGER+1]
+ };
+ for(const [field,values] of Object.entries(fields)){
+  for(const value of values){
+   const candidate=JSON.stringify({...f.m,[field]:value});
+   writeFileSync(f.manifest,candidate);
+   f.refuse(f.run(),/manifest mismatch/);
+   assert.equal(readFileSync(f.manifest,'utf8'),candidate,field);
+   assert.deepEqual(readFileSync(f.archive),f.bytes,field);
+  }
+ }
+ writeFileSync(f.manifest,original);
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.manifest),original);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
