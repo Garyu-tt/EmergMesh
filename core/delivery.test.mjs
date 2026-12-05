@@ -93,3 +93,33 @@ test('nested delivery attempts cannot end the outer verification transaction',t=
  }
  assert.deepEqual(finishDelivery(db,verify,second,'other',digest),{ok:true,replayed:false});
 });
+
+test('caught nested delivery refusal cannot turn a negative verifier into acceptance',async t=>{
+ for(const completed of [false,true])for(const nestedFinish of [false,true])await t.test(`${completed?'completed':'pending'} / ${nestedFinish?'finish':'reserve'}`,sub=>{
+  const db=fixture(sub),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const before=snapshot();
+  let calls=0,nestedCalls=0;
+  const nested=()=>{nestedCalls++;return true};
+  const attempt=()=>nestedFinish?finishDelivery(db,nested,second,'other',digest):reserveDelivery(db,nested,second,'other');
+  assert.deepEqual(finishDelivery(db,e=>{
+   calls++;
+   assert.deepEqual(e,{...event,consumer:'worker',digest});
+   assert.throws(attempt,/within a transaction/);
+   assert.equal(db.isTransaction,true);
+   assert.deepEqual(snapshot(),before);
+   return false;
+  },event,'worker',digest),{ok:false,reason:'unverified'});
+  assert.equal(calls,1);
+  assert.equal(nestedCalls,0);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+  assert.deepEqual(snapshot().map(rows=>rows.filter(row=>row.id==='second')),before.map(rows=>rows.filter(row=>row.id==='second')));
+  assert.deepEqual(finishDelivery(db,verify,second,'other',digest),{ok:true,replayed:false});
+  assert.equal(db.isTransaction,false);
+ });
+});
