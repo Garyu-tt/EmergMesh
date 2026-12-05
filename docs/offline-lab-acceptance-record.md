@@ -75,9 +75,17 @@ For the selected candidate, record each observation and its raw evidence locatio
 
 | Recovery observation | Status | Evidence |
 | --- | --- | --- |
-| Restored synthetic copy opens without the original database path | NOT RUN | |
-| Unresolved delivery remains in reconciliation | NOT RUN | |
-| Historical replay does not duplicate the command | NOT RUN | |
+| Snapshot revision (`snapshotRevision`): 2 | NOT RUN | |
+| Later source revision (`laterSourceRevision`): 3 | NOT RUN | |
+| Snapshot journal (`journalRows`): 2 rows | NOT RUN | |
+| Snapshot outbox (`outboxRows`): 2 rows | NOT RUN | |
+| Restored synthetic copy opens without the original database path (`sourcePathUnavailable`): true | NOT RUN | |
+| Unresolved delivery remains in reconciliation (`outboxReservation`): `reconcile` | NOT RUN | |
+| Completed receipt replay and conflict refusal (`completedReceipt`): `replay_and_conflict` | NOT RUN | |
+| Historical replay does not duplicate the command (`replayWithoutDuplicate`): `pass` | NOT RUN | |
+| Complete committed rows preserved (`completeRowsPreserved`): true | NOT RUN | |
+| Backup artifact unchanged (`backupUnchanged`): true | NOT RUN | |
+| Tenant isolation (`tenantIsolation`): `pass` | NOT RUN | |
 | Incomplete synthetic transfer is refused before opening SQLite (`shortTransferRefused`, where supported) | NOT RUN | |
 | Equal-length altered transfer is refused before SQLite open (`sameSizeTransferRefused`, where supported) | NOT RUN | |
 | Rejected copy files are removed (`rejectedCopiesRemoved`, where supported) | NOT RUN | |
