@@ -119,3 +119,31 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+// Every reserved component is forbidden at any depth, not just at the root.
+for(const [reserved,allowed] of [['SiM','simulator'],['LaB','label'],['FiXtUrEs','fixtureset'],['TeStS','testsite'],['LeGaCy','legacyless']]){
+ test(`nested ${reserved}: relative re-export and absolute dynamic import`,t=>{
+  const root=mkdtempSync(join(tmpdir(),'emergmesh-reserved-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'tools'));
+  const checker=join(root,'tools','check-architecture.mjs');
+  copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+  mkdirSync(join(root,'core','nested',reserved),{recursive:true});
+  mkdirSync(join(root,'core','nested',allowed),{recursive:true});
+  for(const name of [reserved,allowed])writeFileSync(join(root,'core','nested',name,'module.mjs'),'export const value=1;');
+  const entry=join(root,'core','entry.mjs');
+  const run=code=>{
+   writeFileSync(entry,code);
+   const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);return result;
+  };
+  for(const [name,status] of [[reserved,1],[allowed,0]]){
+   for(const code of [`export {value} from './nested/${name}/module.mjs';`,`import('${pathToFileURL(join(root,'core','nested',name,'module.mjs')).href}?v=1');`]){
+    const result=run(code);
+    assert.equal(result.status,status,result.stdout+result.stderr);
+    if(status)assert.match(result.stderr,/Forbidden production dependencies/);
+    else assert.match(result.stdout,/3 production source files checked/);
+   }
+  }
+ });
+}
