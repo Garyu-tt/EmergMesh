@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,missingPath,directoryPath}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -148,7 +148,9 @@ function cliFixture(t,{fail=false}={}){
  runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
  for(const args of gates){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+   if(path===missingPath)continue;
    const target=join(root,path);
+   if(path===directoryPath){mkdirSync(target,{recursive:true});continue;}
    mkdirSync(dirname(target),{recursive:true});
    const code=path==='tools/check-architecture.mjs'&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
@@ -221,4 +223,22 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('CLI report refuses an absent or wrong-type required candidate evidence test after six passes',t=>{
+ const path='tools/check-saved-lab-report.test.mjs';
+ for(const options of [{missingPath:path},{directoryPath:path}]){
+  const result=cliFixture(t,options)('--report');
+  assert.equal(result.status,1);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'launch');
+  assert.match(result.stderr,/check-saved-lab-report\.test\.mjs/);
+  assert.match(result.stderr,/FAILED: candidate evidence/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+ }
+ const control=cliFixture(t)('--report');
+ assert.equal(control.status,0);
+ assert.deepEqual(parseSingleReport(control).stages.map(s=>s.status),Array(7).fill('pass'));
 });
