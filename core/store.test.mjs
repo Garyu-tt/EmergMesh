@@ -1137,6 +1137,41 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(s.pending(),[]);
   }finally{s.close()}
  });
+ for(const phase of ['before_commit','after_commit'])test('throwing '+phase+' hook preserves the exact commit boundary',t=>{
+  const path=fixture(t),committed=phase==='after_commit',failure=Error('synthetic '+phase);
+  const phases=[];let transitions=0;
+  const opts={...handlers,transition:(...args)=>{transitions++;return handlers.transition(...args)}};
+  const assertState=(s,done)=>{
+   assert.equal(s.snapshot().revision,done?1:0);
+   assert.equal(s.snapshot().state.workspaces.w.owner,done?'n2':'n1');
+   assert.equal(s.snapshot().state.workspaces.w.epoch,done?2:1);
+   assert.deepEqual(s.pending().map(row=>({...row})),done?[event]:[]);
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,done?1:0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,done?1:0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+   }finally{db.close()}
+  };
+  const s=new ControlStore(path,opts);
+  try{
+   assert.throws(()=>s.execute(actor,req(),{faultHook:at=>{phases.push(at);if(at===phase)throw failure}}),e=>e===failure);
+   assert.deepEqual(phases,committed?['before_commit','after_commit']:['before_commit']);
+   assert.equal(transitions,1);
+   assertState(s,committed);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);
+  try{
+   assertState(reopened,committed);
+   const retry=reopened.execute(actor,req());
+   assert.deepEqual(retry,committed?{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1}:{ok:true,result:{ok:true,epoch:2},revision:1});
+   assert.equal(transitions,committed?1:2);
+   assertState(reopened,true);
+   assert.deepEqual(reopened.execute(actor,req()),{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1});
+   assert.equal(transitions,committed?1:2);
+   assertState(reopened,true);
+  }finally{reopened.close()}
+ });
  for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
   const path=fixture(t);const init=new ControlStore(path,handlers);init.close();
   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'crash-child',path,phase],{timeout:10000});
