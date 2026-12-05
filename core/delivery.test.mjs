@@ -88,3 +88,24 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('completed receipt replay rejects a persisted NUL suffix before verification',t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ let calls=0;
+ const check=()=>{calls++;return true};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT id,consumer,hex(receipt_digest) AS raw FROM delivery_receipts ORDER BY id').all()];
+ for(const suffix of ['\0','\0unexpected']){
+  db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=?').run(digest+suffix,event.id);
+  assert.equal(db.prepare('SELECT instr(receipt_digest,char(0)) AS pos FROM delivery_receipts').get().pos,65);
+  const before=snapshot();
+  assert.throws(()=>finishDelivery(db,check,event,'worker',digest),/outbox_receipt_invariant/);
+  assert.equal(calls,0);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+ }
+ db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=?').run(digest,event.id);
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,1);
+});
