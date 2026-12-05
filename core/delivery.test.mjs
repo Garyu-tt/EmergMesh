@@ -85,3 +85,21 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
 });
+
+for(const secondReserved of [false,true])test(`verifier retry preserves ${secondReserved?'reserved':'absent'} second receipt`,t=>{
+ const db=fixture(t),consumer='worker',second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ if(secondReserved)assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all().map(row=>({...row})),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all().map(row=>({...row}))});
+ const before=snapshot(),failure=new Error('verifier refusal');
+ const fail=()=>{throw failure};
+ assert.throws(()=>finishDelivery(db,fail,event,consumer,digest),e=>e===failure);
+ assert.deepEqual(snapshot(),before);
+ const expected={receipts:before.receipts.map(row=>row.id===event.id?{...row,receipt_digest:digest}:row),outbox:before.outbox.map(row=>row.id===event.id?{...row,delivered:1}:row)};
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ assert.deepEqual(snapshot(),expected);
+ assert.throws(()=>finishDelivery(db,fail,event,consumer,digest),e=>e===failure);
+ assert.deepEqual(snapshot(),expected);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),expected);
+});
