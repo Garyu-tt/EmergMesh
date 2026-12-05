@@ -224,12 +224,12 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
 });
 
 // Execute the literal documentation, not a duplicate of its capture logic.
-for(const exitCode of [0,7])test(`documented shell preserves evidence for native exit ${exitCode}`,t=>{
+for(const exitCode of [0,7])for(const stderr of [Buffer.alloc(0),Buffer.from('fixture stderr: résumé\n'),Buffer.from([0,255,13,10])])test(`documented shell preserves evidence for native exit ${exitCode}, stderr ${stderr.length} bytes`,t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh [résumé] shell '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const cwd=join(root,'source'),tools=join(cwd,'tools');
  mkdirSync(tools,{recursive:true});
- writeFileSync(join(tools,'run-lab-checks.mjs'),`if(process.argv[2]!=='--report')throw Error('missing report option');\nconsole.log(JSON.stringify({exitCode:${exitCode}}));\nconsole.error('fixture stderr: résumé');\nprocess.exitCode=${exitCode};\n`);
+ writeFileSync(join(tools,'run-lab-checks.mjs'),`if(process.argv[2]!=='--report')throw Error('missing report option');\nconsole.log(JSON.stringify({exitCode:${exitCode}}));\nprocess.stderr.write(Buffer.from(${JSON.stringify([...stderr])}));\nprocess.exitCode=${exitCode};\n`);
  const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8');
  const windows=process.platform==='win32';
  const pattern=windows?/```powershell\r?\n([\s\S]*?)\r?\n```/:/```sh\r?\n([\s\S]*?)\r?\n```/;
@@ -243,10 +243,10 @@ for(const exitCode of [0,7])test(`documented shell preserves evidence for native
  assert.equal(result.status,windows?(exitCode===0?0:1):exitCode,result.stderr);
  const evidence=join(root,'evidence');
  assert.deepEqual(readFileSync(join(evidence,'gates.json')),Buffer.from(JSON.stringify({exitCode})+'\n'));
- assert.deepEqual(readFileSync(join(evidence,'gates.stderr')),Buffer.from('fixture stderr: résumé\n'));
+ assert.deepEqual(readFileSync(join(evidence,'gates.stderr')),stderr);
  assert.equal(readFileSync(join(evidence,'exit-code.txt'),'utf8').trim(),String(exitCode));
- if(exitCode!==0){
-  // A second run must retain the original failed evidence, not replace
+ {
+  // A second run must retain the original evidence, not replace
   // it with the output of a later program invocation.
   const files=['gates.json','gates.stderr','exit-code.txt'].map(file=>join(evidence,file));
   const saved=files.map(file=>readFileSync(file));
