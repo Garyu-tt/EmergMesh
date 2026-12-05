@@ -119,3 +119,18 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('normalizes encoded ESM dot segments before checking forbidden targets',t=>{
+ const f=fixture(t);f.dir('core/nested');f.dir('sim');f.source('sim/model.mjs');
+ f.source('core/helper.mjs');f.source('core/helper.test.mjs');
+ // These literals contain no raw forbidden directory or final test suffix.
+ for(const spec of ['./%2e%2e/%73im/model.mjs','./%2E%2e/.%2e/outside.mjs','./nested/%2e%2e/helper%2etest.mjs?x=1']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const spec of ['./nested/%2e%2e/helper.mjs','./%2e/helper.mjs#v']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/2 production source files checked/);
+ }
+});
