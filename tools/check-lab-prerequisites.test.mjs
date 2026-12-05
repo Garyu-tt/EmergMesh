@@ -189,3 +189,33 @@ const result=run(process.argv.slice(2));process.exitCode=result.status??1;
  assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('Git preflight isolates an independent XDG fallback config',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-xdg-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const home=join(root,'home'),xdg=join(root,'xdg'),bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(home);mkdirSync(join(xdg,'git'),{recursive:true});mkdirSync(bin);mkdirSync(scratch);
+ const config=join(xdg,'git','config'),bad='[unterminated\n';
+ writeFileSync(config,bad);
+ const real=spawnSync('sh',['-c','command -v git'],{encoding:'utf8'});
+ assert.equal(real.status,0);const git=real.stdout.trim();assert.ok(git.startsWith('/'));
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ // A real Git config read must fail with this XDG config and no global override.
+ const control=spawnSync(git,['config','--global','--list'],{cwd:home,env:{...clean,HOME:home,XDG_CONFIG_HOME:xdg,GIT_CONFIG_NOSYSTEM:'1'},encoding:'utf8'});
+ assert.ifError(control.error);assert.equal(control.signal,null);assert.notEqual(control.status,0);assert.match(control.stderr,/bad config/i);
+ // Model version discovery on a Git implementation ignoring GIT_CONFIG_GLOBAL.
+ writeFileSync(join(bin,'git'),`#!${process.execPath}
+const {spawnSync}=require('node:child_process');
+const env={...process.env};delete env.GIT_CONFIG_GLOBAL;
+const run=args=>spawnSync(${JSON.stringify(git)},args,{env,stdio:'inherit'});
+if(process.argv[2]==='--version'){
+ const config=run(['config','--list']);if(config.status!==0)process.exit(config.status??1);
+}
+const result=run(process.argv.slice(2));process.exitCode=result.status??1;
+`,{mode:0o700});
+ const checks=report(fixture(t,process.versions.node)([],{...clean,PATH:bin+':'+process.env.PATH,TMPDIR:scratch,HOME:home,XDG_CONFIG_HOME:xdg}),0);
+ assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+ assert.equal(readFileSync(config,'utf8'),bad);
+ assert.deepEqual(readdirSync(home),[]);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
