@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync,symlinkSync,readlinkSync,lstatSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 
@@ -257,5 +257,35 @@ for(const exitCode of [0,7])for(const stderr of [Buffer.alloc(0),Buffer.from('fi
   assert.equal(repeat.status,1,repeat.stderr);
   assert.equal(existsSync(join(cwd,'relaunched')),false);
   files.forEach((file,index)=>assert.deepEqual(readFileSync(file),saved[index]));
+ }
+});
+
+for(const kind of ['file','directory link','dangling link'])test(`documented POSIX capture refuses a pre-existing ${kind}`,{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh occupied evidence '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const cwd=join(root,'source'),tools=join(cwd,'tools'),evidence=join(root,'evidence'),target=join(root,'target');
+ mkdirSync(tools,{recursive:true});
+ writeFileSync(join(tools,'run-lab-checks.mjs'),"import {writeFileSync} from 'node:fs'; writeFileSync('relaunched','yes'); console.log('{}');\n");
+ if(kind==='file')writeFileSync(evidence,'original file');
+ else{
+  if(kind==='directory link'){
+   mkdirSync(target);writeFileSync(join(target,'sentinel'),'original target');
+  }
+  symlinkSync(target,evidence,'dir');
+ }
+ const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8');
+ const match=doc.match(/```sh\r?\n([\s\S]*?)\r?\n```/);assert.ok(match,'documented capture recipe missing');
+ const script=join(root,'capture.sh');writeFileSync(script,`set -eu\n${match[1]}\n`);
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync('sh',[script],{cwd,env,encoding:'utf8',timeout:15000});
+ assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,1,result.stderr);
+ assert.equal(existsSync(join(cwd,'relaunched')),false);
+ if(kind==='file'){
+  assert.ok(lstatSync(evidence).isFile());assert.equal(readFileSync(evidence,'utf8'),'original file');
+ }else{
+  assert.ok(lstatSync(evidence).isSymbolicLink());assert.equal(readlinkSync(evidence),target);
+  if(kind==='directory link'){
+   assert.deepEqual(readdirSync(target),['sentinel']);assert.equal(readFileSync(join(target,'sentinel'),'utf8'),'original target');
+  }else assert.equal(existsSync(target),false);
  }
 });
