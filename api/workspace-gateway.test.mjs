@@ -430,3 +430,31 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('a rejected delayed list verifier never reuses a previous grant after a committed write',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const second=reopen(),list={version:1,kind:'workspace.list'};
+ const a={workspaceId:'a',epoch:7,active:true},frozen={...a,epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[a]});
+ let reject,entered=false;
+ const gate=new Promise((resolve,refuse)=>{reject=refuse});
+ grants.set(ctxA,{then(resolve,refuse){entered=true;gate.then(resolve,refuse)}});
+ const pending=api.handle(ctxA,list);
+ try{
+  await Promise.resolve();assert.equal(entered,true);
+  const writer=Object.freeze({});
+  grants.set(writer,{...who('red','a',[F]),id:'writer'});
+  assert.deepEqual(await second.handle(writer,freeze('a','while-list-rejects')),{ok:true,replayed:false,workspace:frozen});
+  assert.deepEqual(counts(),[1,1]);
+ }finally{reject(Error('synthetic verifier rejection'))}
+ assert.deepEqual(await pending,denial);
+ assert.deepEqual(await second.handle(viewer,list),{ok:true,workspaces:[frozen]});
+ grants.set(ctxA,who('red','c',[G]));
+ const c={workspaceId:'c',epoch:7,active:true};
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[c]});
+ assert.deepEqual(await api.handle(ctxA,get('a')),denial);
+ close(api);close(second);const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[c]});
+ assert.deepEqual(await restored.handle(viewer,list),{ok:true,workspaces:[frozen]});
+ assert.deepEqual(counts(),[1,1]);assert.deepEqual(outboxKinds(),[F]);
+});
