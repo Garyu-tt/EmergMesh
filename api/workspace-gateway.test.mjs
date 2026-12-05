@@ -430,3 +430,32 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('caller changes to list and get projections cannot affect later or reopened reads',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const red={ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true},{workspaceId:'c',epoch:7,active:true}]};
+ const blue={ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]};
+ grants.set(ctxA,{...who('red','a',[G]),grants:[{kind:G,workspaceId:'c'},{kind:G,workspaceId:'a'},{kind:G,workspaceId:'b'}]});
+ const first=await api.handle(ctxA,list);
+ const single=await api.handle(ctxA,get());
+ assert.deepEqual(first,red);
+ assert.deepEqual(single,{ok:true,workspace:red.workspaces[0]});
+ // Accept frozen projections as well as independently mutable copies.
+ for(const w of [first.workspaces[0],single.workspace]){
+  Reflect.set(w,'workspaceId','b');Reflect.set(w,'epoch',99);Reflect.set(w,'active',false);
+  Reflect.set(w,'secretRef','caller-only');
+ }
+ Reflect.set(first.workspaces,1,{workspaceId:'b',epoch:99,active:false});
+ Reflect.set(first.workspaces,'length',0);
+ assert.deepEqual(await api.handle(ctxA,list),red);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:red.workspaces[0]});
+ assert.deepEqual(await api.handle(ctxA,get('b')),denial);
+ assert.deepEqual(await api.handle(ctxB,list),blue);
+ assert.deepEqual(counts(),[0,0]);
+ close(api);const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,list),red);
+ assert.deepEqual(await restored.handle(ctxB,list),blue);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:red.workspaces[0]});
+ assert.deepEqual(counts(),[0,0]);assert.deepEqual(outboxKinds(),[]);
+});
