@@ -106,11 +106,14 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
   const fork=openWorkspaceGateway(artifact,{verifyPrincipal});
   try {
    assert.deepEqual(await fork.handle(context,forkThaw),{ok:true,replayed:false,workspace:thawed});
+   const forkState=withDb(artifact,{readOnly:true},persisted);
    assert.deepEqual(await fork.handle(context,get),{ok:true,workspace:thawed});
    assert.deepEqual(await fork.handle(context,forkThaw),{ok:true,replayed:true,workspace:thawed});
+   assert.deepEqual(withDb(artifact,{readOnly:true},persisted),forkState,'replay cannot change the forked state');
    // The same transition from the other generation is not a local replay.
    assert.deepEqual(await fork.handle(context,thaw),{ok:false,reason:'conflict'});
    assert.deepEqual(await fork.handle(context,get),{ok:true,workspace:thawed});
+   assert.deepEqual(withDb(artifact,{readOnly:true},persisted),forkState,'conflict cannot change the forked state');
   } finally {fork.close()}
   withDb(artifact,{readOnly:true},db => {
    assert.equal(revision(db),2);
