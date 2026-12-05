@@ -9,7 +9,7 @@ function requestPower(s,subject,r,env){
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
  const previous=s.requests.find(q=>q.id===r.id);
  if(previous)return previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
- if(!env.localAvailable||!env.policyFresh||!env.storageAvailable||env.owner!==w.owner||env.epoch!==w.epoch||!w.exclusive||env.transferPending||!env.bootGuardValid)return deny("ownership_or_health");
+ if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&q.status==="queued"))return deny("busy");
  if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped"))return {ok:true,status:"already_satisfied"};
@@ -26,6 +26,22 @@ function runPowerTests(){
  check("force confirmation required",!requestPower(s,u,{...r,action:"force_restart"},e).ok);
  check("stale epoch denied",!requestPower(s,u,r,{...e,epoch:0}).ok);
  check("pending transfer denied",!requestPower(s,u,r,{...e,transferPending:true}).ok);
+ for(const field of ["localAvailable","policyFresh","storageAvailable","bootGuardValid"]){
+  for(const value of [undefined,null,false,0,1,"false",{}]){
+   const before=JSON.stringify(s);
+   check("strict "+field+" "+String(value),requestPower(s,u,r,{...e,[field]:value}).reason==="ownership_or_health"&&JSON.stringify(s)===before);
+  }
+ }
+ for(const value of [null,0,"",true,1,"false",{}]){
+  const before=JSON.stringify(s);
+  check("transfer state "+String(value),requestPower(s,u,r,{...e,transferPending:value}).reason==="ownership_or_health"&&JSON.stringify(s)===before);
+ }
+ for(const value of [undefined,null,false,1,"true",{}]){
+  const isolated=powerState();isolated.workspaces[0].exclusive=value;
+  const before=JSON.stringify(isolated);
+  check("exclusive proof "+String(value),requestPower(isolated,u,r,e).reason==="ownership_or_health"&&JSON.stringify(isolated)===before);
+ }
+ check("explicit no transfer",requestPower(powerState(),u,r,{...e,transferPending:false}).status==="queued");
  check("pinned workspace restart independent of global plane",requestPower(s,u,r,e).status==="queued");
  check("request retry idempotent",requestPower(s,u,r,e).replayed);
  check("conflicting retry denied",!requestPower(s,u,{...r,action:"shutdown"},e).ok);
