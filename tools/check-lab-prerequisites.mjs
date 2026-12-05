@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,mkdirSync,writeFileSync,lstatSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -11,8 +11,8 @@ function runCommand(command,args,options={}){
 function failureReason(result){
  return result.error?.code??(result.signal?'signal-'+result.signal:'exit-'+result.status);
 }
-function checkCommand(command){
- const result=runCommand(command,['--version']);
+function checkCommand(command,options={}){
+ const result=runCommand(command,['--version'],options);
  if(result.error||result.status!==0)return {ok:false,reason:failureReason(result)};
  const version=result.stdout.trim().split(/\r?\n/)[0];
  return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
@@ -38,6 +38,36 @@ function checkGit(){
   }finally{rmSync(dir,{recursive:true,force:true})}
  }catch(error){
   return {...version,ok:false,reason:'sha256-probe-'+(error.code??'failed')};
+ }
+}
+
+// Version output alone does not establish that tar can restore the bytes used
+// by the offline transfer. Probe only synthetic files in an owned directory.
+function checkTar(){
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^TAR_OPTIONS$/i.test(key)));
+ const version=checkCommand('tar',{env});
+ if(!version.ok)return version;
+ const fail=reason=>({...version,ok:false,reason});
+ try{
+  const dir=mkdtempSync(join(tmpdir(),'emergmesh-tar-probe-'));
+  try{
+   const payload=Buffer.from([0,65,10,255]);
+   mkdirSync(join(dir,'source'));
+   mkdirSync(join(dir,'restored'));
+   writeFileSync(join(dir,'source','probe.bin'),payload,{flag:'wx'});
+   const options={cwd:dir,env};
+   const create=runCommand('tar',['-cf','probe.tar','source'],options);
+   if(create.error||create.status!==0)return fail('tar-create-'+failureReason(create));
+   const extract=runCommand('tar',['-xf','probe.tar','-C','restored'],options);
+   if(extract.error||extract.status!==0)return fail('tar-extract-'+failureReason(extract));
+   const restored=join(dir,'restored','source','probe.bin');
+   const stat=lstatSync(restored);
+   if(!stat.isFile()||stat.size!==payload.length||!readFileSync(restored).equals(payload))
+    return fail('tar-content-mismatch');
+   return version;
+  }finally{rmSync(dir,{recursive:true,force:true})}
+ }catch(error){
+  return fail('tar-probe-'+(error.code??'failed'));
  }
 }
 
@@ -71,7 +101,7 @@ if(process.argv.length!==2){
  process.exitCode=2;
 }else{
  const node=checkNodeVersion();
- const checks={node,sqlite:await checkSQLite(),git:checkGit(),tar:checkCommand('tar')};
+ const checks={node,sqlite:await checkSQLite(),git:checkGit(),tar:checkTar()};
  const ok=Object.values(checks).every(check=>check.ok);
  console.log(JSON.stringify({schemaVersion:1,mode:'synthetic-offline-preflight',ok,checks},null,2));
  if(!ok)process.exitCode=1;
