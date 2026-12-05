@@ -10,6 +10,20 @@ This is a read-only integrity check, not a signature, authorization, content aud
 
 Focused acceptance: `node --test tools/verify-offline-candidate.test.mjs`.
 
+## Extract a verified copy on Linux
+
+Use a POSIX shell on the supported Linux lab platform. Only after the trusted verifier succeeds, assign `archive` and `destination` to the absolute paths of the verified tar and a new, nonexistent extraction directory whose parent already exists. Quote the actual values. Keep the archive outside the destination and use a stable, trusted directory without concurrent writers.
+
+```sh
+(
+  mkdir -- "$destination" || exit 1
+  tar -xf - -C "$destination" < "$archive" || exit 1
+  test -d "$destination/EmergMesh" || exit 1
+)
+```
+
+Require exit 0 from the entire block before entering `"$destination/EmergMesh"` and running acceptance. The input redirection treats the archive path literally, and non-recursive `mkdir` refuses even an existing empty destination. On failure, do not use any partial tree; retain the verified archive and choose a different fresh destination for a retry. This is not safe extraction of arbitrary archives.
+
 ## Extract a verified copy on Windows
 
 In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. Enter the absolute local drive paths when prompted, without surrounding quotes (for example, `C:\lab\verified copy\candidate.tar` and `C:\lab\extracted candidate`). Spaces, apostrophes, square brackets, and non-ASCII names are literal input characters. Node opens the verified archive as binary input and starts Windows tar in the destination directory, so tar does not have to interpret either absolute path. Choose a new, nonexistent extraction directory whose parent exists. Run only after verification succeeded; do not reuse even an empty destination. Use a trusted, stable lab directory without concurrent writers. Node's non-recursive directory creation fails if another process has already created the destination, but does not protect against later replacement or changes to the archive or parent directory.
