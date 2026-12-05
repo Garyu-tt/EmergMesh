@@ -313,7 +313,7 @@ test('removes candidate archive and partial manifest after manifest write failur
  fs.writeFileSync=(file,data,options)=>{
   if(path.basename(file)==='manifest.json'){
    require('node:assert/strict').equal(options.flag,'wx');
-   require('node:assert/strict').ok(fs.statSync(path.join(path.dirname(file),'EmergMesh-'++"JSON.stringify(commit)"+String.raw+'.tar')).size>0);
+   require('node:assert/strict').ok(fs.statSync(path.join(path.dirname(file),'EmergMesh-'+${JSON.stringify(commit)}+'.tar')).size>0);
    original(file,'partial',options);
    throw Object.assign(new Error('injected manifest write failure'),{code:'EIO'});
   }
