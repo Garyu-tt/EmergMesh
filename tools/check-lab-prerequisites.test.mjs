@@ -39,7 +39,8 @@ test('preflight succeeds from another cwd with matching version pin',t=>{
 });
 test('preflight reports a version mismatch without suppressing other checks',t=>{
  const checks=report(fixture(t,'0.0.0\n')(),1);
- assert.deepEqual(checks.node,{ok:false,required:'0.0.0',actual:process.versions.node});
+ assert.deepEqual(checks.node,{ok:false,required:'0.0.0',actual:process.versions.node,reason:'pin-mismatch'});
+ for(const key of ['git','tar'])assert.equal(checks[key].ok,true);
  assert.equal(checks.sqlite.ok,true);
 });
 test('preflight reports missing and malformed pins as structured failures',t=>{
