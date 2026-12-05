@@ -662,6 +662,34 @@ if(process.argv[2]==='race-child'){
    }finally{reopened.close()}
   });
  }
+ // The UTF-16 code-unit limit applies independently of database encoding
+ // and receipt lifecycle; a leading BOM is part of the claimant identity.
+ for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])for(const completed of [false,true])
+  test('claimant encoding boundary '+encoding+' '+(completed?'completed':'reserved'),t=>{
+   const path=fixture(t);seedEncoded(path,encoding);
+   const consumer='\uFEFF\uFFFD'+'😀'.repeat(63);
+   assert.equal(consumer.length,128);
+   const s=new ControlStore(path,handlers);
+   try{
+    assert.equal(s.execute(actor,req()).ok,true);
+    assert.deepEqual(s.reserveDelivery(event,consumer),{ok:true,state:'reserved'});
+    if(completed)assert.deepEqual(s.finishDelivery(event,consumer,receipt),{ok:true,replayed:false});
+   }finally{s.close()}
+   const reopened=new ControlStore(path,handlers);
+   try{
+    assert.deepEqual(reopened.reserveDelivery(event,consumer),{ok:true,state:completed?'delivered':'reconcile'});
+    if(completed)assert.deepEqual(reopened.finishDelivery(event,consumer,receipt),{ok:true,replayed:true});
+   }finally{reopened.close()}
+   const db=new DatabaseSync(path);
+   try{
+    db.exec('PRAGMA journal_mode=DELETE');
+    assert.deepEqual(Buffer.from(db.prepare('SELECT CAST(consumer AS BLOB) AS bytes FROM delivery_receipts').get().bytes),encodedText(encoding,consumer));
+    injectEncoded(db,'delivery_receipts','consumer',encodedText(encoding,consumer+'x'));
+   }finally{db.close()}
+   const bytes=readFileSync(path);
+   assert.throws(()=>new ControlStore(path,handlers),/invalid_delivery_receipt_consumer/);
+   assert.deepEqual(readFileSync(path),bytes);
+  });
  for(const version of [0,1])test('legacy v'+version+' refuses malformed UTF-8 state before migration',t=>{
   const path=fixture(t);seedEncoded(path,'UTF-8');
   const db=new DatabaseSync(path);
