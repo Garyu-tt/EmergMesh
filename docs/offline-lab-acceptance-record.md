@@ -114,7 +114,7 @@ Complete this record for the actual invocation from the reviewed checkout. Prese
 | Preserved checker stdout location | |
 | Preserved checker stderr location (note an actual empty stream) | |
 
-A nonzero or unverified checker exit, an invocation without both receipt paths, or missing checker evidence does not support lab PASS. Do not infer a checker result from the gate output.
+A nonzero or unverified checker exit, an invocation without both receipt paths, or missing checker evidence does not support lab PASS. Do not infer a checker result from the gate output. Record both checker exit `0` and the exact stdout JSON field `processExitVerified: true`; a successful JSON-only diagnostic does not emit that field.
 
 ### Optional raw receipt transfer inventory
 
