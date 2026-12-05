@@ -289,3 +289,26 @@ test('CLI completes short reads but rejects premature EOF even for a valid prefi
   assert.equal(readFileSync(target,'utf8'),bad);
  }
 });
+
+
+test('CLI assembles UTF-8 across short reads and rejects malformed diagnostic bytes',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'read.cjs');
+ const r=record();r.stages[0].futureDiagnostic={note:'é漢😀'};
+ const valid=Buffer.from(JSON.stringify(r)+'\n');
+ const broken=Buffer.from(valid),offset=valid.indexOf(Buffer.from('é'));
+ assert.ok(offset>=0);broken[offset]=0xff;
+ writeFileSync(side,'0\n');
+ writeFileSync(preload,[
+  "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync;let watched;",
+  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path==="+JSON.stringify(file)+")watched=fd;else if(fd===watched)watched=undefined;return fd;};",
+  "fs.readSync=(fd,buf,off,len,pos)=>read(fd,buf,off,fd===watched?Math.min(len,1):len,pos);",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ writeFileSync(file,valid);const ok=invoke();assert.ifError(ok.error);assert.equal(ok.status,0,ok.stderr);
+ assert.equal(JSON.parse(ok.stdout).processExitVerified,true);assert.deepEqual(readFileSync(file),valid);
+ writeFileSync(file,broken);const refused=invoke();assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+ assert.equal(refused.stdout,'');assert.deepEqual(readFileSync(file),broken);assert.equal(readFileSync(side,'utf8'),'0\n');
+});
