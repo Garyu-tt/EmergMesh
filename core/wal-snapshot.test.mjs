@@ -99,6 +99,32 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.deepEqual(await restored.handle(context,freeze),{ok:true,replayed:true,workspace:committed});
   } finally {restored.close()}
   withDb(artifact,{readOnly:true},db => assert.deepEqual(persisted(db),firstState));
+  // A legitimate new command against the older restored image must fork its
+  // history without altering the later image, even at the same revision.
+  const laterBytes=readFileSync(laterArtifact);
+  const forkThaw={...thaw,requestId:'fork-only'};
+  const fork=openWorkspaceGateway(artifact,{verifyPrincipal});
+  try {
+   assert.deepEqual(await fork.handle(context,forkThaw),{ok:true,replayed:false,workspace:thawed});
+   assert.deepEqual(await fork.handle(context,get),{ok:true,workspace:thawed});
+   assert.deepEqual(await fork.handle(context,forkThaw),{ok:true,replayed:true,workspace:thawed});
+  } finally {fork.close()}
+  withDb(artifact,{readOnly:true},db => {
+   assert.equal(revision(db),2);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+   const forked=persisted(db);
+   for (let i=0;i<forked.journal.length;i++) {
+    const rows=forked.journal[i];
+    assert.equal(rows.length,2);
+    assert.deepEqual(rows[0],firstState.journal[i][0]);
+    assert.equal(rows[1].revision,2);
+    assert.equal(rows[1].kind,'workspace.thaw');
+    assert.notEqual(rows[1].id,laterState.journal[i][1].id);
+   }
+   assert.deepEqual(forked.receipts,firstState.receipts);
+  });
+  assert.deepEqual(readFileSync(laterArtifact),laterBytes,'forked write cannot change later image bytes');
   withDb(laterArtifact,{readOnly:true},db => {
    assert.equal(revision(db),2);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
