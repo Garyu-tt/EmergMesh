@@ -89,6 +89,41 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('canonical cycles are refused explicitly while shared subobjects replay',t=>{
+  const path=fixture(t);
+  const object={};object.self=object;
+  const array=[];array.push(array);
+  const mixed={};mixed.array=[mixed];
+  const reverse=[];reverse.push({reverse});
+  const cycles=[object,array,mixed,reverse];
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{state.args=args;return {ok:true}}};
+  const invalidJson=e=>e.constructor===Error&&e.message==='invalid_json';
+  for(const value of cycles)assert.throws(()=>new ControlStore(path,{...opts,initial:value}),invalidJson);
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'cycle',kind:'test',expectedRevision:0,args:{}};
+  for(const value of cycles)assert.deepEqual(s.execute(actor,{...command,args:value}),{ok:false,reason:'invalid_payload'});
+  assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  const shared={x:1};
+  assert.equal(s.execute(actor,{...command,args:{a:shared,b:shared}}).revision,1);
+  assert.equal(s.execute(actor,{...command,args:{a:{x:1},b:{x:1}}}).replayed,true);
+  assert.deepEqual(s.snapshot().state,{args:{a:{x:1},b:{x:1}}});
+  assert.equal(s.pending().length,1);
+ });
+ for(const location of ['state','result'])test('canonical cycle in transition '+location+' rolls back',t=>{
+  const path=fixture(t);let malformed=true;
+  const opts={initial:{},authorize:()=>true,transition:state=>{
+   const value={};if(malformed)value.self=value;
+   state.value=location==='state'?value:{};
+   return {ok:true,value:location==='result'?value:{}};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'cycle',kind:'test',expectedRevision:0,args:{}};
+  assert.throws(()=>s.execute(actor,command),e=>e.constructor===Error&&e.message==='invalid_json');
+  assert.deepEqual(s.snapshot(),{revision:0,state:{}});assert.deepEqual(s.pending(),[]);
+  const db=inspect(t,path);assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  malformed=false;assert.equal(s.execute(actor,command).revision,1);
+  assert.equal(s.execute(actor,command).replayed,true);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
