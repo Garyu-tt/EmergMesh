@@ -108,6 +108,9 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.deepEqual(await fork.handle(context,forkThaw),{ok:true,replayed:false,workspace:thawed});
    assert.deepEqual(await fork.handle(context,get),{ok:true,workspace:thawed});
    assert.deepEqual(await fork.handle(context,forkThaw),{ok:true,replayed:true,workspace:thawed});
+   // The same transition from the other generation is not a local replay.
+   assert.deepEqual(await fork.handle(context,thaw),{ok:false,reason:'conflict'});
+   assert.deepEqual(await fork.handle(context,get),{ok:true,workspace:thawed});
   } finally {fork.close()}
   withDb(artifact,{readOnly:true},db => {
    assert.equal(revision(db),2);
@@ -136,6 +139,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
    assert.deepEqual(await later.handle(context,freeze),{ok:true,replayed:true,workspace:committed});
    assert.deepEqual(await later.handle(context,thaw),{ok:true,replayed:true,workspace:thawed});
+   assert.deepEqual(await later.handle(context,forkThaw),{ok:false,reason:'conflict'});
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
   } finally {later.close()}
   withDb(laterArtifact,{readOnly:true},db => assert.deepEqual(persisted(db),laterState));
