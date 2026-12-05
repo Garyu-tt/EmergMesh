@@ -462,6 +462,29 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,handlers),/invalid_journal_revision/);
   assert.deepEqual(readFileSync(path),bytes);
  });
+ test('reopen refuses a fractional middle revision despite matching count and maximum',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   for(let i=0;i<3;i++){
+    const command=req('move-'+i,i);
+    command.args.epoch=i+1;
+    assert.equal(s.execute(actor,command).revision,i+1);
+   }
+  }finally{s.close()}
+  new ControlStore(path,handlers).close();
+  const db=new DatabaseSync(path);
+  try{
+   db.exec("PRAGMA journal_mode=DELETE; UPDATE operations SET revision=1.5 WHERE revision=2; UPDATE outbox SET revision=1.5 WHERE revision=2");
+   for(const table of ['operations','outbox']){
+    const row=db.prepare('SELECT COUNT(*) AS n, MAX(revision) AS max FROM '+table).get();
+    assert.equal(row.n,3);
+    assert.equal(row.max,3);
+   }
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_journal_revision/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
  test('v1 missing history is refused before migration',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   try{
