@@ -222,3 +222,16 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('failed native status is representable and cannot wrap to process success',()=>{
+ for(const [native,wanted] of [[1,1],[7,7],[255,255],[256,1],[512,1],[257,1],[0x40000000,1],[-1,1],[null,1],[1.5,1]]){
+  let report,calls=0;
+  const errors=[];
+  const status=runAcceptance({runStage:()=>{calls++;return {status:native}},log:()=>{},error:s=>errors.push(s),report:r=>{report=r}});
+  assert.equal(status,wanted,`native status ${native}`);
+  assert.equal(report.exitCode,wanted);
+  assert.equal(calls,1);
+  assert.deepEqual(report.stages.map(s=>s.status),['fail',...Array(6).fill('not_run')]);
+  assert.match(errors[0],new RegExp('exit '+String(native).replace('.','\\.')+'\\)'));
+ }
+});
