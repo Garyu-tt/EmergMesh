@@ -51,8 +51,16 @@ async function walkthrough() {
  const verifyPrincipal = context => principals.get(context);
  const tempRoot = realpathSync(tmpdir());
  const prefix = 'emergmesh-walkthrough-';
- const dir = realpathSync(mkdtempSync(join(tempRoot,prefix)));
- if (dirname(dir) !== tempRoot || !basename(dir).startsWith(prefix)) throw Error('unexpected temporary directory');
+ const created = mkdtempSync(join(tempRoot,prefix));
+ let dir;
+ try {
+  dir = realpathSync(created);
+  if (dirname(dir) !== tempRoot || !basename(dir).startsWith(prefix)) throw Error('unexpected temporary directory');
+ } catch (error) {
+  // Remove only the path returned by mkdtempSync, not an untrusted resolved path.
+  rmSync(created,{recursive:true,force:true});
+  throw error;
+ }
  const database = join(dir,'workspace.sqlite');
  let gateway;
  let results;
