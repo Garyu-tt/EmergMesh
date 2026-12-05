@@ -14,10 +14,13 @@ Copy this record for one disposable **synthetic** lab candidate. Use the [operat
 | Linux `Run all offline acceptance gates` and `Repeat offline acceptance from clean source` outcomes and evidence (same selected attempt) | |
 | Prior failed or interrupted attempts (separate run/attempt/job, first error and evidence location; attach history if needed) | |
 | Exported tar basename, size in bytes and independently recorded SHA-256 | |
-| Copied tar digest, embedded commit and trusted verifier result | |
+| Separately trusted expected commit and SHA-256 (record reference, outside the copied manifest) | |
+| Reviewed verifier checkout commit and tool path (or trusted verifier file digest and review reference) | |
+| Actual copied tar digest, embedded commit and byte count | |
+| Trusted verifier command, exit status and raw output location | |
 | Lab platform and exact Node, Git and tar versions | |
 
-The checksum is for the specific transferred tar, not a separate CI export. Do not take the expected checksum or commit solely from the received manifest. If copied bytes or embedded commit do not match the trusted record, stop before extraction and mark the lab **BLOCKED**.
+The checksum is for the specific transferred tar, not a separate CI export. Record the expected pins before verification and the observed values afterwards; keep the verifier's own reviewed identity separate from the candidate commit. If using the documented legacy manual check, record the trusted Git/tool versions, commands, exit results and evidence instead, and mark the newer verifier NOT RUN. Do not claim automated verification from a manual comparison. Do not take the expected checksum or commit solely from the received manifest. If copied bytes or embedded commit do not match the trusted record, stop before extraction and mark the lab **BLOCKED**.
 
 ## Independent clean-source run
 
