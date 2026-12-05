@@ -287,13 +287,36 @@ test('documented Windows post-tar root gate requires a directory',t=>{
  assert.ok(command,'documented Windows root gate missing');
  const root=mkdtempSync(join(tmpdir(),'emergmesh-root-gate-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
- const good=join(root,"correct [copy] O'Brien"),wrong=join(root,'wrong'),file=join(root,'file');
- for(const path of [good,wrong,file])mkdirSync(path);
+ const good=join(root,"correct [copy] O'Brien"),wrong=join(root,'wrong'),file=join(root,'file'),link=join(root,'link');
+ for(const path of [good,wrong,file,link])mkdirSync(path);
  mkdirSync(join(good,'EmergMesh'));mkdirSync(join(wrong,'WrongRoot'));
  writeFileSync(join(file,'EmergMesh'),'not a directory');
- for(const [path,status] of [[good,0],[wrong,1],[file,1],[join(root,'missing'),1]]){
+ symlinkSync(join(good,'EmergMesh'),join(link,'EmergMesh'),process.platform==='win32'?'junction':'dir');
+ assert.ok(lstatSync(join(link,'EmergMesh')).isSymbolicLink());
+ for(const [path,status] of [[good,0],[wrong,1],[file,1],[join(root,'missing'),1],[link,1]]){
   const result=spawnSync(process.execPath,['-e',command[1],'--',path],{encoding:'utf8',timeout:10000,windowsHide:true});
   assert.ifError(result.error);assert.equal(result.status,status,result.stderr);
  }
  assert.equal(readFileSync(join(file,'EmergMesh'),'utf8'),'not a directory');
+});
+
+test('documented Linux extraction refuses an archive with a symlink root',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t);
+ const repo=join(f.dir,'..','repo');
+ mkdirSync(join(repo,'OtherRoot'));
+ writeFileSync(join(repo,'OtherRoot','marker'),'synthetic');
+ symlinkSync('OtherRoot',join(repo,'EmergMesh'),'dir');
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,timeout:10000});
+ git('add','.');git('commit','-qm','synthetic link root');
+ const archive=join(f.dir,'link-root.tar'),destination=join(f.dir,'link-root');
+ git('archive','--format=tar','--output='+archive,'HEAD');
+ const before=readFileSync(archive);
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const block=guide.match(/## Extract a verified copy on Linux\r?\n[\s\S]*?```sh\r?\n([\s\S]*?)\r?\n```/);
+ assert.ok(block,'documented Linux shell block missing');
+ const result=spawnSync('sh',['-c',block[1]],{env:{...process.env,archive,destination},encoding:'utf8',timeout:15000});
+ assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+ assert.ok(lstatSync(join(destination,'EmergMesh')).isSymbolicLink());
+ assert.equal(readFileSync(join(destination,'OtherRoot','marker'),'utf8'),'synthetic');
+ assert.deepEqual(readFileSync(archive),before);
 });
