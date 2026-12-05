@@ -117,3 +117,30 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI scopes duplicate keys to each nested diagnostic object',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-nested-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const base=JSON.stringify(record()).slice(0,-1);
+ // Braces and escaped quotes in strings must not affect the object stack.
+ const note=JSON.stringify('literal } { "key": \\');
+ const cases=[
+  [',"diagnostics":[{"key":1,"note":'+note+'},{"key":2,"child":{"key":3}}]}',true],
+  [',"diagnostics":[{"key":1,"k\\u0065y":2}]}',false],
+  [',"diagnostics":{"key":1,"child":{"key":2},"key":3}}',false],
+  [',"diagnostics":[{"note":'+note+',"child":{"key":1,"key":2}}]}',false],
+ ];
+ for(const [suffix,pass] of cases){
+  const source=base+suffix;
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',timeout:5000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+  assert.equal(readFileSync(file,'utf8'),source);
+ }
+});
