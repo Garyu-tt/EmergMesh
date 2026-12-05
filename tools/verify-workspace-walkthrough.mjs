@@ -51,16 +51,36 @@ function journalEvidence(database) {
 // loading and a new opaque principal token rule out reusing an in-process cache.
 async function replayWorker(moduleUrl) {
  const {openWorkspaceGateway}=await import(moduleUrl);
+ const {default:assert}=await import('node:assert/strict');
  const token=Object.freeze({});
  const kinds=['workspace.get','workspace.freeze','workspace.thaw'];
- const principal={id:'operator-red',tenant:'red',grants:kinds.map(kind=>({kind,workspaceId:'lab-red'}))};
+ const fullGrants=kinds.map(kind=>({kind,workspaceId:'lab-red'}));
+ const readGrants=[fullGrants[0],{kind:kinds[0],workspaceId:'lab-blue'}];
+ let principal={id:'operator-red',tenant:'red',grants:readGrants};
  const gateway=openWorkspaceGateway('workspace.sqlite',{verifyPrincipal:ctx=>ctx===token?principal:undefined});
  let evidence;
  try {
   const common={version:1,workspaceId:'lab-red'};
-  const freeze=await gateway.handle(token,{...common,kind:kinds[1],requestId:'lab-freeze',expectedEpoch:1});
-  const thaw=await gateway.handle(token,{...common,kind:kinds[2],requestId:'lab-thaw',expectedEpoch:2});
+  const freezeRequest={...common,kind:kinds[1],requestId:'lab-freeze',expectedEpoch:1};
+  const thawRequest={...common,kind:kinds[2],requestId:'lab-thaw',expectedEpoch:2};
+  const denied={ok:false,reason:'denied'};
+  assert.deepEqual(await gateway.handle(token,freezeRequest),denied);
+  assert.deepEqual(await gateway.handle(token,thawRequest),denied);
+  assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0],workspaceId:'lab-blue'}),denied);
   const current=await gateway.handle(token,{...common,kind:kinds[0]});
+  assert.deepEqual(await gateway.handle(token,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[current.workspace]});
+  principal={...principal,grants:fullGrants};
+  // A different actor in the same tenant has all grants but must not receive
+  // the original actor's historical results for these now-stale commands.
+  const authorized=principal;
+  principal={...authorized,id:'operator-red-other'};
+  assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
+  assert.deepEqual(await gateway.handle(token,freezeRequest),{ok:false,reason:'conflict'});
+  assert.deepEqual(await gateway.handle(token,thawRequest),{ok:false,reason:'conflict'});
+  principal=authorized;
+  const freeze=await gateway.handle(token,freezeRequest);
+  const thaw=await gateway.handle(token,thawRequest);
+  assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
   evidence={pid:process.pid,freeze,thaw,current};
  } finally {gateway.close()}
  console.log(JSON.stringify(evidence));
