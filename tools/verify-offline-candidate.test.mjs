@@ -1118,7 +1118,13 @@ for(const objectFormat of ['sha1','sha256']) test(`same commit does not substitu
  const alternateValid=f.run(f.commit,hash);assert.ifError(alternateValid.error);assert.equal(alternateValid.status,0,alternateValid.stderr);
  assert.deepEqual(JSON.parse(alternateValid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:hash,bytes:alternate.length});
  assert.deepEqual(readFileSync(f.archive),alternate);assert.deepEqual(readFileSync(f.manifest),alternateManifest);
- writeFileSync(f.archive,f.bytes);writeFileSync(f.manifest,original);
+ // Reverse the substitution: the original bytes cannot satisfy the alternate pin.
+ writeFileSync(f.archive,f.bytes);
+ f.refuse(f.run(f.commit,hash),/archive digest mismatch/);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),alternateManifest);
+ f.refuse(f.run(),/manifest mismatch/);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),alternateManifest);
+ writeFileSync(f.manifest,original);
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
  assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),original);
