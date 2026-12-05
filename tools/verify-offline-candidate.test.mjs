@@ -1077,3 +1077,25 @@ for(const objectFormat of ['sha1','sha256']) test(`rejects a distinct real commi
  const restored=f.run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.deepEqual(JSON.parse(restored.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+for(const objectFormat of ['sha1','sha256']) test(`requires the peeled commit rather than an annotated tag object (${objectFormat})`,t=>{
+ const f=fixture(t,objectFormat),original=readFileSync(f.manifest),repo=join(f.dir,'..','repo');
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('-c','tag.gpgsign=false','tag','-a','fixture-tag','-m','annotated fixture');
+ const tag=git('rev-parse','fixture-tag');
+ assert.notEqual(tag,f.commit);assert.equal(git('cat-file','-t',tag),'tag');
+ assert.equal(git('rev-parse','fixture-tag^{commit}'),f.commit);
+ const alias='EmergMesh-'+tag+'.tar',aliasPath=join(f.dir,alias);
+ git('archive','--format=tar','--prefix=EmergMesh/','--output='+aliasPath,tag);
+ const candidate=readFileSync(aliasPath),hash=createHash('sha256').update(candidate).digest('hex');
+ const probe=spawnSync('git',['get-tar-commit-id'],{input:candidate,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(probe.error);assert.equal(probe.status,0,probe.stderr);assert.equal(probe.stdout.trim(),f.commit);
+ f.m.commit=tag;f.m.archive=alias;f.m.bytes=candidate.length;f.m.sha256=hash;f.save();
+ const manifest=readFileSync(f.manifest);
+ f.refuse(f.run(tag,hash),/embedded commit mismatch/);
+ assert.deepEqual(readFileSync(aliasPath),candidate);assert.deepEqual(readFileSync(f.manifest),manifest);
+ f.m.commit=f.commit;f.m.archive='EmergMesh-'+f.commit+'.tar';writeFileSync(f.archive,candidate);f.save();
+ const valid=f.run(f.commit,hash);assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:hash,bytes:candidate.length});
+ writeFileSync(f.archive,f.bytes);writeFileSync(f.manifest,original);rmSync(aliasPath);
+});
