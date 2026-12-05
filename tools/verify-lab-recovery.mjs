@@ -1,7 +1,7 @@
 // Synthetic operator drill only. Never accepts paths, inventory, or secrets.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,truncateSync,writeFileSync} from 'node:fs';
+import {constants,copyFileSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readlinkSync,realpathSync,renameSync,rmSync,statSync,symlinkSync,truncateSync,writeFileSync} from 'node:fs';
 import {basename,dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
@@ -154,6 +154,22 @@ try{
  assert.deepEqual(durableRows(restored),durableSnapshot,'restored rows must match the backup boundary');
  assert.throws(()=>copyVerified(alteredTransfer,restored,artifactDigest),{code:'EEXIST'});
  assert.equal(sha256(readFileSync(restored)),artifactDigest,'exclusive copy must preserve the existing verified destination');
+ // POSIX symbolic links (including dangling ones) must not be followed or
+ // removed by exclusive copy. Windows symlink creation may require privileges.
+ if(process.platform!=='win32'){
+  const linked=join(isolated,'linked.sqlite');
+  const missing=join(isolated,'missing.sqlite');
+  for(const target of [restored,missing]){
+   symlinkSync(target,linked,'file');
+   assert.throws(()=>copyVerified(artifact,linked,artifactDigest),{code:'EEXIST'});
+   assert.throws(()=>copyVerified(alteredTransfer,linked,artifactDigest),{code:'EEXIST'});
+   assert.ok(lstatSync(linked).isSymbolicLink());
+   assert.equal(readlinkSync(linked),target);
+   assert.equal(existsSync(missing),false);
+   assert.equal(sha256(readFileSync(restored)),artifactDigest);
+   rmSync(linked);
+  }
+ }
  withDelivery(restored,store=>{
   assert.deepEqual(store.pending().map(row),[pendingEvent]);
   assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reconcile'});
