@@ -159,3 +159,37 @@ test('real Git SHA-256 preflight ignores caller repository and config overrides'
  assert.equal(existsSync(caller),false);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('preflight fails closed when SQLite is disabled without suppressing other probes',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-disabled-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools');mkdirSync(tools);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node+'\n');
+ const invoke=(args,status)=>{
+  const result=spawnSync(process.execPath,[...args,script],{
+   cwd:root,encoding:'utf8',timeout:30_000,windowsHide:true,killSignal:'SIGKILL'
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,status,result.stderr);
+  const value=JSON.parse(result.stdout);
+  assert.equal(value.schemaVersion,1);
+  assert.equal(value.mode,'synthetic-offline-preflight');
+  assert.equal(value.ok,status===0);
+  assert.equal(value.ok,Object.values(value.checks).every(check=>check.ok));
+  assert.deepEqual(Object.keys(value.checks),['node','sqlite','git','tar']);
+  for(const key of ['node','git','tar'])assert.equal(value.checks[key].ok,true,key);
+  return value.checks;
+ };
+ const before=invoke([],0);
+ assert.equal(before.sqlite.ok,true);
+ assert.ok(before.sqlite.version);
+ const disabled=invoke(['--no-experimental-sqlite'],1);
+ assert.deepEqual(disabled.sqlite,{ok:false,reason:'ERR_UNKNOWN_BUILTIN_MODULE'});
+ for(const key of ['node','git','tar'])assert.deepEqual(disabled[key],before[key]);
+ assert.deepEqual(invoke([],0),before);
+ assert.deepEqual(readdirSync(root).sort(),['.node-version','tools']);
+ assert.deepEqual(readdirSync(tools),['check-lab-prerequisites.mjs']);
+});
