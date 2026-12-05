@@ -152,3 +152,39 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+test('refuses FIFO and symlink substitutions at candidate open on Linux',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t),preload=join(f.dir,'open-fault.mjs');
+ writeFileSync(preload,`
+import fs from 'node:fs/promises';
+import {renameSync,symlinkSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+const open=fs.open;
+fs.open=async function(path,...args){
+ if(String(path)===process.env.EMERGMESH_FAULT_PATH){
+  const original=String(path)+'.original';
+  renameSync(path,original);
+  if(process.env.EMERGMESH_FAULT_KIND==='fifo')execFileSync('mkfifo',[String(path)]);
+  else symlinkSync(original,path);
+ }
+ return open.call(this,path,...args);
+};
+syncBuiltinESMExports();
+`);
+ for(const path of [f.manifest,f.archive]){
+  const before=readFileSync(path),original=path+'.original';
+  for(const kind of ['fifo','symlink']){
+   try{
+    const result=f.run(undefined,undefined,{env:{...process.env,EMERGMESH_FAULT_PATH:path,EMERGMESH_FAULT_KIND:kind},args:['--import',pathToFileURL(preload).href]});
+    f.refuse(result,kind==='fifo'?/file changed/:/ELOOP/);
+    assert.ok(kind==='fifo'?lstatSync(path).isFIFO():lstatSync(path).isSymbolicLink());
+    assert.deepEqual(readFileSync(original),before);
+   }finally{
+    if(existsSync(original)){rmSync(path);renameSync(original,path);}
+   }
+   const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+   assert.deepEqual(readFileSync(path),before);
+  }
+ }
+});
