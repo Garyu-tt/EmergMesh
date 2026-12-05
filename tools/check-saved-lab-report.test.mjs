@@ -157,3 +157,28 @@ test('CLI requires exact root version and exit-code literals',t=>{
   const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
  }
 });
+
+
+test('CLI binds exact header literals to decoded root keys, not nested decoys',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-root-key-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const escaped=JSON.stringify(record()).replace('"schemaVersion":1','"schema\\u0056ersion":1').replace('"exitCode":0','"exit\\u0043ode":0');
+ assert.notEqual(escaped,JSON.stringify(record()));
+ const decoy='"futureDiagnostic":{"schemaVersion":1.0,"exitCode":1e-999},';
+ const valid='{'+decoy+escaped.slice(1);
+ writeFileSync(file,valid);
+ const accepted=invoke();assert.ifError(accepted.error);assert.equal(accepted.status,0,accepted.stderr);
+ assert.equal(readFileSync(file,'utf8'),valid);
+ for(const [before,after] of [
+  ['"schema\\u0056ersion":1','"schema\\u0056ersion":1.0000000000000001'],
+  ['"exit\\u0043ode":0','"exit\\u0043ode":-1e-999'],
+ ]){
+  const source=valid.replace(before,after);assert.notEqual(source,valid);
+  writeFileSync(file,source);
+  const refused=invoke();assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,/invalid report header literal/);
+  assert.equal(readFileSync(file,'utf8'),source);
+ }
+});
