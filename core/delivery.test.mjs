@@ -59,3 +59,25 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('invalid delivery verifier and consumer arguments never touch SQL or a receipt',t=>{
+ const db=fixture(t);
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const never=()=>{throw Error('unexpected verifier')};
+ const badArgs=[...[null,undefined,true,{},'verify'].map(v=>[v,'worker']),
+  ...[null,undefined,0,{},'', 'x'.repeat(129),'bad\0id','\ud800'].map(c=>[never,c])];
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ for(const phase of ['before','reserved','completed']){
+  const before=snapshot();
+  for(const [v,c] of badArgs){
+   for(const target of [noSQL,db]){
+    assert.deepEqual(reserveDelivery(target,v,event,c),rejected);
+    assert.deepEqual(finishDelivery(target,v,event,c,digest),rejected);
+   }
+  }
+  assert.deepEqual(snapshot(),before);
+  if(phase==='before')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  if(phase==='reserved')assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ }
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+});
