@@ -34,7 +34,7 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
    const parts=target.split(sep);
    // On Windows, a target on another drive can remain absolute after relative().
-   return isAbsolute(target)||parts[0]==='..'||parts.some(p=>forbidden.has(p.toLowerCase()))||/\.(test|spec)\.[cm]?[jt]sx?$/i.test(target);
+   return isAbsolute(target)||parts[0]==='..'||parts.some(p=>forbidden.has(p.toLowerCase()))||/\.(test|spec)\.[cm]?[jt]sx?$/i.test(target)||(/^require\b/.test(match[0])&&/\.(test|spec)$/i.test(target));
   }))violations.push(relative(root,path)+' -> '+spec);
  }
 }
