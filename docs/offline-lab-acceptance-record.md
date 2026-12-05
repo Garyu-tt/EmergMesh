@@ -69,6 +69,19 @@ Record the extracted directory was a fresh copy without .git, the final command 
 
 Where included, record the extended thaw evidence: cross-tenant denial despite target grant, stale-epoch denial, desired-state thaw and reopen/replay, denial of both fresh and replayed thaw after selective grant revocation, preserved read and historical freeze replay, restored thaw replay and final scoped state. For older candidates mark absent checks NOT RUN. No actual workspace start is tested. Where the walkthrough includes the `journal` evidence, require revision 2, exactly two operations and two pending outbox rows, with zero delivery receipts; record NOT RUN if absent. This confirms only synthetic durable intent, not external delivery.
 
+### Record standalone recovery evidence
+
+For the selected candidate, record each observation and its raw evidence location separately. A passing recovery stage alone does not establish which individual observations were exercised. Mark absent checks NOT RUN; do not reconstruct evidence or infer live recovery.
+
+| Recovery observation | Status | Evidence |
+| --- | --- | --- |
+| Restored synthetic copy opens without the original database path | NOT RUN | |
+| Unresolved delivery remains in reconciliation | NOT RUN | |
+| Historical replay does not duplicate the command | NOT RUN | |
+| Incomplete synthetic transfer is refused before opening SQLite (where supported) | NOT RUN | |
+
+These observations do not authorize restoring any real database or imply physical power-loss recovery.
+
 ### Record the first failure before comparing candidates
 
 For each failed run, record the exact commit, OS, workflow step, first
