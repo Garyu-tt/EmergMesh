@@ -418,6 +418,51 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL retry succeeds when a separate reader releases after observed BUSY',async t=>{
+  const path=fixture(t);
+  let reader=new DatabaseSync(path);
+  try{
+   reader.exec('CREATE TABLE probe(value INTEGER); INSERT INTO probe VALUES(42); BEGIN');
+   assert.equal(reader.prepare('SELECT value FROM probe').get().value,42);
+   const childCode=`import {DatabaseSync} from 'node:sqlite';
+import {requireWal} from ${JSON.stringify(new URL('./sqlite-wal.mjs',import.meta.url).href)};
+const db=new DatabaseSync(process.argv[1]);
+try{
+ requireWal({exec:sql=>db.exec(sql),prepare:sql=>({get(){
+  try{return db.prepare(sql).get()}catch(e){
+   if(e.code==='ERR_SQLITE_ERROR'&&e.errcode===5)console.log('busy');
+   throw e;
+  }
+ }})});
+ console.log('wal:'+db.prepare('PRAGMA busy_timeout').get().timeout);
+}finally{db.close()}`;
+   const child=spawn(process.execPath,['--input-type=module','-e',childCode,path],{
+    timeout:10000,windowsHide:true,
+   });
+   let output='',diagnostic='',released=false;
+   await new Promise((resolve,reject)=>{
+    child.stdout.setEncoding('utf8').on('data',chunk=>{
+     output+=chunk;
+     if(!released&&output.includes('busy\n')){
+      try{reader.exec('COMMIT');released=true}catch(error){child.kill();reject(error)}
+     }
+    });
+    child.stderr.setEncoding('utf8').on('data',chunk=>{diagnostic+=chunk});
+    child.once('error',reject);
+    child.once('close',(code,signal)=>{
+     if(code!==0||signal)reject(Error(`WAL child failed: ${code}/${signal}: ${diagnostic}`));
+     else resolve();
+    });
+   });
+   assert.equal(released,true,'no real BUSY observed before reader release');
+   assert.match(output,/^(?:busy\n)+wal:5000\n$/);
+   reader.close();reader=null;
+   reader=new DatabaseSync(path);
+   assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(reader.prepare('SELECT value FROM probe').get().value,42);
+   assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{reader?.close()}
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
