@@ -895,14 +895,16 @@ fs.open=async function(path,...args){
  if(path!==${JSON.stringify(f.archive)})return fd;
  const stream=fd.createReadStream.bind(fd),close=fd.close.bind(fd);
  let closing=false;
- fd.createReadStream=function(...args){
-  const real=stream(...args);
+ fd.createReadStream=function(options){
+  const real=stream({...options,highWaterMark:128});
   return (async function*(){
-   let read=0,sent=0;
+   let read=0,sent=0,chunks=0;
    for await(const chunk of real){
-    const part=mode==='empty'?chunk.subarray(0,0):mode==='short'&&!read?chunk.subarray(1):mode==='corrupt'&&!read?Buffer.from(chunk):chunk;
-    if(mode==='corrupt'&&!read)part[0]^=1;
-    read+=chunk.length;sent+=part.length;
+    const corrupt=(mode==='corrupt'&&chunks===0)||(mode==='late-corrupt'&&chunks===1);
+    if(chunks===1)record('second-chunk');
+    const part=mode==='empty'?chunk.subarray(0,0):mode==='short'&&!read?chunk.subarray(1):corrupt?Buffer.from(chunk):chunk;
+    if(corrupt)part[0]^=1;
+    chunks++;read+=chunk.length;sent+=part.length;
     if(part.length)yield part;
    }
    record('eof:'+read+':'+sent);
@@ -913,11 +915,11 @@ fs.open=async function(path,...args){
 };
 syncBuiltinESMExports();
 `);
- for(const [mode,sent] of [['ok',f.bytes.length],['short',f.bytes.length-1],['empty',0],['corrupt',f.bytes.length],['ok',f.bytes.length]]){
+ for(const [mode,sent] of [['ok',f.bytes.length],['short',f.bytes.length-1],['empty',0],['corrupt',f.bytes.length],['late-corrupt',f.bytes.length],['ok',f.bytes.length]]){
   const r=f.run(undefined,undefined,{env:{...process.env,EM_TEST_SHORT_STREAM:mode},args:['--import',pathToFileURL(preload).href]});
   if(mode!=='ok')f.refuse(r,/archive digest mismatch/);
   else {assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});}
-  assert.equal(readFileSync(trace,'utf8'),`eof:${f.bytes.length}:${sent}\n`+(mode==='ok'?'probe\nclosed\n':'closed\n'));rmSync(trace);
+  assert.equal(readFileSync(trace,'utf8'),`second-chunk\neof:${f.bytes.length}:${sent}\n`+(mode==='ok'?'probe\nclosed\n':'closed\n'));rmSync(trace);
   assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
