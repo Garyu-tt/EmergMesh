@@ -63,18 +63,35 @@ if (-not (Test-Path -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') 
 if ($gateExit -ne 0) { throw "Offline gates or capture exited $gateExit; retain the raw receipt." }
 ```
 
-POSIX shell:
+POSIX shell: use the same byte-preserving native capture. A missing child status leaves incomplete evidence rather than a shell-generated gate status.
 
 ```sh
 (
   mkdir ../evidence || exit 1
-  if node tools/run-lab-checks.mjs --report > ../evidence/gates.json 2> ../evidence/gates.stderr; then
-    gate_exit=0
-  else
-    gate_exit=$?
-  fi
-  printf '%s\n' "$gate_exit" > ../evidence/exit-code.txt || exit 1
-  exit "$gate_exit"
+  node --input-type=commonjs - ../evidence <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const directory = process.argv[2];
+let status;
+const out = fs.openSync(path.join(directory, 'gates.json'), 'wx');
+try {
+  const err = fs.openSync(path.join(directory, 'gates.stderr'), 'wx');
+  try {
+    const run = spawnSync(process.execPath, ['tools/run-lab-checks.mjs', '--report'],
+                         {stdio: ['ignore', out, err], windowsHide: true});
+    if (run.error) throw run.error;
+    if (!Number.isInteger(run.status)) throw Error('Offline checks did not return an exit code');
+    status = run.status;
+  } finally {
+    fs.closeSync(err);
+  }
+} finally {
+  fs.closeSync(out);
+}
+fs.writeFileSync(path.join(directory, 'exit-code.txt'), `${status}\n`, {flag: 'wx'});
+process.exitCode = status;
+NODE
 )
 ```
 
