@@ -19,6 +19,8 @@ export function checkReport(report,expectedNode) {
  for (const [index,name] of stages.entries()) {
   if (report.stages[index]?.name!==name || report.stages[index]?.status!=='pass')
    throw Error('expected passed stage: '+name);
+  if (Object.hasOwn(report.stages[index],'failureKind'))
+   throw Error('passed stage contains failure metadata: '+name);
  }
  return {ok:true,node:expectedNode,passedStages:stages.length};
 }
