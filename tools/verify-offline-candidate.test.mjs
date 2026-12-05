@@ -1002,8 +1002,9 @@ syncBuiltinESMExports();
  assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
 
-test('embedded Git reads the exact archive handle used for hashing',t=>{
- const f=fixture(t),original=readFileSync(f.manifest);
+for(const objectFormat of ['sha1','sha256']) test(`embedded Git reads the exact archive handle used for hashing (${objectFormat})`,t=>{
+ const f=fixture(t,objectFormat),original=readFileSync(f.manifest);
+ assert.equal(f.commit.length,objectFormat==='sha1'?40:64);
  const trace=join(f.dir,'archive-fd.jsonl'),preload=join(f.dir,'trace-archive-fd.mjs');
  writeFileSync(preload,`import fs from 'node:fs/promises';
 import cp from 'node:child_process';
