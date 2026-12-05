@@ -58,6 +58,10 @@ async function replayWorker(moduleUrl) {
   const current=await gateway.handle(token,{...common,kind:kinds[0]});
   assert.deepEqual(await gateway.handle(token,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[current.workspace]});
   principal={...principal,grants:fullGrants};
+  const wrongToken=Object.freeze({});
+  for(const request of [freezeRequest,thawRequest,{...common,kind:kinds[0]},{version:1,kind:'workspace.list'}]){
+   assert.deepEqual(await gateway.handle(wrongToken,request),denied);
+  }
   const freeze=await gateway.handle(token,freezeRequest);
   const thaw=await gateway.handle(token,thawRequest);
   assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
