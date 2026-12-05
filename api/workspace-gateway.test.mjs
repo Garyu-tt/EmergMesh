@@ -430,3 +430,27 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('a held list cannot be retargeted by mutating its caller envelope',async t=>{
+ const {api,grants,counts,outboxKinds}=setup(t);
+ const principal={id:'operator',tenant:'red',grants:[
+  {kind:G,workspaceId:'a'},{kind:G,workspaceId:'b'},{kind:F,workspaceId:'c'},
+ ]};
+ const expected={ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true}]};
+ for(const replacement of [freeze('c','retarget-list'),get('b')]){
+  let release,entered;
+  const gate=new Promise(resolve=>{release=resolve});
+  const ready=new Promise(resolve=>{entered=resolve});
+  grants.set(ctxA,{then(resolve,reject){entered();gate.then(resolve,reject)}});
+  const request={version:1,kind:'workspace.list'};
+  const pending=api.handle(ctxA,request);
+  await ready;
+  try{Object.assign(request,replacement)}finally{release(principal)}
+  assert.deepEqual(await pending,expected);
+  assert.deepEqual(counts(),[0,0]);
+  assert.deepEqual(outboxKinds(),[]);
+ }
+ grants.set(ctxA,who('red','c',[G]));
+ assert.deepEqual(await api.handle(ctxA,get('c')),
+  {ok:true,workspace:{workspaceId:'c',epoch:7,active:true}});
+});
