@@ -83,3 +83,30 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
+
+test('delivery verifier evidence is immutable and bound to the captured event',t=>{
+ const db=fixture(t),consumer='worker';
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,other,consumer),{ok:true,state:'reserved'});
+ const otherSnapshot=()=>[db.prepare("SELECT * FROM outbox WHERE id='second'").get(),db.prepare("SELECT * FROM delivery_receipts WHERE id='second'").get()];
+ const before=otherSnapshot();
+ const expected={...event,consumer,digest};
+ for(const replayed of [false,true]){
+  const input={...event};let calls=0;
+  const result=finishDelivery(db,evidence=>{
+   calls++;
+   assert.deepEqual(evidence,expected);
+   assert.equal(Object.isFrozen(evidence),true);
+   for(const key of Object.keys(expected))assert.equal(Reflect.set(evidence,key,'changed'),false);
+   Object.assign(input,other);
+   assert.deepEqual(evidence,expected);
+   return true;
+  },input,consumer,digest);
+  assert.deepEqual(result,{ok:true,replayed});
+  assert.equal(calls,1);
+  assert.deepEqual(otherSnapshot(),before);
+  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='first'").get().delivered,1);
+  assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='first'").get().receipt_digest,digest);
+ }
+});
