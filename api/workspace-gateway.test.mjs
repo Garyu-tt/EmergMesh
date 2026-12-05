@@ -430,3 +430,34 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('closing a gateway during list verification prevents a late read after reopening',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const principal={id:'operator',tenant:'red',grants:[
+  {kind:G,workspaceId:'a'},{kind:G,workspaceId:'b'},
+ ]};
+ let entered=false,release;
+ const gate=new Promise(resolve=>{release=resolve});
+ grants.set(ctxA,{then(resolve,reject){entered=true;gate.then(resolve,reject)}});
+ const pending=api.handle(ctxA,list);
+ let restored;
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ try{
+  await Promise.resolve();
+  assert.equal(entered,true);
+  close(api);
+  restored=reopen();
+  grants.set(ctxA,principal);
+  grants.set(viewer,{...who('red','a',[F]),id:'writer'});
+  assert.deepEqual(await restored.handle(viewer,freeze('a','while-list-closes')),
+   {ok:true,replayed:false,workspace:frozen});
+  assert.deepEqual(counts(),[1,1]);
+ }finally{release(principal)}
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+ assert.deepEqual(await restored.handle(ctxB,list),
+  {ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
