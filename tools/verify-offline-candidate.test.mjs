@@ -423,3 +423,35 @@ syncBuiltinESMExports();
  const restored=run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.equal(readFileSync(trace,'utf8'),'open\n');
 });
+
+test('manifest close failure prevents archive access even for valid evidence',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'close-trace.log'),preload=join(f.dir,'trace-close.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const original=fs.open;
+fs.open=async function(path,...args){
+ if(path===${JSON.stringify(f.archive)}) appendFileSync(${JSON.stringify(trace)},'archive-open\\n');
+ const fd=await original.call(this,path,...args);
+ if(path===${JSON.stringify(f.manifest)}){
+  const close=fd.close.bind(fd);
+  fd.close=async function(){
+   await close();
+   appendFileSync(${JSON.stringify(trace)},'manifest-closed\\n');
+   if(process.env.EM_TEST_CLOSE_FAILURE==='1') throw Error('injected manifest close failure');
+  };
+ }
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ const run=fail=>f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_CLOSE_FAILURE:fail?'1':'0'}});
+ const valid=run(false);assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.equal(readFileSync(trace,'utf8'),'manifest-closed\narchive-open\n');rmSync(trace);
+ f.refuse(run(true),/injected manifest close failure/);
+ assert.equal(readFileSync(trace,'utf8'),'manifest-closed\n');rmSync(trace);
+ const restored=run(false);assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
+ assert.equal(readFileSync(trace,'utf8'),'manifest-closed\narchive-open\n');
+ assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
