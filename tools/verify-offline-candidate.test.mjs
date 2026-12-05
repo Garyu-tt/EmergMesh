@@ -791,3 +791,45 @@ syncBuiltinESMExports();
  }
  assert.deepEqual(readFileSync(f.manifest),original);
 });
+
+
+test('size and digest refusals close the archive without invoking Git',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ const trace=join(f.dir,'archive-refusal.log'),preload=join(f.dir,'trace-archive-refusal.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import cp from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const open=fs.open,run=cp.execFileSync;
+cp.execFileSync=function(...args){
+ if(args[0]==='git' && args[1][0]==='get-tar-commit-id')record('probe');
+ return run.apply(this,args);
+};
+fs.open=async function(path,...args){
+ const fd=await open.call(this,path,...args);
+ if(path!==${JSON.stringify(f.archive)})return fd;
+ const stream=fd.createReadStream.bind(fd),close=fd.close.bind(fd);
+ let closing=false;
+ fd.createReadStream=function(...args){record('stream');return stream(...args);};
+ fd.close=async function(){if(closing)return close();closing=true;await close();record('closed');};
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ const changed=Buffer.from(f.bytes);changed[changed.length-1]^=1;
+ for(const [bytes,pattern,expected] of [
+  [f.bytes,null,'stream\nprobe\nclosed\n'],
+  [f.bytes.subarray(0,-1),/size mismatch/,'closed\n'],
+  [Buffer.concat([f.bytes,Buffer.from([0])]),/size mismatch/,'closed\n'],
+  [changed,/digest mismatch/,'stream\nclosed\n'],
+  [f.bytes,null,'stream\nprobe\nclosed\n'],
+ ]){
+  writeFileSync(f.archive,bytes);
+  const r=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href]});
+  if(pattern)f.refuse(r,pattern);
+  else {assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});}
+  assert.equal(readFileSync(trace,'utf8'),expected);rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),bytes);
+ }
+});
