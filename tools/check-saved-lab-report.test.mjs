@@ -289,3 +289,35 @@ test('CLI completes short reads but rejects premature EOF even for a valid prefi
   assert.equal(readFileSync(target,'utf8'),bad);
  }
 });
+
+test('CLI refuses isolated timestamp discrepancies at open and after reading',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-stat-field-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'stat.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ // Modify only returned metadata, not the real inputs: distinguish each predicate.
+ // Phase 1: opened descriptor; 2: final descriptor; 3: final path.
+ for(const target of [file,side])for(const field of ['mtimeMs','ctimeMs'])for(const phase of [0,1,2,3]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync;let watched,calls=0,paths=0;",
+   "const target="+JSON.stringify(target)+",field="+JSON.stringify(field)+",phase="+phase+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{const s=fstat(fd,...args);if(fd===watched&&++calls===phase)s[field]+=1000;return s;};",
+   "fs.lstatSync=(path,...args)=>{const s=lstat(path,...args);if(path===target&&++paths===2&&phase===3)s[field]+=1000;return s;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke();assert.ifError(result.error);
+  if(phase===0){
+   assert.equal(result.status,0,result.stderr);
+   assert.equal(JSON.parse(result.stdout).processExitVerified,true);
+  }else{
+   assert.equal(result.status,1,target+' '+field+' '+phase+': '+result.stderr);
+   assert.equal(result.stdout,'');
+   assert.equal(result.stderr,'Saved lab report not accepted: evidence file changed\n');
+  }
+  assert.deepEqual(readFileSync(file),Buffer.from(valid));
+  assert.deepEqual(readFileSync(side),Buffer.from('0\n'));
+ }
+});
