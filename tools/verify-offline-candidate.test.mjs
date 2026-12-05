@@ -923,3 +923,55 @@ syncBuiltinESMExports();
   assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
+
+
+test('early archive stream overflow stops iteration before remaining real chunks',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ assert.ok(f.bytes.length>256);
+ const trace=join(f.dir,'early-overflow.log'),preload=join(f.dir,'trace-early-overflow.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import cp from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const open=fs.open,run=cp.execFileSync;
+cp.execFileSync=function(...args){
+ if(args[0]==='git' && args[1][0]==='get-tar-commit-id')record('probe');
+ return run.apply(this,args);
+};
+fs.open=async function(path,...args){
+ const fd=await open.call(this,path,...args);
+ if(path!==${JSON.stringify(f.archive)})return fd;
+ const stream=fd.createReadStream.bind(fd),close=fd.close.bind(fd);
+ let closing=false;
+ fd.createReadStream=function(options){
+  const real=stream({...options,highWaterMark:128});
+  return (async function*(){
+   let chunks=0;
+   try {
+    for await(const chunk of real){
+     if(++chunks===1){
+      record('first');
+      if(process.env.EM_TEST_EARLY_OVERFLOW==='1'){
+       yield Buffer.concat([chunk,Buffer.alloc(${f.bytes.length})]);
+       record('resumed');
+      }else yield chunk;
+     }else {if(chunks===2)record('second');yield chunk;}
+    }
+    record('eof');
+   }finally{record('iterator-finally');}
+  })();
+ };
+ fd.close=async function(){if(closing)return close();closing=true;await close();record('closed');};
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ for(const overflow of [false,true,false]){
+  const r=f.run(undefined,undefined,{env:{...process.env,EM_TEST_EARLY_OVERFLOW:overflow?'1':'0'},args:['--import',pathToFileURL(preload).href]});
+  if(overflow)f.refuse(r,/archive size mismatch/);
+  else {assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});}
+  assert.equal(readFileSync(trace,'utf8'),overflow?'first\niterator-finally\nclosed\n':'first\nsecond\neof\niterator-finally\nprobe\nclosed\n');rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
