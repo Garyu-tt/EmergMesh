@@ -29,6 +29,7 @@ function measure(directory,profile,count){
  const path=join(directory,profile+'-'+count+'.sqlite');
  const events=Array.from({length:count},(_,i)=>eventFor(i+1));
  const expectedPending=events.filter(e=>deliveryState(profile,e.revision)!=='delivered');
+ const unreserved=events.filter(e=>deliveryState(profile,e.revision)==='unreserved');
  const delivered=events.filter(e=>deliveryState(profile,e.revision)==='delivered');
  const reserved=events.filter(e=>deliveryState(profile,e.revision)==='reserved');
  const fixture=new ControlStore(path,{...fixtureHandlers,initial:{count:0}});
@@ -67,6 +68,12 @@ function measure(directory,profile,count){
     for(const event of delivered){
      assert.deepEqual(store.finishDelivery(event,consumer,digestFor(event.id)),{ok:true,replayed:true});
     }
+    // Only after all measurements, claim each supposedly unreserved event in
+    // this disposable fixture. A pre-existing claim would return reconcile.
+    for(const event of unreserved){
+     assert.deepEqual(store.reserveDelivery(event,consumer),{ok:true,state:'reserved'});
+     assert.deepEqual(store.reserveDelivery(event,consumer),{ok:true,state:'reconcile'});
+    }
     assert.deepEqual(store.pending().map(e=>({...e})),expectedPending);
     assert.deepEqual(store.snapshot(),{revision:count,state:{count}});
    }
@@ -75,7 +82,7 @@ function measure(directory,profile,count){
   }
  }
  const sorted=[...times].sort((a,b)=>a-b);
- return {profile,operations:count,unreserved:count-reserved.length-delivered.length,
+ return {profile,operations:count,unreserved:unreserved.length,
   reserved:reserved.length,delivered:delivered.length,databaseBytes,milliseconds:times,
   medianMilliseconds:sorted[(sampleCount-1)/2]};
 }
