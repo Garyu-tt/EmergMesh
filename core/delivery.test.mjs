@@ -88,3 +88,26 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('same delivery id cannot bind mismatched event metadata at any receipt stage',t=>{
+ const db=fixture(t);
+ let calls=0;
+ const check=()=>{calls++;return true};
+ const variants=[{tenant:'t2'},{kind:'other'},{revision:2}];
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ for(const phase of ['unclaimed','pending','completed']){
+  const before=snapshot(),priorCalls=calls;
+  for(const change of variants){
+   const wrong={...event,...change};
+   assert.deepEqual(reserveDelivery(db,check,wrong,'worker'),rejected,phase);
+   assert.deepEqual(finishDelivery(db,check,wrong,'worker',digest),rejected,phase);
+   assert.deepEqual(snapshot(),before,phase);
+   assert.equal(db.isTransaction,false);
+   assert.equal(calls,priorCalls);
+  }
+  if(phase==='unclaimed')assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'reserved'});
+  else assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:phase==='completed'});
+ }
+ assert.equal(calls,2);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
