@@ -196,3 +196,21 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
 });
+
+
+test('documented extraction mkdir refuses obstructed ancestors without modifying them',t=>{
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(command,'documented mkdir command missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-extract-ancestor-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const run=path=>spawnSync(process.execPath,['-e',command[1],'--',path],{encoding:'utf8',timeout:10000,windowsHide:true});
+ const ancestor=join(root,"parent [copy] O'Brien"),middle=join(ancestor,'middle'),destination=join(middle,'leaf');
+ writeFileSync(ancestor,'keep ancestor');
+ const refuse=()=>{const result=run(destination);assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');};
+ refuse();assert.equal(readFileSync(ancestor,'utf8'),'keep ancestor');
+ rmSync(ancestor);refuse();assert.equal(existsSync(ancestor),false);
+ mkdirSync(ancestor);refuse();assert.equal(existsSync(middle),false);
+ mkdirSync(middle);const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
+ assert.ok(lstatSync(destination).isDirectory());
+});
