@@ -137,6 +137,28 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.equal(reopened.execute(actor,command).replayed,true);assert.equal(reopened.pending().length,1);
  });
+ for(const target of ['state','result'])test('nested array accessor in transition '+target+' rolls back without invoking getter',t=>{
+  const path=fixture(t);let malformed=true,reads=0;
+  const opts={initial:{values:[]},authorize:()=>true,transition:state=>{
+   const inner=[1];
+   if(malformed)Object.defineProperty(inner,'0',{get(){reads++;return 1}});
+   state.values=target==='state'?[inner]:[[1]];
+   return {ok:true,values:target==='result'?[inner]:[[1]]};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'nested-accessor',kind:'array',expectedRevision:0,args:{}};
+  assert.throws(()=>s.execute(actor,command),/invalid_json/);
+  assert.equal(reads,0);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{values:[]}});
+  assert.deepEqual(s.pending(),[]);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  malformed=false;assert.equal(s.execute(actor,command).revision,1);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.equal(reopened.execute(actor,command).replayed,true);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:[[1]]}});
+  assert.equal(reopened.pending().length,1);assert.equal(reads,0);
+ });
  test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
   const s=use(t,fixture(t));
   assert.equal(s.execute(actor,req()).ok,true);
