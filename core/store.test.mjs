@@ -98,13 +98,13 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).ok,true);
   const bad=[];
   for(const key of Object.keys(command)){
-   bad.push(Object.defineProperty({...command},key,{enumerable:true,get(){reads++;return command[key]}}));
-   bad.push(Object.defineProperty({...command},key,{enumerable:false,value:command[key]}));
-   const missing={...command};delete missing[key];bad.push(missing);
+   bad.push([Object.defineProperty({...command},key,{enumerable:true,get(){reads++;return command[key]}}),key]);
+   bad.push([Object.defineProperty({...command},key,{enumerable:false,value:command[key]}),key]);
+   const missing={...command};delete missing[key];bad.push([missing,key]);
   }
-  bad.push(new Proxy(command,{get(){traps++;throw Error('get')},getPrototypeOf(){traps++;throw Error('proto')},getOwnPropertyDescriptor(){traps++;throw Error('descriptor')}}));
-  const revoked=Proxy.revocable(command,{});revoked.revoke();bad.push(revoked.proxy,Object.create(command));
-  for(const malformed of bad)assert.deepEqual(s.execute(actor,malformed),{ok:false,reason:'invalid'});
+  bad.push([new Proxy(command,{get(){traps++;throw Error('get')},getPrototypeOf(){traps++;throw Error('proto')},getOwnPropertyDescriptor(){traps++;throw Error('descriptor')}}),'envelope']);
+  const revoked=Proxy.revocable(command,{});revoked.revoke();bad.push([revoked.proxy,'envelope'],[Object.create(command),'envelope']);
+  for(const [malformed,key] of bad)assert.deepEqual(s.execute(actor,malformed),{ok:false,reason:key==='args'?'invalid_payload':'invalid'});
   assert.equal(reads,0);assert.equal(traps,0);assert.equal(policy,1);assert.equal(transitions,1);
   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
   assert.equal(inspect(t,path).prepare('SELECT count(*) AS n FROM operations').get().n,1);
