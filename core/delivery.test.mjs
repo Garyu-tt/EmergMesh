@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -84,4 +87,49 @@ test('receipt verifier receives immutable evidence bound to the reserved event',
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.deepEqual(finishDelivery(db,verify,event,'worker',otherDigest),{ok:false,reason:'receipt_conflict'});
  assert.deepEqual(rows(),completed);
+});
+
+test('read-only delivery write failures preserve claims and allow writable recovery',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-delivery-read-only-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const path=join(dir,'delivery.sqlite');
+ const first={id:'first',tenant:'t1',kind:'move',revision:1};
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const digest='a'.repeat(64), verify=()=>true;
+ const snapshot=db=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ let expected;
+ const initial=new DatabaseSync(path);
+ try{
+  initial.exec('PRAGMA journal_mode=DELETE');
+  initial.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  initial.exec(deliverySql);
+  initial.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  assert.deepEqual(reserveDelivery(initial,verify,first,'worker'),{ok:true,state:'reserved'});
+  expected=snapshot(initial);
+ }finally{initial.close()}
+ const original=readFileSync(path);
+ const readonly=new DatabaseSync(path,{readOnly:true});
+ try{
+  for(const attempt of [
+   ()=>reserveDelivery(readonly,verify,second,'worker'),
+   ()=>finishDelivery(readonly,verify,first,'worker',digest)
+  ]){
+   assert.throws(attempt,/readonly|read.only/i);
+   assert.deepEqual(snapshot(readonly),expected);
+   // A failed write must not strand a transaction on this connection.
+   readonly.exec('BEGIN');readonly.exec('ROLLBACK');
+  }
+ }finally{readonly.close()}
+ assert.deepEqual(readFileSync(path),original);
+ const recovered=new DatabaseSync(path);
+ try{
+  assert.deepEqual(snapshot(recovered),expected);
+  assert.deepEqual(reserveDelivery(recovered,verify,first,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(recovered,verify,first,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(reserveDelivery(recovered,verify,second,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(recovered,verify,second,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(recovered,verify,first,'worker',digest),{ok:true,replayed:true});
+  assert.equal(recovered.prepare('SELECT sum(delivered) AS n FROM outbox').get().n,2);
+  assert.equal(recovered.prepare('SELECT count(*) AS n FROM delivery_receipts WHERE receipt_digest=?').get(digest).n,2);
+ }finally{recovered.close()}
 });
