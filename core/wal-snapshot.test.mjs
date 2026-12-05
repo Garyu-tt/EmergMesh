@@ -67,6 +67,9 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
     laterJournal=journal(reader);
     assert.deepEqual(laterJournal.map(rows => rows.map(({kind,revision}) => [kind,revision])),
      Array.from({length:2},() => [['workspace.freeze',1],['workspace.thaw',2]]));
+    // A populated snapshot is immutable evidence, even when the source has advanced.
+    assert.throws(()=>reader.prepare('VACUUM INTO ?').run(artifact),/output file already exists/i);
+    assert.deepEqual(readFileSync(artifact),firstImage,'refused overwrite must preserve the first snapshot');
     reader.prepare('VACUUM INTO ?').run(laterArtifact);
    });
   } finally {gateway.close()}
