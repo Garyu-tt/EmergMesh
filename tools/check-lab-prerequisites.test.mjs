@@ -145,3 +145,25 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight kills stalled SHA-256 subprobes and removes their scratch repositories on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sha256-stall-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ for(const [stage,reason] of [['init','sha256-init-ETIMEDOUT'],['rev-parse','sha256-format-ETIMEDOUT']]){
+  const entered=join(root,stage+'-entered'),term=join(root,stage+'-term'),format=join(root,stage+'-format');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}\nconst {writeFileSync}=require('node:fs');\nconst command=process.argv[2];\nif(command==='--version')console.log('synthetic git version');\nelse {\n if(command==='init')writeFileSync('partial-repository','synthetic');\n if(command==='rev-parse')writeFileSync(${JSON.stringify(format)},'');\n if(command===${JSON.stringify(stage)}){\n  process.on('SIGTERM',()=>writeFileSync(${JSON.stringify(term)},''));\n  writeFileSync(${JSON.stringify(entered)},'');\n  setTimeout(()=>{},8000);\n }else if(command==='rev-parse')console.log('sha256');\n}\n`,{mode:0o700});
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.git,{ok:false,version:'synthetic git version',reason});
+  assert.equal(existsSync(entered),true);
+  assert.equal(existsSync(term),false);
+  assert.equal(existsSync(format),stage==='rev-parse');
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(checks.tar.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+ }
+});
