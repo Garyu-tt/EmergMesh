@@ -119,3 +119,18 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks literal dependencies with comments between tokens',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const source of ["import /* gap */ '../sim/model.mjs';","import // gap\n '../sim/model.mjs';",
+  "import(/* gap */ '../sim/model.mjs');","import /* gap */ (// gap\n '../sim/model.mjs');",
+  "require(/* gap */ '../sim/model.mjs');","export {ok} from /* gap */ '../sim/model.mjs';",
+  "import '../sim/model.mjs';"]){
+  f.source('core/store.mjs',source);rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const source of ["import /* ** gap **/ './helper.mjs';","import(/* gap */ './helper.mjs');",
+  "export {ok} from // gap\n './helper.mjs';","import './helper.mjs';"]){
+  f.source('core/store.mjs',source);
+  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+ }
+});
