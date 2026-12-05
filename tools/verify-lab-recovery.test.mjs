@@ -48,3 +48,38 @@ syncBuiltinESMExports();
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
 });
+
+test('offline reopen timing rejects arguments before creating a fixture',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-args-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'allocation-trap.mjs');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+fs.mkdtempSync=function(){throw Error('unexpected timing fixture allocation')};
+syncBuiltinESMExports();
+`);
+ const entry=fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url));
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const run=args=>{
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,entry,...args],{
+   env,encoding:'utf8',timeout:10_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  return result;
+ };
+ // The no-argument control proves the allocation trap is active in this CLI.
+ const control=run([]);
+ assert.equal(control.status,1,control.stderr);
+ assert.match(control.stderr,/unexpected timing fixture allocation/);
+ assert.equal(control.stdout,'');
+ for(const args of [[''],['--help'],['--report'],[join(root,'external.sqlite')],['a','b']]){
+  const result=run(args);
+  assert.equal(result.status,2,result.stderr);
+  assert.equal(result.stderr.trim(),'Usage: node tools/measure-offline-reopen.mjs (no arguments)');
+  assert.equal(result.stdout,'');
+  assert.deepEqual(readdirSync(root),['allocation-trap.mjs']);
+ }
+});
