@@ -119,3 +119,15 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects literal Windows-rooted dependencies on every host',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.mjs');
+ for(const spec of ['C:/sim/model.cjs','C:\\sim\\model.cjs','\\\\server\\share\\model.cjs','\\sim\\model.cjs','z:/outside.js']){
+  f.source('core/store.mjs','require('+JSON.stringify(spec)+');');
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const spec of ['node:fs','some-package','./helper.mjs']){
+  f.source('core/store.mjs','require('+JSON.stringify(spec)+');');
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
