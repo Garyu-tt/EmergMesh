@@ -59,3 +59,25 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('throwing Promise species preserves pending and completed delivery state',t=>{
+ const db=fixture(t),consumer='worker';
+ const marker=Error('synthetic species failure');
+ let reads=0,calls=0;
+ class BrokenSpecies extends Promise {
+  static get [Symbol.species](){reads++;throw marker}
+ }
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot(),priorReads=reads,priorCalls=calls;
+  // Fulfilled promise only: no unhandled rejection is introduced by this fixture.
+  const promise=new BrokenSpecies(resolve=>resolve(true));
+  assert.throws(()=>finishDelivery(db,()=>{calls++;return promise},event,consumer,digest),error=>error===marker);
+  assert.equal(reads,priorReads+1);
+  assert.equal(calls,priorCalls+1);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+});
