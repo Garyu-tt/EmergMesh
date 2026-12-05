@@ -93,3 +93,27 @@ test('nested delivery attempts cannot end the outer verification transaction',t=
  }
  assert.deepEqual(finishDelivery(db,verify,second,'other',digest),{ok:true,replayed:false});
 });
+
+test('opaque verifier results cannot authorize delivery or trigger reflection',t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ let traps=0;
+ const trap=()=>{traps++;throw Error('unexpected verifier-result reflection')};
+ const proxy=new Proxy(Promise.resolve(true),{get:trap,getPrototypeOf:trap,ownKeys:trap,getOwnPropertyDescriptor:trap});
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const boxed=Object(true);
+ Object.defineProperty(boxed,'valueOf',{get:trap});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const result of [proxy,revoked.proxy,boxed]){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,()=>{calls++;return result},event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.equal(traps,0);
+   assert.deepEqual(snapshot(),before);
+   assert.equal(db.isTransaction,false);
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+});
