@@ -39,5 +39,7 @@ In a native PowerShell session, use the Windows system tar explicitly. A differe
     if ($LASTEXITCODE -ne 0) { throw 'Could not exclusively create extraction directory' }
     node -e "const fs=require('node:fs');const cp=require('node:child_process');const [tar,archive,destination]=process.argv.slice(1);const fd=fs.openSync(archive,'r');try{const r=cp.spawnSync(tar,['-xf','-'],{cwd:destination,stdio:[fd,'inherit','inherit'],windowsHide:true});if(r.error)throw r.error;process.exitCode=r.status??1}finally{fs.closeSync(fd)}" -- $nativeTar $archive $destination
     if ($LASTEXITCODE -ne 0) { throw "Candidate extraction failed: $LASTEXITCODE" }
+    node -e "const fs=require('node:fs');const p=require('node:path');if(!fs.statSync(p.join(process.argv[1],'EmergMesh'),{throwIfNoEntry:false})?.isDirectory())process.exitCode=1" -- $destination
+    if ($LASTEXITCODE -ne 0) { throw 'Expected EmergMesh extraction root directory' }
 
-Run the documented acceptance from the resulting EmergMesh directory, not the tools checkout. Do not extract after a verification failure. If extraction fails, do not run acceptance on the partial tree; choose a new destination for any retry.
+Require the entire block to succeed, including the final EmergMesh directory check. Run the documented acceptance from the resulting EmergMesh directory, not the tools checkout. Do not extract after a verification failure. If extraction fails, do not run acceptance on the partial tree; choose a new destination for any retry.
