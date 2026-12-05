@@ -289,3 +289,29 @@ test('documented POSIX capture retains partial streams without inventing a signa
  assert.deepEqual(readFileSync(err),Buffer.from([0,255,13,10]));
  assert.equal(existsSync(status),false);
 });
+
+test('documented PowerShell Node capture does not invent a receipt on launch failure',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh [résumé] launch '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const evidence=join(root,'evidence'),preload=join(root,'launch.cjs'),closed=join(root,'closed.json');
+ mkdirSync(evidence);
+ const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8');
+ const match=doc.match(/\$capture = @'\r?\n([\s\S]*?)\r?\n'@/);assert.ok(match,'documented Node capture missing');
+ writeFileSync(preload,`
+const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');
+const open=fs.openSync,close=fs.closeSync,spawn=cp.spawnSync;
+const tracked=new Map(),closed=[];
+fs.openSync=(file,...args)=>{const fd=open(file,...args);const name=typeof file==='string'?path.basename(file):'';if(name==='gates.json'||name==='gates.stderr')tracked.set(fd,name);return fd;};
+fs.closeSync=(fd)=>{close(fd);if(tracked.has(fd)){closed.push(tracked.get(fd));tracked.delete(fd);}};
+cp.spawnSync=(file,args,options)=>spawn(${JSON.stringify(join(root,'nonexistent-node'))},args,options);
+process.on('exit',()=>fs.writeFileSync(${JSON.stringify(closed)},JSON.stringify(closed)));
+`);
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,['--require',preload,'--input-type=commonjs','-e',match[1],'--',evidence],{cwd:root,env,encoding:'utf8',timeout:15000,windowsHide:true});
+ assert.ifError(result.error);assert.equal(result.signal,null);
+ assert.equal(result.status,1,result.stderr);assert.match(result.stderr,/ENOENT/);
+ assert.deepEqual(readFileSync(join(evidence,'gates.json')),Buffer.alloc(0));
+ assert.deepEqual(readFileSync(join(evidence,'gates.stderr')),Buffer.alloc(0));
+ assert.equal(existsSync(join(evidence,'exit-code.txt')),false);
+ assert.deepEqual(JSON.parse(readFileSync(closed,'utf8')).sort(),['gates.json','gates.stderr']);
+});
