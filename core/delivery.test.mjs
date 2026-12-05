@@ -88,3 +88,26 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+
+test('receipt digest alphabet is enforced at every position before SQL',t=>{
+ const valid='0123456789abcdef'.repeat(4);
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ let calls=0;
+ const check=e=>{calls++;assert.equal(e.digest,valid);return true};
+ for(const bad of ['A','G','/',' ','\t','\n','\0','é','\ud800']){
+  for(let i=0;i<valid.length;i++){
+   const candidate=valid.slice(0,i)+bad+valid.slice(i+1);
+   assert.equal(candidate.length,64);
+   assert.deepEqual(finishDelivery(noSQL,check,event,'worker',candidate),rejected);
+  }
+ }
+ assert.equal(calls,0);
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,check,event,'worker',valid),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,check,event,'worker',valid),{ok:true,replayed:true});
+ assert.equal(calls,2);
+ assert.equal(db.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,valid);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
