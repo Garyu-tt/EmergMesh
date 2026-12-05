@@ -58,6 +58,8 @@ function checkTar(){
    const options={cwd:dir,env};
    const create=runCommand('tar',['-cf','probe.tar','source'],options);
    if(create.error||create.status!==0)return fail('tar-create-'+failureReason(create));
+   const archive=lstatSync(join(dir,'probe.tar'));
+   if(!archive.isFile()||archive.size===0)return fail('tar-archive-invalid');
    const extract=runCommand('tar',['-xf','probe.tar','-C','restored'],options);
    if(extract.error||extract.status!==0)return fail('tar-extract-'+failureReason(extract));
    const restored=join(dir,'restored','source','probe.bin');
