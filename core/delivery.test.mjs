@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
+import './delivery-unicode.test.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
 const digest='a'.repeat(64);
