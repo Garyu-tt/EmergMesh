@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
@@ -103,6 +104,10 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
   // history without altering the later image, even at the same revision.
   const laterBytes=readFileSync(laterArtifact);
   const forkThaw={...thaw,requestId:'fork-only'};
+  const operationId = requestId => createHash('sha256')
+   .update(JSON.stringify([1,'lab','lab-operator',requestId])).digest('hex');
+  const forkId=operationId(forkThaw.requestId),laterId=operationId(thaw.requestId);
+  let forkState;
   const fork=openWorkspaceGateway(artifact,{verifyPrincipal});
   try {
    assert.deepEqual(await fork.handle(context,forkThaw),{ok:true,replayed:false,workspace:thawed});
@@ -117,12 +122,15 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
    const forked=persisted(db);
+   forkState=forked;
    for (let i=0;i<forked.journal.length;i++) {
     const rows=forked.journal[i];
     assert.equal(rows.length,2);
     assert.deepEqual(rows[0],firstState.journal[i][0]);
     assert.equal(rows[1].revision,2);
     assert.equal(rows[1].kind,'workspace.thaw');
+    assert.equal(rows[1].id,forkId);
+    assert.equal(laterState.journal[i][1].id,laterId);
     assert.notEqual(rows[1].id,laterState.journal[i][1].id);
    }
    assert.deepEqual(forked.receipts,firstState.receipts);
@@ -142,6 +150,17 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.deepEqual(await later.handle(context,forkThaw),{ok:false,reason:'conflict'});
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
   } finally {later.close()}
+  withDb(laterArtifact,{readOnly:true},db => assert.deepEqual(persisted(db),laterState));
+  const laterImageAfterReplay=readFileSync(laterArtifact);
+  const reopenedFork=openWorkspaceGateway(artifact,{verifyPrincipal});
+  try {
+   assert.deepEqual(await reopenedFork.handle(context,freeze),{ok:true,replayed:true,workspace:committed});
+   assert.deepEqual(await reopenedFork.handle(context,forkThaw),{ok:true,replayed:true,workspace:thawed});
+   assert.deepEqual(await reopenedFork.handle(context,thaw),{ok:false,reason:'conflict'});
+   assert.deepEqual(await reopenedFork.handle(context,get),{ok:true,workspace:thawed});
+  } finally {reopenedFork.close()}
+  withDb(artifact,{readOnly:true},db => assert.deepEqual(persisted(db),forkState));
+  assert.deepEqual(readFileSync(laterArtifact),laterImageAfterReplay,'fork replay cannot change later image bytes');
   withDb(laterArtifact,{readOnly:true},db => assert.deepEqual(persisted(db),laterState));
  } finally {
   rmSync(root,{recursive:true,force:true});
