@@ -117,3 +117,41 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI refuses linked report and exit-code paths without touching their targets',async t=>{
+ const {symlinkSync,lstatSync,readlinkSync,unlinkSync}=await import('node:fs');
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-links-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'), side=join(dir,'exit-code.txt');
+ const missing=join(dir,'missing-target');
+ const reportBytes=JSON.stringify(record())+'\n', sideBytes='0\r\n';
+ writeFileSync(file,reportBytes); writeFileSync(side,sideBytes);
+ const link=join(dir,'linked-evidence');
+ try {symlinkSync(file,link,'file')}
+ catch(error){
+  if(['EPERM','EACCES','ENOSYS','ENOTSUP'].includes(error.code)){
+   t.skip('file symlink creation unavailable: '+error.code);return;
+  }
+  throw error;
+ }
+ unlinkSync(link);
+ const invoke=(...args)=>spawnSync(process.execPath,[cli,...args],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const [target,reportLink] of [[file,true],[side,false],[missing,true],[missing,false]]){
+  symlinkSync(target,link,'file');
+  try {
+   const originalLink=readlinkSync(link);
+   const refused=reportLink?invoke(link,side):invoke(file,link);
+   assert.equal(refused.status,1,refused.stderr);
+   assert.equal(refused.stdout,'');
+   assert.match(refused.stderr,/expected a regular evidence file/);
+   assert.equal(lstatSync(link).isSymbolicLink(),true);
+   assert.equal(readlinkSync(link),originalLink);
+   assert.equal(readFileSync(file,'utf8'),reportBytes);
+   assert.equal(readFileSync(side,'utf8'),sideBytes);
+   assert.equal(existsSync(missing),false);
+  }finally{unlinkSync(link)}
+ }
+ const accepted=invoke(file,side);
+ assert.equal(accepted.status,0,accepted.stderr);
+ assert.deepEqual(JSON.parse(accepted.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
