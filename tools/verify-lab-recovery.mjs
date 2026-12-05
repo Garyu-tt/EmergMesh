@@ -1,7 +1,7 @@
 // Synthetic operator drill only. Never accepts paths, inventory, or secrets.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {constants,copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,truncateSync,writeFileSync} from 'node:fs';
+import {constants,copyFileSync,existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,statSync,truncateSync,writeFileSync} from 'node:fs';
 import {basename,dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
@@ -154,6 +154,14 @@ try{
  assert.deepEqual(durableRows(restored),durableSnapshot,'restored rows must match the backup boundary');
  assert.throws(()=>copyVerified(alteredTransfer,restored,artifactDigest),{code:'EEXIST'});
  assert.equal(sha256(readFileSync(restored)),artifactDigest,'exclusive copy must preserve the existing verified destination');
+ // A preexisting hard link to the backup must not allow a copy to change either name.
+ const linkedDestination=join(isolated,'linked-destination.sqlite');
+ linkSync(artifact,linkedDestination);
+ assert.throws(()=>copyVerified(alteredTransfer,linkedDestination,artifactDigest),{code:'EEXIST'});
+ assert.equal(sha256(readFileSync(linkedDestination)),artifactDigest,'exclusive copy must preserve the hard-linked destination');
+ assert.equal(sha256(readFileSync(artifact)),artifactDigest,'exclusive copy must preserve the original backup through its alias');
+ rmSync(linkedDestination);
+ assert.equal(sha256(readFileSync(artifact)),artifactDigest,'removing the alias must leave the original backup intact');
  withDelivery(restored,store=>{
   assert.deepEqual(store.pending().map(row),[pendingEvent]);
   assert.deepEqual(store.reserveDelivery(pendingEvent,consumer),{ok:true,state:'reconcile'});
