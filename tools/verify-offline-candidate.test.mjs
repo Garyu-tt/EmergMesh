@@ -1036,3 +1036,19 @@ syncBuiltinESMExports();
  assert.deepEqual(records,['open','stream','git','close'].map(phase=>({phase,fd})));
  assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+for(const objectFormat of ['sha1','sha256']) test(`rejects cross-format embedded commit substitution (${objectFormat})`,t=>{
+ const f=fixture(t,objectFormat),original=readFileSync(f.manifest);
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ const other=objectFormat==='sha256'?f.commit.slice(0,40):f.commit+'0'.repeat(24);
+ assert.equal(other.length,objectFormat==='sha256'?40:64);
+ const name='EmergMesh-'+other+'.tar',alias=join(f.dir,name);
+ writeFileSync(alias,f.bytes);f.m.commit=other;f.m.archive=name;f.save();
+ const substituted=readFileSync(f.manifest);
+ f.refuse(f.run(other),/embedded commit mismatch/);
+ assert.deepEqual(readFileSync(f.manifest),substituted);
+ assert.deepEqual(readFileSync(alias),f.bytes);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ writeFileSync(f.manifest,original);rmSync(alias);
+ const restored=f.run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
+ assert.deepEqual(JSON.parse(restored.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
