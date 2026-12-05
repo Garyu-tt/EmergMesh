@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,statSync,openSync,fstatSync,closeSync,constants} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -58,7 +58,14 @@ function checkNodeVersion(){
  const actual=process.versions.node;
  let required;
  try{
-  required=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
+  const pin=new URL('../.node-version',import.meta.url);
+  if(!statSync(pin).isFile())return {ok:false,actual,reason:'pin-unreadable'};
+  // Nonblocking open also covers a regular file replaced by a FIFO after stat.
+  const fd=openSync(pin,constants.O_RDONLY|(constants.O_NONBLOCK??0));
+  try{
+   if(!fstatSync(fd).isFile())return {ok:false,actual,reason:'pin-unreadable'};
+   required=readFileSync(fd,'utf8').trim();
+  }finally{closeSync(fd)}
  }catch{
   return {ok:false,actual,reason:'pin-unreadable'};
  }
