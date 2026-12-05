@@ -102,6 +102,20 @@ A complete pass requires exit code zero, the expected report version, and all se
 
 For an automated format check, run `node <trusted-checkout>/tools/check-saved-lab-report.mjs <evidence>/gates.json <evidence>/exit-code.txt` from the already reviewed tools checkout, substituting and quoting all three paths. It checks the ordered seven-stage pass, zero report exit code and the pinned Node version, and rejects duplicate JSON properties. The checker accepts a JSON-only invocation for format diagnostics, but for lab acceptance supply the second argument (`exit-code.txt`) and require the separately saved process exit code to be zero. A missing or unreadable exit-code file leaves the lab BLOCKED; a JSON-only pass is insufficient. This checks the saved files, not actual execution, archive bytes, commit or operator identity; verify those separately. Use a stable, trusted evidence directory.
 
+### Saved-report checker record
+
+Complete this record for the actual invocation from the reviewed checkout. Preserve the checker output separately from the raw gate receipts. The checker's process exit is not the gate's saved process exit in `exit-code.txt`.
+
+| Checker evidence | Recorded value |
+| --- | --- |
+| Reviewed checker checkout commit (full SHA) | |
+| Actual command, including both raw receipt paths | |
+| Checker process exit code | |
+| Preserved checker stdout location | |
+| Preserved checker stderr location (note an actual empty stream) | |
+
+A nonzero or unverified checker exit, an invocation without both receipt paths, or missing checker evidence does not support lab PASS. Do not infer a checker result from the gate output.
+
 ### Optional raw receipt transfer inventory
 
 If the raw evidence is copied to another approved location, record the original and copied byte counts and SHA-256 digests independently for each file. Use `sha256sum < "$file"` and `wc -c < "$file"` on POSIX or `Get-FileHash -Algorithm SHA256 -LiteralPath <file>` and `(Get-Item -LiteralPath <file>).Length` on PowerShell, substituting the actual literal paths. Keep the source and copied locations distinct; do not replace original evidence with a copied file or reconstruct a missing receipt.
