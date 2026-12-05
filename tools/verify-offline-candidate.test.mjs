@@ -624,3 +624,43 @@ syncBuiltinESMExports();
   assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
+
+test('manifest handle stat failure closes the handle before reading or opening archive',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'manifest-stat.log'),preload=join(f.dir,'trace-manifest-stat.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const open=fs.open;
+fs.open=async function(path,...args){
+ if(path===${JSON.stringify(f.archive)}) record('archive-open');
+ const fd=await open.call(this,path,...args);
+ if(path===${JSON.stringify(f.manifest)}){
+  record('manifest-opened');
+  const stat=fd.stat.bind(fd),read=fd.read.bind(fd),close=fd.close.bind(fd);
+  fd.stat=async function(...args){
+   const result=await stat(...args);record('manifest-stat');
+   if(process.env.EM_TEST_STAT_FAIL==='1') throw Error('injected manifest stat failure');
+   return result;
+  };
+  let reading=false;
+  fd.read=async function(...args){if(!reading){record('manifest-read');reading=true;}return read(...args);};
+  fd.close=async function(){await close();record('manifest-closed');};
+ }
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ for(const fail of [false,true,false]){
+  const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_STAT_FAIL:fail?'1':'0'}});
+  if(fail) f.refuse(result,/injected manifest stat failure/);
+  else {
+   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }
+  assert.equal(readFileSync(trace,'utf8'),fail?'manifest-opened\nmanifest-stat\nmanifest-closed\n':'manifest-opened\nmanifest-stat\nmanifest-read\nmanifest-closed\narchive-open\n');
+  rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
