@@ -23,7 +23,7 @@ The checksum is for the specific transferred tar, not a separate CI export. Do n
 
 Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JSON document on stdout and leaves the detailed logs on stderr. It uses the same gates and exit code as the ordinary run; after the first failed stage the rest are marked `not_run`. Keep the raw logs as evidence and record the exact commit separately. The JSON is not an independent sign-off.
 
-Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. A missing or unreadable report is not a pass, even if other output looks successful.
+Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. Preserve the three distinct raw files (`gates.json`, `gates.stderr`, and `exit-code.txt`) for every attempted run, including a legitimately empty `gates.stderr`. Record their locations. Missing or unreadable evidence leaves the lab BLOCKED even if other output looks successful; record a capture/transfer failure separately from a gate that actually failed. Do not reconstruct a missing file from the other two.
 
 PowerShell 7:
 
