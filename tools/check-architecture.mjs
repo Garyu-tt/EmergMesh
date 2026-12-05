@@ -18,6 +18,10 @@ function walk(path){
   return e.isDirectory()?walk(p):e.isFile()&&/\.[cm]?[jt]sx?$/i.test(e.name)&&!/\.(test|spec)\.[cm]?[jt]sx?$/i.test(e.name)?[p]:[];
  });
 }
+// Reject ambiguous root spelling rather than silently omit it on case-sensitive hosts.
+for(const name of readdirSync(root)){
+ if(production.includes(name.toLowerCase())&&!production.includes(name))throw Error('noncanonical production root: '+name);
+}
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
