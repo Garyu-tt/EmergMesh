@@ -119,3 +119,36 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+// Plain, unsubstituted template strings are static dependency specifiers too.
+// Escapes and substitutions remain outside this structural tripwire's scope.
+test('static template dependency specifiers obey architecture boundaries',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-template-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const dir of ['tools','core','sim'])mkdirSync(join(root,dir));
+ const script=join(root,'tools','check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),script);
+ const run=code=>{
+  writeFileSync(join(root,'core','store.cjs'),code);
+  const result=spawnSync(process.execPath,[script],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);return result;
+ };
+ for(const code of [
+  'import(`../sim/model.mjs`);',
+  'import (\n `../%73im/model.mjs?x=1` );',
+  'require(`../sim/model.cjs`);',
+  'import(`./helper.test.mjs#fixture`);',
+  'import(`'+pathToFileURL(join(root,'sim','model.mjs')).href+'`, {});',
+ ]){
+  const result=run(code);assert.equal(result.status,1,code);assert.match(result.stderr,/Forbidden production dependencies/);
+ }
+ for(const code of [
+  'import(`./helper.mjs`);',
+  'require(`./helper.cjs`);',
+  'import(`./simulator/model.mjs`);',
+  'import(`../sim/${name}.mjs`);',
+  'import(`../sim/`+name);',
+ ]){
+  const result=run(code);assert.equal(result.status,0,code+'\n'+result.stderr);
+ }
+});
