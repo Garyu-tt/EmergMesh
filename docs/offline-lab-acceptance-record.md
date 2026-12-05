@@ -80,6 +80,12 @@ For a `--report` run, locate the standalone recovery JSON in the preserved raw `
 | Restored synthetic copy opens without the original database path (`sourcePathUnavailable`: true) | NOT RUN | |
 | Unresolved delivery remains in reconciliation (`outboxReservation`: `reconcile`) | NOT RUN | |
 | Historical replay does not duplicate the command (`replayWithoutDuplicate`: `pass`) | NOT RUN | |
+| Original snapshot revision (`snapshotRevision`): 2 | NOT RUN | |
+| Later source revision before independent restored writes (`laterSourceRevision`): 3 | NOT RUN | |
+| Original snapshot journal (`journalRows`): 2 rows | NOT RUN | |
+| Original snapshot outbox (`outboxRows`): 2 rows | NOT RUN | |
+| Completed receipt replay and conflicting digest refusal (`completedReceipt`: `replay_and_conflict`) | NOT RUN | |
+| Synthetic tenant isolation (`tenantIsolation`: `pass`) | NOT RUN | |
 | Incomplete synthetic transfer is refused before opening SQLite (`shortTransferRefused`, where supported) | NOT RUN | |
 | Equal-length altered transfer is refused before SQLite open (`sameSizeTransferRefused`, where supported) | NOT RUN | |
 | Rejected copy files are removed (`rejectedCopiesRemoved`, where supported) | NOT RUN | |
