@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -195,4 +195,26 @@ test('documented Windows extraction handles literal paths and refuses reused des
  }
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
+});
+
+test('documented extraction mkdir refuses existing and dangling leaf symlinks',{skip:process.platform==='win32'},t=>{
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(command,'documented mkdir command missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-extract-link-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const run=path=>spawnSync(process.execPath,['-e',command[1],'--',path],{encoding:'utf8',timeout:10000,windowsHide:true});
+ const dir=join(root,'target directory'),file=join(root,'target file'),missing=join(root,'missing');
+ mkdirSync(dir);const sentinel=join(dir,'sentinel');writeFileSync(sentinel,'keep dir');writeFileSync(file,'keep file');
+ const destination=join(root,'destination');
+ for(const target of [dir,file,missing]){
+  symlinkSync(target,destination);
+  const bad=run(destination);assert.ifError(bad.error);assert.equal(bad.status,1,bad.stderr);
+  assert.ok(lstatSync(destination).isSymbolicLink());assert.equal(readlinkSync(destination),target);
+  assert.equal(readFileSync(sentinel,'utf8'),'keep dir');assert.equal(readFileSync(file,'utf8'),'keep file');
+  assert.equal(existsSync(missing),false);
+  rmSync(destination);
+ }
+ const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
+ assert.ok(lstatSync(destination).isDirectory());
 });
