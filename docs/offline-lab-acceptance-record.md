@@ -60,7 +60,7 @@ For an automated format check, run `node <trusted-checkout>/tools/check-saved-la
 
 ### Optional raw receipt transfer inventory
 
-If the raw evidence is copied to another approved location, record the original and copied byte counts and SHA-256 digests independently for each file. Use `sha256sum` on POSIX or `Get-FileHash -Algorithm SHA256 -LiteralPath <file>` and `(Get-Item -LiteralPath <file>).Length` on PowerShell, substituting the actual literal paths. Keep the source and copied locations distinct; do not replace original evidence with a copied file or reconstruct a missing receipt.
+If the raw evidence is copied to another approved location, record the original and copied byte counts and SHA-256 digests independently for each file. Use `sha256sum < "$file"` and `wc -c < "$file"` on POSIX or `Get-FileHash -Algorithm SHA256 -LiteralPath <file>` and `(Get-Item -LiteralPath <file>).Length` on PowerShell, substituting the actual literal paths. Keep the source and copied locations distinct; do not replace original evidence with a copied file or reconstruct a missing receipt.
 
 | Raw file | Original path / bytes / SHA-256 | Copied path / bytes / SHA-256 |
 | --- | --- | --- |
