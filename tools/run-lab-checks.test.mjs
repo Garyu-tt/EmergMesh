@@ -222,3 +222,22 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('gate callback cannot mutate the runner profile or earlier report',()=>{
+ const capture=mutate=>{
+  const calls=[];let report;
+  const status=runAcceptance({now:()=>0,log:()=>{},report:r=>{report=r},runStage:(args,timeout)=>{
+   calls.push({args:[...args],timeout});
+   if(mutate)args.splice(0,args.length,'unexpected-fixture.mjs');
+   return {status:0};
+  }});
+  assert.equal(status,0);
+  assert.equal(calls.length,7);
+  return {calls,report};
+ };
+ const baseline=capture(false);
+ const snapshot=structuredClone(baseline.report);
+ assert.deepEqual(capture(true),baseline);
+ assert.deepEqual(capture(false),baseline);
+ assert.deepEqual(baseline.report,snapshot);
+});
