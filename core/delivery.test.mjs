@@ -85,3 +85,28 @@ test('receipt verifier receives immutable evidence bound to the reserved event',
  assert.deepEqual(finishDelivery(db,verify,event,'worker',otherDigest),{ok:false,reason:'receipt_conflict'});
  assert.deepEqual(rows(),completed);
 });
+
+test('nested delivery from verifier cannot take over the outer transaction',t=>{
+ const db=fixture(t),other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,other,'worker'),{ok:true,state:'reserved'});
+ const rows=()=>db.prepare('SELECT o.*,r.consumer,r.receipt_digest FROM outbox o JOIN delivery_receipts r ON r.id=o.id ORDER BY o.id').all();
+ const pending=rows(),otherDigest='b'.repeat(64);
+ let nestedCalls=0;
+ const nested=()=>finishDelivery(db,()=>{nestedCalls++;return true},other,'worker',otherDigest);
+ assert.throws(()=>finishDelivery(db,()=>nested(),event,'worker',digest),/transaction/i);
+ assert.deepEqual(rows(),pending);
+ assert.equal(nestedCalls,0);
+ assert.deepEqual(finishDelivery(db,()=>{
+  assert.throws(nested,/transaction/i);
+  assert.deepEqual(rows(),pending);
+  return true;
+ },event,'worker',digest),{ok:true,replayed:false});
+ const expected=[{...pending[0],delivered:1,receipt_digest:digest},{...pending[1]}];
+ assert.deepEqual(rows().map(x=>({...x})),expected);
+ assert.equal(nestedCalls,0);
+ assert.deepEqual(nested(),{ok:true,replayed:false});
+ assert.deepEqual(rows().map(x=>({...x})),[expected[0],{...expected[1],delivered:1,receipt_digest:otherDigest}]);
+ assert.equal(nestedCalls,1);
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+});
