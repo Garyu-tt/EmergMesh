@@ -59,3 +59,32 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('delivery event and claimant identities remain case-sensitive',t=>{
+ const db=fixture(t);
+ const upper={...event,id:'FIRST',revision:3};
+ db.prepare('INSERT INTO outbox VALUES (?,?,?,?,0)').run(upper.id,upper.tenant,upper.kind,upper.revision);
+ const wrong=[{...event,id:upper.id},{...event,tenant:'T1'},{...event,kind:'Move'},{...upper,id:event.id}];
+ const never=()=>{throw Error('unexpected verifier')};
+ for(const e of wrong)assert.deepEqual(reserveDelivery(db,never,e,'Worker'),rejected);
+ assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,0);
+ assert.deepEqual(reserveDelivery(db,verify,event,'Worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,upper,'worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>db.prepare('SELECT o.id,o.delivered,r.consumer,r.receipt_digest FROM outbox o LEFT JOIN delivery_receipts r ON r.id=o.id ORDER BY o.revision').all().map(r=>({...r}));
+ const reserved=[{id:'first',delivered:0,consumer:'Worker',receipt_digest:null},
+  {id:'second',delivered:0,consumer:null,receipt_digest:null},
+  {id:'FIRST',delivered:0,consumer:'worker',receipt_digest:null}];
+ for(const e of wrong)assert.deepEqual(finishDelivery(db,never,e,'Worker',digest),rejected);
+ assert.deepEqual(finishDelivery(db,never,event,'worker',digest),rejected);
+ assert.deepEqual(finishDelivery(db,never,upper,'Worker',digest),rejected);
+ assert.deepEqual(snapshot(),reserved);
+ const otherDigest='b'.repeat(64);
+ let calls=0;
+ const exact=(expected,consumer,d)=>e=>{calls++;assert.deepEqual(e,{...expected,consumer,digest:d});return true};
+ assert.deepEqual(finishDelivery(db,exact(event,'Worker',digest),event,'Worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,exact(upper,'worker',otherDigest),upper,'worker',otherDigest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,never,event,'worker',digest),rejected);
+ assert.deepEqual(finishDelivery(db,never,upper,'Worker',otherDigest),rejected);
+ assert.equal(calls,2);
+ assert.deepEqual(snapshot(),[{...reserved[0],delivered:1,receipt_digest:digest},reserved[1],{...reserved[2],delivered:1,receipt_digest:otherDigest}]);
+});
