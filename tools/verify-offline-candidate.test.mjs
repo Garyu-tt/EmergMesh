@@ -1001,3 +1001,37 @@ syncBuiltinESMExports();
  assert.deepEqual(records,[{gitKeys:[],sentinel:injected.EM_TEST_SENTINEL,callerDir:injected.GIT_DIR,callerCount:injected.GIT_CONFIG_COUNT,callerLower:injected.git_config_key_0}]);
  assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+test('embedded Git reads the exact archive handle used for hashing',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ const trace=join(f.dir,'archive-fd.jsonl'),preload=join(f.dir,'trace-archive-fd.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import cp from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const record=(phase,fd)=>appendFileSync(${JSON.stringify(trace)},JSON.stringify({phase,fd})+'\\n');
+const open=fs.open,run=cp.execFileSync;
+fs.open=async function(path,...args){
+ const handle=await open.call(this,path,...args);
+ if(path!==${JSON.stringify(f.archive)})return handle;
+ const fd=handle.fd,stream=handle.createReadStream.bind(handle),close=handle.close.bind(handle);
+ record('open',fd);
+ handle.createReadStream=function(...args){record('stream',handle.fd);return stream(...args);};
+ let closing=false;
+ handle.close=async function(...args){if(closing)return close(...args);closing=true;const result=await close(...args);record('close',fd);return result;};
+ return handle;
+};
+cp.execFileSync=function(...args){
+ if(args[0]==='git' && args[1][0]==='get-tar-commit-id')record('git',args[2].stdio[0]);
+ return run.apply(this,args);
+};
+syncBuiltinESMExports();
+`);
+ const r=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href]});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ const records=readFileSync(trace,'utf8').trimEnd().split('\n').map(line=>JSON.parse(line));
+ const fd=records[0].fd;assert.ok(Number.isInteger(fd)&&fd>=0);
+ assert.deepEqual(records,['open','stream','git','close'].map(phase=>({phase,fd})));
+ assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
