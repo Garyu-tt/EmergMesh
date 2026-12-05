@@ -14,10 +14,13 @@ Copy this record for one disposable **synthetic** lab candidate. Use the [operat
 | Linux `Run all offline acceptance gates` and `Repeat offline acceptance from clean source` outcomes and evidence (same selected attempt) | |
 | Prior failed or interrupted attempts (separate run/attempt/job, first error and evidence location; attach history if needed) | |
 | Exported tar basename, size in bytes and independently recorded SHA-256 | |
-| Copied tar digest, embedded commit and trusted verifier result | |
+| Separately trusted expected commit and SHA-256 (record reference, outside the copied manifest) | |
+| Reviewed verifier checkout commit and tool path (or trusted verifier file digest and review reference) | |
+| Actual copied tar digest, embedded commit and byte count | |
+| Trusted verifier command, exit status and raw output location | |
 | Lab platform and exact Node, Git and tar versions | |
 
-The checksum is for the specific transferred tar, not a separate CI export. Do not take the expected checksum or commit solely from the received manifest. If copied bytes or embedded commit do not match the trusted record, stop before extraction and mark the lab **BLOCKED**.
+The checksum is for the specific transferred tar, not a separate CI export. Record the expected pins before verification and the observed values afterwards; keep the verifier's own reviewed identity separate from the candidate commit. If using the documented legacy manual check, record the trusted Git/tool versions, commands, exit results and evidence instead, and mark the newer verifier NOT RUN. Do not claim automated verification from a manual comparison. Do not take the expected checksum or commit solely from the received manifest. If copied bytes or embedded commit do not match the trusted record, stop before extraction and mark the lab **BLOCKED**.
 
 ## Independent clean-source run
 
@@ -98,6 +101,18 @@ NODE
 A complete pass requires exit code zero, the expected report version, and all seven stages marked `pass`. A nonzero exit stays a failure even if a partial report has some passing stages. Record the exact tested commit in the source and transfer section; the gate report does not identify the commit.
 
 For an automated format check, run `node <trusted-checkout>/tools/check-saved-lab-report.mjs <evidence>/gates.json <evidence>/exit-code.txt` from the already reviewed tools checkout, substituting and quoting all three paths. It checks the ordered seven-stage pass, zero report exit code and the pinned Node version, and rejects duplicate JSON properties. The checker accepts a JSON-only invocation for format diagnostics, but for lab acceptance supply the second argument (`exit-code.txt`) and require the separately saved process exit code to be zero. A missing or unreadable exit-code file leaves the lab BLOCKED; a JSON-only pass is insufficient. This checks the saved files, not actual execution, archive bytes, commit or operator identity; verify those separately. Use a stable, trusted evidence directory.
+
+### Raw receipt inventory
+
+For each attempted clean-source run, keep a separate inventory of the actual files, after capture has finished. Record their byte lengths and SHA-256 digests from the preserved files (for example, `sha256sum` or PowerShell `Get-FileHash -Algorithm SHA256`). A zero-byte stderr file is valid evidence if capture actually created it; do not substitute a newly created empty file for a missing file. Recheck these values after any evidence transfer and retain the original inventory. A match establishes byte preservation relative to that inventory, not authenticity or independent execution.
+
+| Receipt or check | Evidence location | Bytes | SHA-256 |
+| --- | --- | --- | --- |
+| `gates.json` | | | |
+| `gates.stderr` | | | |
+| `exit-code.txt` | | | |
+
+Record the checker command (including both receipt arguments), reviewed checker revision, checker process exit code, and location of its raw output separately. A missing, changed, or unreadable receipt, or an unsuccessful required checker invocation, leaves acceptance BLOCKED. A receipt hash does not replace the actual report and native exit checks.
 
 Set each row to **PASS**, **FAIL**, or **NOT RUN**. Record the command and evidence location; keep the first actual error on failure. If an older commit does not include a gate, mark it NOT RUN rather than inheriting evidence.
 
