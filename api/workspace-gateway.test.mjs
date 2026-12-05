@@ -430,3 +430,33 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('held list uses reassigned tenant and then an empty verified grant set',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ const second=reopen();
+ const list={version:1,kind:'workspace.list'};
+ assert.deepEqual(await api.handle(ctxA,list),
+  {ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true}]});
+ let release,entered=false;
+ const gate=new Promise(resolve=>{release=resolve});
+ grants.set(ctxA,{then(resolve,reject){entered=true;gate.then(resolve,reject)}});
+ const pending=api.handle(ctxA,list);
+ const blue={workspaceId:'b',epoch:8,active:false};
+ const reassigned={id:'operator',tenant:'blue',grants:['a','b','b','c'].map(workspaceId=>({kind:G,workspaceId}))};
+ try{
+  await Promise.resolve();
+  assert.equal(entered,true);
+  assert.deepEqual(await second.handle(ctxB,freeze('b','before-reassignment')),
+   {ok:true,replayed:false,workspace:blue});
+ }finally{release(reassigned)}
+ assert.deepEqual(await pending,{ok:true,workspaces:[blue]});
+ let revoke;
+ grants.set(ctxA,new Promise(resolve=>{revoke=resolve}));
+ const revoked=api.handle(ctxA,list);
+ revoke({...reassigned,grants:[]});
+ assert.deepEqual(await revoked,{ok:true,workspaces:[]});
+ grants.set(ctxA,who('blue','b',[G]));
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[blue]});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
