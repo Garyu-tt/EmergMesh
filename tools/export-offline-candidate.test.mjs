@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, symlinkSync, readlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import test from 'node:test';
@@ -70,7 +70,11 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
  git('tag','--no-sign','-a','fixture-tag','-m','fixture tag',pinned);
  const tag=git('rev-parse','refs/tags/fixture-tag');
  assert.equal(git('cat-file','-t',tag),'tag');
- for (const invalid of [tag,'0'.repeat(pinned.length===40?64:40)]) {
+ const tree=git('rev-parse',pinned+'^{tree}');
+ const blob=git('rev-parse',pinned+':tracked.txt');
+ assert.equal(git('cat-file','-t',tree),'tree');
+ assert.equal(git('cat-file','-t',blob),'blob');
+ for (const invalid of [tag,tree,blob,'0'.repeat(pinned.length===40?64:40)]) {
   const beforeInvalid=readdirSync(root);
   const rejected=run(invalid);
   assert.ifError(rejected.error);
@@ -143,6 +147,34 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
  assert.ifError(empty.error);
  assert.equal(empty.status,0,empty.stderr);
  assert.equal(JSON.parse(empty.stdout).sha256,hashes[0]);
+
+ // A symlink is not an ordinary empty attributes file, even if its target
+ // is empty or missing. Do not modify the link or its target on refusal.
+ // Windows symlink privileges vary by runner; the ordinary-file checks above
+ // still run there.
+ if (process.platform !== 'win32') {
+  rmSync(infoAttrs);
+  const target=join(root,'attributes-target');
+  writeFileSync(target,'');
+  for (const destination of [target,join(root,'missing-attributes-target')]) {
+   symlinkSync(destination,infoAttrs);
+   const beforeLink=readdirSync(root);
+   const rejected=run(pinned);
+   assert.ifError(rejected.error);
+   assert.equal(rejected.status,1,rejected.stderr);
+   assert.equal(rejected.stdout,'');
+   assert.match(rejected.stderr,/repository info\/attributes must be absent or empty/);
+   assert.deepEqual(readdirSync(root),beforeLink);
+   assert.equal(readlinkSync(infoAttrs),destination);
+   assert.equal(readFileSync(target,'utf8'),'');
+   rmSync(infoAttrs);
+  }
+  writeFileSync(infoAttrs,'');
+  const restored=run(pinned);
+  assert.ifError(restored.error);
+  assert.equal(restored.status,0,restored.stderr);
+  assert.equal(JSON.parse(restored.stdout).sha256,hashes[0]);
+ }
 
  // A linked checkout must resolve the shared Git attributes file, not
  // a nonexistent .git directory below its worktree root.
