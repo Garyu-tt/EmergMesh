@@ -187,6 +187,21 @@ function openSchema(db,initial){
  }catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
 }
 
+// Decode the outer request without running caller accessors or proxy traps.
+function decodeCommandEnvelope(req){
+ if(!req||typeof req!=='object'||isProxy(req))return null;
+ const proto=Object.getPrototypeOf(req);
+ if(proto!==Object.prototype&&proto!==null)return null;
+ const command={};
+ for(const key of ['id','kind','expectedRevision','args']){
+  const field=Object.getOwnPropertyDescriptor(req,key);
+  if(!field||!field.enumerable||!Object.hasOwn(field,'value'))return null;
+  command[key]=field.value;
+ }
+ if(!isDeliveryId(command.id)||!isDeliveryId(command.kind)||!Number.isSafeInteger(command.expectedRevision)||command.expectedRevision<0)return null;
+ return command;
+}
+
 export class ControlStore {
  #db; #authorize; #transition; #verifyReceipt;
  constructor(path,{initial,authorize,transition,verifyReceipt}){
@@ -212,15 +227,11 @@ export class ControlStore {
    identity=JSON.parse(subjectJson);
    if(!identity||Array.isArray(identity)||!isStoredIdentity(identity.id)||!isDeliveryId(identity.tenant))return deny('invalid');
   }catch{return deny('invalid')}
-  let command;
-  try{
-   const {id,kind,expectedRevision}=req??{};
-   if(!isDeliveryId(id)||!isDeliveryId(kind)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)return deny('invalid');
-   command={id,kind,expectedRevision};
-  }catch{return deny('invalid')}
+  const command=decodeCommandEnvelope(req);
+  if(!command)return deny('invalid');
   let fingerprint,argsJson;
   try{
-   argsJson=canonical(req.args);
+   argsJson=canonical(command.args);
    fingerprint=createHash('sha256').update(canonical({actor:identity.id,tenant:identity.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
   }catch{return deny('invalid_payload')}
   this.#db.exec('BEGIN IMMEDIATE');
