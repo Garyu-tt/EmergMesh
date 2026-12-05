@@ -74,3 +74,39 @@ test('enforces the UTF-8 and exact manifest size boundary',t=>{
  f.refuse(f.run(),/encoded data|encoding|UTF-8/i);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+test('refuses POSIX FIFO and symlink substitution during candidate open',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t),preload=join(f.dir,'substitute.mjs');
+ for(const path of [f.manifest,f.archive]){
+  const before=readFileSync(path),saved=path+'.saved';
+  for(const kind of ['fifo','symlink']){
+   writeFileSync(preload,`
+import fs from 'node:fs/promises';
+import {renameSync,symlinkSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+const original=fs.open,target=${JSON.stringify(path)},saved=${JSON.stringify(saved)};
+fs.open=async function(path,...args){
+ if(path===target){
+  renameSync(target,saved);
+  if(${JSON.stringify(kind)}==='fifo')execFileSync('mkfifo',[target]);
+  else symlinkSync(saved,target);
+ }
+ return original.call(this,path,...args);
+};
+syncBuiltinESMExports();
+`);
+   const normal=f.run();assert.ifError(normal.error);assert.equal(normal.status,0,normal.stderr);
+   try{
+    f.refuse(f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href]}),
+     kind==='fifo'?/file changed/:/ELOOP/);
+    assert.deepEqual(readFileSync(saved),before);
+    assert.ok(kind==='fifo'?lstatSync(path).isFIFO():lstatSync(path).isSymbolicLink());
+    assert.deepEqual(readFileSync(path===f.manifest?f.archive:f.manifest),path===f.manifest?f.bytes:Buffer.from(JSON.stringify(f.m)));
+   }finally{
+    if(existsSync(saved)){rmSync(path,{force:true});renameSync(saved,path);}
+   }
+  }
+ }
+ const restored=f.run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
+});
