@@ -664,3 +664,44 @@ syncBuiltinESMExports();
   assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
+
+test('opened non-file stat closes either handle before evidence reads',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'opened-type.log'),preload=join(f.dir,'trace-opened-type.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const open=fs.open;
+fs.open=async function(path,...args){
+ const name=path===${JSON.stringify(f.manifest)}?'manifest':path===${JSON.stringify(f.archive)}?'archive':null;
+ const fd=await open.call(this,path,...args);
+ if(!name)return fd;
+ record(name+'-opened');
+ const stat=fd.stat.bind(fd),read=fd.read.bind(fd),stream=fd.createReadStream.bind(fd),close=fd.close.bind(fd);
+ let first=true,closed=false,reading=false;
+ fd.stat=async function(...args){
+  const result=await stat(...args);
+  if(first){first=false;record(name+'-stat');if(process.env.EM_TEST_NONFILE===name)result.isFile=()=>false;}
+  return result;
+ };
+ fd.read=async function(...args){if(!reading){reading=true;record(name+'-read');}return read(...args);};
+ fd.createReadStream=function(...args){record(name+'-stream');return stream(...args);};
+ fd.close=async function(){if(closed)return close();closed=true;await close();record(name+'-closed');};
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ const prefix='manifest-opened\nmanifest-stat\n',manifestOK=prefix+'manifest-read\nmanifest-closed\n',archivePrefix=manifestOK+'archive-opened\narchive-stat\n';
+ for(const target of ['none','manifest','archive','none']){
+  const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_NONFILE:target}});
+  if(target==='none'){
+   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }else f.refuse(result,/file changed/);
+  const expected=target==='manifest'?prefix+'manifest-closed\n':target==='archive'?archivePrefix+'archive-closed\n':archivePrefix+'archive-stream\narchive-read\narchive-closed\n';
+  assert.equal(readFileSync(trace,'utf8'),expected,target);
+  rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
