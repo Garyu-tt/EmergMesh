@@ -26,7 +26,9 @@ function rows(db){
 }
 for(const [name,fault,expected] of [
  ['aborted update',"RAISE(ABORT,'injected_second_write_failure')",/injected_second_write_failure/],
- ['ignored update','RAISE(IGNORE)',/outbox_receipt_invariant/]
+ ['ignored update','RAISE(IGNORE)',/outbox_receipt_invariant/],
+ // SQLite has already rolled back when write() tries its cleanup.
+ ['rolled back update',"RAISE(ROLLBACK,'injected_full_rollback')",/injected_full_rollback/]
 ])test('receipt and delivery flag remain atomic after '+name,()=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-atomicity-'));
  const path=join(dir,'fixture.sqlite');
@@ -47,6 +49,7 @@ for(const [name,fault,expected] of [
   assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),expected);
   // Check before closing too: connection close must not mask a missing rollback.
   assert.deepEqual(rows(db),[consumer,null,0]);
+  db.exec('BEGIN IMMEDIATE; COMMIT');
   db.close();db=undefined;
   db=open(path); // TEMP trigger disappears; the durable claim must survive.
   assert.deepEqual(rows(db),[consumer,null,0]);
