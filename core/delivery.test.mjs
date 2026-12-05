@@ -85,3 +85,33 @@ test('receipt verifier receives immutable evidence bound to the reserved event',
  assert.deepEqual(finishDelivery(db,verify,event,'worker',otherDigest),{ok:false,reason:'receipt_conflict'});
  assert.deepEqual(rows(),completed);
 });
+
+
+test('lossy SQLite identities refuse before SQL and cannot alias a reserved receipt',t=>{
+ const db=fixture(t),good={id:'id\ufffd',tenant:'tenant\ufffd',kind:'kind\ufffd',revision:3},consumer='worker\ufffd';
+ db.prepare('INSERT INTO outbox VALUES (?,?,?,?,0)').run(good.id,good.tenant,good.kind,good.revision);
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const cases=[];
+ for(const suffix of ['\0suffix','\ud800','\udc00']){
+  for(const field of ['id','tenant','kind'])cases.push([{...good,[field]:good[field].slice(0,-1)+suffix},consumer]);
+  cases.push([good,consumer.slice(0,-1)+suffix]);
+ }
+ for(const [input,owner] of cases){
+  assert.deepEqual(reserveDelivery(noSQL,noVerify,input,owner),rejected);
+  assert.deepEqual(finishDelivery(noSQL,noVerify,input,owner,digest),rejected);
+ }
+ const before=snapshot();
+ for(const [input,owner] of cases)assert.deepEqual(reserveDelivery(db,noVerify,input,owner),rejected);
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(reserveDelivery(db,verify,good,consumer),{ok:true,state:'reserved'});
+ const pending=snapshot();
+ for(const [input,owner] of cases)assert.deepEqual(finishDelivery(db,noVerify,input,owner,digest),rejected);
+ assert.deepEqual(snapshot(),pending);
+ assert.deepEqual(finishDelivery(db,verify,good,consumer,digest),{ok:true,replayed:false});
+ const complete=snapshot();
+ for(const [input,owner] of cases)assert.deepEqual(finishDelivery(db,noVerify,input,owner,digest),rejected);
+ assert.deepEqual(snapshot(),complete);
+ assert.deepEqual(finishDelivery(db,verify,good,consumer,digest),{ok:true,replayed:true});
+});
