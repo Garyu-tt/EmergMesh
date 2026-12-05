@@ -56,6 +56,15 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
      withDb(source,{readOnly:true},reader => {
       reader.exec('PRAGMA busy_timeout=1000');
       assert.equal(revision(reader),1);
+      // VACUUM cannot run within the reader's own transaction. Refusal must
+      // leave both the destination absent and the read transaction usable.
+      reader.exec('BEGIN');
+      try {
+       assert.equal(revision(reader),1);
+       assert.throws(()=>reader.prepare('VACUUM INTO ?').run(artifact),/within a transaction/i);
+       assert.equal(existsSync(artifact),false);
+       assert.equal(revision(reader),1);
+      } finally {reader.exec('ROLLBACK')}
       reader.prepare('VACUUM INTO ?').run(artifact);
      });
      assert.equal(revision(writer),2,'backup must finish before writer rolls back');
