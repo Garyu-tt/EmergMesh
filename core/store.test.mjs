@@ -122,6 +122,20 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],[]]}}).replayed,true);
   assert.deepEqual(s.snapshot().state,{values:[{a:1,b:2},[null,false],[]]});assert.equal(calls,1);
  });
+ test('dense array non-index getters cannot influence durable replay identity',t=>{
+  const path=fixture(t);let calls=0,reads=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
+  const command={id:'array-hooks',kind:'array',expectedRevision:0,args:{values:[{a:1,b:2},[null,false],[]]}};
+  assert.equal(s.execute(actor,command).ok,true);
+  for(const key of ['map','toJSON',Symbol.iterator]){
+   const values=[{b:2,a:1},[null,false],[]];
+   Object.defineProperty(values,key,{get(){reads++;throw Error('unexpected_array_property')}});
+   assert.equal(s.execute(actor,{...command,args:{values}}).replayed,true);
+   assert.equal(reads,0);
+  }
+  assert.deepEqual(s.snapshot(),{revision:1,state:{values:command.args.values}});
+  assert.equal(calls,1);assert.equal(s.pending().length,1);
+ });
  for(const target of ['state','result'])test('sparse transition '+target+' rolls back durable writes',t=>{
   const path=fixture(t);let malformed=true;
   const opts={initial:{values:[]},authorize:()=>true,transition:state=>{
