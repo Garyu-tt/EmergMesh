@@ -28,6 +28,8 @@ jobs:
           package-manager-cache: false
       - name: Check offline lab prerequisites
         run: node tools/check-lab-prerequisites.mjs
+      - name: Verify local resource observation (lab only)
+        run: node --test sim/local-resource-observation.test.mjs
       - name: Run all offline acceptance gates
         run: node tools/run-lab-checks.mjs --report
       - name: Repeat offline acceptance from clean source
@@ -57,6 +59,8 @@ jobs:
           }
           Push-Location -LiteralPath $source -ErrorAction Stop
           try {
+            node --test sim/local-resource-observation.test.mjs
+            if ($LASTEXITCODE -ne 0) { throw "Resource observation test failed from extracted source" }
             node tools/run-lab-checks.mjs --report
             if ($LASTEXITCODE -ne 0) { throw "Acceptance failed from extracted source" }
           } finally {
