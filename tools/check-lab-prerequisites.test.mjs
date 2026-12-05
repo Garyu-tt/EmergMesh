@@ -32,6 +32,18 @@ function report(result,status){
  return value.checks;
 }
 
+// The Git-specific tests use a tar double that preserves the roundtrip contract.
+const tarStub=`
+ const fs=require('node:fs');
+ const args=process.argv.slice(2);
+ if(args[0]==='--version')console.log('synthetic tar version');
+ else if(args[0]==='-cf')fs.copyFileSync('source/probe.bin','probe.tar');
+ else if(args[0]==='-xf'){
+  fs.mkdirSync('restored/source');
+  fs.copyFileSync('probe.tar','restored/source/probe.bin');
+ }else process.exitCode=2;
+`;
+
 test('preflight succeeds from another cwd with matching version pin',t=>{
  const checks=report(fixture(t,process.versions.node+'\r\n')(),0);
  assert.deepEqual(checks.node,{ok:true,required:process.versions.node,actual:process.versions.node});
@@ -86,7 +98,7 @@ test('preflight distinguishes signal, exit, empty and excessive version output o
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin};
  const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
- put('tar','console.log("synthetic tar version")');
+ put('tar',tarStub);
  for(const [body,reason] of [
   ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
   ['console.log("not a successful probe");process.exitCode=7','exit-7'],
@@ -111,7 +123,7 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
  const bin=join(root,'bin'),scratch=join(root,'scratch');
  mkdirSync(bin);mkdirSync(scratch);
  const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
- put('tar','console.log("synthetic tar version")');
+ put('tar',tarStub);
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1'};
  for(const [init,format,reason] of [
@@ -144,4 +156,30 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
  }
+});
+
+test('preflight rejects unusable tar despite a valid version on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-probe-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="rev-parse")console.log("sha256");');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch,TAR_OPTIONS:'--not-a-real-option'};
+ for(const [body,reason] of [
+  ['','tar-probe-ENOENT'],
+  ['process.exitCode=7','tar-create-exit-7'],
+  ['if(process.argv[2]==="-xf")process.exitCode=8','tar-extract-exit-8'],
+  ['if(process.argv[2]==="-xf"){const fs=require("node:fs");fs.mkdirSync("restored/source");fs.writeFileSync("restored/source/probe.bin",Buffer.from([0,65,10,254]));}','tar-content-mismatch']
+ ]){
+  put('tar',`if(process.env.TAR_OPTIONS!==undefined)process.exit(99);if(process.argv[2]==="--version")console.log("synthetic tar version");else{${body}}`);
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.tar,{ok:false,version:'synthetic tar version',reason});
+  assert.equal(checks.git.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ put('tar',tarStub);
+ assert.equal(report(run([],env),0).tar.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
 });
