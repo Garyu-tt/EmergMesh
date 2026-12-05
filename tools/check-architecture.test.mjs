@@ -119,3 +119,21 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects CommonJS extension probing into reserved test and spec modules',t=>{
+ const f=fixture(t);f.dir('core');
+ for(const name of ['helper.test','helper.SpEc']){
+  f.source('core/'+name+'.js','module.exports=42;');
+  f.source('core/store.cjs',`if(require('./${name}')!==42)process.exit(2);`);
+  const run=spawnSync(process.execPath,[join(f.root,'core/store.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(run.error);assert.equal(run.status,0,run.stderr);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+});
+test('allows ordinary CommonJS extension probing',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.js','module.exports=17;');
+ f.source('core/store.cjs',"if(require('./helper')!==17)process.exit(2);");
+ const run=spawnSync(process.execPath,[join(f.root,'core/store.cjs')],{encoding:'utf8',timeout:10000});
+ assert.ifError(run.error);assert.equal(run.status,0,run.stderr);
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
