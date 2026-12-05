@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8');
+// Windows-oriented archives can preserve CRLF; the shell recipe requires LF.
+const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const recipe=doc.match(/POSIX shell:\s*\n\s*```sh\n([\s\S]*?)\n```/);
 assert.ok(recipe,'documented POSIX capture recipe missing');
 for (const exitCode of [0,17]) test('POSIX capture retains child exit '+exitCode,{skip:process.platform==='win32'},t=>{
