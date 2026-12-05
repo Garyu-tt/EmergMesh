@@ -877,7 +877,7 @@ syncBuiltinESMExports();
  }
 });
 
-test('short archive stream refuses before Git and closes the handle',t=>{
+test('short or corrupt archive stream refuses before Git and closes the handle',t=>{
  const f=fixture(t),original=readFileSync(f.manifest);
  const trace=join(f.dir,'stream-short.log'),preload=join(f.dir,'trace-stream-short.mjs');
  writeFileSync(preload,`import fs from 'node:fs/promises';
@@ -885,7 +885,7 @@ import cp from 'node:child_process';
 import {appendFileSync} from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
 const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
-const open=fs.open,run=cp.execFileSync;
+const mode=process.env.EM_TEST_SHORT_STREAM,open=fs.open,run=cp.execFileSync;
 cp.execFileSync=function(...args){
  if(args[0]==='git' && args[1][0]==='get-tar-commit-id')record('probe');
  return run.apply(this,args);
@@ -898,9 +898,14 @@ fs.open=async function(path,...args){
  fd.createReadStream=function(...args){
   const real=stream(...args);
   return (async function*(){
-   let bytes=0;
-   for await(const chunk of real){bytes+=chunk.length;yield process.env.EM_TEST_STREAM_SHORT==='1'?chunk.subarray(0,chunk.length-1):chunk;}
-   record('bytes:'+bytes);
+   let read=0,sent=0;
+   for await(const chunk of real){
+    const part=mode==='empty'?chunk.subarray(0,0):mode==='short'&&!read?chunk.subarray(1):mode==='corrupt'&&!read?Buffer.from(chunk):chunk;
+    if(mode==='corrupt'&&!read)part[0]^=1;
+    read+=chunk.length;sent+=part.length;
+    if(part.length)yield part;
+   }
+   record('eof:'+read+':'+sent);
   })();
  };
  fd.close=async function(){if(closing)return close();closing=true;await close();record('closed');};
@@ -908,11 +913,11 @@ fs.open=async function(path,...args){
 };
 syncBuiltinESMExports();
 `);
- for(const short of [false,true,false]){
-  const r=f.run(undefined,undefined,{env:{...process.env,EM_TEST_STREAM_SHORT:short?'1':'0'},args:['--import',pathToFileURL(preload).href]});
-  if(short)f.refuse(r,/archive digest mismatch/);
+ for(const [mode,sent] of [['ok',f.bytes.length],['short',f.bytes.length-1],['empty',0],['corrupt',f.bytes.length],['ok',f.bytes.length]]){
+  const r=f.run(undefined,undefined,{env:{...process.env,EM_TEST_SHORT_STREAM:mode},args:['--import',pathToFileURL(preload).href]});
+  if(mode!=='ok')f.refuse(r,/archive digest mismatch/);
   else {assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});}
-  assert.equal(readFileSync(trace,'utf8'),`bytes:${f.bytes.length}\n`+(short?'closed\n':'probe\nclosed\n'));rmSync(trace);
+  assert.equal(readFileSync(trace,'utf8'),`eof:${f.bytes.length}:${sent}\n`+(mode==='ok'?'probe\nclosed\n':'closed\n'));rmSync(trace);
   assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
