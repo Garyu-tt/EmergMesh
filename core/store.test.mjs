@@ -64,7 +64,8 @@ if(process.argv[2]==='race-child'){
  process.once('message',message=>{
   try{
    assert.equal(message,'go');
-   const result=mode==='claim'?s.reserveDelivery(event,identity):s.execute(actor,req(identity));
+   const request=mode==='payload-conflict'?{...req(),args:{...req().args,target:identity}}:req(identity);
+   const result=mode==='claim'?s.reserveDelivery(event,identity):s.execute(actor,request);
    console.log(JSON.stringify(result));
   }finally{s.close();process.disconnect()}
  });
@@ -1213,6 +1214,27 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.snapshot().revision,1);
   assert.equal(s.pending().length,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+ });
+ test('independent processes reject different payloads sharing one command id',async t=>{
+  const path=fixture(t);new ControlStore(path,handlers).close();
+  const targets=['n2','n3'];
+  const results=await race(path,'payload-conflict',targets);
+  const winner=results.findIndex(r=>r.ok);
+  assert.notEqual(winner,-1);
+  assert.equal(results.filter(r=>r.ok).length,1);
+  assert.equal(results[winner].revision,1);
+  assert.deepEqual(results[1-winner],{ok:false,reason:'id_conflict'});
+  const s=use(t,path),db=inspect(t,path);
+  assert.equal(s.snapshot().revision,1);
+  assert.equal(s.snapshot().state.workspaces.w.owner,targets[winner]);
+  assert.equal(s.snapshot().state.workspaces.w.epoch,2);
+  assert.deepEqual(s.pending().map(e=>({...e})),[event]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  const request=target=>({...req(),args:{...req().args,target}});
+  assert.deepEqual(s.execute(actor,request(targets[winner])),{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1});
+  assert.deepEqual(s.execute(actor,request(targets[1-winner])),{ok:false,reason:'id_conflict'});
+  assert.equal(s.snapshot().revision,1);
+  assert.deepEqual(s.pending().map(e=>({...e})),[event]);
  });
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
