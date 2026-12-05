@@ -89,6 +89,35 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('own prototype-named JSON properties survive durable replay without changing identity',t=>{
+  const path=fixture(t);let calls=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;state.payload=args;return {ok:true,payload:args}
+  }};
+  const a=JSON.parse('{"__proto__":{"marker":1},"constructor":{"prototype":{"marker":2}},"toString":"value"}');
+  const b=JSON.parse('{"toString":"value","constructor":{"prototype":{"marker":2}},"__proto__":{"marker":1}}');
+  const c=JSON.parse('{"__proto__":{"marker":3},"constructor":{"prototype":{"marker":2}},"toString":"value"}');
+  const command={id:'record',kind:'record',expectedRevision:0,args:a};
+  const expected={ok:true,payload:a};
+  const first=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(first.execute(actor,command),{ok:true,result:expected,revision:1});
+   assert.deepEqual(first.snapshot(),{revision:1,state:{payload:a}});
+   assert.deepEqual(first.execute(actor,{...command,args:b}),{ok:true,replayed:true,result:expected,revision:1});
+   assert.deepEqual(first.execute(actor,{...command,args:c}),{ok:false,reason:'id_conflict'});
+  }finally{first.close()}
+  const reopened=new ControlStore(path,opts);
+  try{
+   const result=reopened.execute(actor,{...command,args:b});
+   assert.deepEqual(result,{ok:true,replayed:true,result:expected,revision:1});
+   assert.equal(Object.getPrototypeOf(result.result.payload),Object.prototype);
+   for(const key of ['__proto__','constructor','toString'])assert.equal(Object.hasOwn(result.result.payload,key),true);
+   assert.deepEqual(reopened.execute(actor,{...command,args:c}),{ok:false,reason:'id_conflict'});
+   assert.deepEqual(reopened.snapshot(),{revision:1,state:{payload:a}});
+   assert.equal(reopened.pending().length,1);
+   assert.equal(calls,1);
+  }finally{reopened.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
