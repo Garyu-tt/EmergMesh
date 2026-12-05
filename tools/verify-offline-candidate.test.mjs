@@ -1002,8 +1002,8 @@ syncBuiltinESMExports();
  assert.deepEqual(readFileSync(f.manifest),original);assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
 
-test('malformed trusted pins and argument counts refuse before evidence filesystem access',t=>{
- const f=fixture(t),original=readFileSync(f.manifest);
+for(const [objectFormat,oidLength] of [['sha1',40],['sha256',64]]) test(`malformed trusted pins and argument counts refuse before evidence filesystem access (${objectFormat})`,t=>{
+ const f=fixture(t,objectFormat),original=readFileSync(f.manifest);
  const trace=join(f.dir,'argument-access.jsonl'),preload=join(f.dir,'trace-argument-access.mjs');
  writeFileSync(preload,`import fs from 'node:fs/promises';
 import {appendFileSync} from 'node:fs';
@@ -1019,8 +1019,9 @@ syncBuiltinESMExports();
 `);
  const run=args=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,script,...args],{cwd:f.dir,encoding:'utf8',timeout:15000,windowsHide:true});
  const {dir,commit,sha256}=f;
+ assert.equal(commit.length,oidLength);
  const invalid=[[],[dir],[dir,commit],['',commit,sha256],[dir,commit,sha256,'extra'],
-  [dir,commit.slice(0,-1),sha256],[dir,'A'.repeat(40),sha256],[dir,'g'.repeat(64),sha256],
+  [dir,commit.slice(0,-1),sha256],[dir,commit+'0',sha256],[dir,'A'.repeat(oidLength),sha256],[dir,'g'.repeat(oidLength),sha256],
   [dir,commit,sha256.slice(0,-1)],[dir,commit,'A'.repeat(64)],[dir,commit,'g'.repeat(64)],
   [dir,commit+'\n',sha256],[dir,commit,sha256+'\n']];
  for(const args of invalid){
