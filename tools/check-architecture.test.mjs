@@ -119,3 +119,20 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+
+test('checks literal absolute CommonJS paths containing URL delimiters',t=>{
+ const f=fixture(t);f.dir('core/hash#tag/sim');f.dir('core/percent%2Ftag/sim');
+ f.source('core/hash#tag/sim/model.cjs','module.exports=1;');
+ f.source('core/percent%2Ftag/sim/model.cjs','module.exports=1;');
+ f.source('core/hash#tag/helper.cjs','module.exports=1;');
+ for(const name of ['core/hash#tag/sim/model.cjs','core/percent%2Ftag/sim/model.cjs','core/hash#tag/helper.cjs']){
+  const spec=join(f.root,name).replaceAll('\\','/');
+  f.source('core/store.cjs','require('+JSON.stringify(spec)+');');
+  const actual=spawnSync(process.execPath,[join(f.root,'core','store.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  const result=f.run();
+  if(name.includes('/sim/'))rejected(result,/Forbidden production dependencies/);
+  else assert.equal(result.status,0,result.stderr);
+ }
+});
