@@ -25,6 +25,8 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
  const patterns=[/\b(?:from\s*|import\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g];
  for(const pattern of patterns)for(const match of source.matchAll(pattern)){
   const spec=match[1];
+  // Drive-qualified CommonJS paths are host-specific, even on a Linux checkout.
+  if(/^[a-z]:[\\/]/i.test(spec)){violations.push(relative(root,path)+' -> '+spec);continue;}
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
