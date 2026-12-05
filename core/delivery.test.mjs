@@ -59,3 +59,32 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('inconsistent receipt state cannot be overwritten and historical delivery cannot invent evidence',t=>{
+ const db=fixture(t);
+ let calls=0;
+ const check=e=>{calls++;assert.deepEqual(e,{...event,consumer:'worker',digest});return true};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'reserved'});
+ // Inject a contradictory persisted state directly, bypassing the writer.
+ db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=?').run('b'.repeat(64),event.id);
+ const inconsistent=snapshot();
+ assert.throws(()=>finishDelivery(db,check,event,'worker',digest),/outbox_receipt_invariant/);
+ assert.deepEqual(snapshot(),inconsistent);
+ assert.equal(db.isTransaction,false);
+ assert.equal(calls,1);
+ // Restore the synthetic reservation and verify that legitimate completion works.
+ db.prepare('UPDATE delivery_receipts SET receipt_digest=NULL WHERE id=?').run(event.id);
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,3);
+ // A legacy delivered row without a receipt must not gain one through replay.
+ const legacy={id:'second',tenant:'t2',kind:'move',revision:2};
+ db.prepare('UPDATE outbox SET delivered=1 WHERE id=?').run(legacy.id);
+ const before=snapshot();
+ assert.deepEqual(reserveDelivery(db,check,legacy,'worker'),{ok:true,state:'delivered'});
+ assert.deepEqual(finishDelivery(db,check,legacy,'worker',digest),rejected);
+ assert.deepEqual(snapshot(),before);
+ assert.equal(calls,3);
+ assert.equal(db.isTransaction,false);
+});
