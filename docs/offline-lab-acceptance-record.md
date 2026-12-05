@@ -145,10 +145,10 @@ the observed conclusion of that step, not the aggregate workflow status.
 
 | OS / job URL | Run ID / attempt / commit | Step | Status | Raw evidence or reason |
 | --- | --- | --- | --- | --- |
-| Windows | | Checkout gates | | |
-| Windows | | Clean-source repeat | | |
-| Linux | | Checkout gates | | |
-| Linux | | Clean-source repeat | | |
+| Windows | | Run all offline acceptance gates | | |
+| Windows | | Repeat offline acceptance from clean source | | |
+| Linux | | Run all offline acceptance gates | | |
+| Linux | | Repeat offline acceptance from clean source | | |
 
 Use PASS or FAIL only for a step with a recorded successful or failed
 execution. Use NOT RUN only when the evidence shows it was skipped or
