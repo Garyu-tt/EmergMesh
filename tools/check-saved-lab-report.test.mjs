@@ -104,3 +104,34 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(readFileSync(side,'utf8'),value);
  }
 });
+
+test('saved CLI rejects each failed runner handoff even with a zero sidecar',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-runner-reader-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const names=record().stages.map(s=>s.name);
+ const inspect=(report,status,reason)=>{
+  const bytes=JSON.stringify(report)+'\n',statusBytes=String(status)+'\n';
+  writeFileSync(file,bytes);writeFileSync(side,statusBytes);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  if(reason){
+   assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+   assert.equal(result.stderr.trim(),'Saved lab report not accepted: '+reason);
+  }else{
+   assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  }
+  assert.equal(readFileSync(file,'utf8'),bytes);assert.equal(readFileSync(side,'utf8'),statusBytes);
+ };
+ for(const [failed,name] of names.entries()){
+  let report,calls=0;
+  const status=runAcceptance({runStage:()=>({status:calls++===failed?7:0}),log:()=>{},error:()=>{},report:r=>{report=r}});
+  assert.equal(status,7);assert.equal(calls,failed+1);
+  const saved={...report,node:pin};
+  inspect(saved,status,'report exit code is not zero');
+  inspect({...saved,exitCode:0},0,'expected passed stage: '+name);
+ }
+ inspect(record(),7,'saved process exit code is not canonical zero');
+ inspect(record(),0,null);
+});
