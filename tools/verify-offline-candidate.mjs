@@ -39,7 +39,14 @@ async function verify(dir, commit, sha256) {
   }
   if (n === buf.length) throw Error('manifest too large');
   const source = new TextDecoder('utf-8',{fatal:true}).decode(buf.subarray(0,n));
-  m = JSON.parse(source);
+  // Require the exporter's canonical decimal integers before IEEE-754 rounding.
+  const invalidIntegers = new WeakSet();
+  m = JSON.parse(source,function(key,value,context){
+   if ((key === 'version' || key === 'bytes') && typeof value === 'number' &&
+       !/^[1-9]\d*$/.test(context.source ?? '')) invalidIntegers.add(this);
+   return value;
+  });
+  if (invalidIntegers.has(m)) throw Error('invalid manifest integer literal');
   // JSON.parse silently keeps the last duplicate key. Count property names
   // in the validated JSON text before trusting its flat manifest projection.
   // Tokenize complete strings first so escaped quotes/colons in values are not keys.

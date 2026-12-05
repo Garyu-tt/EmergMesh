@@ -367,3 +367,28 @@ test('documented Linux extraction does not invoke tar after mkdir or input redir
  assert.deepEqual(readdirSync(fresh),[]);assert.equal(existsSync(missingArchive),false);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+test('manifest integer literals must be canonical before numeric rounding',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest,'utf8');
+ const cases=[
+  ['version','1.0000000000000001'],['version','1.0'],['version','1e0'],
+  ['bytes',f.bytes.length+'.00000000000000001'],['bytes',f.bytes.length+'.0'],
+  ['bytes',f.bytes.length+'e0'],
+ ];
+ for(const [key,literal] of cases){
+  const candidate=source.replace('"'+key+'":'+f.m[key],'"'+key+'":'+literal);
+  assert.notEqual(candidate,source);
+  assert.deepEqual(JSON.parse(candidate),f.m,'rounded projection must match the valid manifest');
+  writeFileSync(f.manifest,candidate);
+  f.refuse(f.run(),/invalid manifest integer literal/);
+  assert.equal(readFileSync(f.manifest,'utf8'),candidate);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+ for(const candidate of [source,source.replace('"version"','"\\u0076ersion"')]){
+  writeFileSync(f.manifest,candidate);
+  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  assert.equal(readFileSync(f.manifest,'utf8'),candidate);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
