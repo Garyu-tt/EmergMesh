@@ -87,3 +87,35 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(readFileSync(side,'utf8'),value);
  }
 });
+
+test('duplicate report keys are scoped to decoded object names, including nested diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-key-scopes-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const base=JSON.stringify(record());
+ const withDiagnostic=raw=>base.slice(0,-1)+',"diagnostics":'+raw+'}';
+ const valid=withDiagnostic('{"items":[{"key":"{\\"key\\":0}"},{"key":"}"}],"key":true}');
+ writeFileSync(file,valid);
+ const accepted=invoke();
+ assert.equal(accepted.status,0,accepted.stderr);
+ assert.deepEqual(JSON.parse(accepted.stdout),{ok:true,node:pin,passedStages:7});
+ assert.equal(readFileSync(file,'utf8'),valid);
+ for(const raw of [
+  '{"key":1,"k\\u0065y":2}',
+  '[{"key":1},{"nested":{"key":1,"key":2}}]',
+  '{"\\uD83D\\uDE00":1,"😀":2}',
+ ]){
+  const ambiguous=withDiagnostic(raw);
+  // A valid JSON document, not a syntax-error shortcut.
+  assert.doesNotThrow(()=>JSON.parse(ambiguous));
+  writeFileSync(file,ambiguous);
+  const refused=invoke();
+  assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,/duplicate report key/);
+  assert.equal(readFileSync(file,'utf8'),ambiguous);
+ }
+ writeFileSync(file,valid);
+ assert.equal(invoke().status,0);
+});
