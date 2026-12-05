@@ -104,3 +104,22 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(readFileSync(side,'utf8'),value);
  }
 });
+
+test('every passed stage rejects invalid known diagnostics with its exact gate name',()=>{
+ for (const [index,{name}] of record().stages.entries()) {
+  for (const [key,value,message] of [
+   ['failureKind',null,'passed stage contains failureKind: '],
+   ['durationMs',-1,'invalid stage duration: '],
+   ['durationMs',Number.MAX_SAFE_INTEGER+1,'invalid stage duration: '],
+   ['timeoutMs',0,'invalid stage timeout: '],
+   ['timeoutMs',Number.MAX_SAFE_INTEGER+1,'invalid stage timeout: '],
+  ]) {
+   const r=record();r.stages[index][key]=value;
+   assert.throws(()=>checkReport(r,pin),{message:message+name});
+  }
+  const legacy=record();delete legacy.stages[index].durationMs;delete legacy.stages[index].timeoutMs;
+  assert.equal(checkReport(legacy,pin).passedStages,7);
+  const boundary=record();boundary.stages[index].durationMs=Number.MAX_SAFE_INTEGER;boundary.stages[index].timeoutMs=Number.MAX_SAFE_INTEGER;
+  assert.equal(checkReport(boundary,pin).passedStages,7);
+ }
+});
