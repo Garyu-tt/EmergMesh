@@ -1118,6 +1118,16 @@ for(const objectFormat of ['sha1','sha256']) test(`same commit does not substitu
  const alternateValid=f.run(f.commit,hash);assert.ifError(alternateValid.error);assert.equal(alternateValid.status,0,alternateValid.stderr);
  assert.deepEqual(JSON.parse(alternateValid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:hash,bytes:alternate.length});
  assert.deepEqual(readFileSync(f.archive),alternate);assert.deepEqual(readFileSync(f.manifest),alternateManifest);
+ // A correct independent pin cannot excuse a wrong declared byte count.
+ for(const delta of [-1,1]){
+  f.m.bytes=alternate.length+delta;f.save();const wrongSizeManifest=readFileSync(f.manifest);
+  f.refuse(f.run(f.commit,hash),/archive size mismatch/);
+  assert.deepEqual(readFileSync(f.archive),alternate);assert.deepEqual(readFileSync(f.manifest),wrongSizeManifest);
+ }
+ f.m.bytes=alternate.length;f.save();
+ const repaired=f.run(f.commit,hash);assert.ifError(repaired.error);assert.equal(repaired.status,0,repaired.stderr);
+ assert.deepEqual(JSON.parse(repaired.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:hash,bytes:alternate.length});
+ assert.deepEqual(readFileSync(f.archive),alternate);assert.deepEqual(readFileSync(f.manifest),alternateManifest);
  writeFileSync(f.archive,f.bytes);writeFileSync(f.manifest,original);
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
