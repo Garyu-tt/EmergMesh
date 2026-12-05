@@ -430,3 +430,22 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('an active workspace at the epoch ceiling refuses freeze while another workspace progresses',async t=>{
+ const max=Number.MAX_SAFE_INTEGER;
+ const {api,close,reopen,counts,outboxKinds}=setup(t,max);
+ const request=freeze('a','ceiling-freeze',max);
+ const unchanged={workspaceId:'a',epoch:max,active:true};
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:unchanged});
+ assert.deepEqual(await api.handle(ctxA,request),conflict);
+ assert.deepEqual(counts(),[0,0]);
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),conflict);
+ assert.deepEqual(await restored.handle(ctxB,freeze('b','independent-freeze')),
+  {ok:true,replayed:false,workspace:{workspaceId:'b',epoch:8,active:false}});
+ assert.deepEqual(await restored.handle(ctxA,request),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:unchanged});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
