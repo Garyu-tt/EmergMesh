@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,lstatSync,renameSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+
+const cli=fileURLToPath(new URL('./verify-offline-candidate.mjs',import.meta.url));
+for(const kind of ['manifest','archive'])test(`candidate refuses ${kind} replaced by FIFO at open`,{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-candidate-fifo-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'repo'),dir=join(root,'copy');mkdirSync(repo);mkdirSync(dir);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000}).trim();
+ git('init','-q');git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');
+ writeFileSync(join(repo,'tracked.txt'),'synthetic\n');git('add','tracked.txt');git('commit','-qm','fixture');
+ const commit=git('rev-parse','HEAD'),name='EmergMesh-'+commit+'.tar',archive=join(dir,name),manifest=join(dir,'manifest.json');
+ git('archive','--format=tar','--output='+archive,commit);
+ const bytes=readFileSync(archive),sha256=createHash('sha256').update(bytes).digest('hex');
+ writeFileSync(manifest,JSON.stringify({version:1,mode:'offline-source-only',commit,archive:name,bytes:bytes.length,sha256}));
+ const target=kind==='manifest'?manifest:archive,original=readFileSync(target),hook=join(root,'hook.cjs');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,dir,commit,sha256],{encoding:'utf8',timeout:5000});
+ const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+ writeFileSync(hook,`const fs=require('node:fs'),p=require('node:fs/promises'),cp=require('node:child_process');
+const open=p.open,target=${JSON.stringify(target)};
+p.open=async(path,...args)=>{if(path===target){fs.renameSync(path,path+'.old');cp.execFileSync('mkfifo',[path]);}return open(path,...args);};
+require('node:module').syncBuiltinESMExports();`);
+ const result=invoke('--require',hook);
+ assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');assert.match(result.stderr,/file changed/);
+ assert.ok(lstatSync(target).isFIFO());assert.deepEqual(readFileSync(target+'.old'),original);
+ rmSync(target);renameSync(target+'.old',target);
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+});
