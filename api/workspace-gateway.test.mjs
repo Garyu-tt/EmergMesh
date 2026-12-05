@@ -18,11 +18,12 @@ function who(tenant,workspaceId,kind=[G,F]){
 function setup(t,initialEpoch=7){
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-'));const path=join(dir,'db');
  const grants=new Map([[ctxA,who('red','a')],[ctxB,who('blue','b')],[viewer,who('red','a',[G])]]);
+ let verificationCount=0;
  const cfg={initial:{workspaces:{
   a:{tenant:'red',active:true,epoch:initialEpoch,owner:'host-a',secretRef:'fixture-only'},
   b:{tenant:'blue',active:true,epoch:7,owner:'host-b'},
   c:{tenant:'red',active:true,epoch:7}
- }},verifyPrincipal:async c=>grants.get(c)};
+ }},verifyPrincipal:async c=>{verificationCount++;return grants.get(c)}};
  const instances=new Set();
  const reopen=()=>{const api=openWorkspaceGateway(path,cfg);instances.add(api);return api};
  const close=api=>{instances.delete(api);api.close()};
@@ -33,7 +34,7 @@ function setup(t,initialEpoch=7){
  const outboxKinds=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
   return db.prepare('SELECT kind FROM outbox ORDER BY revision').all().map(row=>row.kind);
  }finally{db.close()}};
- return {api:reopen(),reopen,close,counts,grants,outboxKinds};
+ return {api:reopen(),reopen,close,counts,grants,outboxKinds,verifierCalls:()=>verificationCount};
 }
 test('requires a verifier; does not infer identity from public fields',async t=>{
  assert.throws(()=>openWorkspaceGateway(':memory:'),/trusted_principal_verifier_required/);
@@ -429,4 +430,29 @@ test('a delayed workspace list reads the committed view under the verified grant
   {ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
+});
+
+
+test('malformed commands are refused before invoking the trusted verifier',async t=>{
+ const {api,counts,grants,verifierCalls}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const thaw={...freeze(),kind:'workspace.thaw'};
+ let traps=0;
+ const unexpected=()=>{traps++;throw Error('unexpected input access')};
+ const malformed=[null,[],{...list,workspaceId:'a'},get('bad id'),{...get(),version:2},
+  {...freeze(),requestId:''},{...freeze(),expectedEpoch:-1},{...thaw,expectedEpoch:1.5},
+  Object.defineProperty({...thaw},'kind',{enumerable:true,get:unexpected}),
+  new Proxy(list,{ownKeys:unexpected})];
+ for(const input of malformed)assert.deepEqual(await api.handle(ctxA,input),invalid);
+ assert.equal(traps,0);
+ assert.equal(verifierCalls(),0);
+ assert.deepEqual(counts(),[0,0]);
+ grants.set(ctxA,who('red','a',[G,F,'workspace.thaw']));
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true}]});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(await api.handle(ctxA,{...thaw,requestId:'valid-thaw',expectedEpoch:8}),
+  {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:9,active:true}});
+ assert.equal(verifierCalls(),4);
+ assert.deepEqual(counts(),[2,2]);
 });
