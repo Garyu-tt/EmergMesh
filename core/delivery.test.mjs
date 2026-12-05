@@ -88,3 +88,32 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('delivery uses the validated event snapshot even if the caller mutates it during BEGIN',t=>{
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+ db.exec(deliverySql);
+ db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','freeze',2,0)");
+ const first={id:'first',tenant:'t1',kind:'move',revision:1};
+ const second={id:'second',tenant:'t2',kind:'freeze',revision:2};
+ const input={...first};const digest='a'.repeat(64);
+ let mutations=0;const evidence=[];
+ const wrapped={prepare:sql=>db.prepare(sql),exec:sql=>{
+  db.exec(sql);
+  if(sql==='BEGIN IMMEDIATE'){Object.assign(input,second);mutations++}
+ }};
+ const verify=e=>{evidence.push(e);return true};
+ assert.deepEqual(reserveDelivery(wrapped,verify,input,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(input,second);
+ assert.deepEqual(db.prepare('SELECT id FROM delivery_receipts').all().map(r=>r.id),['first']);
+ for(const replayed of [false,true]){
+  Object.assign(input,first);
+  assert.deepEqual(finishDelivery(wrapped,verify,input,'worker',digest),{ok:true,replayed});
+  assert.deepEqual(input,second);
+  assert.deepEqual(db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(r=>[r.id,r.delivered]),[['first',1],['second',0]]);
+  assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(r=>[r.id,r.consumer,r.receipt_digest]),[['first','worker',digest]]);
+  assert.equal(db.isTransaction,false);
+ }
+ assert.equal(mutations,3);
+ assert.deepEqual(evidence,[{...first,consumer:'worker',digest},{...first,consumer:'worker',digest}]);
+});
