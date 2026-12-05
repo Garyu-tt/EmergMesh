@@ -396,3 +396,25 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('grant array slots must be own enumerable data without invoking getters',async t=>{
+ const {api,grants,counts}=setup(t);
+ const valid=who('red','a'),[read,write]=valid.grants;
+ let reads=0;
+ const computed=[read,write],hidden=[read,write],inherited=[read,,];
+ Object.defineProperty(computed,'1',{enumerable:true,get(){reads++;return write}});
+ Object.defineProperty(hidden,'1',{enumerable:false,value:write});
+ Object.setPrototypeOf(inherited,Object.create(Array.prototype,{'1':{get(){reads++;return write}}}));
+ const revoked=Proxy.revocable([read,write],{});revoked.revoke();
+ const list={version:1,kind:'workspace.list'};
+ for(const slots of [computed,hidden,inherited,revoked.proxy]){
+  grants.set(ctxA,{...valid,grants:slots});
+  for(const request of [get(),list,freeze()])assert.deepEqual(await api.handle(ctxA,request),denial);
+  assert.deepEqual(counts(),[0,0]);
+ }
+ assert.equal(reads,0);
+ grants.set(ctxA,valid);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(counts(),[1,1]);
+});
