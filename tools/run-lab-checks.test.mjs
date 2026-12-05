@@ -222,3 +222,35 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('each failure boundary preserves later runs and isolates stage arguments',()=>{
+ const baseline=[];
+ assert.equal(runAcceptance({runStage:args=>{baseline.push([...args]);return {status:0}},log:()=>{}}),0);
+ assert.equal(baseline.length,7);
+ const failures=[
+  [{status:7},'exit',7],
+  [{status:null,signal:'SIGKILL'},'signal',1],
+  [{status:null,error:Object.assign(Error('launch'),{code:'ENOENT'})},'launch',1],
+  [{status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})},'timeout',1],
+ ];
+ for(let boundary=0;boundary<baseline.length;boundary++)for(const [failure,kind,exit] of failures){
+  const seen=[],reports=[];
+  const status=runAcceptance({runStage:args=>{
+   const index=seen.length;
+   assert.deepEqual(args,baseline[index]);
+   seen.push([...args]);
+   args.splice(0,args.length,'unexpected mutation');
+   return index===boundary?failure:{status:0};
+  },log:()=>{},error:()=>{},report:r=>reports.push(r)});
+  assert.equal(status,exit);
+  assert.deepEqual(seen,baseline.slice(0,boundary+1));
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,exit);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),baseline.map((_,i)=>i<boundary?'pass':i===boundary?'fail':'not_run'));
+  assert.equal(reports[0].stages[boundary].failureKind,kind);
+  assert.ok(reports[0].stages.slice(boundary+1).every(s=>!Object.hasOwn(s,'durationMs')&&!Object.hasOwn(s,'failureKind')));
+  const recovered=[];
+  assert.equal(runAcceptance({runStage:args=>{recovered.push([...args]);return {status:0}},log:()=>{}}),0);
+  assert.deepEqual(recovered,baseline);
+ }
+});
