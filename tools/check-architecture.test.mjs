@@ -119,3 +119,18 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks literal drive-qualified CommonJS paths instead of treating them as packages',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.cjs','module.exports=1;');f.source('sim/model.cjs','module.exports=2;');
+ const native=path=>path.replaceAll('\\','/');
+ const paths=process.platform==='win32'?
+  [native(join(f.root,'sim','model.cjs')),native(join(f.root,'..','outside.cjs')),native(join(f.root,'core','helper.test.cjs'))]:
+  ['C:/sim/model.cjs','d:/outside.cjs','C:/core/helper.test.cjs'];
+ for(const spec of paths){
+  f.source('core/store.cjs',`require('${spec}');`);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ const allowed=process.platform==='win32'?native(join(f.root,'core','helper.cjs')):'./helper.cjs';
+ f.source('core/store.cjs',`require('${allowed}');`);
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
