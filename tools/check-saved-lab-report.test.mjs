@@ -289,3 +289,29 @@ test('CLI completes short reads but rejects premature EOF even for a valid prefi
   assert.equal(readFileSync(target,'utf8'),bad);
  }
 });
+
+test('CLI closes evidence descriptors after partial reads followed by an I/O error',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-read-error-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'error.cjs'),trace=join(dir,'trace.json');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched,opened=0,reads=0,closed=0;",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path==="+JSON.stringify(target)+"){watched=fd;opened++;}return fd;};",
+   "fs.readSync=(fd,buf,off,len,pos)=>{if(fd!==watched)return read(fd,buf,off,len,pos);if(++reads===1)return read(fd,buf,off,1,pos);throw Object.assign(Error('injected evidence read error'),{code:'EIO'});};",
+   "fs.closeSync=fd=>{close(fd);if(fd===watched){closed++;watched=undefined;}};",
+   "process.on('exit',()=>fs.writeFileSync("+JSON.stringify(trace)+",JSON.stringify({opened,reads,closed})));",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.equal(refused.stderr,'Saved lab report not accepted: injected evidence read error\n');
+  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),{opened:1,reads:2,closed:1});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const recovered=invoke();assert.ifError(recovered.error);assert.equal(recovered.status,0,recovered.stderr);
+  assert.equal(JSON.parse(recovered.stdout).processExitVerified,true);
+ }
+});
