@@ -73,6 +73,8 @@ Where included, record the extended thaw evidence: cross-tenant denial despite t
 
 For the selected candidate, record each observation and its raw evidence location separately. A passing recovery stage alone does not establish which individual observations were exercised. For the final restored state use the nested `finalRestore` fields, not the top-level counts from the original snapshot. Mark absent checks NOT RUN; do not reconstruct evidence or infer live recovery.
 
+For a `--report` run, locate the standalone recovery JSON in the preserved raw `gates.stderr` between `Checking standalone recovery` and the next `Checking ...` stage marker (or the end of the failed run). The runner sends both child output streams there; `gates.json` contains stage metadata, not these recovery fields. Record the exact file and line or byte range for the matching JSON; do not substitute a similar field printed by a different stage. A truncated or missing recovery record is not a pass.
+
 | Recovery observation | Status | Evidence |
 | --- | --- | --- |
 | Restored synthetic copy opens without the original database path (`sourcePathUnavailable`: true) | NOT RUN | |
@@ -91,6 +93,10 @@ For the selected candidate, record each observation and its raw evidence locatio
 | Final restored receipts (`finalRestore.completedReceipts`): 2 completed receipts | NOT RUN | |
 | Final restored integrity (`finalRestore.integrity`): `ok` | NOT RUN | |
 | Final restore: source rows unchanged (`finalRestore.sourceRowsUnchanged`: true) | NOT RUN | |
+| Backup artifact unchanged (`backupUnchanged`: true) | NOT RUN | |
+| Complete durable rows preserved (`completeRowsPreserved`: true) | NOT RUN | |
+| Restored synthetic thaw replayed (`restoredThaw.replayed`: true) | NOT RUN | |
+| Restored synthetic thaw not dispatched (`restoredThaw.dispatched`: false) | NOT RUN | |
 
 These observations do not authorize restoring any real database or imply physical power-loss recovery.
 
