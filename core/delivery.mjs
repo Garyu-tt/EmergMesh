@@ -29,7 +29,7 @@ function eventRow(db,e){
   .get(e.id,e.tenant,e.kind,e.revision);
 }
 function claimRow(db,id){
- return db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(id);
+ return db.prepare('SELECT consumer,receipt_digest,instr(receipt_digest,char(0)) AS digest_nul FROM delivery_receipts WHERE id=?').get(id);
 }
 function write(db,fn){
  db.exec('BEGIN IMMEDIATE');
@@ -59,6 +59,8 @@ export function finishDelivery(db,verify,event,consumer,digest){
   if(!e)return rejected();
   const c=claimRow(db,e.id);
   if(!c||c.consumer!==consumer)return rejected();
+  // Check raw SQLite TEXT before its NUL suffix can disappear at the JS boundary.
+  if(c.digest_nul>0)throw Error('outbox_receipt_invariant');
   const evidence=Object.freeze({id:e.id,tenant:e.tenant,kind:e.kind,revision:e.revision,consumer,digest});
   const verified=verify(evidence);
   if(isPromise(verified))Promise.prototype.then.call(verified,undefined,()=>{});
