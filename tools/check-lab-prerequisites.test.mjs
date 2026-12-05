@@ -159,3 +159,22 @@ test('real Git SHA-256 preflight ignores caller repository and config overrides'
  assert.equal(existsSync(caller),false);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('version probes reject excessive stderr even after a valid banner',{skip:process.platform!=='linux'},async t=>{
+ for(const [name,overflow] of [['bounded warnings',null],['Git stderr','git'],['tar stderr','tar']])await t.test(name,sub=>{
+  const root=mkdtempSync(join(tmpdir(),'emergmesh-version-stderr-'));
+  sub.after(()=>rmSync(root,{recursive:true,force:true}));
+  const bin=join(root,'bin'),scratch=join(root,'scratch'),later=join(root,'git-capability');
+  mkdirSync(bin);mkdirSync(scratch);
+  for(const tool of ['git','tar'])writeFileSync(join(bin,tool),`#!${process.execPath}\n`+[
+   'const args=process.argv.slice(2);',
+   `if(args[0]==='--version'){console.log(${JSON.stringify('synthetic '+tool+' version\r\nsecond line')});process.stderr.write('w'.repeat(${tool===overflow?131072:1024}));}`,
+   `else{require('node:fs').appendFileSync(${JSON.stringify(later)},args[0]+'\\n');if(args[0]==='rev-parse')console.log('sha256');}`
+  ].join('\n'),{mode:0o700});
+  const checks=report(fixture(sub,process.versions.node)([],{...process.env,PATH:bin,TMPDIR:scratch}),overflow?1:0);
+  for(const tool of ['git','tar'])assert.deepEqual(checks[tool],tool===overflow?{ok:false,reason:'ENOBUFS'}:{ok:true,version:'synthetic '+tool+' version'});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.equal(existsSync(later),overflow!=='git');
+  assert.deepEqual(readdirSync(scratch),[]);
+ });
+});
