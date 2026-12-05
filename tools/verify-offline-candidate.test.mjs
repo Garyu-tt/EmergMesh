@@ -341,3 +341,29 @@ test('documented Linux extraction refuses a partial tree even when the expected 
  assert.match(failure.stderr,/unexpected EOF/i);
  assert.deepEqual(readFileSync(archive),full);assert.deepEqual(readFileSync(truncated),partial);
 });
+
+test('documented Linux extraction does not invoke tar after mkdir or input redirection failure',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t);
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const block=guide.match(/## Extract a verified copy on Linux\r?\n[\s\S]*?\x60\x60\x60sh\r?\n([\s\S]*?)\r?\n\x60\x60\x60/);
+ assert.ok(block,'documented Linux shell block missing');
+ const bin=join(f.dir,'bin');mkdirSync(bin);
+ const realTar=execFileSync('sh',['-c','command -v tar'],{encoding:'utf8',timeout:10000}).trim();
+ assert.ok(realTar.startsWith('/'));
+ const trace=join(f.dir,'tar-attempts');
+ writeFileSync(join(bin,'tar'),'#!/bin/sh\nprintf "called\\n" >> "$TAR_TRACE"\nexec "$REAL_TAR" "$@"\n',{mode:0o700});
+ const run=(archive,destination)=>spawnSync('sh',['-c',block[1]],{env:{...process.env,PATH:bin+':'+process.env.PATH,REAL_TAR:realTar,TAR_TRACE:trace,archive,destination},encoding:'utf8',timeout:15000});
+ const good=join(f.dir,'good');
+ const success=run(f.archive,good);assert.ifError(success.error);assert.equal(success.status,0,success.stderr);
+ assert.equal(readFileSync(trace,'utf8'),'called\n');rmSync(trace);
+ assert.equal(readFileSync(join(good,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ const occupied=join(f.dir,'occupied');mkdirSync(occupied);writeFileSync(join(occupied,'sentinel'),'keep');
+ const missingArchive=join(f.dir,'missing.tar'),fresh=join(f.dir,'fresh');
+ for(const [archive,destination] of [[f.archive,occupied],[missingArchive,fresh]]){
+  const failure=run(archive,destination);assert.ifError(failure.error);assert.equal(failure.signal,null);assert.equal(failure.status,1,failure.stderr);
+  assert.equal(existsSync(trace),false,'tar must not be invoked');
+ }
+ assert.deepEqual(readdirSync(occupied),['sentinel']);assert.equal(readFileSync(join(occupied,'sentinel'),'utf8'),'keep');
+ assert.deepEqual(readdirSync(fresh),[]);assert.equal(existsSync(missingArchive),false);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
