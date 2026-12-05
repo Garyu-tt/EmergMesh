@@ -56,6 +56,7 @@ async function walkthrough() {
  const database = join(dir,'workspace.sqlite');
  let gateway;
  let results;
+ const failures=[];
  try {
   gateway = openWorkspaceGateway(database, {verifyPrincipal, initial:{workspaces:{
    'lab-red':{tenant:'red', epoch:1, active:true, owner:'internal-lab-host'},
@@ -148,10 +149,13 @@ async function walkthrough() {
    revocation:{listedAfterRevocation, readAfterRevocation, replayAfterRevocation, replayAfterRegrant},
    thaw:{withoutGrant,crossTenantThaw,staleThaw,desiredStateThaw,thawReplay,
     thawReplayAfterRevocation,freshThawAfterRevocation,thawReplayAfterRegrant,assignedAfterThaw}};
- } finally {
-  try {gateway?.close()}
-  finally {rmSync(dir,{recursive:true,force:true})}
+ } catch(error) {failures.push(error)} finally {
+  // Retain the primary failure while attempting both cleanup operations.
+  try {gateway?.close()} catch(error) {failures.push(error)}
+  try {rmSync(dir,{recursive:true,force:true})} catch(error) {failures.push(error)}
  }
+ if(failures.length===1) throw failures[0];
+ if(failures.length>1) throw new AggregateError(failures,'walkthrough and cleanup failures');
  // Print success only after all checks and cleanup have passed.
  console.log(JSON.stringify(results,null,2));
 }
