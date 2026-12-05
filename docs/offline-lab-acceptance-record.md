@@ -77,6 +77,7 @@ For a `--report` run, locate the standalone recovery JSON in the preserved raw `
 
 | Recovery observation | Status | Evidence |
 | --- | --- | --- |
+| Successful standalone recovery envelope (`ok`: true, `mode`: `synthetic-offline`) | NOT RUN | |
 | Restored synthetic copy opens without the original database path (`sourcePathUnavailable`: true) | NOT RUN | |
 | Unresolved delivery remains in reconciliation (`outboxReservation`: `reconcile`) | NOT RUN | |
 | Historical replay does not duplicate the command (`replayWithoutDuplicate`: `pass`) | NOT RUN | |
@@ -86,6 +87,7 @@ For a `--report` run, locate the standalone recovery JSON in the preserved raw `
 | Original snapshot outbox (`outboxRows`): 2 rows | NOT RUN | |
 | Completed receipt replay and conflicting digest refusal (`completedReceipt`: `replay_and_conflict`) | NOT RUN | |
 | Synthetic tenant isolation (`tenantIsolation`: `pass`) | NOT RUN | |
+| Original standalone recovery integrity (`integrity`: `ok`, separate from `finalRestore.integrity`) | NOT RUN | |
 | Incomplete synthetic transfer is refused before opening SQLite (`shortTransferRefused`, where supported) | NOT RUN | |
 | Equal-length altered transfer is refused before SQLite open (`sameSizeTransferRefused`, where supported) | NOT RUN | |
 | Rejected copy files are removed (`rejectedCopiesRemoved`, where supported) | NOT RUN | |
@@ -101,6 +103,7 @@ For a `--report` run, locate the standalone recovery JSON in the preserved raw `
 | Final restore: source rows unchanged (`finalRestore.sourceRowsUnchanged`: true) | NOT RUN | |
 | Backup artifact unchanged (`backupUnchanged`: true) | NOT RUN | |
 | Complete durable rows preserved (`completeRowsPreserved`: true) | NOT RUN | |
+| Restored synthetic thaw revision (`restoredThaw.revision`): 3 | NOT RUN | |
 | Restored synthetic thaw replayed (`restoredThaw.replayed`: true) | NOT RUN | |
 | Restored synthetic thaw not dispatched (`restoredThaw.dispatched`: false) | NOT RUN | |
 
