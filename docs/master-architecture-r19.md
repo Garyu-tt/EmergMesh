@@ -75,7 +75,10 @@ As inspected before this ADR: main tree 5f7cde8cb0502113d790866e8cf30e08a0af3750
 
 | Gate | Status at review | Required evidence |
 | --- | --- | --- |
-| Offline exact candidate | CI PASS at inspected SHA only | Separate reproducible operator evidence and independent acceptance |
+| Baseline offline CI | PASS at inspected integration SHA only | Exact commit, workflow event and both platform job verdicts |
+| Selected-candidate transfer | NOT RUN in this ADR | Expected commit and archive SHA-256 from the release record; destination checker exit and raw output |
+| Selected-candidate operator run | NOT RUN in this ADR | Native runner exit, saved report and separate raw diagnostics tied to the verified transferred archive |
+| Independent operator acceptance | NOT RUN in this ADR | Named reviewer, environment, exact archive/commit and verdict bound to the operator receipt |
 | Real independent agent/human access | NOT RUN | Gateway multi-enrollment, authorized MCP compatibility, failure-domain and fallback test |
 | Actual estate inventory and capacity | NOT RUN | Private read-only inventory, dependency map, resource floors and N-1/N-2 feasibility |
 | Native execution and scoped auth | NOT RUN | Authorized lab identity, revocation, adapter and fencing evidence |
