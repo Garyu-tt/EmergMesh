@@ -89,6 +89,39 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('cyclic JSON fails explicitly without writes; shared acyclic references remain valid',t=>{
+  const path=fixture(t);const object={};object.self=object;
+  const array=[];array.push(array);
+  const mixed={array:[]};mixed.array.push(mixed);
+  const cycles=[object,array,mixed];
+  const opts={authorize:()=>true,transition:()=>({ok:true})};
+  for(const value of cycles)assert.throws(()=>new ControlStore(path,{...opts,initial:{value}}),{message:'invalid_json'});
+  const raw=new DatabaseSync(path);try{
+   assert.deepEqual(meta(raw),[0,0]);
+   assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{raw.close()}
+  let calls=0,mode='normal';
+  const shared={z:2,a:[1]};
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:state=>{
+   calls++;
+   state.value=mode==='state'?mixed:{left:shared,right:shared};
+   return {ok:true,value:mode==='result'?array:[shared,shared]};
+  }});cleanup.get(t).push(s);
+  const command={id:'cycle',kind:'cycle',expectedRevision:0,args:{}};
+  for(const value of cycles)assert.deepEqual(s.execute(actor,{...command,args:{value}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(calls,0);
+  for(const target of ['state','result']){
+   mode=target;assert.throws(()=>s.execute(actor,command),{message:'invalid_json'});
+   assert.deepEqual(s.snapshot(),{revision:0,state:{}});
+   assert.deepEqual(s.pending(),[]);
+   const db=inspect(t,path);assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  }
+  mode='normal';const result=s.execute(actor,command);assert.equal(result.ok,true);
+  assert.deepEqual(result.result.value,[shared,shared]);
+  assert.deepEqual(s.snapshot().state,{value:{left:shared,right:shared}});
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.equal(s.pending().length,1);assert.equal(calls,3);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
