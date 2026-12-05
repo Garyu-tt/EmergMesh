@@ -80,3 +80,40 @@ test('delivery identities reject lossy SQLite text before SQL and preserve valid
  assert.deepEqual({...db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').get()},{id,consumer,receipt_digest:digest});
  assert.deepEqual(finishDelivery(db,verify,unicode,consumer,digest),{ok:true,replayed:true});
 });
+
+test('canonically equivalent Unicode delivery identities remain distinct',t=>{
+ const db=fixture(t),nfc='\u00e9',nfd='e\u0301';
+ assert.notEqual(nfc,nfd);
+ assert.equal(nfc,nfd.normalize('NFC'));
+ const a={id:nfc,tenant:nfc,kind:nfc,revision:3};
+ const b={id:nfd,tenant:nfd,kind:nfd,revision:4};
+ const otherDigest='b'.repeat(64);
+ const insert=db.prepare('INSERT INTO outbox (id,tenant,kind,revision) VALUES (?,?,?,?)');
+ for(const e of [a,b])insert.run(e.id,e.tenant,e.kind,e.revision);
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ const trace=[];
+ const check=e=>{trace.push({...e});return true};
+ assert.deepEqual(reserveDelivery(db,check,a,nfc),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,check,b,nfd),{ok:true,state:'reserved'});
+ const pending=snapshot();
+ for(const [e,alias,consumer,wrongConsumer] of [[a,nfd,nfc,nfd],[b,nfc,nfd,nfc]]){
+  for(const key of ['id','tenant','kind']){
+   const wrong={...e,[key]:alias};
+   assert.deepEqual(reserveDelivery(db,check,wrong,consumer),rejected);
+   assert.deepEqual(finishDelivery(db,check,wrong,consumer,digest),rejected);
+  }
+  assert.deepEqual(finishDelivery(db,check,e,wrongConsumer,digest),rejected);
+ }
+ assert.deepEqual(trace,[]);
+ assert.deepEqual(snapshot(),pending);
+ assert.deepEqual(finishDelivery(db,check,a,nfc,digest),{ok:true,replayed:false});
+ const read=id=>({...db.prepare('SELECT o.id,o.tenant,o.kind,o.revision,o.delivered,r.consumer,r.receipt_digest FROM outbox o JOIN delivery_receipts r ON r.id=o.id WHERE o.id=?').get(id)});
+ assert.deepEqual(read(a.id),{...a,delivered:1,consumer:nfc,receipt_digest:digest});
+ assert.deepEqual(read(b.id),{...b,delivered:0,consumer:nfd,receipt_digest:null});
+ assert.deepEqual(finishDelivery(db,check,b,nfd,otherDigest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,check,a,nfc,digest),{ok:true,replayed:true});
+ assert.deepEqual(finishDelivery(db,check,b,nfd,otherDigest),{ok:true,replayed:true});
+ assert.deepEqual(trace,[{...a,consumer:nfc,digest},{...b,consumer:nfd,digest:otherDigest},{...a,consumer:nfc,digest},{...b,consumer:nfd,digest:otherDigest}]);
+ assert.deepEqual(read(a.id),{...a,delivered:1,consumer:nfc,receipt_digest:digest});
+ assert.deepEqual(read(b.id),{...b,delivered:1,consumer:nfd,receipt_digest:otherDigest});
+});
