@@ -222,3 +222,47 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('CLI report attributes recovery output to the correct stage after earlier passes',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh recovery routing '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates){
+  for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+   const target=join(root,path);
+   mkdirSync(dirname(target),{recursive:true});
+   const code=path==='tools/verify-workspace-walkthrough.mjs'
+    ? 'console.log(JSON.stringify({fixture:"walkthrough"}));\n'
+    : path==='tools/verify-lab-recovery.mjs'
+      ? 'console.log(JSON.stringify({fixture:"recovery"})); console.error("recovery fixture error"); process.exitCode=9;\n'
+      : path==='tools/export-offline-candidate.test.mjs'
+        ? 'console.log("candidate fixture ran");\n' : '';
+   writeFileSync(target,code);
+  }
+ }
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,[runner,'--report'],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.equal(result.status,9,result.stderr);
+ const report=JSON.parse(result.stdout);
+ assert.equal(report.exitCode,9);
+ assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','pass','pass','pass','fail','not_run']);
+ assert.equal(report.stages[5].name,'standalone recovery');
+ assert.equal(report.stages[5].failureKind,'exit');
+ assert.equal(Object.hasOwn(report.stages[6],'durationMs'),false);
+ const lines=result.stderr.split(/\r?\n/);
+ const markers=['Checking operator walkthrough','{"fixture":"walkthrough"}','Checking standalone recovery','{"fixture":"recovery"}','recovery fixture error','FAILED: standalone recovery (exit 9)'];
+ let previous=-1;
+ for(const marker of markers){
+  const index=lines.indexOf(marker);
+  assert.ok(index>previous,'missing or out-of-order raw evidence: '+marker);
+  previous=index;
+ }
+ assert.doesNotMatch(result.stderr,/Checking candidate evidence|candidate fixture ran|PASS: all/);
+});
