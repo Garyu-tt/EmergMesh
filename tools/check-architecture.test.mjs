@@ -119,3 +119,21 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects file symlinks before source-extension exclusions, including dangling links',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/store.mjs');f.source('sim/model.mjs');
+ const target=join(f.root,'sim','model.mjs');
+ const cases=[['link.mjs',false],['link.test.mjs',false],['link.txt',false],['dangling.mjs',true]];
+ for(const [name,dangling] of cases){
+  const path=join(f.root,'core',name);
+  try{symlinkSync(dangling?join(f.root,'sim','missing.mjs'):target,path,'file')}
+  catch(error){
+   if(process.platform==='win32'&&['EPERM','EACCES'].includes(error.code)){t.skip('file symlink privilege unavailable');return}
+   throw error;
+  }
+  try{
+   const result=f.run();rejected(result,/symlink in production tree/);assert.ok(result.stderr.includes(path),result.stderr);
+  }finally{rmSync(path)}
+  const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);assert.match(recovered.stdout,/1 production source files checked/);
+ }
+});
