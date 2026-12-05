@@ -433,3 +433,28 @@ test('a delayed thaw does not activate a workspace after a different thaw and re
  assert.deepEqual(counts(),[4,4]);
  assert.deepEqual(outboxKinds(),[F,T,F,T]);
 });
+
+test('last thaw reaches epoch ceiling and remains replayable while further freeze is refused',async t=>{
+ const max=Number.MAX_SAFE_INTEGER,T='workspace.thaw';
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t,max-2);
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ const first=freeze('a','ceiling-prepare',max-2);
+ const last={...freeze('a','ceiling-last-thaw',max-1),kind:T};
+ const overflow=freeze('a','ceiling-overflow-freeze',max);
+ const frozen={workspaceId:'a',epoch:max-1,active:false};
+ const active={workspaceId:'a',epoch:max,active:true};
+ assert.deepEqual(await api.handle(ctxA,first),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,last),{ok:true,replayed:false,workspace:active});
+ assert.deepEqual(await api.handle(ctxA,overflow),conflict);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+ close(api);
+ const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,overflow),conflict);
+ assert.deepEqual(await next.handle(ctxA,last),{ok:true,replayed:true,workspace:active});
+ assert.deepEqual(await next.handle(ctxA,first),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+});
