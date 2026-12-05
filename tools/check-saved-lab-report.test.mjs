@@ -157,3 +157,39 @@ test('CLI requires exact root version and exit-code literals',t=>{
   const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
  }
 });
+
+
+test('CLI enforces exact safe integer timing boundaries even with escaped field names',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-timing-boundary-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const cases=[
+  ['9007199254740991',true],['9007199254740990',true],
+  ['9007199254740992',false],['9007199254740993',false],
+  ['9007199254740991.1',false],['9007199254740991e0',false],
+ ];
+ for(const key of ['durationMs','timeoutMs'])for(const escaped of [false,true]){
+  const r=record();
+  // Use the last actual stage and a nested diagnostic with the same field names.
+  r.stages[6][key]=123456789;
+  r.stages[6].futureDiagnostic={durationMs:1.5,timeoutMs:2.5};
+  const valid=JSON.stringify(r);
+  const spelling=escaped?'\\u'+key.charCodeAt(0).toString(16).padStart(4,'0')+key.slice(1):key;
+  for(const [raw,ok] of cases){
+   const source=valid.replace('"'+key+'":123456789','"'+spelling+'":'+raw);
+   assert.notEqual(source,valid);
+   writeFileSync(file,source);
+   const result=invoke();
+   assert.ifError(result.error);
+   assert.equal(result.signal,null);
+   assert.equal(result.status,ok?0:1,result.stderr);
+   if(ok)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+   else{
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,/invalid stage timing literal|invalid stage (duration|timeout)/);
+   }
+   assert.equal(readFileSync(file,'utf8'),source);
+  }
+ }
+});
