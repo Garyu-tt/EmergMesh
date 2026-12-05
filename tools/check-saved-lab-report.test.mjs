@@ -87,3 +87,33 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(readFileSync(side,'utf8'),value);
  }
 });
+
+test('saved report byte budget includes multibyte diagnostics and rejects excess or invalid UTF-8',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-budget-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const base=JSON.stringify({...record(),diagnostic:'é'.repeat(4000)})+'\n';
+ const padding=16_384-Buffer.byteLength(base);
+ assert.ok(padding>0);
+ const exact=Buffer.from(base+' '.repeat(padding));
+ assert.equal(exact.length,16_384);
+ const cases=[
+  [exact.subarray(0,-1),0,null],
+  [exact,0,null],
+  [Buffer.concat([exact,Buffer.from(' ')]),1,/regular evidence file within 16384 bytes/],
+  [Buffer.concat([exact.subarray(0,-1),Buffer.from([0xc3])]),1,/UTF-8/i],
+ ];
+ for(const [bytes,code,diagnostic] of cases){
+  writeFileSync(file,bytes);
+  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,code,result.stderr);
+  if(code===0)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,diagnostic);
+  }
+  assert.deepEqual(readFileSync(file),bytes);
+ }
+});
