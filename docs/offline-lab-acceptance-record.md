@@ -74,6 +74,19 @@ Record the extracted directory was a fresh copy without .git, the final command 
 
 Where included, record the extended thaw evidence: cross-tenant denial despite target grant, stale-epoch denial, desired-state thaw and reopen/replay, denial of both fresh and replayed thaw after selective grant revocation, preserved read and historical freeze replay, restored thaw replay and final scoped state. For older candidates mark absent checks NOT RUN. No actual workspace start is tested. Where the walkthrough includes the `journal` evidence, require revision 2, exactly two operations and two pending outbox rows, with zero delivery receipts; record NOT RUN if absent. This confirms only synthetic durable intent, not external delivery.
 
+### Record operator walkthrough journal evidence
+
+Locate the operator walkthrough JSON in the preserved raw `gates.stderr` between `Checking operator walkthrough` and the next `Checking ...` stage marker (or the end of that run). Record the exact file and line or byte range. The stage summary in `gates.json` does not contain these values. Use the nested `journal` object from that walkthrough, not similarly named counts from standalone recovery. Record each value independently; a missing value is NOT RUN and a present unexpected value is FAIL. A missing or truncated walkthrough record does not establish a pass.
+
+| Walkthrough journal observation | Status | Evidence |
+| --- | --- | --- |
+| `journal.revision`: 2 | NOT RUN | |
+| `journal.operations`: 2 | NOT RUN | |
+| `journal.pendingOutbox`: 2 | NOT RUN | |
+| `journal.receipts`: 0 | NOT RUN | |
+
+These counts establish synthetic durable intent only, not delivery or live workspace execution.
+
 ### Record standalone recovery evidence
 
 For the selected candidate, record each observation and its raw evidence location separately. A passing recovery stage alone does not establish which individual observations were exercised. For the final restored state use the nested `finalRestore` fields, not the top-level counts from the original snapshot. Mark absent checks NOT RUN; do not reconstruct evidence or infer live recovery.
