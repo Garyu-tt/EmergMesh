@@ -15,13 +15,13 @@ const ctxA=Object.freeze({}),ctxB=Object.freeze({}),viewer=Object.freeze({});
 function who(tenant,workspaceId,kind=[G,F]){
  return {id:'operator',tenant,grants:kind.map(kind=>({kind,workspaceId}))};
 }
-function setup(t,initialEpoch=7){
+function setup(t,initialEpoch=7,extraWorkspaces={}){
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-'));const path=join(dir,'db');
  const grants=new Map([[ctxA,who('red','a')],[ctxB,who('blue','b')],[viewer,who('red','a',[G])]]);
  const cfg={initial:{workspaces:{
   a:{tenant:'red',active:true,epoch:initialEpoch,owner:'host-a',secretRef:'fixture-only'},
   b:{tenant:'blue',active:true,epoch:7,owner:'host-b'},
-  c:{tenant:'red',active:true,epoch:7}
+  c:{tenant:'red',active:true,epoch:7},...extraWorkspaces
  }},verifyPrincipal:async c=>grants.get(c)};
  const instances=new Set();
  const reopen=()=>{const api=openWorkspaceGateway(path,cfg);instances.add(api);return api};
@@ -395,4 +395,36 @@ test('closing a gateway during identity verification prevents a late write even 
  const final=reopen();
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
+});
+
+test('own workspace keys matching Object.prototype names remain tenant scoped and replayable',async t=>{
+ const {api,close,reopen,counts,grants,outboxKinds}=setup(t,7,{
+  constructor:{tenant:'red',active:true,epoch:7},
+  toString:{tenant:'blue',active:true,epoch:7}
+ });
+ const list={version:1,kind:'workspace.list'};
+ const red={workspaceId:'constructor',epoch:7,active:true};
+ const blue={workspaceId:'toString',epoch:7,active:true};
+ const changed={...red,epoch:8,active:false};
+ grants.set(ctxA,{id:'operator',tenant:'red',grants:[
+  {kind:G,workspaceId:'constructor'},{kind:G,workspaceId:'constructor'},
+  {kind:G,workspaceId:'toString'},{kind:G,workspaceId:'valueOf'},
+  {kind:F,workspaceId:'constructor'},{kind:F,workspaceId:'toString'}
+ ]});
+ grants.set(ctxB,who('blue','toString',[G]));
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[red]});
+ assert.deepEqual(await api.handle(ctxB,list),{ok:true,workspaces:[blue]});
+ assert.deepEqual(await api.handle(ctxA,get('constructor')),{ok:true,workspace:red});
+ assert.deepEqual(await api.handle(ctxA,get('valueOf')),denial);
+ assert.deepEqual(await api.handle(ctxA,get('toString')),denial);
+ assert.deepEqual(await api.handle(ctxA,freeze('toString','foreign')),denial);
+ assert.deepEqual(counts(),[0,0]);
+ const request=freeze('constructor','prototype-name');
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:changed});
+ close(api);const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[changed]});
+ assert.deepEqual(await next.handle(ctxB,list),{ok:true,workspaces:[blue]});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
 });
