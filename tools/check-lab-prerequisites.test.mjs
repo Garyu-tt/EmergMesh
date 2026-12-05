@@ -145,3 +145,34 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight bounds both output streams of each SHA-256 probe on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sha256-output-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),marker=join(root,'format-ran');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const [phase,stream] of [['init','stdout'],['init','stderr'],['rev-parse','stdout'],['rev-parse','stderr'],[null,null]]){
+  rmSync(marker,{force:true});
+  put('git',`
+   const phase=process.argv[2];
+   if(phase==='--version')console.log('synthetic git version');
+   else {
+    if(phase==='rev-parse')require('node:fs').writeFileSync(${JSON.stringify(marker)},'');
+    if(phase===${JSON.stringify(phase)}){
+     process[${JSON.stringify(stream)}].write('x'.repeat(131072));
+    }else if(phase==='rev-parse')console.log('sha256');
+   }
+  `);
+  const checks=report(run([],env),phase?1:0);
+  assert.deepEqual(checks.git,phase?{ok:false,version:'synthetic git version',reason:phase==='init'?'sha256-init-ENOBUFS':'sha256-format-ENOBUFS'}:{ok:true,version:'synthetic git version'});
+  assert.equal(existsSync(marker),phase!=='init');
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
