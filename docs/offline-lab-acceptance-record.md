@@ -173,7 +173,16 @@ the lab disposition.
 
 ## Disposition
 
+Record a lab PASS only when all of the following are true for the same selected candidate:
+
+- The accepted working-branch SHA and successful exact-push Windows and Linux jobs are identified, including both required acceptance steps in each selected attempt.
+- The copied archive passes the trusted digest and commit verification before extraction.
+- The independent clean-source run succeeds, all required stages and observations are PASS, and the raw receipt and separate exit-code check support the result.
+- The independent operator signs off on that evidence for that exact candidate.
+
+Recording a failed, interrupted, missing or unverified check is not satisfying it. Keep the lab BLOCKED when any required evidence is FAIL, NOT RUN, missing or ambiguous, or sign-off is pending. A legacy candidate's unavailable checks remain NOT RUN; a comparison against a newer candidate does not make them PASS. Record the actual blocker and next action, rather than substituting evidence from another commit.
+
 - Independent operator sign-off and time: pending.
-- Lab disposition: **BLOCKED** until the exact push, transfer verification and independent run are recorded.
-- Pilot disposition: **not authorized by this record**.
+- Lab disposition: **BLOCKED** (change to PASS only when every applicable requirement above is satisfied).
+- Pilot disposition: **not authorized by this record**, even if the synthetic lab passes.
 - First blocker and next action:
