@@ -85,3 +85,30 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
 });
+
+test('non-Error verifier throws remain failures and roll back pending and replay transactions',t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const values=[undefined,null,false,0,'',NaN,Symbol('failure'),Object.freeze({failure:true})];
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const failure of values){
+   let caught=false,calls=0;
+   try{
+    finishDelivery(db,()=>{calls++;throw failure},event,consumer,digest);
+   }catch(error){
+    caught=true;
+    assert.equal(error,failure);
+   }
+   assert.equal(caught,true,'throw must not be mistaken for a normal return');
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   // A new transaction must be possible immediately after every throw.
+   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:replayed?'delivered':'reconcile'});
+   assert.deepEqual(snapshot(),before);
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+  if(replayed)assert.deepEqual(snapshot(),before);
+ }
+});
