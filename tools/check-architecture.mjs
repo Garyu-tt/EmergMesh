@@ -18,13 +18,23 @@ function walk(path){
   return e.isDirectory()?walk(p):e.isFile()&&/\.[cm]?[jt]sx?$/i.test(e.name)&&!/\.(test|spec)\.[cm]?[jt]sx?$/i.test(e.name)?[p]:[];
  });
 }
+// Interpret only hexadecimal/Unicode escapes; other lexical forms remain out of scope.
+// Consume other backslash pairs as units so escaped backslashes are not decoded twice.
+function decodeHexEscapes(spec){
+ return spec.replace(/\\(?:x([0-9a-fA-F]{2})|u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})|[\s\S])/g,(raw,x,u,point)=>{
+  const hex=x??u??point;
+  if(hex===undefined)return raw;
+  const value=parseInt(hex,16);
+  return value<=0x10ffff?String.fromCodePoint(value):raw;
+ });
+}
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
  const patterns=[/\b(?:from\s*|import\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g];
  for(const pattern of patterns)for(const match of source.matchAll(pattern)){
-  const spec=match[1];
+  for(const spec of new Set([match[1],decodeHexEscapes(match[1])])){
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
@@ -36,6 +46,7 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
    // On Windows, a target on another drive can remain absolute after relative().
    return isAbsolute(target)||parts[0]==='..'||parts.some(p=>forbidden.has(p.toLowerCase()))||/\.(test|spec)\.[cm]?[jt]sx?$/i.test(target);
   }))violations.push(relative(root,path)+' -> '+spec);
+  }
  }
 }
 if(!count)throw Error('No production source scanned');
