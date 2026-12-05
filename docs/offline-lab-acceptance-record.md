@@ -8,8 +8,11 @@ Copy this record for one disposable **synthetic** lab candidate. Use the [operat
 | --- | --- |
 | Exact accepted working-branch commit (40 hex characters) | |
 | Exact push workflow URL (not a pull-request preview) | |
-| Windows job URL, result and Node version | |
-| Linux job URL, result and Node version | |
+| Windows selected run ID, attempt number, job URL, result and Node version | |
+| Windows `Run all offline acceptance gates` and `Repeat offline acceptance from clean source` outcomes and evidence (same selected attempt) | |
+| Linux selected run ID, attempt number, job URL, result and Node version | |
+| Linux `Run all offline acceptance gates` and `Repeat offline acceptance from clean source` outcomes and evidence (same selected attempt) | |
+| Prior failed or interrupted attempts (separate run/attempt/job, first error and evidence location; attach history if needed) | |
 | Exported tar basename, size in bytes and independently recorded SHA-256 | |
 | Copied tar digest, embedded commit and trusted verifier result | |
 | Lab platform and exact Node, Git and tar versions | |
@@ -20,15 +23,20 @@ The checksum is for the specific transferred tar, not a separate CI export. Do n
 
 Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JSON document on stdout and leaves the detailed logs on stderr. It uses the same gates and exit code as the ordinary run; after the first failed stage the rest are marked `not_run`. Keep the raw logs as evidence and record the exact commit separately. The JSON is not an independent sign-off.
 
-Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. A missing or unreadable report is not a pass, even if other output looks successful.
+Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. Preserve the three distinct raw files (`gates.json`, `gates.stderr`, and `exit-code.txt`) for every attempted run, including a legitimately empty `gates.stderr`. Record their locations. Missing or unreadable evidence leaves the lab BLOCKED even if other output looks successful; record a capture/transfer failure separately from a gate that actually failed. Do not reconstruct a missing file from the other two.
 
-PowerShell 7:
+PowerShell 7 (native-exit promotion is disabled only while capturing the child exit code):
 
 ```powershell
 $evidence = New-Item -ItemType Directory -Path ../evidence -ErrorAction Stop
-node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
-$gateExit = $LASTEXITCODE
-Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit
+$node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$gateExit = & {
+  $PSNativeCommandUseErrorActionPreference = $false
+  & $node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
+  $LASTEXITCODE
+}
+Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit -ErrorAction Stop
+if ($gateExit -ne 0) { throw "Offline gates exited $gateExit; retain the raw receipt." }
 ```
 
 POSIX shell:
@@ -48,7 +56,7 @@ POSIX shell:
 
 A complete pass requires exit code zero, the expected report version, and all seven stages marked `pass`. A nonzero exit stays a failure even if a partial report has some passing stages. Record the exact tested commit in the source and transfer section; the gate report does not identify the commit.
 
-For an automated format check, run `node <trusted-checkout>/tools/check-saved-lab-report.mjs <evidence>/gates.json <evidence>/exit-code.txt` from the already reviewed tools checkout, substituting and quoting all three paths. It checks the ordered seven-stage pass, zero report exit code and the pinned Node version, and rejects duplicate JSON properties. With the optional second argument it also requires the separately saved process exit code to be zero. Without that argument it validates the JSON only. This checks the saved files, not actual execution, archive bytes, commit or operator identity; verify those separately. Use a stable, trusted evidence directory.
+For an automated format check, run `node <trusted-checkout>/tools/check-saved-lab-report.mjs <evidence>/gates.json <evidence>/exit-code.txt` from the already reviewed tools checkout, substituting and quoting all three paths. It checks the ordered seven-stage pass, zero report exit code and the pinned Node version, and rejects duplicate JSON properties. The checker accepts a JSON-only invocation for format diagnostics, but for lab acceptance supply the second argument (`exit-code.txt`) and require the separately saved process exit code to be zero. A missing or unreadable exit-code file leaves the lab BLOCKED; a JSON-only pass is insufficient. This checks the saved files, not actual execution, archive bytes, commit or operator identity; verify those separately. Use a stable, trusted evidence directory.
 
 Set each row to **PASS**, **FAIL**, or **NOT RUN**. Record the command and evidence location; keep the first actual error on failure. If an older commit does not include a gate, mark it NOT RUN rather than inheriting evidence.
 
@@ -65,6 +73,78 @@ Set each row to **PASS**, **FAIL**, or **NOT RUN**. Record the command and evide
 Record the extracted directory was a fresh copy without .git, the final command exit code, and the recovery result separately. Synthetic workspace checks cover scoped read, desired-state freeze, restart/replay and tenant separation; they are not evidence that a real desktop, microphone, SIP, live identity, or physical power-loss recovery worked. Those capabilities remain **NOT RUN** unless separately approved and actually verified.
 
 Where included, record the extended thaw evidence: cross-tenant denial despite target grant, stale-epoch denial, desired-state thaw and reopen/replay, denial of both fresh and replayed thaw after selective grant revocation, preserved read and historical freeze replay, restored thaw replay and final scoped state. For older candidates mark absent checks NOT RUN. No actual workspace start is tested. Where the walkthrough includes the `journal` evidence, require revision 2, exactly two operations and two pending outbox rows, with zero delivery receipts; record NOT RUN if absent. This confirms only synthetic durable intent, not external delivery.
+
+### Record standalone recovery evidence
+
+For the selected candidate, record each observation and its raw evidence location separately. A passing recovery stage alone does not establish which individual observations were exercised. For the final restored state use the nested `finalRestore` fields, not the top-level counts from the original snapshot. Mark absent checks NOT RUN; do not reconstruct evidence or infer live recovery.
+
+For a `--report` run, locate the standalone recovery JSON in the preserved raw `gates.stderr` between `Checking standalone recovery` and the next `Checking ...` stage marker (or the end of the failed run). The runner sends both child output streams there; `gates.json` contains stage metadata, not these recovery fields. Record the exact file and line or byte range for the matching JSON; do not substitute a similar field printed by a different stage. A truncated or missing recovery record is not a pass.
+
+| Recovery observation | Status | Evidence |
+| --- | --- | --- |
+| Successful standalone recovery envelope (`ok`: true, `mode`: `synthetic-offline`) | NOT RUN | |
+| Restored synthetic copy opens without the original database path (`sourcePathUnavailable`: true) | NOT RUN | |
+| Unresolved delivery remains in reconciliation (`outboxReservation`: `reconcile`) | NOT RUN | |
+| Historical replay does not duplicate the command (`replayWithoutDuplicate`: `pass`) | NOT RUN | |
+| Original snapshot revision (`snapshotRevision`): 2 | NOT RUN | |
+| Later source revision before independent restored writes (`laterSourceRevision`): 3 | NOT RUN | |
+| Original snapshot journal (`journalRows`): 2 rows | NOT RUN | |
+| Original snapshot outbox (`outboxRows`): 2 rows | NOT RUN | |
+| Completed receipt replay and conflicting digest refusal (`completedReceipt`: `replay_and_conflict`) | NOT RUN | |
+| Synthetic tenant isolation (`tenantIsolation`: `pass`) | NOT RUN | |
+| Original standalone recovery integrity (`integrity`: `ok`, separate from `finalRestore.integrity`) | NOT RUN | |
+| Incomplete synthetic transfer is refused before opening SQLite (`shortTransferRefused`, where supported) | NOT RUN | |
+| Equal-length altered transfer is refused before SQLite open (`sameSizeTransferRefused`, where supported) | NOT RUN | |
+| Rejected copy files are removed (`rejectedCopiesRemoved`, where supported) | NOT RUN | |
+| Existing verified destination is preserved (`existingDestinationPreserved`, where supported) | NOT RUN | |
+| Final restored revision after synthetic thaw and receipt replay (`finalRestore.revision`, where supported): 3 | NOT RUN | |
+| Final restored journal (`finalRestore.journalRows`): 3 rows | NOT RUN | |
+| Final restored outbox (`finalRestore.outboxRows`): 3 rows total | NOT RUN | |
+| Final restored outbox (`finalRestore.pendingRows`): 1 pending row | NOT RUN | |
+| Final restored outbox (`finalRestore.completedRows`): 2 completed rows | NOT RUN | |
+| Final restored receipts (`finalRestore.reservedReceipts`): 1 reserved receipt | NOT RUN | |
+| Final restored receipts (`finalRestore.completedReceipts`): 2 completed receipts | NOT RUN | |
+| Final restored integrity (`finalRestore.integrity`): `ok` | NOT RUN | |
+| Final restore: source rows unchanged (`finalRestore.sourceRowsUnchanged`: true) | NOT RUN | |
+| Backup artifact unchanged (`backupUnchanged`: true) | NOT RUN | |
+| Complete durable rows preserved (`completeRowsPreserved`: true) | NOT RUN | |
+| Restored synthetic thaw revision (`restoredThaw.revision`): 3 | NOT RUN | |
+| Restored synthetic thaw replayed (`restoredThaw.replayed`: true) | NOT RUN | |
+| Restored synthetic thaw not dispatched (`restoredThaw.dispatched`: false) | NOT RUN | |
+
+These observations do not authorize restoring any real database or imply physical power-loss recovery.
+
+### Record the first failure before comparing candidates
+
+For each failed run, record the exact commit, OS, workflow step, first
+failed gate and failing test or error. Mark later gates or workflow steps
+**NOT RUN** if the runner stopped before reaching them. The PR title or
+changed-file list alone does not establish the failure location; a changed
+file may be the cause when supported by the logs or other evidence.
+If setup fails or the run is interrupted before a gate fails, record that
+error or interruption separately rather than inventing a failed gate.
+Mark unreached gates NOT RUN and leave the lab disposition BLOCKED.
+
+Record the workflow run ID, attempt number and individual job URL for
+each OS (or state explicitly that an attempt number is unavailable).
+Keep earlier failure logs and later rerun results as separate records,
+even when the commit is unchanged. A successful rerun does not rewrite
+the original failure; identify which exact attempt supplies the evidence
+for each required job. Do not use a PR merge-preview result as the
+accepted working-branch push or substitute a result from a different
+commit. If an attempt or job cannot be identified, mark its evidence
+incomplete rather than inferring a pass from the aggregate run status.
+
+For example, the [Linux run for PR #222](https://github.com/Garyu-tt/EmergMesh/actions/runs/47413672100/job/145323608627)
+failed in Storage and gateway: concurrent SQLite v0 migration reported
+`database is locked`. Candidate evidence was not reached and the
+clean-source repeat was skipped. The
+[PR #224 rehearsal](https://github.com/Garyu-tt/EmergMesh/actions/runs/47415680686)
+passed that test and both run steps after combining the candidate with a
+WAL contention fix. Record it separately as a comparison, not as a pass
+for #222, the accepted working branch, or the transferred archive. Use a
+new accepted push and the corresponding clean-source evidence to update
+the lab disposition.
 
 ## Disposition
 
