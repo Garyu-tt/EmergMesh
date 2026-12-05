@@ -69,7 +69,23 @@ Record the extracted directory was a fresh copy without .git, the final command 
 
 Where the selected operator walkthrough includes synthetic grant revocation, record the empty scoped list, denied get and retry, and successful replay of the original operation after restoring the grant without a new state transition. For older candidates mark absent checks NOT RUN; distinguish a denied retry from a successful replay and retain the raw evidence for both. This is synthetic authorization evidence, not live identity verification.
 
-Where the selected walkthrough includes thaw, separately record refusal without its dedicated grant, stale-epoch refusal, successful desired-state thaw and replay after reopen, and the final scoped read/list; mark each absent observation NOT RUN. Where included, record the extended thaw evidence: cross-tenant denial despite target grant, stale-epoch denial, desired-state thaw and reopen/replay, denial of both fresh and replayed thaw after selective grant revocation, preserved read and historical freeze replay, restored thaw replay and final scoped state. For older candidates mark absent checks NOT RUN. No actual workspace start is tested. Where the walkthrough includes the `journal` evidence, require revision 2, exactly two operations and two pending outbox rows, with zero delivery receipts; record NOT RUN if absent. This confirms only synthetic durable intent, not external delivery.
+Where the selected walkthrough includes thaw, record each baseline observation separately. Extended observations are additional checks, not implied by a passing baseline. Mark each absent observation NOT RUN and retain its raw evidence; do not infer a result from a different candidate. No actual workspace start is tested.
+
+| Synthetic thaw observation | Status | Evidence |
+| --- | --- | --- |
+| Baseline: refusal without dedicated thaw grant | NOT RUN | |
+| Baseline: stale-epoch refusal | NOT RUN | |
+| Baseline: successful desired-state thaw | NOT RUN | |
+| Baseline: replay after reopen | NOT RUN | |
+| Extended: cross-tenant refusal despite explicit target grant | NOT RUN | |
+| Extended: fresh thaw denied after selective grant revocation | NOT RUN | |
+| Extended: historical thaw replay denied after selective grant revocation | NOT RUN | |
+| Extended: scoped read remains authorized | NOT RUN | |
+| Extended: historical freeze replay remains authorized | NOT RUN | |
+| Extended: thaw replay succeeds after restoring grant | NOT RUN | |
+| Extended: final scoped read/list reflects current state | NOT RUN | |
+
+Where the walkthrough includes the `journal` evidence, require revision 2, exactly two operations and two pending outbox rows, with zero delivery receipts; record NOT RUN if absent. This confirms only synthetic durable intent, not external delivery.
 
 ### Record standalone recovery evidence
 
