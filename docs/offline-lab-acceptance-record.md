@@ -71,26 +71,26 @@ Where included, record the extended thaw evidence: cross-tenant denial despite t
 
 ### Record standalone recovery evidence
 
-For the selected candidate, record each observation and its raw evidence location separately. A passing recovery stage alone does not establish which individual observations were exercised. Mark absent checks NOT RUN; do not reconstruct evidence or infer live recovery.
+For the selected candidate, record each observation and its raw evidence location separately. A passing recovery stage alone does not establish which individual observations were exercised. For the final restored state use the nested `finalRestore` fields, not the top-level counts from the original snapshot. Mark absent checks NOT RUN; do not reconstruct evidence or infer live recovery.
 
 | Recovery observation | Status | Evidence |
 | --- | --- | --- |
-| Restored synthetic copy opens without the original database path | NOT RUN | |
-| Unresolved delivery remains in reconciliation | NOT RUN | |
-| Historical replay does not duplicate the command | NOT RUN | |
+| Restored synthetic copy opens without the original database path (`sourcePathUnavailable`: true) | NOT RUN | |
+| Unresolved delivery remains in reconciliation (`outboxReservation`: `reconcile`) | NOT RUN | |
+| Historical replay does not duplicate the command (`replayWithoutDuplicate`: `pass`) | NOT RUN | |
 | Incomplete synthetic transfer is refused before opening SQLite (`shortTransferRefused`, where supported) | NOT RUN | |
 | Equal-length altered transfer is refused before SQLite open (`sameSizeTransferRefused`, where supported) | NOT RUN | |
 | Rejected copy files are removed (`rejectedCopiesRemoved`, where supported) | NOT RUN | |
 | Existing verified destination is preserved (`existingDestinationPreserved`, where supported) | NOT RUN | |
-| Final restored revision after synthetic thaw and receipt replay (`finalRestore`, where supported): 3 | NOT RUN | |
-| Final restored journal: 3 rows | NOT RUN | |
-| Final restored outbox: 3 rows total | NOT RUN | |
-| Final restored outbox: 1 pending row | NOT RUN | |
-| Final restored outbox: 2 completed rows | NOT RUN | |
-| Final restored receipts: 1 reserved receipt | NOT RUN | |
-| Final restored receipts: 2 completed receipts | NOT RUN | |
-| Final restored integrity: `ok` | NOT RUN | |
-| Final restore: source rows unchanged | NOT RUN | |
+| Final restored revision after synthetic thaw and receipt replay (`finalRestore.revision`, where supported): 3 | NOT RUN | |
+| Final restored journal (`finalRestore.journalRows`): 3 rows | NOT RUN | |
+| Final restored outbox (`finalRestore.outboxRows`): 3 rows total | NOT RUN | |
+| Final restored outbox (`finalRestore.pendingRows`): 1 pending row | NOT RUN | |
+| Final restored outbox (`finalRestore.completedRows`): 2 completed rows | NOT RUN | |
+| Final restored receipts (`finalRestore.reservedReceipts`): 1 reserved receipt | NOT RUN | |
+| Final restored receipts (`finalRestore.completedReceipts`): 2 completed receipts | NOT RUN | |
+| Final restored integrity (`finalRestore.integrity`): `ok` | NOT RUN | |
+| Final restore: source rows unchanged (`finalRestore.sourceRowsUnchanged`: true) | NOT RUN | |
 
 These observations do not authorize restoring any real database or imply physical power-loss recovery.
 
