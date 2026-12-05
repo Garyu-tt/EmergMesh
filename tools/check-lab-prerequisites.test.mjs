@@ -145,3 +145,15 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight distinguishes a non-executable Git or tar from a missing command on Linux',{skip:process.platform!=='linux'},t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-probe-permission-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin};
+ for(const name of ['git','tar'])writeFileSync(join(bin,name),'not executable\n',{mode:0o600});
+ const checks=report(run([],env),1);
+ for(const key of ['git','tar'])assert.deepEqual(checks[key],{ok:false,reason:'EACCES'});
+ assert.equal(checks.node.ok,true);
+ assert.equal(checks.sqlite.ok,true);
+});
