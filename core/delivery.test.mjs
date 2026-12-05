@@ -83,3 +83,29 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
+
+test('delivery binds replay to the original digest and refuses mismatched claims before verification',t=>{
+ const db=fixture(t),consumer='worker',otherDigest='b'.repeat(64);
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const [candidate,owner] of [[event,'other'],[{...event,tenant:'t2'},consumer],[{...event,kind:'other'},consumer],[{...event,revision:2},consumer],[{id:'second',tenant:'t2',kind:'move',revision:2},consumer]]){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,()=>{calls++;return true},candidate,owner,digest),rejected);
+   assert.equal(calls,0);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  if(replayed){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,e=>{calls++;assert.deepEqual(e,{...event,consumer,digest:otherDigest});return true},event,consumer,otherDigest),{ok:false,reason:'receipt_conflict'});
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+ assert.equal(db.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,digest);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
