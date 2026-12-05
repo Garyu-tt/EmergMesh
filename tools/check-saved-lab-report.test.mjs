@@ -32,6 +32,33 @@ test('rejects failed, incomplete, duplicated, reordered or wrong-runtime evidenc
  }
 });
 
+test('CLI enforces the exact UTF-8 byte ceiling, not the character count',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-byte-limit-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const unit of ['a','é','🧪']){
+  const r={...record(),padding:''};
+  const remaining=16_384-Buffer.byteLength(JSON.stringify(r));
+  const width=Buffer.byteLength(unit);
+  r.padding=unit.repeat(Math.floor(remaining/width))+' '.repeat(remaining%width);
+  const exact=Buffer.from(JSON.stringify(r));
+  assert.equal(exact.length,16_384);
+  const oversized=Buffer.concat([exact,Buffer.from(' ')]);
+  writeFileSync(file,exact);
+  const accepted=invoke();
+  assert.equal(accepted.status,0,accepted.stderr);
+  assert.deepEqual(JSON.parse(accepted.stdout),{ok:true,node:pin,passedStages:7});
+  assert.deepEqual(readFileSync(file),exact);
+  writeFileSync(file,oversized);
+  const refused=invoke();
+  assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,/16384 bytes/);
+  assert.deepEqual(readFileSync(file),oversized);
+ }
+});
+
 test('CLI refuses malformed, oversized, non-report, or missing files without writing them',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-report-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
