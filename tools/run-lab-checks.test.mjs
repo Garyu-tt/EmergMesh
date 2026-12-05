@@ -259,3 +259,33 @@ for(const exitCode of [0,7])for(const stderr of [Buffer.alloc(0),Buffer.from('fi
   files.forEach((file,index)=>assert.deepEqual(readFileSync(file),saved[index]));
  }
 });
+
+test('documented POSIX capture retains partial streams without inventing a signaled child exit', {skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh [résumé] signal '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const cwd=join(root,'source'),tools=join(cwd,'tools');
+ mkdirSync(tools,{recursive:true});
+ const runner=join(tools,'run-lab-checks.mjs');
+ writeFileSync(runner,"import {writeSync} from 'node:fs'; writeSync(1, '{'); writeSync(2, Buffer.from([0,255,13,10])); process.kill(process.pid,'SIGTERM');\n");
+ const doc=readFileSync(new URL('../docs/offline-lab-acceptance-record.md',import.meta.url),'utf8');
+ const match=doc.match(/```sh\r?\n([\s\S]*?)\r?\n```/);assert.ok(match,'documented capture recipe missing');
+ const script=join(root,'capture.sh');
+ writeFileSync(script,`set -eu\n${match[1]}\n`);
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const capture=()=>spawnSync('sh',[script],{cwd,env,encoding:'utf8',timeout:15000});
+ const result=capture();
+ assert.ifError(result.error);assert.equal(result.signal,null);
+ assert.equal(result.status,1,result.stderr);
+ assert.match(result.stderr,/Offline checks did not return an exit code/);
+ const evidence=join(root,'evidence'),out=join(evidence,'gates.json'),err=join(evidence,'gates.stderr'),status=join(evidence,'exit-code.txt');
+ assert.deepEqual(readFileSync(out),Buffer.from('{'));
+ assert.deepEqual(readFileSync(err),Buffer.from([0,255,13,10]));
+ assert.equal(existsSync(status),false);
+ writeFileSync(runner,"import {writeFileSync} from 'node:fs'; writeFileSync('relaunched','yes');\n");
+ const repeat=capture();
+ assert.ifError(repeat.error);assert.equal(repeat.signal,null);assert.equal(repeat.status,1);
+ assert.equal(existsSync(join(cwd,'relaunched')),false);
+ assert.deepEqual(readFileSync(out),Buffer.from('{'));
+ assert.deepEqual(readFileSync(err),Buffer.from([0,255,13,10]));
+ assert.equal(existsSync(status),false);
+});
