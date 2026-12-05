@@ -396,3 +396,43 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('malformed workspace records cannot be read, listed or mutated',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-malformed-workspace-'));
+ const path=join(dir,'db');
+ const records={
+  badTenant:{tenant:'',epoch:7,active:true},
+  badEpoch:{tenant:'red',epoch:-1,active:true},
+  fractional:{tenant:'red',epoch:7.5,active:true},
+  unsafe:{tenant:'red',epoch:Number.MAX_SAFE_INTEGER+1,active:true},
+  badActive:{tenant:'red',epoch:7,active:'true'},
+  missingActive:{tenant:'red',epoch:7},
+  empty:null,
+  valid:{tenant:'red',epoch:7,active:true}
+ };
+ const keys=Object.keys(records);
+ const principal={id:'operator',tenant:'red',grants:keys.flatMap(workspaceId=>
+  [G,F,'workspace.thaw'].map(kind=>({kind,workspaceId})))};
+ const api=openWorkspaceGateway(path,{initial:{workspaces:records},verifyPrincipal:async()=>principal});
+ t.after(()=>{api.close();rmSync(dir,{recursive:true,force:true})});
+ const rows=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
+  return {state:db.prepare('SELECT revision,payload FROM control_state').get(),
+   counts:['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n)};
+ }finally{db.close()}};
+ const before=rows();
+ for(const key of keys.filter(key=>key!=='valid')){
+  assert.deepEqual(await api.handle(ctxA,get(key)),denial);
+  assert.deepEqual(await api.handle(ctxA,freeze(key,'freeze-'+key)),denial);
+  assert.deepEqual(await api.handle(ctxA,{...freeze(key,'thaw-'+key),kind:'workspace.thaw'}),denial);
+ }
+ assert.deepEqual(await api.handle(ctxA,{version:1,kind:'workspace.list'}),
+  {ok:true,workspaces:[{workspaceId:'valid',epoch:7,active:true}]});
+ assert.deepEqual(rows(),before);
+ assert.deepEqual(await api.handle(ctxA,freeze('valid','valid-freeze')),
+  {ok:true,replayed:false,workspace:{workspaceId:'valid',epoch:8,active:false}});
+ const after=rows();
+ assert.deepEqual(after.counts,[1,1]);
+ assert.equal(after.state.revision,before.state.revision+1);
+ const persisted=JSON.parse(after.state.payload).workspaces;
+ for(const key of keys.filter(key=>key!=='valid'))assert.deepEqual(persisted[key],records[key]);
+});
