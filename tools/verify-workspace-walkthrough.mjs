@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {basename, dirname, join} from 'node:path';
+import {rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {createSyntheticFixtureRoot} from './synthetic-fixture-root.mjs';
 import {openWorkspaceGateway} from '../api/workspace-gateway.mjs';
 
 if (process.argv.length !== 2) {
@@ -49,10 +49,7 @@ async function walkthrough() {
  const redAfter = {workspaceId:'lab-red', epoch:2, active:false};
  const blueBefore = {workspaceId:'lab-blue', epoch:5, active:true};
  const verifyPrincipal = context => principals.get(context);
- const tempRoot = realpathSync(tmpdir());
- const prefix = 'emergmesh-walkthrough-';
- const dir = realpathSync(mkdtempSync(join(tempRoot,prefix)));
- if (dirname(dir) !== tempRoot || !basename(dir).startsWith(prefix)) throw Error('unexpected temporary directory');
+ const dir = createSyntheticFixtureRoot('emergmesh-walkthrough-');
  const database = join(dir,'workspace.sqlite');
  let gateway;
  let results;
