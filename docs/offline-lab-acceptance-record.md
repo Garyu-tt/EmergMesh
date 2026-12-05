@@ -150,6 +150,25 @@ for #222, the accepted working branch, or the transferred archive. Use a
 new accepted push and the corresponding clean-source evidence to update
 the lab disposition.
 
+The two acceptance steps must be recorded separately for each individual
+job. For those historical comparison runs the job-step conclusions are:
+
+| Comparison only | OS / job | Checkout gates | Clean-source repeat |
+| --- | --- | --- | --- |
+| #222 | [Windows](https://github.com/Garyu-tt/EmergMesh/actions/runs/47413672100/job/145323608069) | PASS | PASS |
+| #222 | [Linux](https://github.com/Garyu-tt/EmergMesh/actions/runs/47413672100/job/145323608627) | FAIL | NOT RUN (skipped) |
+| #224 | [Windows](https://github.com/Garyu-tt/EmergMesh/actions/runs/47415680686/job/145330639294) | PASS | PASS |
+| #224 | [Linux](https://github.com/Garyu-tt/EmergMesh/actions/runs/47415680686/job/145330639820) | PASS | PASS |
+
+A failure in one job does not establish that another job's later steps
+were skipped. Conversely, a passing Windows job cannot substitute for
+Linux acceptance. Record NOT RUN only when the report, job-step conclusion
+or other direct evidence establishes that the step was not reached.
+For a missing or inaccessible record, explicitly note evidence unavailable
+and leave the disposition BLOCKED; do not convert uncertainty into a
+verified NOT RUN or PASS. The historical matrix above illustrates step
+conclusions, not independent acceptance of either candidate.
+
 ## Disposition
 
 - Independent operator sign-off and time: pending.
