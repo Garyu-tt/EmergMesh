@@ -115,3 +115,47 @@ syncBuiltinESMExports();
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
 });
+
+test('walkthrough preserves the primary failure when cleanup also fails',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-dual-failure-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'dual-fault.mjs');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const prepare=DatabaseSync.prototype.prepare;
+DatabaseSync.prototype.prepare=function(sql,...args){
+ if(process.env.TEST_QUERY_FAILURE==='1'&&sql==='SELECT count(*) AS n FROM delivery_receipts'){
+  throw Error('synthetic primary receipt query failure');
+ }
+ return prepare.call(this,sql,...args);
+};
+const remove=fs.rmSync;
+fs.rmSync=function(path,options){
+ const result=remove(path,options);
+ if(process.env.TEST_REMOVE_FAILURE==='1'&&options?.recursive&&basename(String(path)).startsWith('emergmesh-walkthrough-')){
+  throw Error('synthetic secondary fixture cleanup failure');
+ }
+ return result;
+};
+syncBuiltinESMExports();
+`);
+ for(const [query,cleanup] of [[0,0],[1,0],[0,1],[1,1],[0,0]]){
+  const env={...process.env,TMPDIR:root,TMP:root,TEMP:root,TEST_QUERY_FAILURE:String(query),TEST_REMOVE_FAILURE:String(cleanup)};
+  delete env.NODE_TEST_CONTEXT;
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url))],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.deepEqual(readdirSync(root),['dual-fault.mjs']);
+  if(!query&&!cleanup){assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).mode,'synthetic-offline');continue}
+  assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+  const primary=result.stderr.indexOf('synthetic primary receipt query failure');
+  const secondary=result.stderr.indexOf('synthetic secondary fixture cleanup failure');
+  assert.equal(primary>=0,Boolean(query),result.stderr);
+  assert.equal(secondary>=0,Boolean(cleanup),result.stderr);
+  if(query&&cleanup)assert.ok(primary<secondary,result.stderr);
+ }
+});
