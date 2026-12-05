@@ -85,3 +85,31 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
 });
+
+test('verifier exception rolls back even writes already executed in its transaction',t=>{
+ const db=fixture(t),consumer='worker';
+ db.exec('CREATE TABLE verifier_probe (value TEXT NOT NULL)');
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),probe:db.prepare('SELECT * FROM verifier_probe').all()});
+ const failure=new Error('synthetic transaction failure');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  let calls=0,wrote=false;
+  assert.throws(()=>finishDelivery(db,()=>{
+   calls++;
+   db.prepare('INSERT INTO verifier_probe VALUES (?)').run('uncommitted');
+   assert.equal(db.prepare("UPDATE outbox SET delivered=1 WHERE id='second'").run().changes,1);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM verifier_probe').get().n,1);
+   assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,1);
+   wrote=true;
+   throw failure;
+  },event,consumer,digest),e=>e===failure);
+  assert.equal(calls,1);assert.equal(wrote,true);
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+  const after=snapshot();
+  assert.deepEqual(after.probe,[]);
+  assert.deepEqual(after.outbox[1],before.outbox[1]);
+  if(replayed)assert.deepEqual(after,before);
+ }
+});
