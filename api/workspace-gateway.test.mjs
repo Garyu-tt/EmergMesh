@@ -430,3 +430,37 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('delayed workspace list validates the complete grant set after a concurrent commit',async t=>{
+ const read=workspaceId=>({kind:G,workspaceId});
+ const valid=[read('c'),read('b'),...Array.from({length:254},()=>read('a'))];
+ for(const [name,verified,allowed] of [
+  ['maximum',valid,true],
+  ['oversized',[...valid,read('a')],false],
+  ['malformed last',[...valid.slice(0,-1),{kind:'workspace.invalid',workspaceId:'a'}],false],
+ ]) await t.test(name,async t=>{
+  const {api,reopen,counts,grants,outboxKinds}=setup(t);
+  const second=reopen(),list={version:1,kind:'workspace.list'};
+  const writer=Object.freeze({});
+  grants.set(writer,{...who('red','a',[F]),id:'writer'});
+  let entered=false,release;
+  const gate=new Promise(resolve=>{release=resolve});
+  grants.set(ctxA,{then(resolve,reject){entered=true;gate.then(resolve,reject)}});
+  const pending=api.handle(ctxA,list);
+  const a={workspaceId:'a',epoch:8,active:false};
+  try{
+   await Promise.resolve();
+   assert.equal(entered,true);
+   assert.deepEqual(await second.handle(writer,freeze('a','grant-boundary')),
+    {ok:true,replayed:false,workspace:a});
+   assert.deepEqual(counts(),[1,1]);
+  }finally{release({id:'operator',tenant:'red',grants:verified})}
+  assert.deepEqual(await pending,allowed
+   ?{ok:true,workspaces:[a,{workspaceId:'c',epoch:7,active:true}]}
+   :denial);
+  assert.deepEqual(await second.handle(ctxB,list),
+   {ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
+  assert.deepEqual(counts(),[1,1]);
+  assert.deepEqual(outboxKinds(),[F]);
+ });
+});
