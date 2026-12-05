@@ -222,3 +222,30 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('every offline gate reports its own first failure for every failure kind',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const cases=[
+  [{status:7},'exit',7],
+  [{status:null,signal:'SIGTERM'},'signal',1],
+  [{status:null,error:Object.assign(Error('missing'),{code:'ENOENT'})},'launch',1],
+  [{status:null,signal:'SIGKILL',error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},'timeout',1]
+ ];
+ for(const [index,name] of names.entries())for(const [failure,kind,code] of cases){
+  const context=name+' / '+kind;
+  const reports=[],logs=[],errors=[];
+  let calls=0,tick=0;
+  const result=runAcceptance({runStage:()=>calls++===index?failure:{status:0},
+   log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r),now:()=>tick++});
+  assert.equal(result,code,context);
+  assert.equal(calls,index+1,context);
+  assert.equal(reports.length,1,context);
+  assert.equal(reports[0].exitCode,code,context);
+  assert.equal(errors.length,1,context);
+  assert.ok(errors[0].startsWith('FAILED: '+name+' ('),context);
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false,context);
+  assert.deepEqual(reports[0].stages.map(s=>s.name),names,context);
+  assert.deepEqual(reports[0].stages.map((s,i)=>[s.status,s.failureKind,s.durationMs]),
+   names.map((_,i)=>i<index?['pass',undefined,1]:i===index?['fail',kind,1]:['not_run',undefined,undefined]),context);
+ }
+});
