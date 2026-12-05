@@ -61,3 +61,45 @@ for(const [name,fault,expected] of [
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// Fail the first reservation at COMMIT, after its INSERT has actually run.
+test('failed reservation commit leaves no claim and allows a fresh reservation',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-reserve-commit-'));
+ const path=join(dir,'fixture.sqlite');
+ let db;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.exec('CREATE TABLE reserve_parent (id INTEGER PRIMARY KEY); CREATE TABLE reserve_guard (id INTEGER REFERENCES reserve_parent(id) DEFERRABLE INITIALLY DEFERRED)');
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  const snapshot=connection=>[
+   connection.prepare('SELECT * FROM outbox ORDER BY id').all(),
+   connection.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),
+   connection.prepare('SELECT * FROM reserve_guard').all()
+  ];
+  const before=snapshot(db);
+  db.exec(`CREATE TEMP TRIGGER fail_reservation_commit AFTER INSERT ON delivery_receipts
+    BEGIN
+      SELECT CASE WHEN NEW.consumer<>'${consumer}' OR NEW.receipt_digest IS NOT NULL
+        THEN RAISE(ABORT,'unexpected_reservation') END;
+      INSERT INTO reserve_guard VALUES(1);
+    END`);
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),/FOREIGN KEY constraint failed/);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(db),before);
+  const reader=open(path);
+  try{assert.deepEqual(snapshot(reader),before)}finally{reader.close()}
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(snapshot(db),before);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(rows(db),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ }finally{
+  try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
