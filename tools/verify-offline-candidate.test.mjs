@@ -576,3 +576,51 @@ syncBuiltinESMExports();
   assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
+
+test('Git probe failure closes archive and suppresses successful evidence',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'probe.log'),preload=join(f.dir,'trace-probe.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import cp from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const open=fs.open,run=cp.execFileSync;
+let archiveFd;
+fs.open=async function(path,...args){
+ const fd=await open.call(this,path,...args);
+ if(path===${JSON.stringify(f.archive)}){
+  archiveFd=fd.fd;
+  const close=fd.close.bind(fd);
+  let closing=false;
+  fd.close=async function(){
+   if(closing) return close();
+   closing=true;await close();record('closed');
+  };
+ }
+ return fd;
+};
+cp.execFileSync=function(file,args,options){
+ assert.equal(file,'git');assert.deepEqual(args,['get-tar-commit-id']);
+ assert.equal(options.stdio[0],archiveFd);assert.ok(Number.isInteger(archiveFd));
+ record('probe');
+ const result=run.call(this,file,args,options);
+ assert.equal(result.trim(),${JSON.stringify(f.commit)});
+ record('probe-returned');
+ if(process.env.EM_TEST_PROBE_FAIL==='1') throw Error('injected Git probe failure');
+ return result;
+};
+syncBuiltinESMExports();
+`);
+ for(const fail of [false,true,false]){
+  const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_PROBE_FAIL:fail?'1':'0'}});
+  if(fail) f.refuse(result,/injected Git probe failure/);
+  else {
+   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }
+  assert.equal(readFileSync(trace,'utf8'),'probe\nprobe-returned\nclosed\n');rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
