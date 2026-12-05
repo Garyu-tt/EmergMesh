@@ -83,3 +83,35 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
+
+// Only primitive true is evidence; do not inspect or assimilate proxy results.
+test('delivery rejects opaque nonboolean verifier results without invoking traps',async t=>{
+ const db=new DatabaseSync(':memory:');
+ t.after(()=>db.close());
+ db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY,tenant TEXT NOT NULL,kind TEXT NOT NULL,revision INTEGER NOT NULL UNIQUE,delivered INTEGER NOT NULL DEFAULT 0)');
+ db.exec(deliverySql);
+ db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+ const event={id:'first',tenant:'t1',kind:'move',revision:1},consumer='worker',digest='a'.repeat(64);
+ const verify=()=>true;
+ let traps=0;
+ const trap=()=>{traps++;throw Error('verifier result must remain opaque')};
+ const handler={get:trap,getPrototypeOf:trap,ownKeys:trap,getOwnPropertyDescriptor:trap};
+ const revoked=Proxy.revocable({},handler);revoked.revoke();
+ const results=[new Boolean(true),Object.create(null),Symbol('true'),new Proxy({},handler),new Proxy(Promise.resolve(true),handler),revoked.proxy];
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const value of results){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,()=>{calls++;return value},event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.equal(traps,0);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(traps,0);
+});
