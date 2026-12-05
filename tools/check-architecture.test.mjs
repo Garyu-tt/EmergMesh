@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import './check-architecture-special.test.mjs';
 
 function fixture(t){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
