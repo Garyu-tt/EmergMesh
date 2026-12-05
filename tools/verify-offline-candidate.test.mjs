@@ -152,3 +152,25 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+test('decodes every escaped manifest key and refuses each alias at the exact size limit',t=>{
+ const f=fixture(t);
+ const quoted=key=>'"'+Array.from(key,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')).join('')+'"';
+ const escaped=Object.entries(f.m).map(([k,v])=>quoted(k)+' : '+JSON.stringify(v)).join(',\n');
+ const padded=s=>{
+  assert.ok(Buffer.byteLength(s)<=4096);
+  return s.padEnd(4096,' ');
+ };
+ const valid='{'+escaped+'}';
+ writeFileSync(f.manifest,padded(valid));
+ const result=f.run();assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+ assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ for(const [key,value] of Object.entries(f.m)){
+  const duplicate=padded('{'+JSON.stringify(key)+':'+JSON.stringify(value)+','+escaped+'}');
+  assert.deepEqual(JSON.parse(duplicate),f.m);
+  writeFileSync(f.manifest,duplicate);
+  f.refuse(f.run(),/duplicate manifest key/);
+  assert.equal(readFileSync(f.manifest,'utf8'),duplicate);
+ }
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
