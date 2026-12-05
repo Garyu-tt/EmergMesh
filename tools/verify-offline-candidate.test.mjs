@@ -1131,3 +1131,32 @@ for(const objectFormat of ['sha1','sha256']) test(`nested annotated tags cannot 
  assert.deepEqual(readFileSync(f.archive),bytes);assert.deepEqual(readFileSync(f.manifest),manifest);
  for(const tag of [inner,outer])assert.deepEqual(readFileSync(join(f.dir,'EmergMesh-'+tag+'.tar')),bytes);
 });
+
+for(const objectFormat of ['sha1','sha256']) test(`annotated tree tags are not commit evidence (${objectFormat})`,t=>{
+ const f=fixture(t,objectFormat),repo=join(f.dir,'..','repo');
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ const tree=git('rev-parse','HEAD^{tree}');
+ git('-c','tag.gpgsign=false','tag','-a','tree-tag','-m','tree fixture',tree);
+ const tag=git('rev-parse','refs/tags/tree-tag');
+ assert.equal(git('cat-file','-t',tag),'tag');
+ assert.equal(git('rev-parse','refs/tags/tree-tag^{}'),tree);
+ assert.equal(git('cat-file','-t',tree),'tree');
+ assert.equal(new Set([tag,tree,f.commit]).size,3);
+ const path=join(f.dir,'EmergMesh-'+tag+'.tar');
+ git('archive','--format=tar','--prefix=EmergMesh/','--output='+path,'refs/tags/tree-tag');
+ const bytes=readFileSync(path),sha256=createHash('sha256').update(bytes).digest('hex');
+ const probe=spawnSync('git',['get-tar-commit-id'],{input:bytes,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(probe.error);assert.notEqual(probe.status,0);assert.equal(probe.stdout,'');
+ const original=readFileSync(f.manifest);
+ for(const claimed of [tag,tree,f.commit]){
+  const name='EmergMesh-'+claimed+'.tar',candidate=join(f.dir,name);
+  writeFileSync(candidate,bytes);Object.assign(f.m,{commit:claimed,archive:name,bytes:bytes.length,sha256});f.save();
+  const manifest=readFileSync(f.manifest);
+  f.refuse(f.run(claimed,sha256),/get-tar-commit-id|embedded commit mismatch/);
+  assert.deepEqual(readFileSync(candidate),bytes);assert.deepEqual(readFileSync(f.manifest),manifest);
+ }
+ writeFileSync(f.archive,f.bytes);writeFileSync(f.manifest,original);
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),original);
+});
