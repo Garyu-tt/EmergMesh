@@ -88,3 +88,28 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+
+test('ignored receipt or outbox update rolls back the entire delivery',async t=>{
+ for(const target of ['receipt_digest ON delivery_receipts','delivered ON outbox'])await t.test(target,sub=>{
+  const db=fixture(sub),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();
+  db.exec(`CREATE TRIGGER ignore_delivery BEFORE UPDATE OF ${target} WHEN NEW.id='first' BEGIN SELECT RAISE(IGNORE); END`);
+  let calls=0;
+  const check=e=>{calls++;assert.deepEqual(e,{...event,consumer:'worker',digest});return true};
+  assert.throws(()=>finishDelivery(db,check,event,'worker',digest),/outbox_receipt_invariant/);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+  assert.equal(calls,1);
+  db.exec('DROP TRIGGER ignore_delivery');
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+  assert.equal(calls,3);
+  assert.deepEqual(snapshot()[0][1],before[0][1]);
+  assert.deepEqual(snapshot()[1][1],before[1][1]);
+  assert.equal(db.isTransaction,false);
+ });
+});
