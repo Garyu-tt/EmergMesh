@@ -430,3 +430,31 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('overlapping workspace lists use their own verification results even when resolved in reverse order',async t=>{
+ const {api,grants,counts,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ let enteredFirst,enteredSecond,releaseFirst,releaseSecond;
+ const firstEntered=new Promise(resolve=>{enteredFirst=resolve});
+ const secondEntered=new Promise(resolve=>{enteredSecond=resolve});
+ const firstGate=new Promise(resolve=>{releaseFirst=resolve});
+ const secondGate=new Promise(resolve=>{releaseSecond=resolve});
+ grants.set(ctxA,{then(resolve,reject){enteredFirst();firstGate.then(resolve,reject)}});
+ const first=api.handle(ctxA,list);
+ try{
+  await firstEntered;
+  grants.set(ctxA,{then(resolve,reject){enteredSecond();secondGate.then(resolve,reject)}});
+  const second=api.handle(ctxA,list);
+  await secondEntered;
+  releaseSecond(who('blue','b',[G]));
+  assert.deepEqual(await second,{ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
+  grants.set(ctxA,who('red','c',[G]));
+  assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'c',epoch:7,active:true}]});
+ }finally{
+  releaseFirst(who('red','a',[G]));
+  releaseSecond(who('blue','b',[G]));
+ }
+ assert.deepEqual(await first,{ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true}]});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'c',epoch:7,active:true}]});
+ assert.deepEqual(counts(),[0,0]);assert.deepEqual(outboxKinds(),[]);
+});
