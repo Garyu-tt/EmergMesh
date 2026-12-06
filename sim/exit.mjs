@@ -77,7 +77,8 @@ function recoveryOrder(components){
  const inventory=evidenceList(components);
  if(!inventory)return {ok:false,reason:"invalid"};
  components=[];
- for(const c of inventory){
+ for(const entry of inventory){
+  const c=proofRecord(entry,["id","requires"]);
   if(!c||!named(c.id))return {ok:false,reason:"invalid"};
   const requires=evidenceList(c.requires);
   if(!requires||requires.some(d=>!named(d)))return {ok:false,reason:"invalid"};
@@ -216,6 +217,20 @@ function runExitTests(){
   const subject={...c,[list]:[own]};
   check("own frozen "+list,evaluateExit(subject,20).ready&&handoverDecision(subject,r,20).ok);
  }
+ for(const key of ["id","requires"]){
+  const valid={id:"host",requires:[]};
+  const inherited=Object.create({[key]:valid[key]});
+  for(const k of Object.keys(valid))if(k!==key)inherited[k]=valid[k];
+  check("inherited recovery graph field refused: "+key,recoveryOrder([inherited]).reason==="invalid");
+  let reads=0;const accessor={...valid};
+  Object.defineProperty(accessor,key,{get(){reads++;throw Error("graph getter invoked")}});
+  check("accessor recovery graph field refused: "+key,recoveryOrder([accessor]).reason==="invalid"&&reads===0);
+  const missing={...valid};delete missing[key];
+  check("missing recovery graph field refused: "+key,recoveryOrder([missing]).reason==="invalid");
+ }
+ const frozenGraph=Object.freeze([Object.freeze({id:"vm",requires:Object.freeze(["host"])}),Object.freeze(Object.assign(Object.create(null),{id:"host",requires:Object.freeze([])}))]);
+ check("frozen and null-prototype own graph records accepted",JSON.stringify(recoveryOrder(frozenGraph))===JSON.stringify({ok:true,order:["host","vm"]}));
+ check("array masquerading as graph record rejected",recoveryOrder([Object.assign([],{id:"host",requires:[]})]).reason==="invalid");
  return tests;
 }
 
