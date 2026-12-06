@@ -112,6 +112,41 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ test('BigInt request shapes fail before authorization and cannot replay as JSON',t=>{
+  const path=fixture(t);let policies=0,transitions=0;
+  const opts={authorize:()=>{policies++;return true},transition:(state,kind,args)=>{
+   transitions++;state.values=args.values;return {ok:true,values:args.values};
+  }};
+  const valid={values:[0,1,-1,'18446744073709551616']};
+  const command={id:'bigint',kind:'numeric',expectedRevision:0,args:valid};
+  const invalid=[0n,1n,-1n,2n**64n].flatMap(value=>[value,{values:[value]},{values:[{value}]}]);
+  const rows=db=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const refuse=(store,db)=>{
+   const before=rows(db),counts=[policies,transitions];
+   for(const args of invalid)
+    assert.deepEqual(store.execute(actor,{...command,args}),{ok:false,reason:'invalid_payload'});
+   assert.deepEqual(rows(db),before);
+   assert.deepEqual([policies,transitions],counts);
+  };
+  const s=new ControlStore(path,{...opts,initial:{}});cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  refuse(s,db);
+  const result={ok:true,values:valid.values};
+  assert.deepEqual(s.execute(actor,command),{ok:true,result,revision:1});
+  refuse(s,db);
+  const durable=rows(db);
+  cleanup.get(t).pop().close(); // inspection reader
+  cleanup.get(t).pop().close(); // writer
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const reader=inspect(t,path);
+  assert.deepEqual(rows(reader),durable);
+  refuse(reopened,reader);
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result,revision:1});
+  assert.deepEqual(rows(reader),durable);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:valid});
+  assert.deepEqual([policies,transitions],[2,1]);
+ });
  test('dense nested arrays preserve canonical identity without calling custom map',t=>{
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
