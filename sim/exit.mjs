@@ -65,6 +65,25 @@ function runExitTests(){
  check("bootstrap recovery order",recoveryOrder([{id:"vm",requires:["host","keys"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order.at(-1)==="vm");
  check("circular recovery blocked",!recoveryOrder([{id:"vault",requires:["vm"]},{id:"vm",requires:["vault"]}]).ok);
  check("missing dependency blocked",!recoveryOrder([{id:"host",requires:["keys"]}]).ok);
+ // Recovery layers must be deterministic for any inventory ordering.
+ const dag=[{id:"vm",requires:["host","keys"]},{id:"keys",requires:["vault"]},{id:"host",requires:["power"]},{id:"vault",requires:[]},{id:"power",requires:[]}];
+ const expected=["power","vault","host","keys","vm"];
+ function permute(items,prefix=[]){
+  if(!items.length){
+   const before=JSON.stringify(prefix),result=recoveryOrder(prefix);
+   check("recovery DAG permutation "+prefix.map(x=>x.id).join(","),result.ok&&JSON.stringify(result.order)===JSON.stringify(expected)&&JSON.stringify(prefix)===before);
+   return;
+  }
+  for(let j=0;j<items.length;j++)permute(items.filter((_,i)=>i!==j),[...prefix,items[j]]);
+ }
+ permute(dag);
+ for(const broken of [
+  [{id:"free",requires:[]},{id:"a",requires:["b"]},{id:"b",requires:["a"]}],
+  [{id:"free",requires:[]},{id:"a",requires:["a"]}]
+ ]){
+  const before=JSON.stringify(broken),result=recoveryOrder(broken);
+  check("partial recovery cycle fails closed "+broken.length,!result.ok&&result.reason==="dependency_cycle"&&!Object.hasOwn(result,"order")&&JSON.stringify(broken)===before);
+ }
  return tests;
 }
 
