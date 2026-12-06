@@ -34,7 +34,10 @@ s.journal.push({event:"authorized_action",session:x.id,target:x.target,subject:x
 
 function revoke(s,issuer,id){
 const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(g.target))return false;
-g.revoked=true;for(const x of s.sessions)if(x.grant===id)x.active=false;return true}
+const changed=!g.revoked;
+g.revoked=true;for(const x of s.sessions)if(x.grant===id)x.active=false;
+if(changed)s.journal.push({event:"grant_revoked",grant:g.id,target:g.target,subject:g.subject,task:g.task});
+return true}
 
 function validateWorkspace(w){
 if(!w||!w.id||!w.tenant||!w.owner||!["human","agent"].includes(w.ownerKind)||!["windows","linux"].includes(w.os)||!w.baseDigest||!w.profile||!w.recoveryPolicy)return false;
@@ -52,7 +55,19 @@ check("second input session denied",!openSession(s,agent,{...r,session:"s2"},env
 check("expired grant denied",!execute(s,agent,r,{...env,now:100}).ok);
 check("stale placement denied",!execute(s,agent,r,{...env,epoch:2}).ok);
 check("unverified agent denied",!execute(s,agent,r,{...env,agentIdentityVerified:false}).ok);
+check("independent diagnostic grant",issueGrant(s,issuer,{...g,id:"g6",actions:["diagnose"]},10));
+const other={...r,session:"s6",grant:"g6",action:"diagnose"};
+check("independent session opened",openSession(s,agent,other,env).ok);
+const preRevoke=JSON.stringify(s);
+check("unauthorized revocation has no side effects",!revoke(s,{...issuer,tenant:"t2"},"g1")&&JSON.stringify(s)===preRevoke);
+const journalBefore=s.journal.length;
 check("revocation closes session",revoke(s,issuer,"g1")&&!execute(s,agent,r,env).ok);
+check("revocation records exactly one scoped audit event",s.journal.length===journalBefore+1&&JSON.stringify(s.journal.at(-1))===JSON.stringify({event:"grant_revoked",grant:"g1",target:"vm-1",subject:"a1",task:"ticket-1"}));
+check("independent grant and session remain active",s.grants.find(x=>x.id==="g6").revoked===false&&s.sessions.find(x=>x.id==="s6").active===true);
+const afterRevoke=JSON.stringify(s);
+check("revocation replay does not duplicate audit",revoke(s,issuer,"g1")&&JSON.stringify(s)===afterRevoke);
+check("revoked grant cannot open another session",!openSession(s,agent,{...r,session:"s7"},env).ok&&JSON.stringify(s)===afterRevoke);
+check("independent session can still execute",execute(s,agent,other,env).ok);
 check("corporate laptop grant",issueGrant(s,issuer,{...g,id:"g3",target:"laptop-1"},10));
 check("corporate diagnostics independent of guest VM",openSession(s,agent,{...r,session:"s3",grant:"g3",target:"laptop-1",action:"diagnose"},env).ok);
 check("personal grant",issueGrant(s,issuer,{...g,id:"g4",target:"personal-1",actions:["screen"]},10));
