@@ -57,6 +57,15 @@ function runSipTests(){
  check("idle allows reviewed apply",observe(s,{...o,time:16})&&reconcile(s,"a1",{...r,now:16},auth).ok);
  check("replay idempotent",reconcile(s,"a1",{...r,now:16},auth).replayed);
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
+ // Equal-time conflicts and out-of-order observations cannot replace accepted evidence.
+ const saved=JSON.stringify(s);
+ for(const time of [14,15,16])for(const call of ["idle","active","unknown"]){
+  check("stale SIP evidence "+time+"/"+call,!observe(s,{...o,time,call,media:"healthy"})&&JSON.stringify(s)===saved);
+ }
+ check("other account accepts older independent clock",observe(s,{...o,account:"a2",time:1,call:"active"}));
+ const isolated=JSON.stringify(s.observations.find(x=>x.account==="a1"));
+ check("second account newer observation stays isolated",observe(s,{...o,account:"a2",time:2,call:"idle",media:"healthy"})&&JSON.stringify(s.observations.find(x=>x.account==="a1"))===isolated);
+ check("account health independent",health(s,"a2",2)==="healthy"&&health(s,"a1",16)==="registered_unverified");
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
  return tests
