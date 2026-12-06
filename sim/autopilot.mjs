@@ -93,6 +93,26 @@ function runAutopilotTests(){
   check("another plan proposed",propose(x,other,{...p,id:"other"}));
   check("unknown audit does not release fence",admit(x,"other",env).reason==="target_busy"&&x.audit.length===2);
  }
+
+ // Interleave identical target names in two tenants; audit attribution must
+ // survive rollback, retry and indeterminate outcomes independently.
+ {
+  const x=createIncidentState(),a=ingest(x,e),b=ingest(x,{...e,tenant:"t2"});
+  const p2={...p,id:"tenant2",tenant:"t2"};
+  check("mixed audit independent incidents",a!==b&&propose(x,a,p)&&propose(x,b,p2));
+  check("mixed audit independent admission",admit(x,p.id,env).ok&&admit(x,p2.id,{...env,tenant:"t2",now:21}).ok);
+  check("mixed audit rollback required",outcome(x,p.id,{now:22,known:true,authoritative:true,epoch:1,healthy:false}));
+  check("mixed audit tenant2 unknown",outcome(x,p2.id,{now:23,known:false}));
+  check("mixed audit rollback success",rollbackResult(x,p.id,{now:24,authoritative:true,epoch:1,restored:true}));
+  const retry={...p,id:"retry"};
+  check("mixed audit retry despite other tenant fence",propose(x,a,retry)&&admit(x,retry.id,{...env,now:25}).ok);
+  check("mixed audit retry verified",outcome(x,retry.id,{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true}));
+  const expected=[["admitted",p.id,a,20],["admitted",p2.id,b,21],["rollback_required",p.id,a,22],["unknown",p2.id,b,23],["rolled_back",p.id,a,24],["admitted",retry.id,a,25],["verified",retry.id,a,26]];
+  check("mixed audit exact order and attribution",JSON.stringify(x.audit.map(v=>[v.event,v.plan,v.incident,v.time]))===JSON.stringify(expected));
+  const before=JSON.stringify(x);
+  check("mixed audit late evidence immutable",!outcome(x,p2.id,{now:27,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&JSON.stringify(x)===before);
+  check("mixed audit terminal states",x.incidents.find(i=>i.id===a).state==="resolved"&&x.incidents.find(i=>i.id===b).state==="reconcile");
+ }
  return tests;
 }
 
