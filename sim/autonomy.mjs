@@ -36,6 +36,21 @@ function runAutonomyTests(){
  s.storageAvailable=true;s.policyFresh=false;check("expired policy blocks restart",!localAction(s,{...r,operationId:"op10"}).ok);
  s.policyFresh=true;s.globalAvailable=true;check("movable VM needs live grant",!localAction(s,{...r,operationId:"op11",vm:"vm2",epoch:2}).ok);
  check("movable VM restarts with live grant",localAction(s,{...r,operationId:"op12",vm:"vm2",epoch:2,currentOwnerGrant:true}).ok);
+ const replayState=localState(), replayReq={operationId:"replay-safety",vm:"vm1",epoch:1,authorized:true,action:"stop"};
+ check("replay fixture commits one stop",localAction(replayState,replayReq).ok&&replayState.journal.length===1&&!replayState.workspaces[0].running);
+ for(const [name,mutate,request,reason] of [
+  ["revoked local authorization",()=>{}, {...replayReq,authorized:false},"local_auth_or_core"],
+  ["local core unavailable",s=>{s.localAvailable=false},replayReq,"local_auth_or_core"],
+  ["new ownership epoch",s=>{s.workspaces[0].epoch=2},replayReq,"ownership"],
+  ["ownership transferred",s=>{s.workspaces[0].owner="n2"},replayReq,"ownership"],
+  ["conflicting replay action",()=>{}, {...replayReq,action:"start"},"operation_id_conflict"]
+ ]){
+  const candidate=structuredClone(replayState);mutate(candidate);
+  const before=JSON.stringify(candidate),result=localAction(candidate,request);
+  check(name+" refuses historical replay without mutation",!result.ok&&result.reason===reason&&JSON.stringify(candidate)===before);
+ }
+ const beforeReplay=JSON.stringify(replayState);
+ check("authorized same-epoch replay still succeeds without mutation",localAction(replayState,replayReq).replayed===true&&JSON.stringify(replayState)===beforeReplay);
  return tests;
 }
 
