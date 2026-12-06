@@ -6,9 +6,15 @@ function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.i
 
 function join(p,request,now){
  const t=p.invites.find(i=>i.id===request.invite);
- if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
+ if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ const capabilities=[];
+ for(let i=0;i<request.capabilities.length;i++){
+  const d=Object.getOwnPropertyDescriptor(request.capabilities,String(i));
+  if(!d||!Object.hasOwn(d,"value")||typeof d.value!=="string")return false;
+  capabilities.push(d.value);
+ }
+ t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -62,6 +68,21 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+ const q=createPool();const capReq=req(99);
+ check("capability fixture invite",invite(q,capReq.invite,["compute"],100));
+ let getterCalls=0;
+ const accessor=Object.defineProperty(["kvm"],"0",{get(){getterCalls++;return "kvm"}});
+ const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"kvm"}));
+ const malformed=[Array(1),["kvm",, "cuda"],[undefined],[42],accessor,inherited];
+ for(const [index,capabilities] of malformed.entries()){
+  const before=JSON.stringify(q);
+  check("invalid capability list "+index,!join(q,{...capReq,capabilities},1)&&JSON.stringify(q)===before);
+ }
+ check("capability getter not called",getterCalls===0);
+ const caps=["kvm","kvm","cuda"];
+ check("valid retry consumes same ticket",join(q,{...capReq,capabilities:caps},1)&&q.invites[0].used&&q.revision===1);
+ caps[0]="changed";
+ check("capabilities copied and deduplicated",JSON.stringify(q.nodes[0].capabilities)==='["kvm","cuda"]');
  return tests
 }
 
