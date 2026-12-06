@@ -1,14 +1,25 @@
 function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters:[],quorum:true}}
 
-function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
+// Snapshot the four authoritative resource dimensions once; inherited or
+// accessor-backed values must not pass admission and disappear on copying.
+function capacitySnapshot(c){
+ if(!c||typeof c!=="object"||Array.isArray(c))return null;
+ const result={};
+ for(const k of ["ram","cpu","disk","gpu"]){
+  const d=Object.getOwnPropertyDescriptor(c,k);
+  if(!d?.enumerable||!Object.hasOwn(d,"value")||!Number.isFinite(d.value)||d.value<0)return null;
+  result[k]=d.value;
+ }
+ return result
+}
 
 function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
- const t=p.invites.find(i=>i.id===request.invite);
- if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
+ const t=p.invites.find(i=>i.id===request.invite),capacity=capacitySnapshot(request.capacity);
+ if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!capacity||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -18,10 +29,11 @@ function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for
 function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(!w.allowedDomains||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
 
 function schedule(p,w){
- if(!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||!Array.isArray(w.requires)||p.workloads.some(x=>x.id===w.id))return null;
- const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
+ const resources=capacitySnapshot(w?.resources);
+ if(!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!resources||!Array.isArray(w.requires)||p.workloads.some(x=>x.id===w.id))return null;
+ const choices=p.nodes.filter(n=>eligible(p,{...w,resources},n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
  if(!choices.length)return null;
- const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],node:id,epoch:1});p.revision++;return id
+ const id=choices[0].n.id;p.workloads.push({...w,resources,requires:[...w.requires],node:id,epoch:1});p.revision++;return id
 }
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
@@ -62,6 +74,30 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+ // Resource admission must use the same own data values it persists.
+ const q=createPool(), cap={ram:16,cpu:8,disk:100,gpu:0};
+ const j={...req(30),capacity:cap};
+ check("resource fixture ticket",invite(q,j.invite,["compute"],100));
+ let reads=0;
+ const getter={...cap};Object.defineProperty(getter,"ram",{enumerable:true,get(){reads++;return 16}});
+ const hidden={...cap};Object.defineProperty(hidden,"ram",{enumerable:false,value:16});
+ const invalid=[Object.create(cap),getter,hidden,{...cap,ram:NaN},{...cap,gpu:-1}];
+ for(const [index,capacity] of invalid.entries()){
+  const before=JSON.stringify(q);
+  check("malformed node capacity "+index,!join(q,{...j,capacity},1)&&JSON.stringify(q)===before);
+ }
+ check("node capacity accessors never invoked",reads===0);
+ check("valid node after refused enrollment",join(q,j,1)&&ready(q,j.id,{checksPassed:true,identity:j.identity}));
+ cap.ram=0;check("node capacity snapshot isolated",q.nodes[0].capacity.ram===16);
+ const resources={ram:16,cpu:8,disk:100,gpu:0}, job={...w(30),resources};
+ for(const [index,bad] of invalid.entries()){
+  const before=JSON.stringify(q);
+  check("malformed workload resources "+index,schedule(q,{...job,resources:bad})===null&&JSON.stringify(q)===before);
+ }
+ check("workload resource accessors never invoked",reads===0);
+ check("exact capacity admitted",schedule(q,job)===j.id);
+ resources.ram=0;check("workload resource snapshot isolated",q.workloads[0].resources.ram===16);
+ check("remaining capacity not overcommitted",schedule(q,w(31))===null);
  return tests
 }
 
