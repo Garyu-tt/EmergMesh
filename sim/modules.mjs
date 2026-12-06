@@ -77,6 +77,15 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ // A capability advertised by a non-active provider is not usable.
+ for(const state of ["staged","previous","failed","retired"]){
+  const isolated=createRegistry(),provider={...m,id:"provider",provides:["network"],state};
+  isolated.modules.push(provider);
+  const consumer={...m,id:"consumer",requires:["network"]},before=JSON.stringify(isolated);
+  check("non-active provider "+state+" denied",stage(isolated,consumer,p,e).reason==="missing_dependency"&&JSON.stringify(isolated)===before);
+  provider.state="active";
+  check("active provider retry "+state,stage(isolated,consumer,p,e).ok&&isolated.modules.length===2&&isolated.journal.length===1);
+ }
  return tests;
 }
 
