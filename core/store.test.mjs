@@ -89,6 +89,39 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ // A successful UPDATE count does not prove the verified receipt survived.
+ for(const [table,mutation] of [
+  ['delivery_receipts',"UPDATE delivery_receipts SET receipt_digest=replace(NEW.receipt_digest,'a','b') WHERE id=NEW.id"],
+  ['delivery_receipts',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+  ['delivery_receipts',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['delivery_receipts',"UPDATE delivery_receipts SET receipt_digest=CAST(NEW.receipt_digest AS BLOB) WHERE id=NEW.id"],
+  ['outbox',"UPDATE outbox SET delivered=0 WHERE id=NEW.id"],
+  ['outbox',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"],
+  ['outbox',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"]
+ ])test('finish refuses inconsistent persisted delivery: '+table+' '+mutation,t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  let before;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const db=new DatabaseSync(path);
+   try{
+    before=rows(db);
+    db.exec('CREATE TRIGGER sabotage AFTER UPDATE ON '+table+' BEGIN '+mutation+'; END;');
+    try{
+     assert.throws(()=>s.finishDelivery(event,'worker',receipt),/outbox_receipt_invariant/);
+     assert.deepEqual(rows(db),before);
+    }finally{db.exec('DROP TRIGGER sabotage')}
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),before);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
