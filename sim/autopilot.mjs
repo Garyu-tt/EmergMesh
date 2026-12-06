@@ -22,6 +22,9 @@ function admit(s,planId,env){
  if(!env||env.policyFresh!==true||env.targetVerified!==true||env.agentVerified!==true||env.grantValid!==true||env.tenant!==i.tenant||env.target!==i.target||env.epoch!==p.epoch||!Number.isFinite(env.now))return deny("authority");
  if(i.attempts>=2)return deny("attempt_limit");
  if(!Array.isArray(env.allowedActions)||!env.allowedActions.includes(p.action))return deny("action_not_allowed");
+ // Omitted classification preserves the existing synthetic nonpersonal default;
+ // explicitly supplied classification must be a boolean, never a truthy token.
+ if(Object.hasOwn(env,"personal")&&typeof env.personal!=="boolean")return deny("classification");
  if(env.personal===true&&env.consent!==true)return deny("consent");
  if(p.risk==="disruptive"&&env.approved!==true)return deny("approval");
  if(p.risk!=="diagnostic"&&(env.rollbackVerified!==true||env.checkpointVerified!==true||env.changeWindow!==true))return deny("recovery_gate");
@@ -60,6 +63,18 @@ function runAutopilotTests(){
  check("stale epoch denied",!admit(s,"p1",{...env,epoch:2}).ok);
  check("unapproved action denied",!admit(s,"p1",{...env,allowedActions:[]}).ok);
  check("personal consent required",!admit(s,"p1",{...env,personal:true}).ok);
+ for(const value of ["true","false",0,1,null,[],{}]){
+  const before=JSON.stringify(s);
+  check("malformed personal classification refused "+JSON.stringify(value),!admit(s,"p1",{...env,personal:value,consent:true}).ok&&JSON.stringify(s)===before);
+ }
+ for(const value of ["true",1,null,{},[]]){
+  const before=JSON.stringify(s);
+  check("nonboolean consent refused "+JSON.stringify(value),!admit(s,"p1",{...env,personal:true,consent:value}).ok&&JSON.stringify(s)===before);
+ }
+ const control=createIncidentState(),controlId=ingest(control,e);
+ check("explicit nonpersonal classification permits plan",propose(control,controlId,p)&&admit(control,"p1",{...env,personal:false}).ok);
+ const personal=createIncidentState(),personalId=ingest(personal,e);
+ check("literal personal consent permits plan",propose(personal,personalId,p)&&admit(personal,"p1",{...env,personal:true,consent:true}).ok);
  check("checkpoint required",!admit(s,"p1",{...env,checkpointVerified:false}).ok);
  check("allowed repair admitted",admit(s,"p1",env).ok);
  check("no duplicate dispatch",!admit(s,"p1",env).ok);
