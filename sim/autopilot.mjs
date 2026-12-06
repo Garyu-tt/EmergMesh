@@ -73,6 +73,18 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // A failed diagnostic consumes an attempt but never requires a repair rollback.
+ const d=createIncidentState(),di=ingest(d,e);
+ const dp={...p,risk:"diagnostic"};
+ const denv={...env,rollbackVerified:false,checkpointVerified:false,changeWindow:false};
+ check("diagnostic without recovery prerequisites",propose(d,di,dp)&&admit(d,dp.id,denv).ok);
+ check("failed diagnostic permits retry",outcome(d,dp.id,{now:21,known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false})&&d.plans[0].state==="failed"&&d.incidents[0].state==="retry"&&d.incidents[0].attempts===1);
+ const beforeDiagnostic=JSON.stringify(d);
+ check("failed diagnostic cannot accept rollback evidence",!rollbackResult(d,dp.id,{now:22,authoritative:true,epoch:1,restored:true})&&JSON.stringify(d)===beforeDiagnostic);
+ check("second diagnostic admitted",propose(d,di,{...dp,id:"diagnostic-2"})&&admit(d,"diagnostic-2",denv).ok);
+ check("second failed diagnostic escalates",outcome(d,"diagnostic-2",{now:23,known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false})&&d.plans[1].state==="failed"&&d.incidents[0].state==="escalated"&&d.incidents[0].attempts===2);
+ const escalated=JSON.stringify(d);
+ check("diagnostic budget cannot be bypassed",!propose(d,di,{...dp,id:"diagnostic-3"})&&JSON.stringify(d)===escalated);
  return tests;
 }
 
