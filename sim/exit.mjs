@@ -29,13 +29,27 @@ function handoverDecision(component,request,now){
 }
 
 function recoveryOrder(components){
- // Holes must not disappear through some/every/map: reject incomplete recovery graphs.
- if(!Array.isArray(components))return {ok:false,reason:"invalid"};
- for(let i=0;i<components.length;i++){
-  if(!Object.hasOwn(components,i))return {ok:false,reason:"invalid"};
-  const c=components[i];
-  if(!c||typeof c.id!=="string"||!c.id||!Array.isArray(c.requires))return {ok:false,reason:"invalid"};
-  for(let j=0;j<c.requires.length;j++)if(!Object.hasOwn(c.requires,j)||typeof c.requires[j]!=="string"||!c.requires[j])return {ok:false,reason:"invalid"};
+ // Snapshot only own data properties; never dispatch methods on supplied arrays.
+ const denseCopy=a=>{
+  if(!Array.isArray(a))return null;
+  const out=[];
+  for(let i=0;i<a.length;i++){
+   const d=Object.getOwnPropertyDescriptor(a,String(i));
+   if(!d||!("value" in d))return null;
+   out.push(d.value);
+  }
+  return out;
+ };
+ const input=denseCopy(components);
+ if(!input)return {ok:false,reason:"invalid"};
+ components=[];
+ for(const c of input){
+  if(!c||typeof c!=="object")return {ok:false,reason:"invalid"};
+  const id=Object.getOwnPropertyDescriptor(c,"id"),req=Object.getOwnPropertyDescriptor(c,"requires");
+  if(!id||!("value" in id)||typeof id.value!=="string"||!id.value||!req||!("value" in req))return {ok:false,reason:"invalid"};
+  const requires=denseCopy(req.value);
+  if(!requires||requires.some(d=>typeof d!=="string"||!d))return {ok:false,reason:"invalid"};
+  components.push({id:id.value,requires});
  }
  const ids=new Set(components.map(c=>c.id));
  if(ids.size!==components.length)return {ok:false,reason:"duplicate"};
@@ -81,6 +95,26 @@ function runExitTests(){
  check("empty recovery graph",JSON.stringify(recoveryOrder([]))===JSON.stringify({ok:true,order:[]}));
  const graph=Object.freeze([{id:"vm",requires:Object.freeze(["keys","host"])},{id:"keys",requires:Object.freeze([])},{id:"host",requires:Object.freeze([])}].map(Object.freeze));
  check("deterministic nonmutating recovery graph",JSON.stringify(recoveryOrder(graph))===JSON.stringify({ok:true,order:["host","keys","vm"]}));
+
+ // A supplied method or accessor must not manufacture independent recovery.
+ let calls=0;
+ const poisoned=[{id:"vm",requires:["keys"]},{id:"keys",requires:[]}];
+ for(const method of ["map","some","filter"])poisoned[method]=()=>{calls++;throw Error("untrusted method")};
+ poisoned[0].requires.every=()=>{calls++;return true};
+ poisoned[0].requires.some=()=>{calls++;return false};
+ check("recovery graph uses own data not methods",JSON.stringify(recoveryOrder(poisoned))===JSON.stringify({ok:true,order:["keys","vm"]})&&calls===0);
+ const cyclic=[{id:"a",requires:["b"]},{id:"b",requires:["a"]}];
+ cyclic[0].requires.every=()=>true;
+ cyclic[1].requires.every=()=>true;
+ check("overridden every cannot hide cycle",recoveryOrder(cyclic).reason==="dependency_cycle");
+ const accessor=[{id:"a",requires:[]}];
+ Object.defineProperty(accessor,0,{get(){calls++;return {id:"a",requires:[]}}});
+ check("component accessor refused without invocation",recoveryOrder(accessor).reason==="invalid"&&calls===0);
+ const dep=["b"];Object.defineProperty(dep,0,{get(){calls++;return "b"}});
+ check("dependency accessor refused without invocation",recoveryOrder([{id:"a",requires:dep},{id:"b",requires:[]}]).reason==="invalid"&&calls===0);
+ const entry={requires:[]};Object.defineProperty(entry,"id",{get(){calls++;return "a"}});
+ check("record accessor refused without invocation",recoveryOrder([entry]).reason==="invalid"&&calls===0);
+ check("inherited record identity refused",recoveryOrder([Object.assign(Object.create({id:"a"}),{requires:[]})]).reason==="invalid");
  return tests;
 }
 
