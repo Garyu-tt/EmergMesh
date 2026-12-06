@@ -41,7 +41,7 @@ function offboard(s,id,e){
 
 function cloudCleanup(s,id,req){
  const r=s.records.find(x=>x.id===id);
- if(!r||r.state!=="retired"||req?.authorized!==true||req.tenant!==r.tenant||req.workspace!==r.workspace||req.generation!==r.generation||req.inventoryVerified!==true||req.independentRequiredRecordsVerified!==true||!Number.isFinite(req.now)||r.legalHold&&req.protectedArchiveVerified!==true)return {ok:false,reason:"retention_or_authorization"};
+ if(!r||r.state!=="retired"||!Number.isSafeInteger(r.generation)||r.generation<1||!Number.isFinite(r.cloudDeadline)||typeof r.legalHold!=="boolean"||req?.authorized!==true||req.tenant!==r.tenant||req.workspace!==r.workspace||req.generation!==r.generation||req.inventoryVerified!==true||req.independentRequiredRecordsVerified!==true||!Number.isFinite(req.now)||r.legalHold&&req.protectedArchiveVerified!==true)return {ok:false,reason:"retention_or_authorization"};
  return {ok:true,action:"eligible_for_reviewed_cloud_cleanup",verifyTrash:true,deadlineReached:req.now>=r.cloudDeadline}
 }
 
@@ -85,6 +85,15 @@ function runLifecycleTests(){
  check("verified cleanup allowed before deadline",cloudCleanup(s,"r1",{...cleanup,now:199}).ok&&!cloudCleanup(s,"r1",{...cleanup,now:199}).deadlineReached);
  check("hold protection required",!cloudCleanup(s,"r1",{...cleanup,protectedArchiveVerified:false}).ok);
  check("reviewed cleanup eligibility",cloudCleanup(s,"r1",cleanup).ok);
+ // Persisted retention metadata must be valid before even proposing cleanup.
+ for(const [key,value] of [["cloudDeadline",NaN],["cloudDeadline",Infinity],["cloudDeadline","200"],["cloudDeadline",undefined],["legalHold",undefined],["legalHold","false"],["legalHold",0],["generation",0],["generation",-1],["generation",1.5],["generation",Number.MAX_SAFE_INTEGER+1],["generation","2"]]){
+  const candidate=JSON.parse(JSON.stringify(s)),record=candidate.records[0];
+  record[key]=value;
+  const before=JSON.stringify(candidate),request={...cleanup,generation:record.generation};
+  const result=cloudCleanup(candidate,"r1",request);
+  check("cleanup refuses invalid persisted "+key+"="+String(value),!result.ok&&result.reason==="retention_or_authorization"&&JSON.stringify(candidate)===before&&Object.is(record[key],value));
+ }
+
  return t;
 }
 
