@@ -69,6 +69,12 @@ export function finishDelivery(db,verify,event,consumer,digest){
    throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND delivered=0').run(e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
+  // Both updates must still describe the exact verified delivery, even if a
+  // successful row count masked a subsequent trigger mutation.
+  if(!db.prepare(`SELECT 1 FROM outbox AS ob JOIN delivery_receipts AS dr ON dr.id=ob.id
+   WHERE ob.id=? AND ob.tenant=? AND ob.kind=? AND ob.revision=? AND ob.delivered=1
+   AND dr.consumer COLLATE BINARY=? AND dr.receipt_digest COLLATE BINARY=?`).get(e.id,e.tenant,e.kind,e.revision,consumer,digest))
+   throw Error('outbox_receipt_invariant');
   return {ok:true,replayed:false};
  });
 }
