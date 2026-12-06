@@ -249,7 +249,7 @@ export class ControlStore {
    this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
    this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,identity.tenant,command.kind,revision);
    // Verify the two newly persisted records, not just successful SQL execution.
-   const persisted=this.#db.prepare('SELECT 1 AS ok FROM operations AS o JOIN outbox AS q ON q.id=o.id WHERE o.id=? AND o.tenant=? AND o.actor=? AND o.kind=? AND o.fingerprint=? AND o.result=? AND o.revision=? AND q.tenant=o.tenant AND q.kind=o.kind AND q.revision=o.revision AND q.delivered=0').get(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
+   const persisted=this.#db.prepare('SELECT 1 AS ok FROM operations AS o JOIN outbox AS q ON q.id=o.id WHERE o.id=? AND o.tenant=? AND o.actor=? AND o.kind=? AND o.fingerprint=? AND o.result=? AND o.revision=? AND q.tenant=o.tenant AND q.kind=o.kind AND q.revision=o.revision AND q.delivered=0 AND NOT EXISTS (SELECT 1 FROM delivery_receipts AS dr WHERE dr.id=q.id)').get(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
    if(!persisted)throw Error('command_journal_inconsistent');
    // INSERT triggers may also mutate the already checked state.
    if(!this.#db.prepare("SELECT 1 FROM control_state WHERE id=1 AND revision=? AND typeof(payload)='text' AND payload COLLATE BINARY=?").get(revision,payload))
