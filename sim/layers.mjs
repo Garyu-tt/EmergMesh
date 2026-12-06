@@ -140,6 +140,19 @@ function runLayerTests(){
  check("indexed cache counts exact missing bytes",planned.bytes===absent.reduce((n,o)=>n+o.bytes,0));
  check("indexed cache does not mutate input",JSON.stringify([largeSpec,largeTarget,p])===largeBefore);
  check("cached invalid object still refused",restorePlan({...largeSpec,objects:[{digest:"object-0",bytes:-1}]},largeTarget,p).reason==="invalid_object");
+ // A verified cache is not permission to skip validation of manifest entries.
+ for(const bytes of [-1,NaN,Infinity,1.5,"100",null,Number.MAX_SAFE_INTEGER+1]){
+  for(const cache of [[],["delta1"]]){
+   const result=restorePlan({...s,objects:[{digest:"delta1",bytes}]},{...t,verifiedObjects:cache},p);
+   check("invalid object size regardless of cache "+tests.length,!result.ok&&result.reason==="invalid_object");
+  }
+ }
+ for(const cache of [[],["delta1"]]){
+  const result=restorePlan({...s,objects:[{digest:"delta1",bytes:0},{digest:"delta1",bytes:0}]},{...t,verifiedObjects:cache},p);
+  check("duplicate zero-byte object regardless of cache "+tests.length,!result.ok&&result.reason==="invalid_object");
+ }
+ const exact=restorePlan({...s,objects:[{digest:"Delta1",bytes:3},{digest:"delta1 ",bytes:7},{digest:"delta1",bytes:100}]},{...t,verifiedObjects:["delta1","delta1"]},p);
+ check("cache membership is exact and duplicates do not affect transfer",exact.ok&&exact.bytes===10&&JSON.stringify(exact.missing)===JSON.stringify(["Delta1","delta1 "]));
  return tests;
 }
 
