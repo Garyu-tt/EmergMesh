@@ -452,7 +452,9 @@ if(process.argv[2]==='race-child'){
   ['missing matched pair', "DELETE FROM outbox WHERE id='move'; DELETE FROM operations WHERE id='move'"],
   ['zero journal revision', 'UPDATE operations SET revision=0; UPDATE outbox SET revision=0'],
   ['future journal revision', 'UPDATE operations SET revision=2; UPDATE outbox SET revision=2'],
-  ['fractional journal revision', 'UPDATE operations SET revision=0.5; UPDATE outbox SET revision=0.5']
+  ['fractional journal revision', 'UPDATE operations SET revision=0.5; UPDATE outbox SET revision=0.5'],
+  ['text journal revision', "UPDATE operations SET revision='invalid'; UPDATE outbox SET revision='invalid'"],
+  ['blob journal revision', "UPDATE operations SET revision=x'31'; UPDATE outbox SET revision=x'31'"]
  ])test('v2 reopen rejects journal revision discontinuity: '+label,t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
