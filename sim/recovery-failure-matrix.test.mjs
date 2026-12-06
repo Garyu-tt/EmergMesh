@@ -24,7 +24,7 @@ test('a path requiring online core or vault is not independent',()=>{
  const r=row(rehearseRecoveryAccess(f));assert.deepEqual(r.operator,[]);assert.deepEqual(r.agent,['g3']);
 });
 test('reject unknown, missing-host, duplicate dependencies and duplicate gateway',()=>{
- for(const modify of [f=>f.gateways[0].dependencies.push('unknown'),f=>f.gateways[0].dependencies=['isp'],f=>f.gateways[0].dependencies.push('h1'),f=>f.gateways.push(f.gateways[0]),f=>f.domains.push(f.domains[0])]){
+ for(const modify of [f=>f.gateways[0].dependencies.push('unknown'),f=>f.gateways[0].dependencies.length++,f=>f.gateways[0].dependencies=['isp'],f=>f.gateways[0].dependencies.push('h1'),f=>f.gateways.push(f.gateways[0]),f=>f.domains.push(f.domains[0])]){
   const f=fixture();modify(f);assert.throws(()=>rehearseRecoveryAccess(f),/invalid_/);
  }
 });
