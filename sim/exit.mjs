@@ -1,8 +1,14 @@
-// Sparse arrays cannot stand in for missing recovery evidence.
-function dense(list){
- if(!Array.isArray(list))return false;
- for(let i=0;i<list.length;i++)if(!Object.hasOwn(list,i))return false;
- return true;
+// Evidence arrays must contain own data elements, not holes or accessors.
+// Copy before iteration so caller-provided array methods cannot forge evidence.
+function evidenceList(list){
+ if(!Array.isArray(list))return null;
+ const result=[];
+ for(let i=0;i<list.length;i++){
+  const item=Object.getOwnPropertyDescriptor(list,i);
+  if(!item||!Object.hasOwn(item,"value"))return null;
+  result.push(item.value);
+ }
+ return result;
 }
 const named=x=>typeof x==="string"&&x.trim().length>0;
 const eligible=x=>x&&x.active===true&&x.organizationManaged===true&&x.recoveryVerified===true&&named(x.id)&&named(x.factorDomain);
@@ -18,10 +24,11 @@ function evaluateExit(component,now){
  check(component.restoreVerified===true,"restore");
  check(component.exitVerified===true,"exit");
  check(component.escrowVerified===true,"recovery_escrow");
- const operators=dense(component.operators)?component.operators.filter(eligible):[];
+ const operators=(evidenceList(component.operators)||[]).filter(eligible);
  check(new Set(operators.map(x=>x.id)).size>=2&&new Set(operators.map(x=>x.factorDomain)).size>=2,"independent_operators");
- check(dense(component.dependencies)&&component.dependencies.every(x=>x&&x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
- check(dense(component.renewals)&&component.renewals.every(x=>x&&x.organizationManaged===true&&Number.isFinite(x.expires)&&x.expires>now),"renewals");
+ const dependencies=evidenceList(component.dependencies),renewals=evidenceList(component.renewals);
+ check(dependencies!==null&&dependencies.every(x=>x&&x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
+ check(renewals!==null&&renewals.every(x=>x&&x.organizationManaged===true&&Number.isFinite(x.expires)&&x.expires>now),"renewals");
  check(Number.isFinite(component.verifiedAt)&&component.verifiedAt<=now&&now-component.verifiedAt<=90*86400,"verification_freshness");
  return {ready:blockers.length===0,blockers};
 }
@@ -30,15 +37,25 @@ function handoverDecision(component,request,now){
  const status=evaluateExit(component,now);
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
  if(!request||request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
- const successor=component.operators.find(x=>eligible(x)&&x.id===request.successor);
- if(!successor||!named(request.outgoing)||component.operators.filter(x=>x?.id===request.outgoing).length!==1||request.outgoing===request.successor)return {ok:false,reason:"successor"};
- const after={...component,operators:component.operators.filter(x=>!x||x.id!==request.outgoing)};
+ const operators=evidenceList(component.operators);
+ if(!operators)return {ok:false,reason:"successor"};
+ const successor=operators.find(x=>eligible(x)&&x.id===request.successor);
+ if(!successor||!named(request.outgoing)||operators.filter(x=>x?.id===request.outgoing).length!==1||request.outgoing===request.successor)return {ok:false,reason:"successor"};
+ const after={...component,operators:operators.filter(x=>!x||x.id!==request.outgoing)};
  if(!evaluateExit(after,now).ready)return {ok:false,reason:"remaining_recovery_coverage"};
  return {ok:true,action:"eligible_for_reviewed_handover"};
 }
 
 function recoveryOrder(components){
- if(!dense(components)||components.some(c=>!c||!named(c.id)||!dense(c.requires)||c.requires.some(d=>!named(d))))return {ok:false,reason:"invalid"};
+ const inventory=evidenceList(components);
+ if(!inventory)return {ok:false,reason:"invalid"};
+ components=[];
+ for(const c of inventory){
+  if(!c||!named(c.id))return {ok:false,reason:"invalid"};
+  const requires=evidenceList(c.requires);
+  if(!requires||requires.some(d=>!named(d)))return {ok:false,reason:"invalid"};
+  components.push({id:c.id,requires});
+ }
  const ids=new Set(components.map(c=>c.id));
  if(ids.size!==components.length)return {ok:false,reason:"duplicate"};
  if(components.some(c=>c.requires.some(d=>!ids.has(d))))return {ok:false,reason:"missing_dependency"};
@@ -103,6 +120,26 @@ function runExitTests(){
   const decision=handoverDecision(component,request,20);
   check("outgoing identity: "+name,decision.ok===ok&&JSON.stringify([component,request])===before);
  }
+ for(const key of ["operators","dependencies","renewals"]){
+  const list=c[key].slice();let reads=0;
+  Object.defineProperty(list,0,{get(){reads++;throw Error("unexpected read")}});
+  check("accessor evidence refused "+key,!evaluateExit({...c,[key]:list},20).ready&&reads===0);
+ }
+ for(const key of ["dependencies","renewals"]){
+  const list=[null];list.every=()=>true;
+  check("forged every refused "+key,!evaluateExit({...c,[key]:list},20).ready);
+ }
+ const forged=[op("a")];forged.filter=()=>[op("a"),op("b")];
+ check("forged operator filter refused",!evaluateExit({...c,operators:forged},20).ready);
+ const honest=c.operators.slice();honest.find=()=>op("missing");honest.filter=()=>[op("a"),op("b"),op("c")];
+ check("forged successor refused",!handoverDecision({...c,operators:honest},{...r,successor:"missing"},20).ok);
+ check("valid handover ignores custom methods",handoverDecision({...c,operators:honest},r,20).ok);
+ const requires=["missing"];requires.some=()=>false;requires.every=()=>true;
+ check("forged dependency methods refused",recoveryOrder([{id:"host",requires}]).reason==="missing_dependency");
+ let reads=0;const hidden=["host"];Object.defineProperty(hidden,0,{get(){reads++;throw Error("unexpected read")}});
+ check("dependency accessor refused",recoveryOrder([{id:"host",requires:hidden}]).reason==="invalid"&&reads===0);
+ const inventory=[{id:"host",requires:[]}];Object.defineProperty(inventory,0,{get(){reads++;throw Error("unexpected read")}});
+ check("inventory accessor refused",recoveryOrder(inventory).reason==="invalid"&&reads===0);
  return tests;
 }
 
