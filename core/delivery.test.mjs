@@ -59,3 +59,31 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reservation verifies exact persisted pending claim before commit',async t=>{
+ const faults=[
+  ['ignored','BEFORE','SELECT RAISE(IGNORE)'],
+  ['deleted','AFTER','DELETE FROM delivery_receipts WHERE id=NEW.id'],
+  ['reassigned','AFTER',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+  ['NUL suffix','AFTER','UPDATE delivery_receipts SET consumer=NEW.consumer||char(0) WHERE id=NEW.id'],
+  ['BLOB storage','AFTER','UPDATE delivery_receipts SET consumer=CAST(NEW.consumer AS BLOB) WHERE id=NEW.id'],
+  ['completed','AFTER',"UPDATE delivery_receipts SET receipt_digest='"+digest+"' WHERE id=NEW.id"],
+  ['delivered','AFTER','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+  ['changed identity','AFTER',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"]
+ ];
+ for(const [name,timing,mutation] of faults)await t.test(name,sub=>{
+  const db=fixture(sub);
+  assert.deepEqual(reserveDelivery(db,verify,{id:'second',tenant:'t2',kind:'move',revision:2},'other'),{ok:true,state:'reserved'});
+  const rows=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=rows();
+  db.exec("CREATE TRIGGER fault "+timing+" INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN "+mutation+"; END");
+  assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/);
+  assert.deepEqual(rows(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK; DROP TRIGGER fault');
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(rows()[1].find(row=>row.id==='second'),before[1][0]);
+ });
+});
