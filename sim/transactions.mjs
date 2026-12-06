@@ -14,7 +14,15 @@ function canonical(v){
   }
   return "["+items.join(",")+"]";
  }
- if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype)return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
+ if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype){
+  const items=[];
+  for(const k of Object.keys(v).sort()){
+   const entry=Object.getOwnPropertyDescriptor(v,k);
+   if(!entry||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
+   items.push(JSON.stringify(k)+":"+canonical(entry.value));
+  }
+  return "{"+items.join(",")+"}";
+ }
  throw Error("non_json_value")
 }
 
@@ -25,7 +33,7 @@ function prepare(store,req,apply){
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const state=copy(store.state);let output;
- try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
+ try{output=apply(state,JSON.parse(fingerprint).args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
  return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
 }
 
@@ -91,6 +99,25 @@ function runFaultTests(){
  }
  check("invalid arrays do not invoke getter or mutate state",reads===0&&arrayStore.revision===1&&arrayStore.state.counter===1&&arrayStore.operations.length===1&&arrayStore.outbox.length===1);
  check("dense empty array still replays",prepare(arrayStore,arrayReq,transition).replayed);
+ // The transition must consume the fingerprint snapshot, not a second serialization.
+ let objectReads=0,invocations=0;
+ const objectAccessor={get x(){objectReads++;return 1}};
+ const capture=(state,args)=>{invocations++;state.counter++;return {ok:true,args}};
+ for(const args of [objectAccessor,{nested:[objectAccessor]}]){
+  check("object getter rejected before replay",prepare(arrayStore,{...arrayReq,args},capture).reason==="invalid_payload");
+  check("object getter rejected before transition",prepare(arrayStore,request("snapshot","test",args,1),capture).reason==="invalid_payload");
+ }
+ for(const args of [{x:1},[1]]){
+  Object.defineProperty(args,"toJSON",{get(){objectReads++;return ()=>({wrong:true})}});
+  const expected=Array.isArray(args)?[1]:{x:1};
+  const plan=prepare(arrayStore,request("snapshot","test",args,1),capture);
+  check("transition uses fingerprint snapshot",plan.ok&&canonical(plan.result.args)===canonical(expected)&&canonical(JSON.parse(plan.fingerprint).args)===canonical(expected));
+ }
+ const ordinary=request("ordered","test",{z:2,a:1},1);
+ const ordinaryPlan=prepare(arrayStore,ordinary,capture);
+ check("ordinary snapshot commits",ordinaryPlan.ok&&commit(arrayStore,ordinaryPlan).ok);
+ check("reordered equivalent payload replays",prepare(arrayStore,{...ordinary,args:{a:1,z:2}},capture).replayed);
+ check("no request getter execution",objectReads===0&&invocations===3&&arrayStore.revision===2&&arrayStore.operations.length===2&&arrayStore.outbox.length===2);
  const inbox=[],event=recovered.outbox[0];
  check("outbox survives restart",event.id==="move1"&&!event.delivered);
  check("consumer handles repeated delivery",consume(inbox,event)&&consume(inbox,event)&&inbox.length===1);
