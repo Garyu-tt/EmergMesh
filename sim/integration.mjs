@@ -156,6 +156,29 @@ function runIntegrationTests(){
   check("typed ownership edges "+records[0].kind,view.edges.some(e=>e.from==="principal:human:shared"&&e.to==="workspace:old"&&e.type==="owns")&&view.edges.some(e=>e.from==="principal:agent:shared"&&e.to==="workspace:new"&&e.type==="owns"));
   check("projection is tenant scoped and read only "+records[0].kind,!view.nodes.some(n=>n.id==="workspace:foreign")&&JSON.stringify(historical)===before);
  }
+ // Build historical ownership using lifecycle transitions, not injected records.
+ {
+  const history=createMesh();
+  const enrollHistory=(id,tenant,kind)=>{
+   const p={...profile,kind,os:kind==="agent"?"linux":"windows"};
+   return Life.onboard(history.life,{id,tenant,principal:"reused",kind,workspace:id+"-vm"},p,auth(tenant)).ok;
+  };
+  const retireHistory=id=>{
+   if(!Life.beginOffboard(history.life,id,{id:id+"-off",now:1,cloudDeadline:2},auth("t1")))return false;
+   return ["credentials_revoked","sessions_terminated","workspace_stopped","retention_classified","recovery_verified","resources_released","cloud_retention_registered","retirement_verified"].every((step,i)=>Life.offboard(history.life,id,{verified:true,tenant:"t1",workspace:id+"-vm",generation:2,step,ref:id+"-proof-"+i,independentCopyVerified:true,exclusiveOwnershipCleared:true,deadline:2}));
+  };
+  check("first historical human retired",enrollHistory("h1","t1","human")&&retireHistory("h1"));
+  check("same human identity retired again",enrollHistory("h2","t1","human")&&retireHistory("h2"));
+  check("agent may reuse retired textual identity",enrollHistory("a1","t1","agent"));
+  check("foreign tenant may reuse textual identity",enrollHistory("a2","t2","agent"));
+  const before=JSON.stringify(history),view=projection(history,"t1");
+  const ids=view.nodes.map(n=>n.id);
+  check("same-kind principal deduplicated",ids.filter(id=>id==="principal:human:reused").length===1&&new Set(ids).size===ids.length);
+  check("distinct kind principal retained",ids.filter(id=>id==="principal:agent:reused").length===1);
+  check("all three historical ownership edges exact",view.edges.filter(e=>e.type==="owns").length===3&&[["human","h1"],["human","h2"],["agent","a1"]].every(([kind,id])=>view.edges.filter(e=>e.type==="owns"&&e.from==="principal:"+kind+":reused"&&e.to==="workspace:"+id+"-vm").length===1));
+  check("foreign same-identity workspace excluded",!ids.includes("workspace:a2-vm")&&view.edges.every(e=>ids.includes(e.from)&&ids.includes(e.to)));
+  check("historical graph remains read only",JSON.stringify(history)===before);
+ }
  return tests
 }
 
