@@ -63,6 +63,20 @@ function runSipTests(){
  check("unresolved apply blocks new change",reconcile(s,"a1",{...r,id:"c3",now:16},auth).reason==="reconciliation_required"&&JSON.stringify(s)===before);
  check("old receipt replay does not enqueue",reconcile(s,"a1",{...r,now:16},auth).replayed&&JSON.stringify(s)===before);
  check("other account can reconcile independently",observe(s,{...o,account:"a2",time:16})&&reconcile(s,"a2",{...r,id:"other",now:16},auth).ok);
+ {
+  // A freshly verified observation cannot resolve a previously uncertain apply.
+  const candidate=JSON.parse(JSON.stringify(s));
+  const account=candidate.accounts.find(x=>x.id==="a1");
+  account.revision=2;
+  candidate.changes.unshift({id:"historical",account:"a1",revision:1,state:"succeeded"});
+  check("new revision observation accepted",observe(candidate,{...o,revision:2,time:17}));
+  const snapshot=JSON.stringify(candidate);
+  const next={...r,id:"new-revision",revision:2,now:17};
+  check("old unresolved revision fences new revision",reconcile(candidate,"a1",next,auth).reason==="reconciliation_required"&&JSON.stringify(candidate)===snapshot);
+  check("old receipt id conflicts at new revision",reconcile(candidate,"a1",{...next,id:"c1"},auth).reason==="conflict"&&JSON.stringify(candidate)===snapshot);
+  candidate.changes.find(x=>x.id==="c1").state="succeeded";
+  check("new revision can apply after reconciliation",reconcile(candidate,"a1",next,auth).ok&&candidate.changes.at(-1).revision===2&&candidate.changes.at(-1).id===next.id);
+ }
  s.changes[0].state="succeeded";
  check("resolved apply permits new change",reconcile(s,"a1",{...r,id:"c3",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
