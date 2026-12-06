@@ -13,7 +13,7 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs?.ok||!money(costs.knownCents)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ if(costs?.ok!==true||typeof costs.complete!=="boolean"||!money(costs.knownCents)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
  const complete=costs.complete===true;
  return {ok:true,knownCostCents:costs.knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(costs.knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-costs.knownCents:null,marginPct:complete&&revenue>0?100*(revenue-costs.knownCents)/revenue:null};
 }
@@ -51,6 +51,11 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ check("truthy ledger success is not verified",!economics({...l,ok:"false"},20000,4).ok);
+ check("numeric ledger success refused",!economics({...l,ok:1},20000,4).ok);
+ check("missing ledger completeness refused",!economics({...l,complete:undefined},20000,4).ok);
+ check("nonboolean ledger completeness refused",!economics({...l,complete:"true"},20000,4).ok);
+ check("valid incomplete ledger remains usable",economics({...l,complete:false},20000,4).ok&&economics({...l,complete:false},20000,4).marginCents===null);
  return tests;
 }
 
