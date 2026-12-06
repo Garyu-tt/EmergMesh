@@ -512,6 +512,41 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,handlers);
   try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
  });
+ // The durable writer never emits two keys with the same decoded spelling.
+ for(const target of ['state','result'])for(const [label,payload] of [
+  ['root','{"ok":false,"ok":true}'],
+  ['nested','{"ok":true,"nested":[{"x":1,"\\u0078":2}]}'],
+  ['prototype spelling','{"ok":true,"nested":{"__proto__":1,"__proto__":2}}'],
+  ['escaped quote','{"ok":true,"a\\"b":1,"a\\u0022b":2}'],
+ ])test('durable '+target+' refuses duplicate '+label+' keys before reopening',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  assert.equal(JSON.parse(payload).ok,true);
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   db.prepare(target==='state'?'UPDATE control_state SET payload=?':'UPDATE operations SET result=?').run(payload);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('durable JSON permits the same key in separate objects and punctuation in strings',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const value={ok:true,nested:[{x:1},{x:2}],text:'} : { "key": ',x:3};
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   db.prepare('UPDATE control_state SET payload=?').run(JSON.stringify(value));
+   db.prepare('UPDATE operations SET result=?').run(JSON.stringify(value));
+  }finally{db.close()}
+  const reopened=new ControlStore(path,handlers);
+  try{
+   assert.deepEqual(reopened.snapshot().state,value);
+   assert.deepEqual(reopened.execute(actor,req()).result,value);
+  }finally{reopened.close()}
+ });
  // JSON exponent overflow parses without a syntax error but yields Infinity.
  for(const version of [0,1,2])for(const target of ['state','result'])for(const exponent of ['1e400','-1e400'])
   test('v'+version+' refuses non-finite persisted '+target+': '+exponent,t=>{
