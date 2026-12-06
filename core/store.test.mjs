@@ -112,6 +112,34 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ // Repeated references are a JSON value tree, not an ancestor cycle.
+ test('shared acyclic JSON references preserve value identity across cold replay',t=>{
+  const path=fixture(t),node={b:2,a:1},list=[node,node],dag={right:list,left:list};
+  const tree={left:[{a:1,b:2},{a:1,b:2}],right:[{a:1,b:2},{a:1,b:2}]};
+  let calls=0;
+  const opts={initial:{graph:dag},authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;assert.deepEqual(args.graph,tree);state.graph=dag;return {ok:true,graph:dag};
+  }};
+  const command={id:'shared',kind:'shared',expectedRevision:0,args:{graph:dag}};
+  const expanded={...command,args:{graph:tree}};
+  const result={ok:true,graph:tree};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.snapshot(),{revision:0,state:{graph:tree}});
+   assert.deepEqual(s.execute(actor,command),{ok:true,result,revision:1});
+   assert.deepEqual(s.execute(actor,expanded),{ok:true,replayed:true,result,revision:1});
+   assert.equal(calls,1);
+   node.a=99;
+   assert.deepEqual(s.snapshot(),{revision:1,state:{graph:tree}});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.execute(actor,expanded),{ok:true,replayed:true,result,revision:1});
+  assert.deepEqual(reopened.execute(actor,command),{ok:false,reason:'id_conflict'});
+  const graph=reopened.snapshot().state.graph;
+  assert.deepEqual(graph,tree);assert.notEqual(graph.left,graph.right);
+  assert.notEqual(graph.left[0],graph.left[1]);
+  assert.equal(calls,1);assert.equal(reopened.pending().length,1);
+ });
  test('dense nested arrays preserve canonical identity without calling custom map',t=>{
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
