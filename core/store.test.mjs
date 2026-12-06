@@ -1209,11 +1209,12 @@ if(process.argv[2]==='race-child'){
   const object={};object.self=object;
   const array=[];array.push(array);
   const mixed={};mixed.child=[mixed];
-  for(const cycle of [object,array,mixed]){
+  const mutual={};const partner={mutual};mutual.partner=partner;
+  for(const cycle of [object,array,mixed,mutual]){
    assert.throws(()=>new ControlStore(path,{...handlers,initial:cycle}),{message:'invalid_json'});
   }
   const s=use(t,path);
-  for(const cycle of [object,array,mixed]){
+  for(const cycle of [object,array,mixed,mutual]){
    assert.equal(s.execute(actor,{...req(),args:{...req().args,extra:cycle}}).reason,'invalid_payload');
    assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
   }
