@@ -136,7 +136,21 @@ function runIntegrationTests(){
  const user={valid:true,id:"u",tenant:"t1",capabilities:["workspace.power.restart"]},powerReq={id:"restart1",workspace:"w",action:"restart"},pe={now:20,localAvailable:true,policyFresh:true,storageAvailable:true,owner:"n2",epoch:2,bootGuardValid:true,currentOwnerGrant:true};
  check("power resolves new placement",power(s,user,powerReq,pe).ok);
  check("tenant-scoped graph",projection(s,"t1").nodes.every(n=>n.id!=="workspace:other")&&projection(s,"t1").nodes.some(n=>n.id==="sip:sip1"));
+ // Pending SIP applies must be fenced on freeze, without touching a foreign tenant.
+ const foreignAccount={...account,id:"sip-other",tenant:"t2",principal:"other-user",workspace:"other"};
+ check("foreign tenant SIP account",addSip(s,foreignAccount,auth("t2")));
+ const foreignWorkload=s.pool.workloads.find(x=>x.id==="other");
+ check("foreign tenant SIP observation",observeSip(s,{...obs,account:"sip-other",tenant:"t2",workspace:"other",revision:1,node:foreignWorkload.node,epoch:foreignWorkload.epoch,time:20}));
+ const apply={id:"apply-t1",revision:2,targetVerified:true,secretAvailable:true,ownershipVerified:true,rollbackVerified:true,now:20};
+ check("local SIP apply pending",Sip.reconcile(s.sip,"sip1",apply,auth("t1")).ok);
+ check("foreign SIP apply pending",Sip.reconcile(s.sip,"sip-other",{...apply,id:"apply-t2",revision:1},auth("t2")).ok);
+ const foreignSnapshot=()=>JSON.stringify([s.sip.accounts.find(x=>x.id==="sip-other"),s.sip.observations.find(x=>x.account==="sip-other"),s.sip.changes.find(x=>x.id==="apply-t2")]);
+ const foreignBefore=foreignSnapshot();
  check("offboarding freezes all new access",freeze(s,"r1",{id:"off",now:21,cloudDeadline:100},auth("t1"))&&!power(s,user,{...powerReq,id:"new"},pe).ok&&!s.sip.accounts[0].enabled);
+ check("freeze fences pending SIP apply",s.sip.changes.find(x=>x.id==="apply-t1").state==="reconcile_required");
+ check("freeze removes local SIP observations",!s.sip.observations.some(x=>x.account==="sip1"));
+ check("freeze preserves foreign SIP state",foreignSnapshot()===foreignBefore);
+ check("freeze replay does not change SIP state",(()=>{const before=JSON.stringify(s.sip);return freeze(s,"r1",{id:"off",now:21,cloudDeadline:100},auth("t1"))&&JSON.stringify(s.sip)===before})());
  check("queued power requires reconciliation",s.power.requests[0].status==="reconcile_required");
  check("other tenant unaffected",!!active(s,"other"));
  check("offboarding replay no duplicate event",freeze(s,"r1",{id:"off",now:21,cloudDeadline:100},auth("t1"))&&s.events.filter(e=>e.type==="workspace.frozen").length===1);
