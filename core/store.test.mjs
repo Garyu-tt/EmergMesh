@@ -1214,6 +1214,34 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending().length,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
+ // A synthetic trigger can ignore or alter a claim despite a successful SQL call.
+ for(const [name,trigger] of [
+  ['ignored',"BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(IGNORE); END"],
+  ['changed',"AFTER INSERT ON delivery_receipts BEGIN UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id; END"],
+  ['deleted',"AFTER INSERT ON delivery_receipts BEGIN DELETE FROM delivery_receipts WHERE id=NEW.id; END"],
+  ['blob',"AFTER INSERT ON delivery_receipts BEGIN UPDATE delivery_receipts SET consumer=CAST(NEW.consumer AS BLOB) WHERE id=NEW.id; END"]
+ ])test('reservation refuses inconsistent claim: '+name,t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const consumer='worker-\uFEFF\u{1F600}';
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   const db=new DatabaseSync(path);
+   try{
+    db.exec('CREATE TRIGGER injected '+trigger);
+    assert.throws(()=>s.reserveDelivery(event,consumer),/outbox_receipt_invariant/);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+    assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,0);
+    db.exec('DROP TRIGGER injected');
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  assert.deepEqual(reopened.reserveDelivery(event,consumer),{ok:true,state:'reserved'});
+  assert.equal(db.prepare('SELECT consumer FROM delivery_receipts WHERE id=?').get(event.id).consumer,consumer);
+  assert.deepEqual(reopened.finishDelivery(event,consumer,receipt),{ok:true,replayed:false});
+  assert.deepEqual(reopened.pending(),[]);
+ });
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
   assert.equal(s.execute(actor,req()).ok,true);
