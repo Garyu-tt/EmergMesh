@@ -298,6 +298,30 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.execute(actor,command),{...first,replayed:true});
   assert.equal(reopened.pending().length,1);
  });
+ test('signed zero request replays after cold delivery while nonzero subnormals conflict',t=>{
+  const path=fixture(t);let transitions=0;
+  const opts={initial:{value:-0},authorize:()=>true,verifyReceipt:()=>true,transition:(state,kind,args)=>{
+   transitions++;state.value=args.nested[0].value;return {ok:true,value:state.value};
+  }};
+  const command=value=>({id:'signed-zero',kind:'check',expectedRevision:0,args:{nested:[{value}]}});
+  const s=new ControlStore(path,opts);
+  let pending;
+  try{
+   assert.deepEqual(s.snapshot(),{revision:0,state:{value:0}});
+   assert.deepEqual(s.execute(actor,command(-0)),{ok:true,result:{ok:true,value:0},revision:1});
+   [pending]=s.pending();
+   assert.deepEqual(s.reserveDelivery(pending,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(pending,'worker',receipt),{ok:true,replayed:false});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{value:0}});
+  assert.deepEqual(reopened.pending(),[]);
+  for(const value of [-0,0])assert.deepEqual(reopened.execute(actor,command(value)),{ok:true,replayed:true,result:{ok:true,value:0},revision:1});
+  for(const value of [Number.MIN_VALUE,-Number.MIN_VALUE])assert.deepEqual(reopened.execute(actor,command(value)),{ok:false,reason:'id_conflict'});
+  assert.deepEqual(reopened.finishDelivery(pending,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.equal(transitions,1);
+ });
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
   const db=inspect(t,path);
