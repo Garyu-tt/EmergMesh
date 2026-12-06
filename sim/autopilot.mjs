@@ -19,19 +19,20 @@ function admit(s,planId,env){
  const p=s.plans.find(x=>x.id===planId),i=s.incidents.find(x=>x.id===p?.incident);
  const deny=reason=>({ok:false,reason});
  if(!p||!i||i.state!=="planned"||p.state!=="proposed")return deny("state");
- if(!env||env.policyFresh!==true||env.targetVerified!==true||env.agentVerified!==true||env.grantValid!==true||env.tenant!==i.tenant||env.target!==i.target||env.epoch!==p.epoch||!Number.isFinite(env.now))return deny("authority");
+ if(!env||env.policyFresh!==true||env.targetVerified!==true||env.agentVerified!==true||env.grantValid!==true||env.tenant!==i.tenant||env.target!==i.target||env.epoch!==p.epoch||!Number.isFinite(env.now)||env.now<i.opened)return deny("authority");
  if(i.attempts>=2)return deny("attempt_limit");
  if(!Array.isArray(env.allowedActions)||!env.allowedActions.includes(p.action))return deny("action_not_allowed");
  if(env.personal===true&&env.consent!==true)return deny("consent");
  if(p.risk==="disruptive"&&env.approved!==true)return deny("approval");
  if(p.risk!=="diagnostic"&&(env.rollbackVerified!==true||env.checkpointVerified!==true||env.changeWindow!==true))return deny("recovery_gate");
  if(s.plans.some(x=>x.id!==p.id&&x.tenant===p.tenant&&x.target===p.target&&["executing","unknown","rollback_required"].includes(x.state)))return deny("target_busy");
- p.state="executing";i.state="executing";i.attempts++;s.audit.push({event:"admitted",plan:p.id,incident:i.id,time:env.now});return {ok:true};
+ p.admittedAt=env.now;p.state="executing";i.state="executing";i.attempts++;s.audit.push({event:"admitted",plan:p.id,incident:i.id,time:env.now});return {ok:true};
 }
 
 function outcome(s,id,e){
  const p=s.plans.find(x=>x.id===id),i=s.incidents.find(x=>x.id===p?.incident);
- if(!p||!i||p.state!=="executing"||!e||!Number.isFinite(e.now))return false;
+ if(!p||!i||p.state!=="executing"||!e||!Number.isFinite(e.now)||!Number.isFinite(p.admittedAt)||e.now<p.admittedAt)return false;
+ p.outcomeAt=e.now;
  if(e.known!==true||e.authoritative!==true||e.epoch!==p.epoch){p.state="unknown";i.state="reconcile";return true}
  if(e.healthy===true&&e.symptomCleared===true){p.state="verified";i.state="resolved"}
  else if(p.risk==="diagnostic"){p.state="failed";i.state=i.attempts>=2?"escalated":"retry"}
@@ -41,7 +42,7 @@ function outcome(s,id,e){
 
 function rollbackResult(s,id,e){
  const p=s.plans.find(x=>x.id===id),i=s.incidents.find(x=>x.id===p?.incident);
- if(!p||!i||p.state!=="rollback_required"||!e||e.authoritative!==true||e.epoch!==p.epoch||!Number.isFinite(e.now))return false;
+ if(!p||!i||p.state!=="rollback_required"||!e||e.authoritative!==true||e.epoch!==p.epoch||!Number.isFinite(e.now)||!Number.isFinite(p.outcomeAt)||e.now<p.outcomeAt)return false;
  p.state=e.restored===true?"rolled_back":"unknown";i.state=e.restored===true&&i.attempts<2?"retry":"escalated";
  s.audit.push({event:p.state,plan:p.id,incident:i.id,time:e.now});return true;
 }
@@ -73,6 +74,24 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+
+ // Causal time: stale evidence must not advance a synthetic recovery attempt.
+ for(const delta of [0,1]){
+  const q=createIncidentState(),first=ingest(q,e);
+  check("causal setup "+delta,propose(q,first,p));
+  let before=JSON.stringify(q);
+  check("admission precedes incident "+delta,admit(q,p.id,{...env,now:e.now-1}).reason==="authority"&&JSON.stringify(q)===before);
+  check("admission at or after incident "+delta,admit(q,p.id,{...env,now:e.now+delta}).ok);
+  before=JSON.stringify(q);
+  const result={known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false};
+  check("stale authoritative outcome "+delta,!outcome(q,p.id,{...result,now:e.now+delta-1})&&JSON.stringify(q)===before);
+  check("stale unknown outcome "+delta,!outcome(q,p.id,{...result,known:false,now:e.now+delta-1})&&JSON.stringify(q)===before);
+  check("causal outcome "+delta,outcome(q,p.id,{...result,now:e.now+2*delta})&&q.plans[0].state==="rollback_required");
+  before=JSON.stringify(q);
+  const evidence={authoritative:true,epoch:1,restored:true};
+  check("stale rollback "+delta,!rollbackResult(q,p.id,{...evidence,now:e.now+2*delta-1})&&JSON.stringify(q)===before);
+  check("causal rollback "+delta,rollbackResult(q,p.id,{...evidence,now:e.now+3*delta})&&q.plans[0].state==="rolled_back"&&q.incidents[0].state==="retry");
+ }
  return tests;
 }
 
