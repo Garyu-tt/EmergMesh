@@ -21,6 +21,7 @@ function handoverDecision(component,request,now){
  const status=evaluateExit(component,now);
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
  if(!request||request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
+ if(typeof request.outgoing!=="string"||!request.outgoing||component.operators.filter(x=>x?.id===request.outgoing).length!==1)return {ok:false,reason:"outgoing_identity"};
  const successor=component.operators.find(x=>x.id===request.successor&&x.active&&x.organizationManaged&&x.recoveryVerified);
  if(!successor||request.outgoing===request.successor)return {ok:false,reason:"successor"};
  const after={...component,operators:component.operators.filter(x=>x.id!==request.outgoing)};
@@ -61,6 +62,11 @@ function runExitTests(){
  check("handover without authorization blocked",!handoverDecision(c,{...r,authorized:false},20).ok);
  check("handover preserves remaining independent operators",handoverDecision(c,r,20).ok);
  check("handover cannot remove last redundancy",!handoverDecision({...c,operators:[op("a"),op("b")]},r,20).ok);
+ for(const outgoing of [undefined,null,"","missing",42]){
+  const before=JSON.stringify(c);
+  check("invalid outgoing identity "+String(outgoing),handoverDecision(c,{...r,outgoing},20).reason==="outgoing_identity"&&JSON.stringify(c)===before);
+ }
+ check("ambiguous outgoing identity blocked",handoverDecision({...c,operators:[...c.operators,op("a")]},r,20).reason==="outgoing_identity");
  check("handover does not modify state",c.operators.length===3);
  check("bootstrap recovery order",recoveryOrder([{id:"vm",requires:["host","keys"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order.at(-1)==="vm");
  check("circular recovery blocked",!recoveryOrder([{id:"vault",requires:["vm"]},{id:"vm",requires:["vault"]}]).ok);
