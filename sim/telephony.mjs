@@ -33,6 +33,7 @@ function reconcile(s,id,r,auth){
  if(!a||!a.enabled||!r||typeof r.id!=="string"||!r.id.trim()||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth.workspaces,a.workspace)||!hasScope(auth.actions,"sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
  if(!o||o.revision!==a.revision||o.time>r.now||r.now-o.time>90||o.call!=="idle")return {ok:false,reason:"active_or_unknown_call"};
+ if(s.changes.some(x=>x.account===id&&x.state==="reconcile_required"))return {ok:false,reason:"reconciliation_required"};
  if(s.changes.some(x=>x.account===id&&x.state==="pending"))return {ok:false,reason:"pending"};
  s.changes.push({id:r.id,account:id,revision:r.revision,state:"pending"});return {ok:true,action:"eligible_for_scoped_apply"}
 }
@@ -65,6 +66,13 @@ function runSipTests(){
  check("idle allows reviewed apply",observe(s,{...o,time:16})&&reconcile(s,"a1",{...r,now:16},auth).ok);
  check("replay idempotent",reconcile(s,"a1",{...r,now:16},auth).replayed);
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
+ s.changes[0].state="reconcile_required";
+ const before=JSON.stringify(s);
+ check("unresolved apply blocks new change",reconcile(s,"a1",{...r,id:"c3",now:16},auth).reason==="reconciliation_required"&&JSON.stringify(s)===before);
+ check("old receipt replay does not enqueue",reconcile(s,"a1",{...r,now:16},auth).replayed&&JSON.stringify(s)===before);
+ check("other account can reconcile independently",observe(s,{...o,account:"a2",time:16})&&reconcile(s,"a2",{...r,id:"other",now:16},auth).ok);
+ s.changes[0].state="succeeded";
+ check("resolved apply permits new change",reconcile(s,"a1",{...r,id:"c3",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
  const retained=JSON.stringify(s);
