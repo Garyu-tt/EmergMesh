@@ -966,6 +966,40 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(r.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
   assert.deepEqual(r.pending(),[]);
  });
+ test('inconsistent reservation is rolled back before reporting durable claim',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  let before;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   const db=new DatabaseSync(path);
+   try{
+    before=rows(db);
+    for(const [timing,sql] of [
+     ['BEFORE','SELECT RAISE(IGNORE)'],
+     ['AFTER',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+     ['AFTER','UPDATE delivery_receipts SET consumer=consumer||char(0) WHERE id=NEW.id'],
+     ['AFTER',"UPDATE delivery_receipts SET receipt_digest='"+receipt+"' WHERE id=NEW.id"],
+     ['AFTER','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+     ['AFTER','DELETE FROM delivery_receipts WHERE id=NEW.id']
+    ]){
+     db.exec('CREATE TRIGGER reserve_fault '+timing+' INSERT ON delivery_receipts BEGIN '+sql+'; END;');
+     try{
+      assert.throws(()=>s.reserveDelivery(event,'worker'),/outbox_receipt_invariant/);
+      assert.deepEqual(rows(db),before);
+      assert.deepEqual(s.pending().map(x=>({...x})),[event]);
+     }finally{db.exec('DROP TRIGGER reserve_fault')}
+    }
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),before);
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reopened.reserveDelivery(event,'other'),{ok:true,state:'reconcile'});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(reopened.pending(),[]);
+ });
  test('wrong scope, unverified, no claim and wrong worker cannot mark delivered',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());
   assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
