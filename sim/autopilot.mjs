@@ -73,6 +73,30 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+
+ // A refused proposal must not consume a plan ID, advance an incident or
+ // mutate another tenant's history. The same ID remains reserved after resolve.
+ const q=createIncidentState(),qa=ingest(q,e),qb=ingest(q,{...e,tenant:"t2"});
+ const plan={...p,id:"shared"};
+ check("proposal baseline admitted",propose(q,qa,plan)&&admit(q,plan.id,env).ok);
+ check("proposal baseline resolved",outcome(q,plan.id,{now:21,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true}));
+ const second={...plan,tenant:"t2",id:"second"};
+ for(const [label,candidate] of [
+  ["duplicate historical plan ID",{...second,id:plan.id}],
+  ["wrong tenant",{...second,tenant:"t1"}],
+  ["wrong target",{...second,target:"vm2"}],
+  ["missing action",{...second,action:""}],
+  ["unknown risk",{...second,risk:"unknown"}],
+  ["zero epoch",{...second,epoch:0}],
+  ["fractional epoch",{...second,epoch:1.5}]
+ ]){
+  const before=JSON.stringify(q);
+  check("proposal refusal: "+label,!propose(q,qb,candidate)&&JSON.stringify(q)===before);
+ }
+ const closed=JSON.stringify(q);
+ check("resolved incident cannot propose",!propose(q,qa,{...plan,id:"new"})&&JSON.stringify(q)===closed);
+ check("valid retry uses unconsumed ID",propose(q,qb,second)&&q.plans.length===2&&q.incidents[1].state==="planned");
+ check("resolved tenant history unchanged",q.incidents[0].state==="resolved"&&q.plans[0].state==="verified"&&q.audit.length===2);
  return tests;
 }
 
