@@ -147,6 +147,31 @@ function runMembershipTests(){
   check("all GPUs accounted for after move and placement",
     schedule(q,w(33,"gpu",1))===null&&JSON.stringify(q)===full);
  }
+
+ // Readiness evidence is bound to the joining identity and is single-use.
+ {
+  const q=createPool(), request=req(70);
+  check("readiness fixture enrollment",invite(q,request.invite,["compute"],100)&&join(q,request,1));
+  const good={checksPassed:true,identity:request.identity};
+  const before=JSON.stringify(q);
+  for(const [label,bad] of [
+   ["missing",undefined],["false checks",{...good,checksPassed:false}],
+   ["truthy checks",{...good,checksPassed:1}],["wrong identity",{...good,identity:"key-other"}],
+   ["missing identity",{checksPassed:true}]
+  ]){
+   check("readiness rejects "+label,!ready(q,request.id,bad)&&JSON.stringify(q)===before);
+  }
+  check("unknown member cannot become ready",!ready(q,"node-missing",good)&&JSON.stringify(q)===before);
+  check("failed readiness leaves member unavailable",schedule(q,w(70))===null&&JSON.stringify(q)===before);
+  const rev=q.revision;
+  check("correct evidence makes member ready once",ready(q,request.id,good)&&q.revision===rev+1&&poolHealth(q).nodes===1);
+  const after=JSON.stringify(q);
+  check("readiness replay cannot advance revision",!ready(q,request.id,good)&&JSON.stringify(q)===after);
+  check("ready member can accept workload",schedule(q,w(70))===request.id);
+  check("ready member enters drain",beginDrain(q,request.id));
+  const drained=JSON.stringify(q);
+  check("stale readiness cannot reverse drain",!ready(q,request.id,good)&&JSON.stringify(q)===drained);
+ }
  return tests
 }
 
