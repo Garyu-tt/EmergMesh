@@ -1010,6 +1010,8 @@ if(process.argv[2]==='race-child'){
      ['outbox',"UPDATE outbox SET kind='other' WHERE id=NEW.id"],
      ['outbox',"UPDATE outbox SET tenant='t2' WHERE id=NEW.id"],
      ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+     ['operations','UPDATE operations SET revision=NEW.revision+1 WHERE id=NEW.id'],
+     ['outbox','UPDATE outbox SET revision=NEW.revision+1 WHERE id=NEW.id'],
      ['outbox','DELETE FROM outbox WHERE id=NEW.id'],
      ['outbox','DELETE FROM outbox WHERE id=NEW.id; DELETE FROM operations WHERE id=NEW.id'],
      ...['operations','outbox'].flatMap(table=>[
