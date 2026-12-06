@@ -111,12 +111,31 @@ function recoveryOrder(components){
  const ids=new Set(components.map(c=>c.id));
  if(ids.size!==components.length)return {ok:false,reason:"duplicate"};
  if(components.some(c=>c.requires.some(d=>!ids.has(d))))return {ok:false,reason:"missing_dependency"};
- const ready=new Set(),order=[];
- while(order.length<components.length){
- const layer=components.filter(c=>!ready.has(c.id)&&c.requires.every(d=>ready.has(d))).map(c=>c.id).sort();
- if(!layer.length)return {ok:false,reason:"dependency_cycle"};
- for(const id of layer){ready.add(id);order.push(id)}
+ // Index reverse edges once. Preserve the original sorted layer semantics:
+ // nodes unlocked by this layer are never emitted until the next layer.
+ const remaining=new Map(),dependents=new Map(components.map(c=>[c.id,[]]));
+ let layer=[];
+ for(const c of components){
+  const unique=new Set(c.requires);
+  remaining.set(c.id,unique.size);
+  if(!unique.size)layer.push(c.id);
+  for(const d of unique)dependents.get(d).push(c.id);
  }
+ const order=[];
+ while(layer.length){
+  layer.sort();
+  const next=[];
+  for(const id of layer){
+   order.push(id);
+   for(const child of dependents.get(id)){
+    const count=remaining.get(child)-1;
+    remaining.set(child,count);
+    if(count===0)next.push(child);
+   }
+  }
+  layer=next;
+ }
+ if(order.length!==components.length)return {ok:false,reason:"dependency_cycle"};
  return {ok:true,order};
 }
 
@@ -312,6 +331,12 @@ function runExitTests(){
    check(kind+" recovery graph refused",recoveryOrder(subject).reason==="invalid"&&calls===0);
   }
  }
+ // Reverse-edge indexing must preserve sorted layers, repeated edges and errors.
+ const layered=[{id:"a",requires:["z","z"]},{id:"z",requires:[]},{id:"b",requires:[]},{id:"c",requires:["b"]}];
+ check("indexed order preserves layer boundary",JSON.stringify(recoveryOrder(layered))===JSON.stringify({ok:true,order:["b","z","a","c"]}));
+ check("indexed cycle after valid layer",recoveryOrder([{id:"root",requires:[]},{id:"x",requires:["root","y"]},{id:"y",requires:["x"]}]).reason==="dependency_cycle");
+ const chain=Array.from({length:4096},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
+ check("indexed long reverse chain",JSON.stringify(recoveryOrder(chain.slice().reverse()))===JSON.stringify({ok:true,order:chain.map(c=>c.id)}));
  return tests;
 }
 
