@@ -119,3 +119,18 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks static template literal dynamic imports and requires',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const [call,spec] of [['import','../sim/model.mjs'],['require','../sim/model.mjs'],['import','../%73im/model.mjs?x=1'],['import','./helper.test.mjs']]){
+  f.source('core/store.mjs',call+'( `'+spec+'` )');
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const call of ['import','require']){
+  f.source('core/store.mjs',call+'(`./helper.mjs`)');
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+ // Interpolated templates are outside the literal tripwire's scope.
+ f.source('core/store.mjs','import(`./${name}.mjs`)');
+ const result=f.run();assert.equal(result.status,0,result.stderr);
+});
