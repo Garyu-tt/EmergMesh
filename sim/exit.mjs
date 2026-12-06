@@ -51,7 +51,16 @@ function evaluateExit(component,now){
 function handoverDecision(component,request,now){
  const status=evaluateExit(component,now);
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
- if(!request||request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
+ // Handover assertions must be explicit own data, never inherited or accessor values.
+ if(!request||typeof request!=="object"||Array.isArray(request))return {ok:false,reason:"handover_evidence"};
+ const proof={};
+ for(const key of ["authorized","successorVerified","rotationPlanVerified","target","outgoing","successor"]){
+  const field=Object.getOwnPropertyDescriptor(request,key);
+  if(!field||!Object.hasOwn(field,"value"))return {ok:false,reason:"handover_evidence"};
+  proof[key]=field.value;
+ }
+ request=proof;
+ if(request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
  const operators=evidenceList(component.operators)?.map(operatorRecord);
  if(!operators||operators.some(x=>!x))return {ok:false,reason:"successor"};
  const successor=operators.find(x=>eligible(x)&&x.id===request.successor);
@@ -181,6 +190,20 @@ function runExitTests(){
  }
  const frozen={...c,operators:c.operators.map(x=>Object.freeze({...x}))};
  check("frozen data records remain usable",evaluateExit(frozen,20).ready&&handoverDecision(frozen,r,20).ok);
+ for(const key of Object.keys(r)){
+  const inherited=Object.assign(Object.create({[key]:r[key]}),r);
+  delete inherited[key];
+  check("inherited handover field refused: "+key,handoverDecision(c,inherited,20).reason==="handover_evidence");
+  let reads=0;
+  const accessor={...r};
+  Object.defineProperty(accessor,key,{get(){reads++;throw Error("handover getter invoked")}});
+  check("accessor handover field refused: "+key,handoverDecision(c,accessor,20).reason==="handover_evidence"&&reads===0);
+  const missing={...r};delete missing[key];
+  check("missing handover field refused: "+key,handoverDecision(c,missing,20).reason==="handover_evidence");
+ }
+ check("frozen handover request accepted",handoverDecision(c,Object.freeze({...r}),20).ok);
+ check("null-prototype handover request accepted",handoverDecision(c,Object.assign(Object.create(null),r),20).ok);
+ check("array handover request refused",handoverDecision(c,Object.assign([],r),20).reason==="handover_evidence");
  return tests;
 }
 
