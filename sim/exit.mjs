@@ -288,28 +288,37 @@ function runExitTests(){
  check("frozen and null-prototype own graph records accepted",JSON.stringify(recoveryOrder(frozenGraph))===JSON.stringify({ok:true,order:["host","vm"]}));
  check("array masquerading as graph record rejected",recoveryOrder([Object.assign([],{id:"host",requires:[]})]).reason==="invalid");
  // Reject live, transparent and revoked proxies before any reflection or access.
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const baseline=JSON.stringify([c,r]);
  for(const kind of ["transparent","trapping","revoked"]){
   let calls=0;
   const trap=()=>{calls++;throw Error("unexpected proxy trap")};
+  const handler=Object.fromEntries(["get","set","has","ownKeys","getOwnPropertyDescriptor","defineProperty","deleteProperty","getPrototypeOf","setPrototypeOf","isExtensible","preventExtensions"].map(key=>[key,trap]));
   const wrap=value=>{
-   const p=Proxy.revocable(value,kind==="trapping"?{get:trap,getOwnPropertyDescriptor:trap}: {});
+   const p=Proxy.revocable(value,kind==="trapping"?handler:{});
    if(kind==="revoked")p.revoke();
    return p.proxy;
   };
-  const cases=[["component",wrap(c)],["operators",{...c,operators:wrap(c.operators)}],
-   ["operator",{...c,operators:[...c.operators,wrap(op("d"))]}],
-   ["dependencies",{...c,dependencies:wrap(c.dependencies)}],
-   ["dependency",{...c,dependencies:[...c.dependencies,wrap(c.dependencies[0])]}],
-   ["renewals",{...c,renewals:wrap(c.renewals)}],
-   ["renewal",{...c,renewals:[...c.renewals,wrap(c.renewals[0])]}]];
-  for(const [label,subject] of cases){
-   check(kind+" "+label+" refused",!evaluateExit(subject,20).ready&&calls===0);
-   check(kind+" "+label+" handover refused",handoverDecision(subject,r,20).reason==="exit_gate"&&calls===0);
+  const inventoryBlockers=["operator_inventory","independent_operators"];
+  const cases=[["component",wrap(c),["invalid_input"]],["operators",{...c,operators:wrap(c.operators)},inventoryBlockers],
+   ["operator",{...c,operators:[...c.operators,wrap(op("d"))]},inventoryBlockers],
+   ["dependencies",{...c,dependencies:wrap(c.dependencies)},["dependency_recovery"]],
+   ["dependency",{...c,dependencies:[...c.dependencies,wrap(c.dependencies[0])]},["dependency_recovery"]],
+   ["renewals",{...c,renewals:wrap(c.renewals)},["renewals"]],
+   ["renewal",{...c,renewals:[...c.renewals,wrap(c.renewals[0])]},["renewals"]]];
+  const clean=()=>same(evaluateExit(c,20),{ready:true,blockers:[]})&&same(handoverDecision(c,r,20),{ok:true,action:"eligible_for_reviewed_handover"})&&JSON.stringify([c,r])===baseline&&calls===0;
+  for(const [label,subject,blockers] of cases){
+   check(kind+" "+label+" refused",same(evaluateExit(subject,20),{ready:false,blockers})&&calls===0);
+   check(kind+" "+label+" handover refused",same(handoverDecision(subject,r,20),{ok:false,reason:"exit_gate",blockers})&&calls===0);
+   check(kind+" "+label+" clean retry",clean());
   }
-  check(kind+" handover request refused",handoverDecision(c,wrap(r),20).reason==="handover_evidence"&&calls===0);
+  check(kind+" handover request refused",same(handoverDecision(c,wrap(r),20),{ok:false,reason:"handover_evidence"})&&calls===0);
+  check(kind+" handover request clean retry",clean());
   const graph=[{id:"host",requires:[]},{id:"vm",requires:["host"]}];
+  const graphBaseline=JSON.stringify(graph);
   for(const subject of [wrap(graph),[graph[0],wrap(graph[1])],[graph[0],{id:"vm",requires:wrap(["host"])}]]){
-   check(kind+" recovery graph refused",recoveryOrder(subject).reason==="invalid"&&calls===0);
+   check(kind+" recovery graph refused",same(recoveryOrder(subject),{ok:false,reason:"invalid"})&&calls===0);
+   check(kind+" recovery graph clean retry",same(recoveryOrder(graph),{ok:true,order:["host","vm"]})&&JSON.stringify(graph)===graphBaseline&&calls===0);
   }
  }
  return tests;
