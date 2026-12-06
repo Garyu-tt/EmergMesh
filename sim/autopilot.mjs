@@ -10,6 +10,9 @@ function ingest(s,e){
 }
 
 function propose(s,id,p){
+ // Validate exactly the own enumerable fields that will be stored.
+ if(!p)return false;
+ p={...p};
  const i=s.incidents.find(x=>x.id===id);
  if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!p.id||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!p.action||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isInteger(p.epoch)||p.epoch<1)return false;
  s.plans.push({...p,incident:id,state:"proposed"});i.state="planned";return true;
@@ -73,6 +76,22 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ const own=createIncidentState(),ownId=ingest(own,{...e,id:"own-event"});
+ const plan={...p,id:"own-plan"};
+ for(const key of ["id","tenant","target","action","risk","epoch"]){
+  const inherited=Object.assign(Object.create({[key]:plan[key]}),plan);delete inherited[key];
+  const hidden=Object.defineProperty({...plan},key,{enumerable:false});
+  for(const candidate of [inherited,hidden]){
+   const snapshot=JSON.stringify(own);
+   check("reject non-own enumerable plan "+key,!propose(own,ownId,candidate));
+   check("proposal rejection preserves state "+key,JSON.stringify(own)===snapshot);
+  }
+ }
+ const ownPlan=Object.assign(Object.create(null),plan);
+ check("own data plan accepted",propose(own,ownId,ownPlan));
+ ownPlan.action="changed";
+ check("stored plan uses validated action",own.plans[0].action===plan.action);
+ check("stored plan remains admissible",admit(own,plan.id,env).ok);
  return tests;
 }
 
