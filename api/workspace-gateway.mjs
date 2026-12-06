@@ -53,9 +53,12 @@ function boundedPrincipal(value){
 }
 function workspace(state,key){
  const set=state?.workspaces;
- if(!set||!Object.hasOwn(set,key))return null;
+ // A persisted JSON array is not a workspace-ID map. Numeric grants must
+ // never resolve array positions as if they were authoritative resources.
+ if(!plain(set)||!Object.hasOwn(set,key))return null;
  const w=set[key];
- return w&&id(w.tenant)&&epoch(w.epoch)&&typeof w.active==='boolean'?w:null;
+ return plain(w)&&['tenant','epoch','active'].every(k=>Object.hasOwn(w,k))&&
+  id(w.tenant)&&epoch(w.epoch)&&typeof w.active==='boolean'?w:null;
 }
 function grant(principal,kind,key){
  return principal.grants.some(g=>g?.kind===kind&&g.workspaceId===key);
