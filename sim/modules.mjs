@@ -89,6 +89,23 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ const removeEvidence={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ const race=createRegistry();
+ check("dependency race provider active",stage(race,m,p,e).ok&&activate(race,m.id,1,a));
+ check("dependency race consumer staged",stage(race,d,p,e).ok);
+ check("dependency race provider removed",remove(race,m.id,removeEvidence));
+ let beforeRace=JSON.stringify(race);
+ check("activation rechecks removed provider",!activate(race,d.id,1,a)&&JSON.stringify(race)===beforeRace);
+ check("dependency race provider restored",stage(race,m,p,e).ok&&activate(race,m.id,1,a));
+ check("consumer activates after restoration",activate(race,d.id,1,a));
+ const race2=createRegistry(),replacement={...m,version:2,provides:["other"]};
+ check("upgrade race provider active",stage(race2,m,p,e).ok&&activate(race2,m.id,1,a));
+ check("upgrade race replacement staged",stage(race2,replacement,p,e).ok);
+ check("upgrade race late dependent active",stage(race2,d,p,e).ok&&activate(race2,d.id,1,a));
+ beforeRace=JSON.stringify(race2);
+ check("activation rechecks new dependent",!activate(race2,m.id,2,a)&&JSON.stringify(race2)===beforeRace);
+ check("upgrade race dependent removed",remove(race2,d.id,removeEvidence));
+ check("replacement activates after removal",activate(race2,m.id,2,a));
  return tests;
 }
 
