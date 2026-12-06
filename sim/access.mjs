@@ -1,9 +1,17 @@
 function createAccessState(){
 return {devices:[{id:"vm-1",tenant:"t1",kind:"workspace",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"laptop-1",tenant:"t1",kind:"corporate",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"personal-1",tenant:"t1",kind:"personal",owner:"u1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"agent-vm",tenant:"t1",kind:"agent_workspace",owner:"a1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"vm-2",tenant:"t2",kind:"workspace",owner:"u2",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]}],grants:[],sessions:[],journal:[]}}
 
+function scopeList(list){
+ if(!Array.isArray(list)||!list.length)return false;
+ for(let i=0;i<list.length;i++)if(!Object.hasOwn(list,i)||typeof list[i]!=="string"||!list[i])return false;
+ return true
+}
+function scopeIncludes(list,value){return Array.prototype.includes.call(list,value)}
+function validId(id){return typeof id==="string"&&id.length>0}
+
 function issueGrant(s,issuer,g,now){
 const d=s.devices.find(x=>x.id===g?.target);
-if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&issuer.actions?.includes(x)))return false;
+if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!scopeList(issuer.targets)||!scopeIncludes(issuer.targets,d.id)||!scopeList(issuer.actions)||!validId(g.id)||!validId(g.task)||!validId(g.subject)||!scopeList(g.actions)||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!Array.prototype.every.call(g.actions,x=>d.capabilities.includes(x)&&scopeIncludes(issuer.actions,x)))return false;
 s.grants.push({...g,actions:[...new Set(g.actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
 
 function authorize(s,subject,r,env){
@@ -33,7 +41,7 @@ if(r.action==="input"&&!x.input)return {ok:false,reason:"input_session_required"
 s.journal.push({event:"authorized_action",session:x.id,target:x.target,subject:x.subject,task:x.task,action:r.action});return a}
 
 function revoke(s,issuer,id){
-const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(g.target))return false;
+const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!scopeList(issuer.targets)||!scopeIncludes(issuer.targets,g.target))return false;
 g.revoked=true;for(const x of s.sessions)if(x.grant===id)x.active=false;return true}
 
 function validateWorkspace(w){
@@ -67,6 +75,28 @@ const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDiges
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
+
+const isolated=createAccessState(),candidate={...g,id:"scope-test",actions:["diagnose"]};
+for(const targets of ["vm-1",["vm-1",,],["vm-1",1],{includes:()=>true},["other"]]){
+ const snap=JSON.stringify(isolated);
+ check("invalid delegation targets refused "+tests.length,!issueGrant(isolated,{...issuer,targets},candidate,10)&&JSON.stringify(isolated)===snap);
+}
+for(const actions of ["diagnose",["diagnose",,],["diagnose",null],{includes:()=>true},["screen"]]){
+ const snap=JSON.stringify(isolated);
+ check("invalid delegation actions refused "+tests.length,!issueGrant(isolated,{...issuer,actions},candidate,10)&&JSON.stringify(isolated)===snap);
+}
+for(const malformed of [{id:7},{task:{}},{subject:true},{actions:["diagnose",,]},{actions:["diagnose",null]},{actions:[]}]){
+ const snap=JSON.stringify(isolated);
+ check("malformed grant refused "+tests.length,!issueGrant(isolated,issuer,{...candidate,...malformed},10)&&JSON.stringify(isolated)===snap);
+}
+const deceptive=["other"];deceptive.includes=()=>true;
+check("overridden target includes cannot delegate",!issueGrant(isolated,{...issuer,targets:deceptive},candidate,10)&&isolated.grants.length===0);
+check("valid grant after refusals",issueGrant(isolated,issuer,candidate,10));
+for(const targets of ["vm-1",["vm-1",,],{includes:()=>true},deceptive]){
+ const snap=JSON.stringify(isolated);
+ check("invalid revocation scope refused "+tests.length,!revoke(isolated,{...issuer,targets},candidate.id)&&JSON.stringify(isolated)===snap);
+}
+check("valid revocation after refusals",revoke(isolated,issuer,candidate.id)&&isolated.grants[0].revoked===true);
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
