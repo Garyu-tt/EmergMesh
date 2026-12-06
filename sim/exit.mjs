@@ -10,6 +10,8 @@ function evaluateExit(component,now){
  check(component.exitVerified===true,"exit");
  check(component.escrowVerified===true,"recovery_escrow");
  const operators=Array.isArray(component.operators)?component.operators.filter(x=>x.active&&x.organizationManaged&&x.recoveryVerified&&typeof x.id==="string"&&x.id&&typeof x.factorDomain==="string"&&x.factorDomain):[];
+ const declaredIds=Array.isArray(component.operators)?component.operators.filter(x=>typeof x?.id==="string"&&x.id).map(x=>x.id):[];
+ check(new Set(declaredIds).size===declaredIds.length,"duplicate_operator_identity");
  check(new Set(operators.map(x=>x.id)).size>=2&&new Set(operators.map(x=>x.factorDomain)).size>=2,"independent_operators");
  check(Array.isArray(component.dependencies)&&component.dependencies.every(x=>x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
  check(Array.isArray(component.renewals)&&component.renewals.every(x=>x.organizationManaged&&Number.isFinite(x.expires)&&x.expires>now),"renewals");
@@ -54,6 +56,12 @@ function runExitTests(){
  check("exit proof required",!evaluateExit({...c,exitVerified:false},20).ready);
  check("escrow required",!evaluateExit({...c,escrowVerified:false},20).ready);
  check("shared factor is not independent",!evaluateExit({...c,operators:c.operators.map(x=>({...x,factorDomain:"same"}))},20).ready);
+ for(const duplicate of [{...op("a")},{...op("a"),factorDomain:"alternate"},{...op("a"),active:false}]){
+  const ambiguous={...c,operators:[...c.operators,duplicate]};
+  const before=JSON.stringify(ambiguous);
+  check("duplicate operator identity blocks readiness: "+JSON.stringify(duplicate),evaluateExit(ambiguous,20).blockers.includes("duplicate_operator_identity")&&!evaluateExit(ambiguous,20).ready);
+  check("duplicate operator identity blocks handover: "+JSON.stringify(duplicate),handoverDecision(ambiguous,r,20).reason==="exit_gate"&&JSON.stringify(ambiguous)===before);
+ }
  check("single operator blocked",!evaluateExit({...c,operators:[op("a")]},20).ready);
  check("unrecoverable dependency blocks",!evaluateExit({...c,dependencies:[{ownerType:"organization",recoveryVerified:false}]},20).ready);
  check("expired renewal blocks",!evaluateExit(c,1000).ready);
