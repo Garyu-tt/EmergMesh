@@ -92,6 +92,16 @@ function runLayerTests(){
  const overridden=[{digest:"uncached",bytes:7}];
  overridden[Symbol.iterator]=function*(){yield {digest:"delta1",bytes:0}};
  check("manifest iterator cannot hide missing object",restorePlan({...s,objects:overridden},t,p).bytes===7);
+ // Every cache subset must yield exactly the remaining manifest objects, in order.
+ const before=JSON.stringify([s,t,p]);
+ for(let mask=0;mask<8;mask++){
+  const cached=s.objects.filter((_,i)=>mask&(1<<i)).map(o=>o.digest);
+  const remaining=s.objects.filter((_,i)=>!(mask&(1<<i)));
+  const result=restorePlan(s,{...t,verifiedObjects:cached.reverse()},p);
+  check("cache subset "+mask,result.ok&&JSON.stringify(result.missing)===JSON.stringify(remaining.map(o=>o.digest))&&result.bytes===remaining.reduce((n,o)=>n+o.bytes,0)&&result.mode==="cold_restore"&&result.ramSessionPreserved===false);
+ }
+ check("restore planning leaves inputs unchanged",JSON.stringify([s,t,p])===before);
+ check("safe split transfer limit",restorePlan({...s,objects:[{digest:"x",bytes:Number.MAX_SAFE_INTEGER-1},{digest:"y",bytes:1}]},t,p).bytes===Number.MAX_SAFE_INTEGER);
  return tests;
 }
 
