@@ -4,6 +4,20 @@ function validManifest(m){
  return !!m&&typeof m.id==="string"&&/^[a-z][a-z0-9.-]{0,80}$/.test(m.id)&&Number.isSafeInteger(m.version)&&m.version>0&&Number.isSafeInteger(m.api)&&m.api>0&&typeof m.digest==="string"&&/^sha256:[a-f0-9]{64}$/.test(m.digest)&&Array.isArray(m.provides)&&m.provides.length>0&&Array.isArray(m.requires)&&Array.isArray(m.permissions)&&[...m.provides,...m.requires,...m.permissions].every(x=>typeof x==="string"&&x.length>0)&&new Set(m.provides).size===m.provides.length&&!m.requires.some(x=>m.provides.includes(x));
 }
 
+// Offline lifecycle ordering: every active module must be reachable from
+// modules with no requirements. A closed dependency cycle is not recoverable.
+function bootable(modules){
+ const available=new Set(),pending=new Set(modules);
+ let progress;
+ do {
+  progress=false;
+  for(const m of pending)if(m.requires.every(c=>available.has(c))){
+   pending.delete(m);for(const c of m.provides)available.add(c);progress=true;
+  }
+ }while(progress&&pending.size);
+ return pending.size===0;
+}
+
 function planInstall(s,m,policy,e){
  const deny=reason=>({ok:false,reason});
  if(!validManifest(m)||!policy||!e)return deny("invalid");
@@ -17,6 +31,7 @@ function planInstall(s,m,policy,e){
  if(prior.length&&(!e.backupVerified||!e.rollbackVerified))return deny("recovery_gate");
  const replacedCapabilities=prior.flatMap(x=>x.provides).filter(x=>!m.provides.includes(x)&&!providers.has(x));
  if(s.modules.some(x=>x.id!==m.id&&x.state==="active"&&x.requires.some(c=>replacedCapabilities.includes(c))))return deny("dependent_capability");
+ if(!bootable([...s.modules.filter(x=>x.state==="active"&&x.id!==m.id),m]))return deny("dependency_cycle");
  return {ok:true};
 }
 
@@ -32,6 +47,7 @@ function activate(s,id,version,e){
  const providers=new Set(s.modules.filter(x=>x.state==="active"&&x.id!==id).flatMap(x=>x.provides));if(!m.requires.every(c=>providers.has(c)))return false;
  const prior=s.modules.find(x=>x.id===id&&x.state==="active");
  if(prior&&s.modules.some(x=>x.id!==id&&x.state==="active"&&x.requires.some(c=>prior.provides.includes(c)&&!m.provides.includes(c)&&!providers.has(c))))return false;
+ if(!bootable([...s.modules.filter(x=>x.state==="active"&&x.id!==id),m]))return false;
  if(prior)prior.state="previous";m.state="active";s.journal.push({event:"active",id,version});return true;
 }
 
@@ -40,12 +56,14 @@ function rollback(s,id,e){
  const prior=s.modules.filter(x=>x.id===id&&x.state==="previous").sort((a,b)=>b.version-a.version)[0];
  if(!cur||!prior||e?.approved!==true||e.previousArtifactVerified!==true||e.stateRestored!==true||e.activeOperationsSafe!==true||e.policyRechecked!==true)return false;
  const others=s.modules.filter(x=>x.state==="active"&&x.id!==id),providers=new Set(others.flatMap(x=>x.provides));if(!prior.requires.every(c=>providers.has(c))||others.some(x=>x.requires.some(c=>cur.provides.includes(c)&&!prior.provides.includes(c)&&!providers.has(c))))return false;
+ if(!bootable([...others,prior]))return false;
  cur.state="failed";prior.state="active";s.journal.push({event:"rollback",id,version:prior.version});return true;
 }
 
 function remove(s,id,e){
  const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m||e?.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
  const rest=s.modules.filter(x=>x.id!==id&&x.state==="active"),caps=new Set(rest.flatMap(x=>x.provides));if(rest.some(x=>x.requires.some(c=>!caps.has(c))))return false;
+ if(!bootable(rest))return false;
  m.state="retired";s.journal.push({event:"retired",id,version:m.version});return true;
 }
 
@@ -77,6 +95,24 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ const c=createRegistry(), root={...m,id:"root",provides:["root.cap"]}, leaf={...m,id:"leaf",provides:["leaf.cap"],requires:["root.cap"]};
+ check("boot graph root",stage(c,root,p,e).ok&&activate(c,"root",1,a));
+ check("boot graph leaf",stage(c,leaf,p,e).ok&&activate(c,"leaf",1,a));
+ const cycle={...root,version:2,requires:["leaf.cap"]}, before=JSON.stringify(c);
+ check("closed boot cycle rejected on stage",planInstall(c,cycle,p,e).reason==="dependency_cycle"&&!stage(c,cycle,p,e).ok&&JSON.stringify(c)===before);
+ const anchor={...m,id:"anchor",provides:["leaf.cap"]};
+ check("independent anchor",stage(c,anchor,p,e).ok&&activate(c,"anchor",1,a));
+ check("anchored graph upgrade staged",stage(c,cycle,p,e).ok);
+ const removeProof={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ check("anchor can retire before upgrade",remove(c,"anchor",removeProof));
+ const staged=JSON.stringify(c);
+ check("activation rechecks cycle",!activate(c,"root",2,a)&&JSON.stringify(c)===staged);
+ check("anchor restored",stage(c,{...anchor,version:2},p,e).ok&&activate(c,"anchor",2,a));
+ check("anchored graph activates",activate(c,"root",2,a));
+ const active=JSON.stringify(c);
+ check("retirement cannot close dependency cycle",!remove(c,"anchor",removeProof)&&JSON.stringify(c)===active);
+ check("rollback to independent root",rollback(c,"root",{approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true}));
+ check("anchor removable after rollback",remove(c,"anchor",removeProof));
  return tests;
 }
 
