@@ -1224,6 +1224,54 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,{...command,args:{...command.args,left:{value:1},right:{value:1}}}).replayed,true);
   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ test('cyclic principal and replay payload cannot alter committed durable rows',t=>{
+  const path=fixture(t),s=use(t,path),command=req();
+  assert.equal(s.execute(actor,command).ok,true);
+  const db=inspect(t,path);
+  const evidence=store=>({snapshot:store.snapshot(),pending:store.pending(),
+   operations:db.prepare('SELECT * FROM operations ORDER BY id').all(),
+   outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+  const before=evidence(s);
+  const object={};object.self=object;
+  const array=[];array.push(array);
+  for(const store of [s,use(t,path)]){
+   for(const cycle of [object,array]){
+    assert.deepEqual(store.execute({...actor,extra:cycle},command),{ok:false,reason:'invalid'});
+    assert.deepEqual(store.execute(actor,{...command,args:{...command.args,extra:cycle}}),{ok:false,reason:'invalid_payload'});
+    assert.deepEqual(evidence(store),before);
+   }
+   assert.equal(store.execute(actor,command).replayed,true);
+   assert.deepEqual(evidence(store),before);
+  }
+ });
+ test('cyclic transition state and result roll back and permit exact retry',t=>{
+  const path=fixture(t);let target='state',shape='object';
+  const opts={initial:{count:0},authorize:()=>true,transition:state=>{
+   state.count++;
+   if(target==='valid')return {ok:true,count:state.count};
+   const cycle=shape==='object'?{}:[];
+   if(shape==='object')cycle.self=cycle;else cycle.push(cycle);
+   if(target==='state'){state.extra=cycle;return {ok:true,count:state.count}}
+   return {ok:true,count:state.count,extra:cycle};
+  }};
+  const open=()=>{const s=new ControlStore(path,opts);cleanup.get(t).push(s);return s};
+  const s=open(),db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows(),command={id:'cyclic-transition',kind:'count',expectedRevision:0,args:{}};
+  for(target of ['state','result'])for(shape of ['object','array']){
+   assert.throws(()=>s.execute(actor,command),{message:'invalid_json'});
+   assert.deepEqual(s.snapshot(),{revision:0,state:{count:0}});
+   assert.deepEqual(s.pending(),[]);assert.deepEqual(rows(),before);
+  }
+  target='valid';
+  const result={ok:true,count:1};
+  assert.deepEqual(s.execute(actor,command),{ok:true,result,revision:1});
+  assert.equal(s.pending().length,1);
+  const committed=rows(),reopened=open();
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result,revision:1});
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{count:1}});
+  assert.deepEqual(rows(),committed);
+ });
  test('independent processes replay one identical command without duplicate writes',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
   const results=await race(path,'execute',['move','move']);
