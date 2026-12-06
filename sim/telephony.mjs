@@ -1,8 +1,12 @@
+import {isProxy} from 'node:util/types';
+
 function createSip(){return {accounts:[],observations:[],changes:[]}}
 
 function addAccount(s,a,auth){
- if(!a||!a.id||!a.tenant||!a.principal||!a.workspace||!a.provider||!a.secretRef||!["direct","pbx"].includes(a.mode)||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
- if(Object.keys(a).some(k=>!["id","tenant","principal","workspace","provider","secretRef","mode"].includes(k)))return false;
+ const fields=["id","tenant","principal","workspace","provider","secretRef","mode"];
+ if(!a||typeof a!=="object"||isProxy(a)||Object.getPrototypeOf(a)!==Object.prototype||Reflect.ownKeys(a).length!==fields.length)return false;
+ for(const key of fields){const d=Object.getOwnPropertyDescriptor(a,key);if(!d?.enumerable||!Object.hasOwn(d,"value")||typeof d.value!=="string"||!d.value.trim())return false}
+ if(!["direct","pbx"].includes(a.mode)||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
  s.accounts.push({...a,revision:1,enabled:true});return true
 }
 
@@ -40,7 +44,19 @@ function runSipTests(){
  const s=createSip(),auth={verified:true,tenant:"t1",actions:["sip.manage","sip.apply"],workspaces:["w1"]},a={id:"a1",tenant:"t1",principal:"u1",workspace:"w1",provider:"p1",secretRef:"vault-ref-1",mode:"direct"},tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
  check("cross tenant denied",!addAccount(s,{...a,tenant:"t2"},auth));
  check("raw secret rejected",!addAccount(s,{...a,password:"synthetic"},auth));
- check("account created",addAccount(s,a,auth));
+ let descriptorCalls=0;
+ const accessor={...a};Object.defineProperty(accessor,"secretRef",{enumerable:true,get(){descriptorCalls++;return "vault-ref"}});
+ const hidden={...a};Object.defineProperty(hidden,"id",{enumerable:false});
+ const inherited=Object.assign(Object.create({id:"inherited"}),a);delete inherited.id;
+ const proxy=new Proxy(a,{getPrototypeOf(){descriptorCalls++;throw Error("trap")}});
+ for(const [name,record] of [
+  ["proxy",proxy],["nested secret",{...a,secretRef:{password:"synthetic"}}],["non-string provider",{...a,provider:1}],
+  ["blank identity",{...a,id:"  "}],["hidden identity",hidden],["inherited identity",inherited],
+  ["symbol field",{...a,[Symbol("extra")]:"synthetic"}],["accessor",accessor]
+ ])check("reject "+name+" without state changes",!addAccount(s,record,auth)&&s.accounts.length===0);
+ check("no caller descriptor hooks invoked",descriptorCalls===0);
+ check("account created",addAccount(s,Object.freeze(a),auth));
+ check("duplicate account rejected",!addAccount(s,a,auth)&&s.accounts.length===1);
  check("multiple accounts per workspace",addAccount(s,{...a,id:"a2",provider:"p2",mode:"pbx"},auth));
  check("no telemetry is unknown",health(s,"a1",10)==="unknown");
  const o={account:"a1",tenant:"t1",workspace:"w1",revision:1,verified:true,time:10,registration:"registered",media:"unknown",microphone:"ready",call:"idle"};
