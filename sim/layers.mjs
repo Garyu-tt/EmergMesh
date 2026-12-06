@@ -1,7 +1,8 @@
+import {types} from 'node:util';
 function restorePlan(spec, target, proof){
  const deny=reason=>({ok:false,reason});
  const ownRecord=(record,keys)=>{
-  if(!record||typeof record!=="object")return null;
+  if(!record||typeof record!=="object"||types.isProxy(record))return null;
   const snapshot=Object.create(null);
   for(const key of keys){
    const d=Object.getOwnPropertyDescriptor(record,key);
@@ -14,7 +15,7 @@ function restorePlan(spec, target, proof){
  proof=ownRecord(proof,["manifestVerified","consistentCheckpoint","generation","keysAvailable","machineStateVerified","ownerEpoch","sourceFenced","destinationGrant"]);
  const identity=x=>typeof x==="string"&&x.trim().length>0;
  const inventory=x=>{
-  if(!Array.isArray(x))return null;
+  if(types.isProxy(x)||!Array.isArray(x))return null;
   const values=[];
   for(let i=0;i<x.length;i++){
    const d=Object.getOwnPropertyDescriptor(x,String(i));
@@ -23,7 +24,7 @@ function restorePlan(spec, target, proof){
   }
   return values;
  };
- if(!spec||!target||!proof||!Number.isSafeInteger(spec.generation)||spec.generation<1||!identity(spec.workspace)||!identity(spec.tenant)||!identity(spec.baseDigest)||!Number.isSafeInteger(spec.ownerEpoch)||spec.ownerEpoch<1||!Array.isArray(spec.objects)||!spec.objects.length)return deny("invalid_manifest");
+ if(!spec||!target||!proof||!Number.isSafeInteger(spec.generation)||spec.generation<1||!identity(spec.workspace)||!identity(spec.tenant)||!identity(spec.baseDigest)||!Number.isSafeInteger(spec.ownerEpoch)||spec.ownerEpoch<1||types.isProxy(spec.objects)||!Array.isArray(spec.objects)||!spec.objects.length)return deny("invalid_manifest");
  const bases=inventory(target.baseDigests),cached=inventory(target.verifiedObjects);
  if(!identity(target.tenant)||!bases||!cached)return deny("invalid_target");
  if(spec.tenant!==target.tenant)return deny("tenant_mismatch");
@@ -34,7 +35,7 @@ function restorePlan(spec, target, proof){
  const cachedDigests=new Set(cached),seen=new Set(),missing=[];let bytes=0;
  for(let i=0;i<spec.objects.length;i++){
   const entry=Object.getOwnPropertyDescriptor(spec.objects,String(i));
-  if(!entry||!Object.hasOwn(entry,"value")||!entry.value||typeof entry.value!=="object")return deny("invalid_object");
+  if(!entry||!Object.hasOwn(entry,"value")||!entry.value||typeof entry.value!=="object"||types.isProxy(entry.value))return deny("invalid_object");
   const digest=Object.getOwnPropertyDescriptor(entry.value,"digest"),size=Object.getOwnPropertyDescriptor(entry.value,"bytes");
   if(!digest||!size||!Object.hasOwn(digest,"value")||!Object.hasOwn(size,"value"))return deny("invalid_object");
   const o={digest:digest.value,bytes:size.value};
@@ -152,6 +153,21 @@ function runLayerTests(){
  check("unknown prototype key is not implicitly cached",restorePlan({...s,objects:[{digest:"__proto__",bytes:7}]},{...t,verifiedObjects:[]},p).bytes===7);
  check("duplicate cached manifest digest refused",restorePlan({...s,objects:[{digest:"__proto__",bytes:7},{digest:"__proto__",bytes:0}]},exactTarget,p).reason==="invalid_object");
  check("opaque digest inputs unchanged",JSON.stringify([exactSpec,exactTarget,p])===exactBefore);
+ // Refuse proxies before any property/descriptor/Array.isArray access, including revoked proxies.
+ let traps=0;
+ const trap=()=>{traps++;throw Error("proxy trap executed")};
+ const wrap=(value,revoked)=>{const r=Proxy.revocable(value,{get:trap,getOwnPropertyDescriptor:trap});if(revoked)r.revoke();return r.proxy};
+ for(const revoked of [false,true]){
+  const cases=[
+   [wrap(s,revoked),t,p],[s,wrap(t,revoked),p],[s,t,wrap(p,revoked)],
+   [{...s,objects:wrap(s.objects,revoked)},t,p],
+   [s,{...t,baseDigests:wrap(t.baseDigests,revoked)},p],
+   [s,{...t,verifiedObjects:wrap(t.verifiedObjects,revoked)},p],
+   [{...s,objects:[wrap(s.objects[0],revoked)]},t,p]
+  ];
+  for(const args of cases)check("proxy rejected before traps "+tests.length,!restorePlan(...args).ok&&traps===0);
+ }
+ check("plain restore still succeeds after proxy refusal",restorePlan(s,t,p).bytes===25);
  return tests;
 }
 
