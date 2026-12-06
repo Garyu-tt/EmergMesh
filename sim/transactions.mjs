@@ -5,7 +5,15 @@ function copy(value){return JSON.parse(JSON.stringify(value))}
 function canonical(v){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
- if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";
+ if(Array.isArray(v)){
+  const items=[];
+  for(let i=0;i<v.length;i++){
+   const d=Object.getOwnPropertyDescriptor(v,String(i));
+   if(!d||!Object.hasOwn(d,"value"))throw Error("non_json_value");
+   items.push(canonical(d.value));
+  }
+  return "["+items.join(",")+"]";
+ }
  if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype)return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
  throw Error("non_json_value")
 }
@@ -81,6 +89,21 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ const arrStore=createStore({count:0});
+ const arrReq={id:"array",tenant:"t1",actor:"operator",kind:"count",expectedRevision:0,args:{values:[]}};
+ const count=(state)=>{state.count++;return {ok:true,count:state.count}};
+ check("dense empty array commits",commit(arrStore,prepare(arrStore,arrReq,count)).ok);
+ const before=JSON.stringify(arrStore);
+ const sparse=Array(1);
+ const accessor=[];let reads=0;Object.defineProperty(accessor,"0",{get(){reads++;return 0}});
+ for(const [name,values] of [["sparse",sparse],["nested sparse",[sparse]],["accessor",accessor]]){
+  check(name+" array cannot replay",prepare(arrStore,{...arrReq,args:{values}},count).reason==="invalid_payload");
+  check(name+" array leaves store unchanged",JSON.stringify(arrStore)===before);
+ }
+ check("array accessor never invoked",reads===0);
+ const custom=[1];custom.map=()=>{throw Error("caller map")};
+ check("dense array ignores caller map",prepare(arrStore,{...arrReq,id:"next",expectedRevision:1,args:{values:custom}},count).ok);
+ check("valid replay still succeeds",prepare(arrStore,arrReq,count).replayed);
  return tests;
 }
 
