@@ -119,3 +119,35 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('scans each supported JS and TS source extension and excludes test/spec files',t=>{
+ const f=fixture(t);f.dir('core/nested');f.dir('sim');f.source('sim/model.mjs');
+ const extensions=['js','mjs','cjs','jsx','ts','mts','cts','tsx'];
+ f.source('core/control.mjs');
+ for(const ext of extensions){
+  const source='core/nested/source.'+ext;
+  f.source(source,"import '../../sim/model.mjs';");
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source(source,'export const ok=true;');
+  f.source('core/nested/ignored.TeSt.'+ext.toUpperCase(),"import '../../sim/model.mjs';");
+  f.source('core/nested/ignored.SpEc.'+ext.toUpperCase(),"import '../../sim/model.mjs';");
+ }
+ const result=f.run();assert.equal(result.status,0,result.stderr);
+ assert.match(result.stdout,/9 production source files checked/);
+});
+
+test('rejects dependencies on test and spec targets across supported JS and TS extensions',t=>{
+ const f=fixture(t);f.dir('core/nested');
+ for(const ext of ['js','mjs','cjs','jsx','ts','mts','cts','tsx']){
+  for(const role of ['test','spec']){
+   const target='helper.'+role+'.'+ext;
+   f.source('core/nested/'+target);
+   f.source('core/nested/store.mjs',"import './"+target+"';");
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+ }
+ f.source('core/nested/helper.ts');
+ f.source('core/nested/store.mjs',"import './helper.ts';");
+ const result=f.run();assert.equal(result.status,0,result.stderr);
+ assert.match(result.stdout,/2 production source files checked/);
+});
