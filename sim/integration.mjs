@@ -157,6 +157,22 @@ function runIntegrationTests(){
   (field==="enabled"?t.sip.accounts[0]:t.access.devices[0])[field]=true;
   check("SIP accepts restored explicit "+field+" "+JSON.stringify(value),observeSip(t,obs)&&t.sip.observations.length===1);
  }
+ // Exercise the conjunction, including absent persisted fields and truthy invalid values.
+ const readiness=[true,false,undefined,0,1,"true",{},null];
+ for(const enabled of readiness)for(const online of readiness){
+  const t=createMesh();
+  t.life.records.push({workspace:"w",tenant:"t1",principal:"u",state:"active",accessEnabled:true});
+  t.pool.workloads.push({id:"w",tenant:"t1",node:"n1",epoch:1});
+  t.sip.accounts.push({...account,revision:1});
+  t.access.devices.push({id:"w",epoch:1});
+  if(enabled!==undefined)t.sip.accounts[0].enabled=enabled;
+  if(online!==undefined)t.access.devices[0].online=online;
+  const before=JSON.stringify(t),expected=enabled===true&&online===true;
+  const observed=observeSip(t,obs);
+  check("SIP readiness conjunction "+String(enabled)+" / "+String(online),
+   observed===expected&&(expected?t.sip.observations.length===1:JSON.stringify(t)===before));
+ }
+
  return tests
 }
 
