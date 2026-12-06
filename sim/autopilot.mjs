@@ -93,6 +93,27 @@ function runAutopilotTests(){
   check("another plan proposed",propose(x,other,{...p,id:"other"}));
   check("unknown audit does not release fence",admit(x,"other",env).reason==="target_busy"&&x.audit.length===2);
  }
+ // Diagnostic work must not require rollback capability, but still needs scoped authority.
+ for(const bad of [{policyFresh:false},{targetVerified:false},{agentVerified:false},{grantValid:false},{tenant:"t2"},{target:"vm2"},{epoch:2},{allowedActions:[]},{personal:true}]){
+  const x=createIncidentState(),iid=ingest(x,e),diag={...p,risk:"diagnostic"};
+  check("diagnostic plan proposed",propose(x,iid,diag));
+  const before=JSON.stringify(x);
+  check("diagnostic authority failure leaves state untouched",!admit(x,diag.id,{...env,rollbackVerified:false,checkpointVerified:false,changeWindow:false,...bad}).ok&&JSON.stringify(x)===before);
+ }
+ for(const success of [true,false]){
+  const x=createIncidentState(),iid=ingest(x,e),diag={...p,risk:"diagnostic"};
+  const diagnosticEnv={...env,rollbackVerified:false,checkpointVerified:false,changeWindow:false};
+  check("diagnostic first plan",propose(x,iid,diag));
+  check("diagnostic can run without rollback gates",admit(x,diag.id,diagnosticEnv).ok);
+  check("diagnostic failed without rollback requirement",outcome(x,diag.id,{now:21,known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false})&&x.plans[0].state==="failed"&&x.incidents[0].state==="retry"&&x.incidents[0].attempts===1);
+  const before=JSON.stringify(x);
+  check("diagnostic cannot accept rollback",!rollbackResult(x,diag.id,{now:22,authoritative:true,epoch:1,restored:true})&&JSON.stringify(x)===before);
+  check("diagnostic retry proposed",propose(x,iid,{...diag,id:"retry"}));
+  check("diagnostic retry admitted",admit(x,"retry",{...diagnosticEnv,now:23}).ok);
+  check("diagnostic retry outcome",outcome(x,"retry",{now:24,known:true,authoritative:true,epoch:1,healthy:success,symptomCleared:success})&&x.incidents[0].state===(success?"resolved":"escalated")&&x.incidents[0].attempts===2);
+  check("diagnostic budget exhausted",!propose(x,iid,{...diag,id:"third"}));
+  check("diagnostic audit records each decision",JSON.stringify(x.audit.map(a=>a.event))===JSON.stringify(["admitted","failed","admitted",success?"verified":"failed"]));
+ }
  return tests;
 }
 
