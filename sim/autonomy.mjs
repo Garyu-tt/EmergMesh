@@ -106,6 +106,28 @@ function runAutonomyTests(){
    check("unknown placement allows safe "+action+" "+String(mode),localAction(fresh,{...r,action}).ok&&fresh.journal.length===1&&fresh.workspaces[0].running===(action==="inspect"));
   }
  }
+ // Cross-check all combinations of independent start guards. A denied
+ // start must leave both the target and the other workspace untouched.
+ for(const mode of ["pinned","movable"])for(const action of ["start","restart"]){
+  for(let mask=0;mask<128;mask++){
+   const fresh=localState(),w=fresh.workspaces[0];w.mode=mode;w.running=false;
+   fresh.policyFresh=Boolean(mask&1);fresh.storageAvailable=Boolean(mask&2);
+   fresh.bootGuardValid=Boolean(mask&4);w.transferPending=!(mask&8);
+   w.exclusiveLocalStorage=Boolean(mask&16);fresh.globalAvailable=Boolean(mask&32);
+   const request={...r,action,currentOwnerGrant:Boolean(mask&64)};
+   const expected=(mask&31)===31&&(mode==="pinned"||(mask&96)===96);
+   const before=JSON.stringify(fresh),other=JSON.stringify(fresh.workspaces[1]);
+   const result=localAction(fresh,request);
+   check("local start guards "+mode+" "+action+" "+mask,result.ok===expected&&
+    (expected?w.running&&fresh.journal.length===1&&JSON.stringify(fresh.workspaces[1])===other:
+     JSON.stringify(fresh)===before));
+   if(!expected){
+    fresh.policyFresh=fresh.storageAvailable=fresh.bootGuardValid=fresh.globalAvailable=true;
+    w.transferPending=false;w.exclusiveLocalStorage=true;
+    check("local start retry "+mode+" "+action+" "+mask,localAction(fresh,{...request,currentOwnerGrant:true}).ok&&w.running&&fresh.journal.length===1);
+   }
+  }
+ }
  return tests;
 }
 
