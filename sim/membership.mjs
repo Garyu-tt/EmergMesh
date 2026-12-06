@@ -98,6 +98,21 @@ function runMembershipTests(){
    check("last safe revision "+i,!!act(q)&&q.revision===Number.MAX_SAFE_INTEGER);
   }
  }
+
+ // Both counters fence the same move, including at the final representable value.
+ {
+  const limit=Number.MAX_SAFE_INTEGER;
+  for(const revision of [0,limit-1,limit,limit+1])for(const epoch of [1,limit-1,limit,limit+1]){
+   const q=JSON.parse(JSON.stringify(p)),entry=q.workloads.find(x=>x.id==="work-0");
+   q.revision=revision;entry.epoch=epoch;
+   const proof={workload:entry.id,source:entry.node,epoch,sourceStopped:true,stateVerified:true};
+   const before=JSON.stringify(q),allowed=revision<limit&&epoch<limit;
+   const ok=move(q,entry.id,"node-6",proof);
+   check("dual counter fence "+revision+"/"+epoch,ok===allowed&&(allowed?
+     q.revision===revision+1&&entry.epoch===epoch+1&&entry.node==="node-6":
+     JSON.stringify(q)===before));
+  }
+ }
  return tests
 }
 
