@@ -137,6 +137,49 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.equal(reopened.execute(actor,command).replayed,true);assert.equal(reopened.pending().length,1);
  });
+ test('nested non-JSON record shapes cannot alias a valid command on cold replay',t=>{
+  const path=fixture(t);let policyCalls=0,transitionCalls=0;
+  const opts={initial:{},authorize:()=>{policyCalls++;return true},
+   transition:(state,kind,args)=>{transitionCalls++;state.saved=args;return {ok:true}}};
+  const good={nested:[{value:Object.freeze({a:1})}]};
+  const command={id:'nested-shape',kind:'check',expectedRevision:0,args:good};
+  const values=[
+   Object.defineProperty({a:1},'hidden',{value:2}),
+   {a:1,[Symbol('hidden')]:2},
+   Object.assign(Object.create(null),{a:1}),
+   Object.assign(Object.create({inherited:2}),{a:1}),
+   new Date(0),new Map([['a',1]]),new Number(1)
+  ];
+  const rows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(
+    table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+   }finally{db.close()}
+  };
+  const refuse=s=>{
+   const before=rows(),counts=[policyCalls,transitionCalls],snapshot=s.snapshot();
+   for(const value of values){
+    assert.deepEqual(s.execute(actor,{...command,args:{nested:[{value}]}}),{ok:false,reason:'invalid_payload'});
+    assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),snapshot);
+    assert.deepEqual([policyCalls,transitionCalls],counts);
+   }
+  };
+  const s=new ControlStore(path,opts);
+  let committed;
+  try{
+   refuse(s);
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true},revision:1});
+   refuse(s);committed=rows();
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(rows(),committed);
+  refuse(reopened);
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual(rows(),committed);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{saved:good}});
+  assert.deepEqual(reopened.pending().map(row=>({...row})),[{id:command.id,tenant:actor.tenant,kind:command.kind,revision:1}]);
+  assert.equal(policyCalls,2);assert.equal(transitionCalls,1);
+ });
  test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
   const s=use(t,fixture(t));
   assert.equal(s.execute(actor,req()).ok,true);
