@@ -178,6 +178,19 @@ function runIntegrationTests(){
   check("all three historical ownership edges exact",view.edges.filter(e=>e.type==="owns").length===3&&[["human","h1"],["human","h2"],["agent","a1"]].every(([kind,id])=>view.edges.filter(e=>e.type==="owns"&&e.from==="principal:"+kind+":reused"&&e.to==="workspace:"+id+"-vm").length===1));
   check("foreign same-identity workspace excluded",!ids.includes("workspace:a2-vm")&&view.edges.every(e=>ids.includes(e.from)&&ids.includes(e.to)));
   check("historical graph remains read only",JSON.stringify(history)===before);
+  const reverse=projection(history,"t2"),empty=projection(history,"t3");
+  check("reverse tenant sees only its own historical identity",
+    reverse.nodes.length===3&&reverse.nodes.some(n=>n.id==="principal:agent:reused")&&
+    reverse.nodes.some(n=>n.id==="workspace:a2-vm")&&reverse.edges.length===2&&
+    reverse.edges.some(e=>e.type==="owns"&&e.from==="principal:agent:reused"&&e.to==="workspace:a2-vm")&&
+    reverse.edges.some(e=>e.type==="belongs_to"&&e.from==="workspace:a2-vm"&&e.to==="tenant:t2"));
+  check("empty tenant has no borrowed principals or workspaces",
+    empty.nodes.length===1&&empty.nodes[0].id==="tenant:t3"&&empty.edges.length===0);
+  check("retired and provisioning workspace states remain distinct",
+    ["h1","h2","a1"].every(id=>view.nodes.some(n=>n.id==="workspace:"+id+"-vm"&&
+      n.state===(id==="a1"?"provisioning":"retired")&&n.generation===(id==="a1"?1:2))));
+  check("repeated tenant projections do not mutate history",
+    JSON.stringify(projection(history,"t1"))===JSON.stringify(view)&&JSON.stringify(history)===before);
  }
  return tests
 }
