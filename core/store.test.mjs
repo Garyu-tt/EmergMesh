@@ -611,7 +611,7 @@ if(process.argv[2]==='race-child'){
   }finally{db.close()}
  }
  for(const encoding of ['UTF-8','UTF-16le','UTF-16be']){
-  const targets=encoding==='UTF-8'?['state','result','id','tenant','kind','actor','consumer']:['state','result','consumer'];
+  const targets=['state','result','id','tenant','kind','actor','consumer'];
   for(const target of targets)test('reopen refuses malformed '+encoding+' '+target+' without repair',t=>{
    const path=fixture(t);seedEncoded(path,encoding);
    const s=new ControlStore(path,handlers);
