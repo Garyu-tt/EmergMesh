@@ -145,3 +145,13 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight does not create inherited Git trace files',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-trace-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const trace=join(root,'trace.json');
+ const env={...process.env,GIT_TRACE2_EVENT:trace};
+ const checks=report(fixture(t,process.versions.node)([],env),0);
+ assert.equal(checks.git.ok,true);
+ assert.equal(existsSync(trace),false,'Git version and capability probes must not honor caller trace destinations');
+});
