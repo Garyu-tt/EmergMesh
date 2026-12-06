@@ -396,3 +396,32 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('epoch decoding refuses unsafe values before verification for both write kinds',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const T='workspace.thaw';
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ const malformed=[-1,0.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,'7',null,undefined,true,7n,{},[],new Number(7)];
+ let verified=0;
+ const lookup=grants.get.bind(grants);
+ grants.get=context=>{verified++;return lookup(context)};
+ for(const kind of [F,T])for(const expectedEpoch of malformed)
+  assert.deepEqual(await api.handle(ctxA,{...freeze(),kind,expectedEpoch}),invalid);
+ assert.equal(verified,0);
+ assert.deepEqual(counts(),[0,0]);
+ for(const kind of [F,T])for(const expectedEpoch of [0,Number.MAX_SAFE_INTEGER])
+  assert.deepEqual(await api.handle(ctxA,{...freeze(),kind,expectedEpoch}),conflict);
+ assert.equal(verified,4);
+ assert.deepEqual(counts(),[0,0]);
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ const thaw={...freeze('a','epoch-thaw',8),kind:T};
+ const active={workspaceId:'a',epoch:9,active:true};
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:active});
+ close(api);const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+});
