@@ -45,7 +45,10 @@ export function reserveDelivery(db,verify,event,consumer){
   if(!e)return rejected();
   if(e.delivered===1)return {ok:true,state:'delivered'};
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
-  db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer);
+  const inserted=db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer);
+  // A successful reservation requires the exact durable claim and pending event.
+  if(inserted.changes!==1||!db.prepare('SELECT 1 FROM delivery_receipts AS c JOIN outbox AS q ON q.id=c.id WHERE c.id=? AND c.consumer=? AND c.receipt_digest IS NULL AND q.tenant=? AND q.kind=? AND q.revision=? AND q.delivered=0').get(e.id,consumer,e.tenant,e.kind,e.revision))
+   throw Error('outbox_receipt_invariant');
   return {ok:true,state:'reserved'};
  });
 }
