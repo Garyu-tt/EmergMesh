@@ -46,6 +46,9 @@ function rollback(s,id,e){
 function remove(s,id,e){
  const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m||e?.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
  const rest=s.modules.filter(x=>x.id!==id&&x.state==="active"),caps=new Set(rest.flatMap(x=>x.provides));if(rest.some(x=>x.requires.some(c=>!caps.has(c))))return false;
+ // Retiring an installation also ends its rollback lineage. Preserve historical rows,
+ // but do not allow a later fresh installation to resurrect an old artifact.
+ for(const entry of s.modules)if(entry.id===id&&entry.state==="previous")entry.state="retired";
  m.state="retired";s.journal.push({event:"retired",id,version:m.version});return true;
 }
 
@@ -77,6 +80,22 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+
+ // A fresh installation after removal has no verified predecessor from that lineage.
+ const fresh=createRegistry();
+ const re={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true};
+ const exit={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ check("lineage initial",stage(fresh,m,p,e).ok&&activate(fresh,m.id,1,a));
+ check("lineage upgrade",stage(fresh,{...m,version:2},p,e).ok&&activate(fresh,m.id,2,a));
+ const snapshot=JSON.stringify(fresh);
+ check("denied removal preserves lineage",!remove(fresh,m.id,{...exit,approved:false})&&JSON.stringify(fresh)===snapshot);
+ check("retire installation",remove(fresh,m.id,exit));
+ check("fresh installation",stage(fresh,{...m,version:3},p,e).ok&&activate(fresh,m.id,3,a));
+ const beforeRollback=JSON.stringify(fresh);
+ check("retired predecessor cannot resurrect",!rollback(fresh,m.id,re)&&JSON.stringify(fresh)===beforeRollback);
+ check("fresh lineage can upgrade",stage(fresh,{...m,version:4},p,e).ok&&activate(fresh,m.id,4,a));
+ check("fresh lineage can roll back",rollback(fresh,m.id,re)&&fresh.modules.find(x=>x.state==="active").version===3);
+ check("retired versions retained",fresh.modules.filter(x=>x.state==="retired").map(x=>x.version).join(",")==="1,2");
  return tests;
 }
 
