@@ -77,6 +77,19 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ const isolated=createRegistry();
+ const provider={...m,id:"provider",provides:["network"]};
+ const consumer={...m,id:"consumer",requires:["network"]};
+ const exit={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ check("stage and activate provider",stage(isolated,provider,p,e).ok&&activate(isolated,"provider",1,a));
+ check("stage consumer with active provider",stage(isolated,consumer,p,e).ok);
+ check("remove provider before consumer activation",remove(isolated,"provider",exit));
+ const beforeActivation=JSON.stringify(isolated);
+ check("stale dependency evidence cannot activate consumer",!activate(isolated,"consumer",1,a)&&JSON.stringify(isolated)===beforeActivation);
+ check("restore provider before retry",stage(isolated,{...provider,version:2},p,e).ok&&activate(isolated,"provider",2,a));
+ check("consumer activates after dependency restored",activate(isolated,"consumer",1,a));
+ const beforeRemoval=JSON.stringify(isolated);
+ check("active consumer blocks provider removal",!remove(isolated,"provider",exit)&&JSON.stringify(isolated)===beforeRemoval);
  return tests;
 }
 
