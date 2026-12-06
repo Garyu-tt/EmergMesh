@@ -67,6 +67,29 @@ const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDiges
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
+
+// A rejected contender cannot reserve input or append an authorization record.
+// Revoking the incumbent grant releases input, without revoking other grants.
+const handoff=createAccessState(),gA={...g,id:"handoff-a"},gB={...g,id:"handoff-b"};
+const aReq={...r,grant:gA.id,session:"handoff-a"},bReq={...r,grant:gB.id,session:"handoff-b"};
+check("handoff grants independent",issueGrant(handoff,issuer,gA,10)&&issueGrant(handoff,issuer,gB,10));
+check("handoff incumbent owns input",openSession(handoff,agent,aReq,env).ok);
+const beforeContender=JSON.stringify(handoff);
+check("handoff contender refused atomically",openSession(handoff,agent,bReq,env).reason==="input_busy"&&JSON.stringify(handoff)===beforeContender);
+check("handoff read-only session allowed",openSession(handoff,agent,{...bReq,session:"handoff-read",action:"screen"},env).ok);
+const beforePromotion=JSON.stringify(handoff);
+check("handoff read-only session cannot seize input",!execute(handoff,agent,{...bReq,session:"handoff-read"},env).ok&&JSON.stringify(handoff)===beforePromotion);
+check("handoff incumbent revoked",revoke(handoff,issuer,gA.id));
+const beforeRevoked=JSON.stringify(handoff);
+check("handoff revoked session cannot execute",!execute(handoff,agent,aReq,env).ok&&JSON.stringify(handoff)===beforeRevoked);
+const beforeFreeUpgrade=JSON.stringify(handoff);
+check("handoff read-only cannot upgrade even when input free",execute(handoff,agent,{...bReq,session:"handoff-read"},env).reason==="input_session_required"&&JSON.stringify(handoff)===beforeFreeUpgrade);
+check("handoff contender acquires released input",openSession(handoff,agent,bReq,env).ok);
+check("handoff new input session executes",execute(handoff,agent,bReq,env).ok);
+check("handoff read-only session still active",execute(handoff,agent,{...bReq,session:"handoff-read",action:"screen"},env).ok);
+const beforeUpgrade=JSON.stringify(handoff);
+check("handoff read-only session cannot upgrade",!execute(handoff,agent,{...bReq,session:"handoff-read"},env).ok&&JSON.stringify(handoff)===beforeUpgrade);
+check("handoff single active input owner",handoff.sessions.filter(x=>x.active&&x.input).length===1);
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
