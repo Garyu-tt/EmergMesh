@@ -273,7 +273,7 @@ if(process.argv[2]==='race-child'){
   const [event]=s.pending();
   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
-  const db=inspect(t,path);
+  let db=inspect(t,path);
   const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
    db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
   const before=rows();
@@ -289,7 +289,15 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(s.pending(),[]);
   }
   assert.equal(traps,0);
-  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  // Close the reader and writer before recovery; no live SQLite connection may
+  // supply state or keep the WAL open. Reopening must not require initial data.
+  db.close();assert.equal(cleanup.get(t).pop(),db);
+  s.close();assert.equal(cleanup.get(t).pop(),s);
+  assert.equal(cleanup.get(t).length,0);
+  const reopened=new ControlStore(path,{...opts,initial:undefined});cleanup.get(t).push(reopened);
+  db=inspect(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{committed:true}});
+  assert.deepEqual(reopened.pending(),[]);
   assert.deepEqual(reopened.execute(actor,baseline),{ok:true,replayed:true,result:{ok:true},revision:1});
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(rows(),before);
@@ -299,6 +307,16 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result,revision:2});
   assert.deepEqual(reopened.snapshot(),{revision:2,state:{committed:true,next:{values:[1]}}});
   assert.equal(reopened.pending().length,1);
+  const after=rows();
+  db.close();assert.equal(cleanup.get(t).pop(),db);
+  reopened.close();assert.equal(cleanup.get(t).pop(),reopened);
+  assert.equal(cleanup.get(t).length,0);
+  const recovered=new ControlStore(path,{...opts,initial:undefined});cleanup.get(t).push(recovered);
+  db=inspect(t,path);
+  assert.deepEqual(recovered.execute(actor,command),{ok:true,replayed:true,result,revision:2});
+  assert.deepEqual(recovered.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(recovered.pending().map(e=>({...e})),[{id:'next',tenant:'t1',kind:'next',revision:2}]);
+  assert.deepEqual(rows(),after);
  });
  test('transition success cannot be supplied by an array or inherited flag',t=>{
   const path=fixture(t);let outcome;
