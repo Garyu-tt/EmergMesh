@@ -1,7 +1,8 @@
 // R19/P0 isolated synthetic rehearsal, not an access resolver or live evidence.
 // Dependencies are supplied by a trusted fixture; no discovery or network I/O.
 // Missing/unknown dependencies fail closed; rollback: remove this lab module.
-export function rehearseRecoveryAccess({domains,gateways}) {
+export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailures=false}={}) {
+ if(typeof includeGatewayFailures!=='boolean')throw Error('invalid_fixture');
  const kinds=new Set(['host','network','power','dns','identity','storage','core','online-vault','other']);
  const validId=x=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(x);
  if(!Array.isArray(domains)||domains.length>64||!Array.isArray(gateways)||gateways.length>32)throw Error('invalid_fixture');
@@ -29,9 +30,15 @@ export function rehearseRecoveryAccess({domains,gateways}) {
  for(let i=0;i<hosts.length;i++)for(let j=i+1;j<hosts.length;j++)scenarios.push([hosts[i],hosts[j]]);
  scenarios.push(hosts);
  for(const id of [...byId.keys()].sort())if(!hosts.includes(id)&&!forbidden.includes(id))scenarios.push([id]);
- return scenarios.map(failed=>{
+ const evaluate=(failed,failedGateway)=>{
   const unavailable=new Set([...forbidden,...failed]);
-  const reachable=paths.filter(g=>g.dependencies.every(id=>!unavailable.has(id)));
-  return {failed:[...unavailable].sort(),operator:reachable.filter(g=>g.operator).map(g=>g.id),agent:reachable.filter(g=>g.agent).map(g=>g.id)};
- });
+  const reachable=paths.filter(g=>g.id!==failedGateway&&g.dependencies.every(id=>!unavailable.has(id)));
+  const row={failed:[...unavailable].sort(),operator:reachable.filter(g=>g.operator).map(g=>g.id),agent:reachable.filter(g=>g.agent).map(g=>g.id)};
+  // Gateway IDs and dependency-domain IDs are separate namespaces.
+  if(failedGateway!==undefined)row.failedGateway=failedGateway;
+  return row;
+ };
+ const rows=scenarios.map(failed=>evaluate(failed));
+ if(includeGatewayFailures)for(const g of paths)rows.push(evaluate([],g.id));
+ return rows;
 }
