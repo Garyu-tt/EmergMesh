@@ -6,9 +6,16 @@ function restorePlan(spec, target, proof){
  if(!target.baseDigests.includes(spec.baseDigest))return deny("exact_base_required");
  if(proof.keysAvailable!==true||proof.machineStateVerified!==true)return deny("identity_or_keys_unavailable");
  if(proof.ownerEpoch!==spec.ownerEpoch||proof.sourceFenced!==true||proof.destinationGrant!==true)return deny("exclusive_ownership_required");
- const missing=spec.objects.filter(o=>!target.verifiedObjects.includes(o.digest));
- if(missing.some(o=>!o.digest||!Number.isSafeInteger(o.bytes)||o.bytes<0))return deny("invalid_object");
- return {ok:true,missing:missing.map(o=>o.digest),bytes:missing.reduce((n,o)=>n+o.bytes,0),mode:"cold_restore",ramSessionPreserved:false};
+ const seen=new Set(),missing=[];let bytes=0;
+ for(const o of spec.objects){
+  if(!o||typeof o.digest!=="string"||!o.digest.trim()||!Number.isSafeInteger(o.bytes)||o.bytes<0||seen.has(o.digest))return deny("invalid_object");
+  seen.add(o.digest);
+  if(!target.verifiedObjects.includes(o.digest)){
+   bytes+=o.bytes;if(!Number.isSafeInteger(bytes))return deny("invalid_object");
+   missing.push(o.digest);
+  }
+ }
+ return {ok:true,missing,bytes,mode:"cold_restore",ramSessionPreserved:false};
 }
 
 function runLayerTests(){
@@ -26,6 +33,19 @@ function runLayerTests(){
  check("stale epoch denied",!restorePlan(s,t,{...p,ownerEpoch:1}).ok);
  check("source fence required",!restorePlan(s,t,{...p,sourceFenced:false}).ok);
  check("destination grant required",!restorePlan(s,t,{...p,destinationGrant:false}).ok);
+ for(const objects of [
+  [{digest:"delta1",bytes:-1}], [{digest:"delta1",bytes:NaN}],
+  [{digest:"delta1",bytes:"100"}], [{digest:17,bytes:1}],
+  [{digest:" ",bytes:1}], [null], Array(1),
+  [{digest:"delta1",bytes:1},{digest:"delta1",bytes:2}],
+  [{digest:"x",bytes:Number.MAX_SAFE_INTEGER},{digest:"y",bytes:1}]
+ ]){
+  const bad=restorePlan({...s,objects},t,p);
+  check("invalid manifest object "+tests.length,!bad.ok&&bad.reason==="invalid_object");
+ }
+ check("valid zero-byte object",restorePlan({...s,objects:[{digest:"empty",bytes:0}]},t,p).bytes===0);
+ check("safe transfer upper bound",restorePlan({...s,objects:[{digest:"large",bytes:Number.MAX_SAFE_INTEGER}]},t,p).bytes===Number.MAX_SAFE_INTEGER);
+ check("cached large object does not count against transfer bound",restorePlan({...s,objects:[{digest:"delta1",bytes:Number.MAX_SAFE_INTEGER},{digest:"x",bytes:1}]},t,p).bytes===1);
  return tests;
 }
 
