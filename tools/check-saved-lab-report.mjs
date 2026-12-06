@@ -1,4 +1,4 @@
-import {closeSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -17,8 +17,19 @@ export function checkReport(report,expectedNode) {
  if (!Array.isArray(report.stages) || report.stages.length!==stages.length)
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
-  if (report.stages[index]?.name!==name || report.stages[index]?.status!=='pass')
+  const stage=report.stages[index];
+  if (stage?.name!==name || stage?.status!=='pass')
    throw Error('expected passed stage: '+name);
+  // Older v1 reports omit diagnostics. When present, known fields must not
+  // contradict a successful run; future unrelated diagnostic fields remain allowed.
+  if (Object.hasOwn(stage,'failureKind'))
+   throw Error('passed stage contains failureKind: '+name);
+  if (Object.hasOwn(stage,'durationMs') &&
+      (!Number.isSafeInteger(stage.durationMs)||stage.durationMs<0))
+   throw Error('invalid stage duration: '+name);
+  if (Object.hasOwn(stage,'timeoutMs') &&
+      (!Number.isSafeInteger(stage.timeoutMs)||stage.timeoutMs<=0))
+   throw Error('invalid stage timeout: '+name);
  }
  return {ok:true,node:expectedNode,passedStages:stages.length};
 }
@@ -26,8 +37,15 @@ export function checkReport(report,expectedNode) {
 function readText(path,limit,ignoreBOM=false) {
  const stat=lstatSync(path);
  if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- const fd=openSync(path,'r');
+ // On Linux, do not follow a replacement symlink or block opening a FIFO.
+ const flags=process.platform==='linux'?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
+ const fd=openSync(path,flags);
  try {
+  const opened=fstatSync(fd);
+  const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+  if(!opened.isFile()||opened.size!==stat.size||
+     (process.platform!=='win32'&&
+      (opened.dev!==stat.dev||opened.ino!==stat.ino||!sameMetadata(stat,opened))))throw Error('evidence file changed');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
@@ -36,6 +54,11 @@ function readText(path,limit,ignoreBOM=false) {
    size+=count;
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
+  const after=fstatSync(fd);
+  const pathAfter=lstatSync(path);
+  if(size!==opened.size||!sameMetadata(opened,after)||!pathAfter.isFile()||!sameMetadata(stat,pathAfter)||
+     (process.platform!=='win32'&&(opened.dev!==pathAfter.dev||opened.ino!==pathAfter.ino)))
+   throw Error('evidence file changed');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }
