@@ -4,7 +4,7 @@ function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Numb
 
 function onboard(s,r,p,auth){
  const deny=reason=>({ok:false,reason});
- if(!r||!r.id||!r.principal||!r.tenant||!r.workspace||!validProfile(p)||r.kind!==p.kind)return deny("invalid");
+ if(!r||![r.id,r.principal,r.tenant,r.workspace].every(x=>typeof x==="string"&&x.trim().length>0)||!validProfile(p)||r.kind!==p.kind)return deny("invalid");
  if(auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("onboard")||!auth.profiles?.includes(p.id)||!p.roles.every(x=>auth.roles?.includes(x)))return deny("authorization");
  const existing=s.records.find(x=>x.id===r.id);
  if(existing)return existing.tenant===r.tenant&&existing.principal===r.principal&&existing.workspace===r.workspace&&existing.kind===r.kind&&existing.profile===p.id&&existing.profileVersion===p.version?{ok:true,replayed:true}:deny("request_conflict");
@@ -53,6 +53,11 @@ function runLifecycleTests(){
  check("cross-tenant onboarding denied",!onboard(s,{...r,tenant:"t2"},p,a).ok);
  check("unapproved role denied",!onboard(s,r,{...p,roles:["admin"]},a).ok);
  check("invalid profile denied",!onboard(s,r,{...p,maximum:{...p.maximum,ram:1}},a).ok);
+ for(const field of ["id","principal","tenant","workspace"])for(const invalid of [1,{},["x"],""," \t\n"]){
+  const malformed={...r,[field]:invalid};
+  const before=JSON.stringify(s);
+  check("invalid onboarding identity "+field+" "+JSON.stringify(invalid),!onboard(s,malformed,p,{...a,tenant:malformed.tenant}).ok&&JSON.stringify(s)===before);
+ }
  check("onboard",onboard(s,r,p,a).ok);
  check("retry idempotent",onboard(s,r,p,a).replayed);
  check("changed request conflicts",!onboard(s,{...r,workspace:"w2"},p,a).ok);
