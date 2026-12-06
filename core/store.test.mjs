@@ -100,11 +100,13 @@ if(process.argv[2]==='race-child'){
   };
   const command={...req(),args:{...req().args,context:[{value:1}]}};
   const principal={...actor,context:[{value:1}]};
-  function refuse(s){
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  function rows(){
    const db=new DatabaseSync(path,{readOnly:true});
-   try{
-    const tables=['control_state','operations','outbox','delivery_receipts'];
-    const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+   try{return tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all())}
+   finally{db.close()}
+  }
+  function refuse(s){
     const before=rows(),snapshot=s.snapshot(),pending=s.pending();
     const policyBefore=policyCalls,transitionBefore=transitionCalls;
     for(const value of [record,array]){
@@ -117,8 +119,8 @@ if(process.argv[2]==='race-child'){
     assert.equal(reads,0);
     assert.equal(policyCalls,policyBefore);
     assert.equal(transitionCalls,transitionBefore);
-   }finally{db.close()}
   }
+  let completedRows,completedSnapshot;
   const s=new ControlStore(path,opts);
   try{
    refuse(s);
@@ -126,12 +128,17 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
    assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
    refuse(s);
+   completedRows=rows();completedSnapshot=s.snapshot();
   }finally{s.close()}
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(rows(),completedRows);
+  assert.deepEqual(reopened.snapshot(),completedSnapshot);
   refuse(reopened);
   assert.deepEqual(reopened.execute(principal,command),{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1});
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(rows(),completedRows);
+  assert.deepEqual(reopened.snapshot(),completedSnapshot);
   assert.equal(transitionCalls,1);
  });
  test('sparse initial state is refused before schema creation',t=>{
