@@ -69,3 +69,19 @@ test('one process loss is narrower than a shared dependency failure',()=>{
   failed:['core','vault'],operator:['g2'],agent:['g3'],failedGateway:'g1'
  });
 });
+
+test('maximum bounded fixture remains deterministic; over-capacity is rejected',()=>{
+ const domains=[...['h1','h2','h3'].map(id=>({id,kind:'host'})),{id:'core',kind:'core'},{id:'vault',kind:'online-vault'},...Array.from({length:59},(_,i)=>({id:'d'+i,kind:'network'}))];
+ const gateways=Array.from({length:32},(_,i)=>({id:'g'+String(i).padStart(2,'0'),host:'h1',operator:true,agent:false,dependencies:['h1','h2','d0']}));
+ const f={domains,gateways},options={includeGatewayFailures:true};
+ const rows=rehearseRecoveryAccess(f,options);
+ assert.equal(rows.length,99);
+ assert.equal(rows[0].operator.length,32);
+ assert.deepEqual(rows.find(x=>!Object.hasOwn(x,'failedGateway')&&x.failed.includes('h2')).operator,[]);
+ assert.deepEqual(rows.find(x=>!Object.hasOwn(x,'failedGateway')&&x.failed.includes('d0')).operator,[]);
+ assert.equal(rows.find(x=>x.failedGateway==='g00').operator.length,31);
+ assert.ok(rows.every(x=>x.agent.length===0));
+ assert.deepEqual(rehearseRecoveryAccess({domains:[...domains].reverse(),gateways:[...gateways].reverse()},options),rows);
+ assert.throws(()=>rehearseRecoveryAccess({...f,domains:[...domains,{id:'overflow',kind:'other'}]},options),/invalid_fixture/);
+ assert.throws(()=>rehearseRecoveryAccess({...f,gateways:[...gateways,{...gateways[0],id:'overflow'}]},options),/invalid_fixture/);
+});
