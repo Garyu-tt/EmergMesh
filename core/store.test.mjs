@@ -89,6 +89,44 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('prototype-named principal data is isolated and reauthorized after cold reopen',t=>{
+  const path=fixture(t);
+  const principal=JSON.parse('{"id":"admin","tenant":"t1","__proto__":{"grant":true},"constructor":{"prototype":{"grant":false}}}');
+  const revoked=JSON.parse('{"id":"admin","tenant":"t1","__proto__":{"grant":false},"constructor":{"prototype":{"grant":false}}}');
+  const command={id:'principal-prototype',kind:'check',expectedRevision:0,args:{}};
+  let policyCalls=0,transitions=0;
+  const opts={authorize:subject=>{
+   policyCalls++;
+   assert.equal(Object.getPrototypeOf(subject),Object.prototype);
+   assert.equal(Object.hasOwn(subject,'__proto__'),true);
+   assert.equal(Object.hasOwn(subject,'constructor'),true);
+   const grant=subject.__proto__.grant===true;
+   subject.__proto__.grant=false;subject.constructor.prototype.grant=true;
+   return grant;
+  },transition:(state,kind,args,subject)=>{
+   transitions++;
+   assert.equal(subject.__proto__.grant,true);
+   assert.equal(subject.constructor.prototype.grant,false);
+   state.done=true;return {ok:true};
+  }};
+  const s=new ControlStore(path,{...opts,initial:{}});
+  try{
+   assert.deepEqual(s.execute(principal,command),{ok:true,result:{ok:true},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows();
+  assert.deepEqual(reopened.execute(revoked,command),{ok:false,reason:'authorization'});
+  assert.deepEqual(rows(),before);
+  assert.deepEqual(reopened.execute(principal,command),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual(rows(),before);
+  assert.equal(policyCalls,3);assert.equal(transitions,1);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{done:true}});
+  assert.equal(reopened.pending().length,1);
+  assert.equal(principal.__proto__.grant,true);assert.equal(principal.constructor.prototype.grant,false);
+  assert.equal(Object.prototype.grant,undefined);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
