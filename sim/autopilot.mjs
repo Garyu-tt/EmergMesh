@@ -77,12 +77,12 @@ function runAutopilotTests(){
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
 
- // An indeterminate outcome is a durable decision in the simulator audit,
+ // An indeterminate outcome is a decision in the in-memory simulator audit,
  // not verified success. It must be recorded once and leave the target fenced.
- for(const bad of [{known:false},{authoritative:false},{epoch:2}]){
+ for(const risk of ["diagnostic","reversible","disruptive"])for(const bad of [{known:false},{authoritative:false},{epoch:2}]){
   const x=createIncidentState(),iid=ingest(x,e);
-  check("unknown audit plan proposed",propose(x,iid,p));
-  check("unknown audit plan admitted",admit(x,p.id,env).ok);
+  check("unknown audit plan proposed",propose(x,iid,{...p,risk}));
+  check("unknown audit plan admitted",admit(x,p.id,{...env,approved:true}).ok);
   const evidence={now:31,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true,...bad};
   check("unknown outcome accepted",outcome(x,p.id,evidence));
   check("unknown outcome recorded once",x.audit.length===2&&JSON.stringify(x.audit[1])===JSON.stringify({event:"unknown",plan:p.id,incident:iid,time:31}));
@@ -92,6 +92,9 @@ function runAutopilotTests(){
   const other=ingest(x,{...e,id:"next",kind:"network"});
   check("another plan proposed",propose(x,other,{...p,id:"other"}));
   check("unknown audit does not release fence",admit(x,"other",env).reason==="target_busy"&&x.audit.length===2);
+  const separate=ingest(x,{...e,tenant:"t2"});
+  check("independent tenant plan proposed",propose(x,separate,{...p,id:"separate",tenant:"t2"}));
+  check("unknown audit fence scoped to tenant",admit(x,"separate",{...env,tenant:"t2"}).ok&&x.audit.length===3&&x.audit[1].event==="unknown");
  }
  return tests;
 }
