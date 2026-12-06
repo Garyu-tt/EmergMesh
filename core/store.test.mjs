@@ -100,11 +100,14 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
   const initial={n:Number.MAX_VALUE,small:Number.MIN_VALUE};
-  const s=new ControlStore(path,{...opts,initial});cleanup.get(t).push(s);
-  assert.deepEqual(s.snapshot(),{revision:0,state:initial});
-  assert.deepEqual(s.pending(),[]);
+  const s=new ControlStore(path,{...opts,initial});
+  try{
+   assert.deepEqual(s.snapshot(),{revision:0,state:initial});
+   assert.deepEqual(s.pending(),[]);
+  }finally{s.close()}
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.deepEqual(reopened.snapshot(),{revision:0,state:initial});
+  assert.deepEqual(reopened.pending(),[]);
  });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
