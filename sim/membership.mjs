@@ -147,6 +147,26 @@ function runMembershipTests(){
   check("all GPUs accounted for after move and placement",
     schedule(q,w(33,"gpu",1))===null&&JSON.stringify(q)===full);
  }
+ // Exercise each resource independently at an exact destination capacity boundary.
+ for(const resource of ["ram","cpu","disk","gpu"]){
+  const q=createPool(),capacity={ram:10,cpu:10,disk:10,gpu:10};
+  for(const id of [40,41,42]){
+   check("resource pool ready "+resource+"/"+id,invite(q,"ticket-"+id,["compute"],100)&&
+     join(q,{...req(id,"compute",10),capacity},1)&&ready(q,"node-"+id,{checksPassed:true,identity:"key-"+id}));
+  }
+  const load=(id,amount,allowedDomains)=>({...w(id),resources:{ram:0,cpu:0,disk:0,gpu:0,[resource]:amount},allowedDomains});
+  check("resource source scheduled "+resource,schedule(q,load(40,6))==="node-40");
+  check("over-limit destination setup "+resource,schedule(q,load(41,5,["domain-41"]))==="node-41");
+  check("exact-limit destination setup "+resource,schedule(q,load(42,4,["domain-42"]))==="node-42");
+  const entry=q.workloads.find(x=>x.id==="work-40"),proof={workload:entry.id,source:entry.node,epoch:entry.epoch,sourceStopped:true,stateVerified:true};
+  const before=JSON.stringify(q),revision=q.revision,epoch=entry.epoch;
+  check("one unit over capacity refused "+resource,!move(q,entry.id,"node-41",proof)&&JSON.stringify(q)===before);
+  check("exact capacity move accepted "+resource,move(q,entry.id,"node-42",proof)&&entry.node==="node-42"&&entry.epoch===epoch+1&&q.revision===revision+1);
+  check("resource totals transferred "+resource,used(q,"node-40")[resource]===0&&used(q,"node-41")[resource]===5&&used(q,"node-42")[resource]===10);
+  check("released resource can be fully reused "+resource,schedule(q,load(43,10))==="node-40");
+  const full=JSON.stringify(q);
+  check("full destination cannot admit extra unit "+resource,schedule(q,load(44,1,["domain-42"]))===null&&JSON.stringify(q)===full);
+ }
  return tests
 }
 
