@@ -73,6 +73,24 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ const replayState=createIncidentState();
+ const originalEvent={...e,id:"replay-1"};
+ const originalIncident=ingest(replayState,originalEvent);
+ const replaySnapshot=JSON.stringify(replayState);
+ for(const change of [{target:"vm2"},{kind:"network"},{target:"vm2",kind:"network"}]){
+  check("conflicting duplicate "+JSON.stringify(change),ingest(replayState,{...originalEvent,...change})===null&&JSON.stringify(replayState)===replaySnapshot);
+ }
+ check("same event id independent across tenants",ingest(replayState,{...originalEvent,tenant:"t2"})!==originalIncident);
+ check("correlate distinct event",ingest(replayState,{...originalEvent,id:"replay-2"})===originalIncident&&replayState.incidents[0].count===2);
+ check("prepare original incident",propose(replayState,originalIncident,{...p,id:"replay-plan"})&&admit(replayState,"replay-plan",env).ok);
+ check("resolve original incident",outcome(replayState,"replay-plan",{now:21,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true}));
+ const resolvedSnapshot=JSON.stringify(replayState);
+ for(const eventId of ["replay-1","replay-2"]){
+  check("historical replay "+eventId,ingest(replayState,{...originalEvent,id:eventId,now:30})===originalIncident&&JSON.stringify(replayState)===resolvedSnapshot);
+ }
+ const nextIncident=ingest(replayState,{...originalEvent,id:"replay-3",now:31});
+ check("fresh event after resolution creates independent incident",nextIncident!==originalIncident&&replayState.incidents.find(x=>x.id===nextIncident).count===1&&replayState.incidents[0].state==="resolved");
+ check("subsequent event correlates with new incident",ingest(replayState,{...originalEvent,id:"replay-4",now:32})===nextIncident&&replayState.incidents.find(x=>x.id===nextIncident).count===2);
  return tests;
 }
 
