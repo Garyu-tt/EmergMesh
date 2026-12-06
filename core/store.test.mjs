@@ -89,6 +89,43 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('throwing commit hooks preserve the exact durable boundary and cold replay',t=>{
+  const path=fixture(t),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  let committed;
+  const s=new ControlStore(path,handlers),db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const before=rows(db),phases=[];
+   assert.throws(()=>s.execute(actor,next,{faultHook:phase=>{
+    phases.push(phase);if(phase==='before_commit')throw Error('hook failure');
+   }}),/hook failure/);
+   assert.deepEqual(phases,['before_commit']);
+   assert.deepEqual(rows(db),before);
+   assert.equal(s.snapshot().revision,1);
+   assert.deepEqual(s.pending(),[]);
+   phases.length=0;
+   assert.throws(()=>s.execute(actor,next,{faultHook:phase=>{
+    phases.push(phase);if(phase==='after_commit')throw Error('hook failure');
+   }}),/hook failure/);
+   assert.deepEqual(phases,['before_commit','after_commit']);
+   committed=rows(db);
+   assert.deepEqual(committed.map(x=>x.length),[1,2,2,1]);
+   assert.deepEqual(committed[3],before[3]);
+   assert.equal(s.snapshot().revision,2);
+   assert.equal(s.snapshot().state.workspaces.w.active,false);
+  }finally{db.close();s.close()}
+  const reopened=use(t,path),reader=inspect(t,path);
+  assert.deepEqual(rows(reader),committed);
+  assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+  assert.deepEqual(rows(reader),committed);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
