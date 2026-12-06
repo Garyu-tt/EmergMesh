@@ -2,15 +2,15 @@ function localState(){return {node:"n1",globalAvailable:false,localAvailable:tru
 
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
- if(!s.localAvailable||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
+ if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  const w=s.workspaces.find(w=>w.id===req.vm);
  if(!w||w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
  const prev=s.journal.find(x=>x.id===req.operationId);
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
  if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
  if(req.action!=="inspect"&&req.action!=="stop"){
-  if(!s.policyFresh||!s.storageAvailable||!s.bootGuardValid||w.transferPending||!w.exclusiveLocalStorage)return no("unsafe_local_start");
-  if(w.mode!=="pinned"&&!s.globalAvailable)return no("movable_requires_authority");
+  if(s.policyFresh!==true||s.storageAvailable!==true||s.bootGuardValid!==true||w.transferPending!==false||w.exclusiveLocalStorage!==true||!["pinned","movable"].includes(w.mode))return no("unsafe_local_start");
+  if(w.mode!=="pinned"&&s.globalAvailable!==true)return no("movable_requires_authority");
   if(w.mode!=="pinned"&&req.currentOwnerGrant!==true)return no("owner_grant_required");
  }
  if(req.action==="stop")w.running=false;
@@ -36,6 +36,30 @@ function runAutonomyTests(){
  s.storageAvailable=true;s.policyFresh=false;check("expired policy blocks restart",!localAction(s,{...r,operationId:"op10"}).ok);
  s.policyFresh=true;s.globalAvailable=true;check("movable VM needs live grant",!localAction(s,{...r,operationId:"op11",vm:"vm2",epoch:2}).ok);
  check("movable VM restarts with live grant",localAction(s,{...r,operationId:"op12",vm:"vm2",epoch:2,currentOwnerGrant:true}).ok);
+
+ const malformed=[1,"true",{},[],null,undefined];
+ for(const key of ["localAvailable","policyFresh","storageAvailable","bootGuardValid"]){
+  for(const value of malformed){
+   const fresh=localState();fresh[key]=value;const before=JSON.stringify(fresh);
+   check("malformed "+key+" denied "+String(value),!localAction(fresh,r).ok&&JSON.stringify(fresh)===before);
+  }
+ }
+ for(const key of ["transferPending","exclusiveLocalStorage","mode"]){
+  for(const value of malformed){
+   const fresh=localState();fresh.workspaces[0][key]=value;const before=JSON.stringify(fresh);
+   check("malformed "+key+" denied "+String(value),!localAction(fresh,r).ok&&JSON.stringify(fresh)===before);
+  }
+ }
+ for(const value of malformed){
+  const fresh=localState();fresh.globalAvailable=value;const before=JSON.stringify(fresh);
+  check("malformed global evidence denied "+String(value),!localAction(fresh,{...r,vm:"vm2",epoch:2,currentOwnerGrant:true}).ok&&JSON.stringify(fresh)===before);
+ }
+ const unknown=localState();unknown.globalAvailable=true;unknown.workspaces[0].mode="unknown";
+ check("unknown mode denied",!localAction(unknown,{...r,currentOwnerGrant:true}).ok&&unknown.journal.length===0);
+ const safeStop=localState();safeStop.policyFresh=null;
+ check("stop still available with local authority",localAction(safeStop,{...r,action:"stop"}).ok&&!safeStop.workspaces[0].running);
+ const safeInspect=localState();safeInspect.storageAvailable=null;
+ check("inspect still available with local authority",localAction(safeInspect,{...r,action:"inspect"}).ok);
  return tests;
 }
 
