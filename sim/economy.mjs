@@ -24,7 +24,9 @@ function recommendPlacement(work,candidates,policy){
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
  const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&n.tenants?.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
+ if(eligible.some(n=>typeof n.id!=="string"))return {ok:false,reason:"invalid_node_identity"};
+ // Node IDs are opaque: use a locale-independent total order, not collation.
+ const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -51,6 +53,13 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ const tiePairs=[["Z","a"],["e\u0301","\u00e9"],["a","A"],["\u00e4","z"]];
+ for(const [aId,bId] of tiePairs){
+  const a={...n,id:aId},b={...n,id:bId},expected=aId<bId?aId:bId;
+  for(const pair of [[a,b],[b,a]])check("equal-cost stable opaque-ID order "+tests.length,recommendPlacement(w,pair,p).node===expected);
+ }
+ check("latency precedes opaque-ID tie break",recommendPlacement(w,[{...n,id:"Z",latencyMs:21},{...n,id:"a"}],p).node==="a");
+ check("non-string eligible node identity refused",!recommendPlacement(w,[{...n,id:7}],p).ok);
  return tests;
 }
 
