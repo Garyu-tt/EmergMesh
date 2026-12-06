@@ -73,6 +73,21 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // Outcome evidence must not resolve a plan when any authority predicate fails.
+ for(const [label,patch] of [["unknown",{known:false}],["untrusted",{authoritative:false}],["stale",{epoch:2}],["missing epoch",{epoch:undefined}],["truthy known",{known:1}],["truthy authority",{authoritative:1}]]){
+  const q=createIncidentState(),incident=ingest(q,e);
+  check("outcome setup "+label,propose(q,incident,p)&&admit(q,p.id,env).ok);
+  check("outcome requires reconciliation "+label,outcome(q,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true,...patch})&&q.plans[0].state==="unknown"&&q.incidents[0].state==="reconcile");
+  const snapshot=JSON.stringify(q);
+  check("late outcome cannot bypass reconciliation "+label,!outcome(q,p.id,{now:22,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&JSON.stringify(q)===snapshot);
+ }
+ for(const now of [NaN,Infinity,-Infinity]){
+  const q=createIncidentState(),incident=ingest(q,e);
+  check("invalid time setup "+now,propose(q,incident,p)&&admit(q,p.id,env).ok);
+  const snapshot=JSON.stringify(q);
+  check("invalid outcome time atomic "+now,!outcome(q,p.id,{now,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&JSON.stringify(q)===snapshot);
+  check("valid outcome after refusal "+now,outcome(q,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&q.plans[0].state==="verified"&&q.incidents[0].state==="resolved");
+ }
  return tests;
 }
 
