@@ -117,3 +117,52 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('passed stages reject contradictory known diagnostics but permit older v1 reports',()=>{
+ for(const [key,values] of [
+  ['failureKind',['timeout','exit','launch','signal',null]],
+  ['durationMs',[-1,0.5,'1',null,Number.MAX_SAFE_INTEGER+1]],
+  ['timeoutMs',[0,-1,0.5,'60000',null,Number.MAX_SAFE_INTEGER+1]],
+ ]) for(const value of values){
+  const r=record();r.stages[3][key]=value;
+  assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+ }
+ const r=record();
+ r.stages[0].durationMs=0;
+ r.stages[0].timeoutMs=1;
+ r.stages[0].futureDiagnostic={note:'accepted'};
+ assert.equal(checkReport(r,pin).passedStages,7);
+});
+
+test('CLI rejects replacement of a regular report between lstat and open',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-report-replace-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),replacement=join(dir,'replacement.json'),preload=join(dir,'replace.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ // A different size ensures detection even on Windows, where inode identity
+ // from path and handle stat is not reliably comparable.
+ writeFileSync(file,'invalid');
+ writeFileSync(replacement,valid);
+ const control=spawnSync(process.execPath,[cli,replacement],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(control.error);
+ assert.equal(control.status,0,control.stderr);
+ assert.equal(JSON.parse(control.stdout).ok,true);
+ writeFileSync(preload,`const fs=require('node:fs');
+ const original=fs.openSync;
+ fs.openSync=(path,...args)=>{
+  if(path===${JSON.stringify(file)}){
+   fs.renameSync(path,path+'.old');
+   fs.renameSync(${JSON.stringify(replacement)},path);
+  }
+  return original(path,...args);
+ };
+ require('node:module').syncBuiltinESMExports();
+ `);
+ const result=spawnSync(process.execPath,['--require',preload,cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(result.error);
+ assert.equal(result.status,1,result.stderr);
+ assert.equal(result.stdout,'');
+ assert.match(result.stderr,/evidence file changed/);
+ assert.equal(readFileSync(file,'utf8'),valid);
+ assert.equal(readFileSync(file+'.old','utf8'),'invalid');
+});
