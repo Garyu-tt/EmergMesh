@@ -948,7 +948,7 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
- test('aborted or ignored state update preserves delivered history and permits cold retry',t=>{
+ test('aborted, ignored or auto-rolled-back state update preserves delivered history and permits cold retry',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
   let before;
@@ -961,7 +961,7 @@ if(process.argv[2]==='race-child'){
    const db=new DatabaseSync(path);
    try{
     before=rows(db);
-    for(const [action,reason] of [["RAISE(ABORT,'injected state update failure')",/injected state update failure/],['RAISE(IGNORE)',/revision_conflict/]]){
+    for(const [action,reason] of [["RAISE(ABORT,'injected state update failure')",/injected state update failure/],['RAISE(IGNORE)',/revision_conflict/],["RAISE(ROLLBACK,'injected transaction rollback')",/injected transaction rollback/]]){
      db.exec(`CREATE TRIGGER command_state_fault BEFORE UPDATE ON control_state BEGIN
       SELECT CASE WHEN OLD.revision<>1 OR NEW.revision<>2
        OR (SELECT count(*) FROM operations)<>1
