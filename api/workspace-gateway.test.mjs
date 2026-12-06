@@ -396,3 +396,45 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('workspace map must be a record, never an array of positional resources',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-map-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const list={version:1,kind:'workspace.list'};
+ const principal=who('red','0',[G,F,'workspace.thaw']);
+ const verifyPrincipal=async()=>principal;
+ for(const active of [true,false]){
+  const entry={tenant:'red',epoch:7,active};
+  const malformed=[ [entry], null, 7, 'text', {}, {'0':null}, {'0':[]},
+   {'0':{tenant:'red',epoch:7}}, {'0':{...entry,tenant:'blue'}} ];
+  const write=active?freeze('0','fresh',7):{version:1,kind:'workspace.thaw',workspaceId:'0',requestId:'fresh',expectedEpoch:7};
+  for(let i=0;i<malformed.length;i++){
+   const path=join(dir,'bad-'+active+'-'+i);
+   const api=openWorkspaceGateway(path,{initial:{workspaces:malformed[i]},verifyPrincipal});
+   try{
+    assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[]});
+    assert.deepEqual(await api.handle(ctxA,get('0')),denial);
+    assert.deepEqual(await api.handle(ctxA,write),denial);
+   }finally{api.close()}
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    const row=db.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();
+    assert.equal(row.revision,0);
+    assert.deepEqual(JSON.parse(row.payload),{workspaces:malformed[i]});
+    for(const table of ['operations','outbox','delivery_receipts'])
+     assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0);
+   }finally{db.close()}
+  }
+  const path=join(dir,'good-'+active);
+  const api=openWorkspaceGateway(path,{initial:{workspaces:{'0':entry}},verifyPrincipal});
+  const changed={workspaceId:'0',epoch:8,active:!active};
+  try{
+   assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'0',epoch:7,active}]});
+   assert.deepEqual(await api.handle(ctxA,write),{ok:true,replayed:false,workspace:changed});
+  }finally{api.close()}
+  const reopened=openWorkspaceGateway(path,{verifyPrincipal});
+  try{
+   assert.deepEqual(await reopened.handle(ctxA,get('0')),{ok:true,workspace:changed});
+   assert.deepEqual(await reopened.handle(ctxA,write),{ok:true,replayed:true,workspace:changed});
+  }finally{reopened.close()}
+ }
+});
