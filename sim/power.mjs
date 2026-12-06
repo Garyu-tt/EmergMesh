@@ -75,6 +75,23 @@ function runPowerTests(){
   state.requests[0].status="succeeded";
   check("new generation may act after reconciliation",requestPower(state,u,{...r,id:"next"},current).status==="queued");
  }
+ // Global request IDs must not disclose another workspace's receipt, even
+ // if both tenants happen to use the same principal ID and placement.
+ for(const status of ["queued","reconcile_required","succeeded","failed"]){
+  const state=powerState();
+  state.workspaces[1].assigned=[u.id];
+  state.workspaces[1].owner=e.owner;
+  const other={...u,tenant:"t2"},otherEnv={...e,currentOwnerGrant:true,now:200};
+  check("collision fixture admitted "+status,requestPower(state,u,r,e).status==="queued");
+  state.requests[0].status=status;
+  const before=JSON.stringify(state);
+  const collision=requestPower(state,other,{...r,workspace:"w2"},otherEnv);
+  check("cross-workspace receipt conflict "+status,!collision.ok&&collision.reason==="request_conflict"&&JSON.stringify(state)===before);
+  const denied=requestPower(state,other,r,otherEnv);
+  check("cross-tenant original target denied "+status,!denied.ok&&denied.reason==="not_authorized"&&JSON.stringify(state)===before);
+  check("original receipt preserved "+status,requestPower(state,u,r,e).status===status&&JSON.stringify(state)===before);
+  check("independent request admitted "+status,requestPower(state,other,{...r,id:"other",workspace:"w2"},otherEnv).status==="queued"&&state.requests.length===2);
+ }
  return tests;
 }
 
