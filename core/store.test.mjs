@@ -443,7 +443,11 @@ if(process.argv[2]==='race-child'){
   ['rejected async policy',{authorize:async()=>{await Promise.resolve();throw Error('async policy')}},'authorization'],
   ['resolved async policy',{authorize:async()=>true},'authorization'],
   ['rejected async transition',{transition:async state=>{state.workspaces.w.owner='corrupt';await Promise.resolve();throw Error('async transition')}},'transition_rejected'],
-  ['resolved async transition',{transition:state=>{state.workspaces.w.owner='corrupt';return Object.assign(Promise.resolve({ok:true}),{ok:true})}},'transition_rejected']
+  ['resolved async transition',{transition:state=>{state.workspaces.w.owner='corrupt';return Object.assign(Promise.resolve({ok:true}),{ok:true})}},'transition_rejected'],
+  ['cross-realm fulfilled policy',{authorize:()=>runInNewContext("Object.defineProperty(Promise.resolve(true),'then',{get(){throw Error('unexpected then read')}})")},'authorization'],
+  ['cross-realm rejected policy',{authorize:()=>runInNewContext("Object.defineProperty(Promise.reject(Error('foreign policy')),'then',{get(){throw Error('unexpected then read')}})")},'authorization'],
+  ['cross-realm fulfilled transition',{transition:state=>{state.workspaces.w.owner='corrupt';return runInNewContext("Object.defineProperty(Object.assign(Promise.resolve({ok:true}),{ok:true}),'then',{get(){throw Error('unexpected then read')}})")}},'transition_rejected'],
+  ['cross-realm rejected transition',{transition:state=>{state.workspaces.w.owner='corrupt';return runInNewContext("Object.defineProperty(Promise.reject(Error('foreign transition')),'then',{get(){throw Error('unexpected then read')}})")}},'transition_rejected']
  ])test(label+' is refused without committing or leaking a rejection',async t=>{
   const path=fixture(t);
   const s=new ControlStore(path,{...handlers,...override});
