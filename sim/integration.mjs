@@ -43,7 +43,7 @@ function addSip(s,a,auth){const rec=active(s,a?.workspace);return !!rec&&rec.ten
 
 function observeSip(s,e){
  const a=s.sip.accounts.find(x=>x.id===e?.account),w=s.pool.workloads.find(x=>x.id===a?.workspace);
- return !!a&&a.enabled&&!!active(s,a.workspace)&&!!w&&s.access.devices.some(d=>d.id===a.workspace&&d.online&&d.epoch===w.epoch)&&e.epoch===w.epoch&&e.node===w.node&&Sip.observe(s.sip,e)
+ return !!a&&a.enabled===true&&!!active(s,a.workspace)&&!!w&&s.access.devices.some(d=>d.id===a.workspace&&d.online===true&&d.epoch===w.epoch)&&e.epoch===w.epoch&&e.node===w.node&&Sip.observe(s.sip,e)
 }
 
 function invalidate(s,id){
@@ -143,6 +143,20 @@ function runIntegrationTests(){
  const graph=projection(s,"t1");
  check("projection endpoints valid",graph.edges.every(e=>graph.nodes.some(n=>n.id===e.from)&&graph.nodes.some(n=>n.id===e.to)));
  check("graph does not expose secret refs",!JSON.stringify(graph).includes("secretRef"));
+
+ // Persisted readiness flags must be explicit booleans, not truthy values.
+ for(const field of ["enabled","online"])for(const value of [false,0,1,"true",{},null]){
+  const t=createMesh();
+  t.life.records.push({workspace:"w",tenant:"t1",principal:"u",state:"active",accessEnabled:true});
+  t.pool.workloads.push({id:"w",tenant:"t1",node:"n1",epoch:1});
+  t.sip.accounts.push({...account,revision:1,enabled:true});
+  t.access.devices.push({id:"w",online:true,epoch:1});
+  (field==="enabled"?t.sip.accounts[0]:t.access.devices[0])[field]=value;
+  const before=JSON.stringify(t);
+  check("SIP rejects non-true "+field+" "+JSON.stringify(value),!observeSip(t,obs)&&JSON.stringify(t)===before);
+  (field==="enabled"?t.sip.accounts[0]:t.access.devices[0])[field]=true;
+  check("SIP accepts restored explicit "+field+" "+JSON.stringify(value),observeSip(t,obs)&&t.sip.observations.length===1);
+ }
  return tests
 }
 
