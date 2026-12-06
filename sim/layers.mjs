@@ -168,6 +168,21 @@ function runLayerTests(){
   for(const args of cases)check("proxy rejected before traps "+tests.length,!restorePlan(...args).ok&&traps===0);
  }
  check("plain restore still succeeds after proxy refusal",restorePlan(s,t,p).bytes===25);
+ // Holes with inherited valid entries must not become trusted evidence.
+ // The first, middle and final positions exercise partial validation too.
+ for(const field of ["objects","baseDigests","verifiedObjects"]){
+  const entries=field==="objects"?s.objects:field==="baseDigests"?["base-A","base-B","base-C"]:["delta1","delta2","machine-state"];
+  for(let i=0;i<entries.length;i++)for(const accessor of [false,true]){
+   const sparse=entries.slice();delete sparse[i];
+   let calls=0;
+   const proto=Object.create(Array.prototype);
+   Object.defineProperty(proto,String(i),accessor?{get(){calls++;return entries[i]}}:{value:entries[i]});
+   Object.setPrototypeOf(sparse,proto);
+   const result=field==="objects"?restorePlan({...s,objects:sparse},t,p):restorePlan(s,{...t,[field]:sparse},p);
+   check("inherited array index refused "+field+" "+i+" "+accessor,!result.ok&&result.reason===(field==="objects"?"invalid_object":"invalid_target")&&calls===0);
+  }
+ }
+ check("dense arrays still accepted after inherited index refusal",restorePlan(s,t,p).bytes===25);
  return tests;
 }
 
