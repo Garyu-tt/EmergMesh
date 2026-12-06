@@ -381,6 +381,32 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:1,state:{count:1}});
   assert.equal(reopened.pending().length,1);
  });
+ test('reopen preserves deep valid JSON and escaped NUL in a replay result',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  // A historical result may exceed SQLite JSON's nesting limit while remaining
+  // valid for the JavaScript replay parser. Escaped NUL is not raw TEXT NUL.
+  const raw='{"ok":true,"nested":'+'['.repeat(1100)+'"\\u0000"'+']'.repeat(1100)+'}';
+  const db=new DatabaseSync(path);
+  try{db.prepare('UPDATE operations SET result=? WHERE id=?').run(raw,'move')}finally{db.close()}
+  const reopened=use(t,path),before=reopened.snapshot(),pending=reopened.pending();
+  assert.equal(before.revision,1);
+  assert.equal(pending.length,1);
+  const replay=reopened.execute(actor,req());
+  assert.equal(replay.ok,true);
+  assert.equal(replay.replayed,true);
+  assert.equal(replay.revision,1);
+  assert.equal(replay.result.ok,true);
+  let value=replay.result.nested;
+  for(let depth=0;depth<1100;depth++){
+   assert.equal(Array.isArray(value),true);
+   assert.equal(value.length,1);
+   value=value[0];
+  }
+  assert.equal(value,'\0');
+  assert.deepEqual(reopened.snapshot(),before);
+  assert.deepEqual(reopened.pending(),pending);
+ });
  test('v1 invalid operation result is refused before migration',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   try{
