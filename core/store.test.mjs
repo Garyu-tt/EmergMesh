@@ -89,6 +89,34 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('nonfinite principal metadata cannot reach policy or replay',t=>{
+  const path=fixture(t);let policyCalls=0,transitionCalls=0;
+  const opts={initial:{},authorize:()=>{policyCalls++;return true},transition:()=>{transitionCalls++;return {ok:true}}};
+  const command={id:'principal-number',kind:'probe',expectedRevision:0,args:{}};
+  const principal={...actor,metadata:{n:Number.MAX_VALUE,small:Number.MIN_VALUE}};
+  const refuse=s=>{
+   const calls=policyCalls;
+   for(const n of [NaN,Infinity,-Infinity])for(const metadata of [n,{n},[{n}]])
+    assert.deepEqual(s.execute({...actor,metadata},command),{ok:false,reason:'invalid'});
+   assert.equal(policyCalls,calls);
+  };
+  const s=new ControlStore(path,opts);
+  try{
+   refuse(s);assert.equal(transitionCalls,0);
+   assert.deepEqual(s.snapshot(),{revision:0,state:{}});assert.deepEqual(s.pending(),[]);
+   assert.equal(s.execute(principal,command).revision,1);
+   refuse(s);assert.equal(transitionCalls,1);
+   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  refuse(reopened);assert.equal(transitionCalls,1);
+  assert.equal(reopened.execute(principal,command).replayed,true);
+  assert.equal(transitionCalls,1);assert.equal(reopened.snapshot().revision,1);
+  assert.equal(reopened.pending().length,1);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
