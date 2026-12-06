@@ -1,11 +1,18 @@
 function createLifecycle(){return {records:[],journal:[]}}
 
-function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Number.isInteger(p.version)&&p.version>0&&["human","agent"].includes(p.kind)&&["windows","linux"].includes(p.os)&&typeof p.baseDigest==="string"&&p.baseDigest.length>0&&Array.isArray(p.roles)&&p.roles.every(x=>typeof x==="string")&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(p.minimum?.[k])&&Number.isFinite(p.maximum?.[k])&&p.minimum[k]>=0&&p.maximum[k]>=p.minimum[k])&&p.minimum.ram>0&&p.minimum.cpu>0&&p.minimum.disk>0}
+// Only dense arrays of nonempty string scope identifiers are valid.
+function scopeList(v){
+ if(!Array.isArray(v))return false;
+ for(let i=0;i<v.length;i++)if(!Object.hasOwn(v,i)||typeof v[i]!=="string"||v[i].length===0)return false;
+ return true;
+}
+
+function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Number.isInteger(p.version)&&p.version>0&&["human","agent"].includes(p.kind)&&["windows","linux"].includes(p.os)&&typeof p.baseDigest==="string"&&p.baseDigest.length>0&&scopeList(p.roles)&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(p.minimum?.[k])&&Number.isFinite(p.maximum?.[k])&&p.minimum[k]>=0&&p.maximum[k]>=p.minimum[k])&&p.minimum.ram>0&&p.minimum.cpu>0&&p.minimum.disk>0}
 
 function onboard(s,r,p,auth){
  const deny=reason=>({ok:false,reason});
  if(!r||!r.id||!r.principal||!r.tenant||!r.workspace||!validProfile(p)||r.kind!==p.kind)return deny("invalid");
- if(auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("onboard")||!auth.profiles?.includes(p.id)||!p.roles.every(x=>auth.roles?.includes(x)))return deny("authorization");
+ if(auth?.verified!==true||auth.tenant!==r.tenant||!scopeList(auth.actions)||!scopeList(auth.profiles)||!scopeList(auth.roles)||!auth.actions.includes("onboard")||!auth.profiles.includes(p.id)||!p.roles.every(x=>auth.roles.includes(x)))return deny("authorization");
  const existing=s.records.find(x=>x.id===r.id);
  if(existing)return existing.tenant===r.tenant&&existing.principal===r.principal&&existing.workspace===r.workspace&&existing.kind===r.kind&&existing.profile===p.id&&existing.profileVersion===p.version?{ok:true,replayed:true}:deny("request_conflict");
  if(s.records.some(x=>x.workspace===r.workspace||x.tenant===r.tenant&&x.principal===r.principal&&x.state!=="retired"))return deny("duplicate_identity_or_workspace");
@@ -21,7 +28,7 @@ function provision(s,id,e){
 
 function beginOffboard(s,id,req,auth){
  const r=s.records.find(x=>x.id===id);
- if(!r||!req?.id||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("offboard"))return false;
+ if(!r||!req?.id||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!scopeList(auth.actions)||!auth.actions.includes("offboard"))return false;
  if(r.offboardId===req.id)return r.state==="offboarding"||r.state==="retired";
  if(!["active","provisioning"].includes(r.state))return false;
  r.state="offboarding";r.accessEnabled=false;r.generation++;r.offboardId=req.id;r.cloudDeadline=req.cloudDeadline;r.legalHold=req.legalHold===true;r.offboardStep=0;s.journal.push({id,step:"access_denied_locally",ref:req.id});return true;
@@ -85,6 +92,32 @@ function runLifecycleTests(){
  check("verified cleanup allowed before deadline",cloudCleanup(s,"r1",{...cleanup,now:199}).ok&&!cloudCleanup(s,"r1",{...cleanup,now:199}).deadlineReached);
  check("hold protection required",!cloudCleanup(s,"r1",{...cleanup,protectedArchiveVerified:false}).ok);
  check("reviewed cleanup eligibility",cloudCleanup(s,"r1",cleanup).ok);
+ // Typed scope lists: never allow substring matching or holes in evidence.
+ const denyCases=[
+  {...a,actions:"not-onboard"},
+  {...a,profiles:"prefix-p1"},
+  {...a,roles:"not-office"},
+  {...a,actions:["onboard",1]},
+  {...a,profiles:["p1",null]},
+  {...a,roles:["office",""]},
+  {...a,actions:["onboard",,]},
+  {...a,profiles:["p1",,]},
+  {...a,roles:["office",,]}
+ ];
+ for(const [i,bad] of denyCases.entries()){
+  const state=createLifecycle(),before=JSON.stringify(state);
+  check("malformed onboard scope "+i,!onboard(state,r,p,bad).ok&&JSON.stringify(state)===before);
+ }
+ for(const [i,roles] of [["office",,],[""],[1],"office"].entries()){
+  const state=createLifecycle();
+  check("malformed profile roles "+i,!onboard(state,r,{...p,roles},a).ok&&state.records.length===0&&state.journal.length===0);
+ }
+ for(const [i,actions] of ["not-offboard",["offboard",,],["offboard",false],["offboard",""]].entries()){
+  const state=createLifecycle();
+  if(!onboard(state,r,p,a).ok)throw Error("offboard setup");
+  const before=JSON.stringify(state);
+  check("malformed offboard scope "+i,!beginOffboard(state,r.id,q,{...a,actions})&&JSON.stringify(state)===before);
+ }
  return t;
 }
 
