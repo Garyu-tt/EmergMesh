@@ -948,6 +948,37 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
+ test('live malformed control state fails closed before authorization and can be retried',t=>{
+  const path=fixture(t);
+  let authorized=0;
+  const s=new ControlStore(path,{...handlers,authorize:(...args)=>{authorized++;return handlers.authorize(...args)}});
+  const db=new DatabaseSync(path);
+  try{
+   const original=db.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();
+   const restore=()=>{db.exec('DELETE FROM control_state');db.prepare('INSERT INTO control_state VALUES(1,?,?)').run(original.revision,original.payload)};
+   for(const sql of [
+    "UPDATE control_state SET payload=CAST(payload AS BLOB)",
+    "UPDATE control_state SET payload=payload||char(0)||'junk'",
+    "UPDATE control_state SET payload=CAST(X'7B226E223A22FF227D' AS TEXT)",
+    "UPDATE control_state SET payload='{\"n\":1e400}'",
+    "UPDATE control_state SET revision=0.5",
+    "UPDATE control_state SET revision=9007199254740992",
+    "DELETE FROM control_state"
+   ]){
+    db.exec(sql);
+    assert.throws(()=>s.snapshot(),/invalid_control_state/);
+    assert.throws(()=>s.execute(actor,req()),/invalid_control_state/);
+    assert.equal(authorized,0);
+    for(const table of ['operations','outbox','delivery_receipts'])
+     assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
+    restore();
+    assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+   }
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.equal(authorized,1);
+   assert.equal(s.execute(actor,req()).replayed,true);
+  }finally{db.close();s.close()}
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
