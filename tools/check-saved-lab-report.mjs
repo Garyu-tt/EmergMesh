@@ -9,15 +9,23 @@ const stages=[
 ];
 const maxBytes=16_384;
 
+function ownData(value,key){
+ if(value===null||typeof value!=='object')return undefined;
+ const descriptor=Object.getOwnPropertyDescriptor(value,key);
+ return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
+}
+
 export function checkReport(report,expectedNode) {
- if (!report || report.schemaVersion!==1 || report.mode!=='synthetic-offline')
+ if (!report || ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline')
   throw Error('expected a version-1 synthetic offline report');
- if (report.node!==expectedNode) throw Error('report Node version does not match the trusted pin');
- if (report.exitCode!==0) throw Error('report exit code is not zero');
- if (!Array.isArray(report.stages) || report.stages.length!==stages.length)
+ if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
+ if (ownData(report,'exitCode')!==0) throw Error('report exit code is not zero');
+ const evidence=ownData(report,'stages');
+ if (!Array.isArray(evidence) || evidence.length!==stages.length)
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
-  if (report.stages[index]?.name!==name || report.stages[index]?.status!=='pass')
+  const stage=ownData(evidence,index);
+  if (ownData(stage,'name')!==name || ownData(stage,'status')!=='pass')
    throw Error('expected passed stage: '+name);
  }
  return {ok:true,node:expectedNode,passedStages:stages.length};
