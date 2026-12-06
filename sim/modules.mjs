@@ -60,6 +60,22 @@ function runModuleTests(){
  check("API incompatible blocked",!stage(s,{...m,api:2},p,e).ok);
  check("privilege expansion blocked",!stage(s,{...m,permissions:["root"]},p,e).ok);
  check("dependency missing blocked",!stage(s,{...m,requires:["network"]},p,e).ok);
+ // Staging owns a snapshot of the capability arrays, not the caller's mutable arrays.
+ {
+  const isolated=createRegistry();
+  const provider={...m,provides:["network"],permissions:[...m.permissions]};
+  check("isolation provider active",stage(isolated,provider,p,e).ok&&activate(isolated,provider.id,provider.version,a));
+  const input={...m,id:"isolated-client",provides:["client.connect"],requires:["network"],permissions:["vm.start"]};
+  check("isolation client staged",stage(isolated,input,p,e).ok);
+  const snapshot=JSON.stringify(isolated);
+  input.provides.splice(0,1,"different");
+  input.requires.push("missing");
+  input.permissions.push("root");
+  check("staged manifest arrays detached",JSON.stringify(isolated)===snapshot);
+  check("activation uses staged capability snapshot",activate(isolated,input.id,input.version,a));
+  const active=isolated.modules.find(x=>x.id===input.id);
+  check("active capability snapshot unchanged",JSON.stringify([active.provides,active.requires,active.permissions])===JSON.stringify([["client.connect"],["network"],["vm.start"]]));
+ }
  check("stage verified module",stage(s,m,p,e).ok);
  check("staged not active",s.modules[0].state==="staged");
  check("canary required",!activate(s,"compute",1,{...a,canaryVerified:false}));
