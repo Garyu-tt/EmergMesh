@@ -948,6 +948,55 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
+ test('AFTER INSERT FAIL rolls back the written row and preserves completed delivery',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  let before;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path);
+   try{
+    before=rows(db);
+    for(const [table,outboxCount] of [['operations',1],['outbox',2]]){
+     db.exec(`CREATE TRIGGER command_insert_fault AFTER INSERT ON ${table} BEGIN
+      SELECT CASE WHEN NEW.id<>'freeze' OR NEW.revision<>2
+       OR (SELECT revision FROM control_state WHERE id=1)<>2
+       OR (SELECT count(*) FROM operations)<>2
+       OR (SELECT count(*) FROM outbox)<>${outboxCount}
+       OR (SELECT count(*) FROM delivery_receipts WHERE receipt_digest IS NOT NULL)<>1
+       THEN RAISE(ABORT,'unexpected insert boundary') END;
+      SELECT RAISE(FAIL,'injected after insert failure'); END;`);
+     try{
+      assert.throws(()=>s.execute(actor,next),/injected after insert failure/);
+      assert.deepEqual(rows(db),before);
+      assert.equal(s.snapshot().revision,1);
+      assert.equal(s.snapshot().state.workspaces.w.active,true);
+      assert.deepEqual(s.pending(),[]);
+     }finally{db.exec('DROP TRIGGER command_insert_fault')}
+    }
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=new ControlStore(path,handlers),db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(rows(db),before);
+   assert.equal(reopened.execute(actor,req()).replayed,true);
+   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.equal(reopened.execute(actor,next).revision,2);
+   assert.equal(reopened.execute(actor,next).replayed,true);
+   assert.deepEqual(rows(db).map(list=>list.length),[1,2,2,1]);
+   assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+   assert.equal(reopened.snapshot().state.workspaces.w.active,false);
+  }finally{db.close();reopened.close()}
+  const cold=use(t,path),reader=inspect(t,path);
+  assert.equal(cold.execute(actor,next).replayed,true);
+  assert.deepEqual(cold.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(reader).map(list=>list.length),[1,2,2,1]);
+  assert.deepEqual(cold.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
