@@ -190,6 +190,23 @@ function runLayerTests(){
  check("proxy refusals leave valid evidence unchanged",JSON.stringify([s,t,p])===stableBefore);
  const retry=restorePlan(s,t,p);
  check("clean retry after late refusals",retry.ok&&retry.bytes===25&&JSON.stringify(retry.missing)===JSON.stringify(["delta2","machine-state"]));
+ // Even a transparent proxy must not be accepted as authoritative evidence.
+ let forwarded=0;
+ const forward=value=>new Proxy(value,{get(...args){forwarded++;return Reflect.get(...args)},getOwnPropertyDescriptor(...args){forwarded++;return Reflect.getOwnPropertyDescriptor(...args)}});
+ for(const proxy of [value=>new Proxy(value,{}),forward]){
+  const cases=[
+   [proxy(s),t,p,"invalid_manifest"],[s,proxy(t),p,"invalid_manifest"],[s,t,proxy(p),"invalid_manifest"],
+   [{...s,objects:proxy(s.objects)},t,p,"invalid_manifest"],
+   [s,{...t,baseDigests:proxy(t.baseDigests)},p,"invalid_target"],
+   [s,{...t,verifiedObjects:proxy(t.verifiedObjects)},p,"invalid_target"],
+   [{...s,objects:[...s.objects,proxy({digest:"new",bytes:1})]},t,p,"invalid_object"]
+  ];
+  for(const [spec,target,proof,reason] of cases){
+   const result=restorePlan(spec,target,proof);
+   check("transparent proxy refusal "+tests.length,result.ok===false&&result.reason===reason&&Object.keys(result).length===2&&forwarded===0);
+  }
+ }
+ check("plain restore after transparent proxy refusals",restorePlan(s,t,p).bytes===25);
  return tests;
 }
 
