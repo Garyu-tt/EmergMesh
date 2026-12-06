@@ -11,7 +11,7 @@ function requestPower(s,subject,r,env){
  if(previous)return previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
  if(!env.localAvailable||!env.policyFresh||!env.storageAvailable||env.owner!==w.owner||env.epoch!==w.epoch||!w.exclusive||env.transferPending||!env.bootGuardValid)return deny("ownership_or_health");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
- if(s.requests.some(q=>q.workspace===w.id&&q.status==="queued"))return deny("busy");
+ if(s.requests.some(q=>q.workspace===w.id&&["queued","reconcile_required"].includes(q.status)))return deny("busy");
  if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped"))return {ok:true,status:"already_satisfied"};
  if((r.action==="restart"||r.action==="force_restart")&&w.status!=="running")return deny("not_running");
  if(s.requests.some(q=>q.workspace===w.id&&env.now-q.time<60))return deny("cooldown");
@@ -36,6 +36,18 @@ function runPowerTests(){
  const u2={...u,id:"u2",tenant:"t2"},r2={id:"c",workspace:"w2",action:"restart"},e2={...e,owner:"n2"};
  check("movable restart requires grant",!requestPower(s,u2,r2,e2).ok);
  check("movable restart with grant",requestPower(s,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+ const f=powerState();
+ check("initial power request queued",requestPower(f,u,r,e).status==="queued");
+ f.requests[0].status="reconcile_required";
+ const before=JSON.stringify(f);
+ check("replay exposes unresolved status",requestPower(f,u,r,e).status==="reconcile_required");
+ for(const action of ["start","shutdown","restart","force_restart"]){
+  const denied=requestPower(f,u,{id:"next-"+action,workspace:"w1",action,confirmed:true},{...e,now:200});
+  check("unreconciled power blocks "+action,!denied.ok&&denied.reason==="busy"&&JSON.stringify(f)===before);
+ }
+ check("other workspace remains available",requestPower(f,u2,r2,{...e2,now:200,currentOwnerGrant:true}).status==="queued");
+ f.requests[0].status="succeeded";
+ check("new request after reconciliation",requestPower(f,u,{...r,id:"next"},{...e,now:200}).status==="queued");
  return tests;
 }
 
