@@ -117,3 +117,28 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('requires own data fields for report and stages without running accessors',()=>{
+ const ok=record();
+ assert.deepEqual(checkReport(ok,pin),{ok:true,node:pin,passedStages:7});
+ assert.deepEqual(checkReport(Object.assign(Object.create(null),ok),pin),{ok:true,node:pin,passedStages:7});
+ for(const key of ['schemaVersion','mode','node','exitCode','stages']){
+  const r=record(), value=r[key]; delete r[key]; Object.setPrototypeOf(r,{[key]:value});
+  assert.throws(()=>checkReport(r,pin),key);
+  const a=record(); let called=0;
+  Object.defineProperty(a,key,{get(){called++;return value}});
+  assert.throws(()=>checkReport(a,pin),key); assert.equal(called,0);
+ }
+ for(const key of ['name','status']){
+  const r=record(), stage=r.stages[0],value=stage[key];delete stage[key];Object.setPrototypeOf(stage,{[key]:value});
+  assert.throws(()=>checkReport(r,pin),key);
+  const a=record();let called=0;
+  Object.defineProperty(a.stages[0],key,{get(){called++;return value}});
+  assert.throws(()=>checkReport(a,pin),key);assert.equal(called,0);
+ }
+ const a=record(),stage=a.stages[0];let called=0;
+ Object.defineProperty(a.stages,0,{get(){called++;return stage}});
+ assert.throws(()=>checkReport(a,pin));assert.equal(called,0);
+ const b=record(),s=b.stages[0];delete b.stages[0];Object.setPrototypeOf(b.stages,{0:s});
+ assert.throws(()=>checkReport(b,pin));
+});
