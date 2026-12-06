@@ -1,4 +1,4 @@
-function createStore(initial){return {revision:0, state:JSON.parse(JSON.stringify(initial)), operations:[],outbox:[]}}
+function createStore(initial){return {revision:0, state:JSON.parse(canonical(initial)), operations:[],outbox:[]}}
 
 function copy(value){return JSON.parse(JSON.stringify(value))}
 
@@ -81,6 +81,13 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ const malformed=[NaN,Infinity,-Infinity,undefined,{x:undefined},{x:NaN},{x:[Infinity]},new Date(0),{x:1n}];
+ for(const [index,value] of malformed.entries()){
+  let rejected=false;try{createStore(value)}catch{rejected=true}
+  check('initial non-JSON rejected '+index,rejected);
+ }
+ const initial={z:[1,null,false],a:{x:'ok'}};const isolated=createStore(initial);initial.z[0]=99;initial.a.x='changed';
+ check('initial canonical snapshot is isolated',isolated.state.z[0]===1&&isolated.state.a.x==='ok'&&isolated.revision===0&&!isolated.operations.length&&!isolated.outbox.length);
  return tests;
 }
 
