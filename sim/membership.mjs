@@ -17,13 +17,13 @@ function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(
 
 function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for(const k of Object.keys(a))a[k]+=w.resources[k];return a},{ram:0,cpu:0,disk:0,gpu:0})}
 
-function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(!w.allowedDomains||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
+function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(w.allowedDomains===undefined||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
 
 function schedule(p,w){
- if(!canAdvance(p)||!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||!Array.isArray(w.requires)||p.workloads.some(x=>x.id===w.id))return null;
+ if(!canAdvance(p)||!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||!Array.isArray(w.requires)||w.allowedDomains!==undefined&&(!Array.isArray(w.allowedDomains)||!Array.from(w.allowedDomains).every(d=>typeof d==="string"&&d.length>0))||p.workloads.some(x=>x.id===w.id))return null;
  const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
  if(!choices.length)return null;
- const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],node:id,epoch:1});p.revision++;return id
+ const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],allowedDomains:w.allowedDomains===undefined?undefined:[...w.allowedDomains],node:id,epoch:1});p.revision++;return id
 }
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
@@ -32,7 +32,7 @@ function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.node
 
 function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||!p.quorum||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
-function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum,controlRedundancy:p.voters.length>=3&&new Set(p.voters.map(id=>p.nodes.find(n=>n.id===id)?.domain)).size>=3?"candidate":"not_guaranteed"}}
+function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);const voterIds=new Set(p.voters);const readyVoterDomains=new Set(ready.filter(n=>voterIds.has(n.id)).map(n=>n.domain));return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum,controlRedundancy:p.quorum&&readyVoterDomains.size>=3?"candidate":"not_guaranteed"}}
 
 function runMembershipTests(){
  const p=createPool(), tests=[];const check=(n,ok)=>{if(!ok)throw Error(n);tests.push(n)};
@@ -146,6 +146,32 @@ function runMembershipTests(){
   const full=JSON.stringify(q);
   check("all GPUs accounted for after move and placement",
     schedule(q,w(33,"gpu",1))===null&&JSON.stringify(q)===full);
+ }
+ {
+ const revision=p.revision;
+ for(const invalid of ["domain-10",null,false,{},[null],[""]])check("invalid domain restriction refused",schedule(p,{...w(99),allowedDomains:invalid})===null&&p.revision===revision);
+ check("empty domain list denies placement",schedule(p,{...w(99),allowedDomains:[]})===null&&p.revision===revision);
+ const domains=["domain-6"];
+ check("exact domain placement",schedule(p,{...w(99),allowedDomains:domains})==="node-6");
+ domains.push("domain-7");
+ const moveRevision=p.revision;
+ check("caller mutation cannot expand domain scope",!move(p,"work-99","node-7",{workload:"work-99",source:"node-6",epoch:1,sourceStopped:true,stateVerified:true})&&p.revision===moveRevision);
+ check("stored domain scope unchanged",p.workloads.find(x=>x.id==="work-99").allowedDomains.join(",")==="domain-6");
+ }
+ {
+ // A topology candidate needs three currently ready voting failure domains.
+ const health=createPool();
+ health.nodes=[0,1,2,3].map(i=>({id:"v"+i,domain:"d"+i,state:"ready",fresh:true}));
+ const candidate=()=>poolHealth(health).controlRedundancy==="candidate";
+ health.voters=["v0","v1","missing"];check("unknown voter is not a failure domain",!candidate());
+ health.voters=["v0","v1","v1"];check("duplicate voter cannot add a domain",!candidate());
+ health.voters=["v0","v1","v2"];check("three ready voting domains are a candidate",candidate());
+ health.nodes[2].fresh=false;check("stale voter is not redundancy",!candidate());
+ health.nodes[2].fresh=true;health.nodes[2].state="retired";check("retired voter is not redundancy",!candidate());
+ health.nodes[2].state="ready";health.nodes[2].domain="d1";check("colocated voters are not independent",!candidate());
+ health.nodes[2].domain="d2";health.quorum=false;check("quorum loss removes redundancy candidate",!candidate());
+ health.quorum=true;check("restored valid topology is a candidate",candidate());
+ health.nodes[2].fresh=false;health.voters.push("v3");check("three other ready domains remain a candidate",candidate());
  }
  return tests
 }
