@@ -1,4 +1,5 @@
 import {types} from 'node:util';
+import {runInNewContext} from 'node:vm';
 function restorePlan(spec, target, proof){
  const deny=reason=>({ok:false,reason});
  const ownRecord=(record,keys)=>{
@@ -240,6 +241,18 @@ function runLayerTests(){
  }
  const cleanFrozenRetry=restorePlan(frozenSpec,frozenTarget,frozenProof);
  check("frozen clean retry after late descriptor denial",JSON.stringify(cleanFrozenRetry)===JSON.stringify(frozenPlan));
+
+ // Cross-realm ordinary data are valid; foreign proxies and accessors are not.
+ const foreign=runInNewContext(`(()=>{let calls=0;return {decode:text=>JSON.parse(text),wrap:value=>new Proxy(value,{get(){calls++;throw Error('foreign get')},getOwnPropertyDescriptor(){calls++;throw Error('foreign descriptor')}}),accessor:value=>Object.defineProperty({},'digest',{get(){calls++;return value}}),calls:()=>calls}})()`);
+ const foreignArgs=foreign.decode(JSON.stringify([s,t,p]));
+ const expected=restorePlan(s,t,p);
+ check("foreign ordinary restore evidence",JSON.stringify(restorePlan(...foreignArgs))===JSON.stringify(expected));
+ const [fs,ft,fp]=foreignArgs;
+ for(const [a,b,c,reason] of [[foreign.wrap(fs),ft,fp,"invalid_manifest"],[fs,foreign.wrap(ft),fp,"invalid_manifest"],[fs,ft,foreign.wrap(fp),"invalid_manifest"],[{...fs,objects:foreign.wrap(fs.objects)},ft,fp,"invalid_manifest"],[fs,{...ft,baseDigests:foreign.wrap(ft.baseDigests)},fp,"invalid_target"],[fs,{...ft,verifiedObjects:foreign.wrap(ft.verifiedObjects)},fp,"invalid_target"],[{...fs,objects:[...fs.objects,foreign.wrap({digest:"new",bytes:1})]},ft,fp,"invalid_object"],[{...fs,objects:[...fs.objects,foreign.accessor("new")]},ft,fp,"invalid_object"]]){
+  const result=restorePlan(a,b,c);
+  check("foreign executable evidence "+tests.length,result.ok===false&&result.reason===reason&&Object.keys(result).length===2&&foreign.calls()===0);
+ }
+ check("foreign clean retry",JSON.stringify(restorePlan(...foreignArgs))===JSON.stringify(expected));
  return tests;
 }
 
