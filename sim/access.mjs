@@ -22,15 +22,15 @@ return {ok:true}}
 function openSession(s,subject,r,env){
 if(!r?.session||s.sessions.some(x=>x.id===r.session))return {ok:false,reason:"session_id"};
 const a=authorize(s,subject,r,env);if(!a.ok)return a;
-s.sessions.push({id:r.session,target:r.target,subject:subject.id,grant:r.grant,task:r.task,input:r.action==="input",active:true});
-s.journal.push({event:"opened",session:r.session,target:r.target,subject:subject.id,task:r.task});return a}
+s.sessions.push({id:r.session,target:r.target,subject:subject.id,subjectKind:subject.kind,tenant:subject.tenant,grant:r.grant,task:r.task,input:r.action==="input",active:true});
+s.journal.push({event:"opened",session:r.session,target:r.target,subject:subject.id,subjectKind:subject.kind,tenant:subject.tenant,grant:r.grant,task:r.task});return a}
 
 function execute(s,subject,r,env){
 const x=s.sessions.find(x=>x.id===r?.session);
-if(!x||!x.active||x.subject!==subject?.id||x.target!==r.target||x.grant!==r.grant||x.task!==r.task)return {ok:false,reason:"session_scope"};
+if(!x||!x.active||x.subject!==subject?.id||x.subjectKind!==subject?.kind||x.tenant!==subject?.tenant||x.target!==r.target||x.grant!==r.grant||x.task!==r.task)return {ok:false,reason:"session_scope"};
 const a=authorize(s,subject,r,env);if(!a.ok)return a;
 if(r.action==="input"&&!x.input)return {ok:false,reason:"input_session_required"};
-s.journal.push({event:"authorized_action",session:x.id,target:x.target,subject:x.subject,task:x.task,action:r.action});return a}
+s.journal.push({event:"authorized_action",session:x.id,target:x.target,subject:x.subject,subjectKind:x.subjectKind,tenant:x.tenant,grant:x.grant,task:x.task,action:r.action});return a}
 
 function revoke(s,issuer,id){
 const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(g.target))return false;
@@ -74,6 +74,23 @@ const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDiges
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
+
+// Same identifier, distinct principal types: the session and audit evidence must be distinguishable.
+const human={...agent,kind:"human"},hr={...r,session:"human-session",grant:"human-grant",action:"diagnose"};
+check("typed human action",execute(s,human,hr,env).ok);
+for(const [request,kind] of [[r,"agent"],[hr,"human"]]){
+ const session=s.sessions.find(x=>x.id===request.session),opened=s.journal.find(x=>x.event==="opened"&&x.session===request.session);
+ check("typed session "+kind,session.subjectKind===kind&&session.tenant==="t1"&&session.grant===request.grant);
+ check("typed open evidence "+kind,opened.subjectKind===kind&&opened.tenant==="t1"&&opened.grant===request.grant);
+}
+check("typed human action evidence",s.journal.some(x=>x.event==="authorized_action"&&x.session===hr.session&&x.subjectKind==="human"&&x.tenant==="t1"&&x.grant===hr.grant));
+const h=s.sessions.find(x=>x.id===hr.session),before=s.journal.length;
+h.subjectKind="agent";
+check("inconsistent stored session kind denied",!execute(s,human,hr,env).ok&&s.journal.length===before);
+h.subjectKind="human";h.tenant="t2";
+check("inconsistent stored session tenant denied",!execute(s,human,hr,env).ok&&s.journal.length===before);
+h.tenant="t1";
+check("valid session retry",execute(s,human,hr,env).ok);
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
