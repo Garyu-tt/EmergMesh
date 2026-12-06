@@ -201,7 +201,17 @@ export class ControlStore {
   }catch(e){this.#db.close();throw e}
  }
  // Internal trusted operator view only. Never expose this raw snapshot to tenants.
- snapshot(){const row=this.#db.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();return {revision:row.revision,state:JSON.parse(row.payload)}}
+ snapshot(){
+  // Recheck the row at use time, not only when the database is opened.
+  // Decode original bytes so a malformed SQLite TEXT value cannot be
+  // truncated at NUL or silently repaired by the JS binding.
+  const row=this.#db.prepare("SELECT revision,CAST(payload AS BLOB) AS payload FROM control_state WHERE id=1 AND typeof(revision)='integer' AND revision BETWEEN 0 AND 9007199254740991 AND typeof(payload)='text' AND instr(payload,char(0))=0").get();
+  if(!row)throw Error('invalid_control_state');
+  try{
+   const decoder=new TextDecoder(this.#db.prepare('PRAGMA encoding').get().encoding,{fatal:true,ignoreBOM:true});
+   return {revision:row.revision,state:parseDurableJson(decoder.decode(row.payload))};
+  }catch{throw Error('invalid_control_state')}
+ }
  execute(subject,req,{faultHook}={}){
   const deny=reason=>({ok:false,reason});
   // Capture the trusted host's JSON principal once. Policy and transition get
