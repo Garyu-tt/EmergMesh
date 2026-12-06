@@ -1,7 +1,8 @@
+const nonemptyString=value=>typeof value==='string'&&value.length>0;
 function createIncidentState(){return {incidents:[],plans:[],audit:[]}}
 
 function ingest(s,e){
- if(!e||!e.tenant||!e.target||!e.kind||!e.id||!Number.isFinite(e.now)||e.trustedSource!==true)return null;
+ if(!e||!nonemptyString(e.tenant)||!nonemptyString(e.target)||!nonemptyString(e.kind)||!nonemptyString(e.id)||!Number.isFinite(e.now)||e.trustedSource!==true)return null;
  const prior=s.incidents.find(i=>i.eventIds.includes(e.id)&&i.tenant===e.tenant);
  if(prior)return prior.target===e.target&&prior.kind===e.kind?prior.id:null;
  const found=s.incidents.find(i=>i.tenant===e.tenant&&i.target===e.target&&i.kind===e.kind&&!["resolved","closed"].includes(i.state));
@@ -11,7 +12,7 @@ function ingest(s,e){
 
 function propose(s,id,p){
  const i=s.incidents.find(x=>x.id===id);
- if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!p.id||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!p.action||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isInteger(p.epoch)||p.epoch<1)return false;
+ if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!nonemptyString(p.id)||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!nonemptyString(p.action)||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isSafeInteger(p.epoch)||p.epoch<1)return false;
  s.plans.push({...p,incident:id,state:"proposed"});i.state="planned";return true;
 }
 
@@ -32,7 +33,10 @@ function admit(s,planId,env){
 function outcome(s,id,e){
  const p=s.plans.find(x=>x.id===id),i=s.incidents.find(x=>x.id===p?.incident);
  if(!p||!i||p.state!=="executing"||!e||!Number.isFinite(e.now))return false;
- if(e.known!==true||e.authoritative!==true||e.epoch!==p.epoch){p.state="unknown";i.state="reconcile";return true}
+ if(e.known!==true||e.authoritative!==true||e.epoch!==p.epoch){
+  p.state="unknown";i.state="reconcile";
+  s.audit.push({event:p.state,plan:p.id,incident:i.id,time:e.now});return true;
+ }
  if(e.healthy===true&&e.symptomCleared===true){p.state="verified";i.state="resolved"}
  else if(p.risk==="diagnostic"){p.state="failed";i.state=i.attempts>=2?"escalated":"retry"}
  else{p.state="rollback_required";i.state="rollback_required"}
@@ -73,6 +77,38 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ const malformed=[null,undefined,"",0,1,true,[],{},new String("id")];
+ for(const field of ["id","tenant","target","kind"])for(const value of malformed){
+  const fresh=createIncidentState(),before=JSON.stringify(fresh);
+  check("malformed event "+field+" "+String(value),ingest(fresh,{...e,[field]:value})===null&&JSON.stringify(fresh)===before);
+ }
+ for(const field of ["id","action"])for(const value of malformed){
+  const fresh=createIncidentState(),incident=ingest(fresh,e),before=JSON.stringify(fresh);
+  check("malformed plan "+field+" "+String(value),!propose(fresh,incident,{...p,[field]:value})&&JSON.stringify(fresh)===before);
+ }
+ // An indeterminate outcome is a durable decision in the simulator audit,
+ // not verified success. It must be recorded once and leave the target fenced.
+ for(const bad of [{known:false},{authoritative:false},{epoch:2}]){
+  const x=createIncidentState(),iid=ingest(x,e);
+  check("unknown audit plan proposed",propose(x,iid,p));
+  check("unknown audit plan admitted",admit(x,p.id,env).ok);
+  const evidence={now:31,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true,...bad};
+  check("unknown outcome accepted",outcome(x,p.id,evidence));
+  check("unknown outcome recorded once",x.audit.length===2&&JSON.stringify(x.audit[1])===JSON.stringify({event:"unknown",plan:p.id,incident:iid,time:31}));
+  check("unknown outcome requires reconciliation",x.incidents[0].state==="reconcile"&&x.plans[0].state==="unknown");
+  const before=JSON.stringify(x);
+  check("late success cannot overwrite unknown audit",!outcome(x,p.id,{...evidence,known:true,authoritative:true,epoch:1})&&JSON.stringify(x)===before);
+  const other=ingest(x,{...e,id:"next",kind:"network"});
+  check("another plan proposed",propose(x,other,{...p,id:"other"}));
+  check("unknown audit does not release fence",admit(x,"other",env).reason==="target_busy"&&x.audit.length===2);
+ }
+ for(const epoch of [0,-1,1.5,Infinity,NaN,Number.MAX_SAFE_INTEGER+1,Number.MAX_SAFE_INTEGER+2,"1"]){
+  const fresh=createIncidentState(),incident=ingest(fresh,e),before=JSON.stringify(fresh);
+  check("unsafe epoch "+String(epoch),!propose(fresh,incident,{...p,epoch})&&JSON.stringify(fresh)===before);
+ }
+ const maxState=createIncidentState(),maxIncident=ingest(maxState,e);
+ check("safe epoch boundary admitted",propose(maxState,maxIncident,{...p,epoch:Number.MAX_SAFE_INTEGER})&&admit(maxState,p.id,{...env,epoch:Number.MAX_SAFE_INTEGER}).ok);
+ check("safe epoch boundary verified",outcome(maxState,p.id,{now:21,known:true,authoritative:true,epoch:Number.MAX_SAFE_INTEGER,healthy:true,symptomCleared:true})&&maxState.incidents[0].state==="resolved");
  return tests;
 }
 
