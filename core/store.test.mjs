@@ -1005,6 +1005,9 @@ if(process.argv[2]==='race-child'){
     for(const [table,sql,reason='command_journal_inconsistent'] of [
      ['operations',"UPDATE operations SET actor='other' WHERE id=NEW.id"],
      ['operations','UPDATE operations SET result=result||char(0) WHERE id=NEW.id'],
+     ['operations','UPDATE operations SET fingerprint=CAST(fingerprint AS BLOB) WHERE id=NEW.id'],
+     ['operations','UPDATE operations SET result=CAST(result AS BLOB) WHERE id=NEW.id'],
+     ['outbox',"UPDATE outbox SET kind='other' WHERE id=NEW.id"],
      ['outbox',"UPDATE outbox SET tenant='t2' WHERE id=NEW.id"],
      ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
      ['outbox','DELETE FROM outbox WHERE id=NEW.id'],
