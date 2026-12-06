@@ -642,6 +642,24 @@ if(process.argv[2]==='race-child'){
    assert.throws(()=>new ControlStore(path,handlers),new RegExp(error));
    assert.deepEqual(readFileSync(path),bytes);
   });
+  // A BOM within a JSON string is valid; a leading BOM outside JSON is not.
+  // Preserving it during decoding prevents silently accepting changed bytes.
+  for(const target of ['state','result'])test('reopen refuses leading '+encoding+' JSON BOM in '+target,t=>{
+   const path=fixture(t);seedEncoded(path,encoding);
+   const s=new ControlStore(path,handlers);
+   try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+   const db=new DatabaseSync(path);
+   try{
+    db.exec('PRAGMA journal_mode=DELETE');
+    const table=target==='state'?'control_state':'operations';
+    const column=target==='state'?'payload':'result';
+    const original=db.prepare('SELECT '+column+' AS value FROM '+table).get().value;
+    injectEncoded(db,table,column,encodedText(encoding,'\uFEFF'+original));
+   }finally{db.close()}
+   const bytes=readFileSync(path);
+   assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+   assert.deepEqual(readFileSync(path),bytes);
+  });
   test('valid '+encoding+' replacement, BOM and astral characters survive reopen and replay',t=>{
    const path=fixture(t);seedEncoded(path,encoding);
    const value='\uFEFF\uFFFD\u{1F600}';
