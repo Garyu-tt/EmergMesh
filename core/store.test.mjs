@@ -259,6 +259,47 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.finishDelivery(pending,consumer,receipt),{ok:true,replayed:true});
   assert.deepEqual(reopened.pending(),[]);
  });
+ test('nested transition proxies roll back without inspecting traps or disturbing delivered history',t=>{
+  const path=fixture(t);let target,malformed,traps=0;
+  const opts={initial:{},authorize:()=>true,verifyReceipt:()=>true,transition:(state,kind)=>{
+   if(kind==='baseline'){state.committed=true;return {ok:true}}
+   state.next={values:[target==='state'?malformed:1]};
+   return {ok:true,nested:{values:[target==='result'?malformed:1]}};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const baseline={id:'baseline',kind:'baseline',expectedRevision:0,args:{}};
+  const command={id:'next',kind:'next',expectedRevision:1,args:{}};
+  assert.equal(s.execute(actor,baseline).revision,1);
+  const [event]=s.pending();
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  const trap={get(){traps++;throw Error('unexpected_get')},
+   getPrototypeOf(){traps++;throw Error('unexpected_prototype')},
+   ownKeys(){traps++;throw Error('unexpected_keys')}};
+  const revoked=Proxy.revocable([],{});revoked.revoke();
+  const invalid=[new Proxy({},trap),new Proxy([1],trap),revoked.proxy];
+  for(target of ['state','result'])for(malformed of invalid){
+   assert.throws(()=>s.execute(actor,command),/invalid_json/);
+   assert.deepEqual(rows(),before);
+   assert.deepEqual(s.snapshot(),{revision:1,state:{committed:true}});
+   assert.deepEqual(s.pending(),[]);
+  }
+  assert.equal(traps,0);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.execute(actor,baseline),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(),before);
+  target=undefined;
+  const result={ok:true,nested:{values:[1]}};
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,result,revision:2});
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result,revision:2});
+  assert.deepEqual(reopened.snapshot(),{revision:2,state:{committed:true,next:{values:[1]}}});
+  assert.equal(reopened.pending().length,1);
+ });
  test('transition success cannot be supplied by an array or inherited flag',t=>{
   const path=fixture(t);let outcome;
   const opts={initial:{},authorize:()=>true,transition:state=>{state.changed=true;return outcome}};
