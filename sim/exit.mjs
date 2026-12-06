@@ -110,12 +110,32 @@ function recoveryOrder(components){
  const ids=new Set(components.map(c=>c.id));
  if(ids.size!==components.length)return {ok:false,reason:"duplicate"};
  if(components.some(c=>c.requires.some(d=>!ids.has(d))))return {ok:false,reason:"missing_dependency"};
- const ready=new Set(),order=[];
- while(order.length<components.length){
- const layer=components.filter(c=>!ready.has(c.id)&&c.requires.every(d=>ready.has(d))).map(c=>c.id).sort();
- if(!layer.length)return {ok:false,reason:"dependency_cycle"};
- for(const id of layer){ready.add(id);order.push(id)}
+ // Kahn traversal in sorted waves preserves the original layer order.
+ // Duplicate dependencies represent one prerequisite, not extra work.
+ const remaining=new Map(),dependents=new Map();
+ for(const id of ids)dependents.set(id,[]);
+ let layer=[];
+ for(const c of components){
+  const unique=new Set(c.requires);
+  remaining.set(c.id,unique.size);
+  if(!unique.size)layer.push(c.id);
+  for(const d of unique)dependents.get(d).push(c.id);
  }
+ const order=[];
+ while(layer.length){
+  layer.sort();
+  const next=[];
+  for(const id of layer){
+   order.push(id);
+   for(const dependent of dependents.get(id)){
+    const count=remaining.get(dependent)-1;
+    remaining.set(dependent,count);
+    if(count===0)next.push(dependent);
+   }
+  }
+  layer=next;
+ }
+ if(order.length!==components.length)return {ok:false,reason:"dependency_cycle"};
  return {ok:true,order};
 }
 
@@ -286,6 +306,17 @@ function runExitTests(){
  const frozenGraph=Object.freeze([Object.freeze({id:"vm",requires:Object.freeze(["host"])}),Object.freeze(Object.assign(Object.create(null),{id:"host",requires:Object.freeze([])}))]);
  check("frozen and null-prototype own graph records accepted",JSON.stringify(recoveryOrder(frozenGraph))===JSON.stringify({ok:true,order:["host","vm"]}));
  check("array masquerading as graph record rejected",recoveryOrder([Object.assign([],{id:"host",requires:[]})]).reason==="invalid");
+ const waves=[{id:"z",requires:[]},{id:"b",requires:["a","a"]},{id:"a",requires:[]},{id:"aa",requires:["b"]},{id:"m",requires:["z"]}];
+ const expectedWaves=["a","z","b","m","aa"];
+ for(const graph of [waves,waves.slice().reverse(),[waves[3],waves[1],waves[4],waves[0],waves[2]]]){
+  const frozen=Object.freeze(graph.map(x=>Object.freeze({id:x.id,requires:Object.freeze(x.requires.slice())})));
+  check("layered recovery order with duplicate edges",JSON.stringify(recoveryOrder(frozen))===JSON.stringify({ok:true,order:expectedWaves}));
+ }
+ check("empty recovery graph remains valid",JSON.stringify(recoveryOrder([]))===JSON.stringify({ok:true,order:[]}));
+ check("self cycle remains blocked",recoveryOrder([{id:"self",requires:["self"]}]).reason==="dependency_cycle");
+ check("cycle after an acyclic wave returns no partial order",JSON.stringify(recoveryOrder([{id:"a",requires:[]},{id:"b",requires:["a","c"]},{id:"c",requires:["b"]}]))===JSON.stringify({ok:false,reason:"dependency_cycle"}));
+ const chain=Array.from({length:2048},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
+ check("long recovery chain stays ordered",JSON.stringify(recoveryOrder(chain.slice().reverse()))===JSON.stringify({ok:true,order:chain.map(x=>x.id)}));
  return tests;
 }
 
