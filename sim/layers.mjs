@@ -140,6 +140,18 @@ function runLayerTests(){
  check("indexed cache counts exact missing bytes",planned.bytes===absent.reduce((n,o)=>n+o.bytes,0));
  check("indexed cache does not mutate input",JSON.stringify([largeSpec,largeTarget,p])===largeBefore);
  check("cached invalid object still refused",restorePlan({...largeSpec,objects:[{digest:"object-0",bytes:-1}]},largeTarget,p).reason==="invalid_object");
+ // Digests are opaque exact strings, including special property names.
+ const exactObjects=["__proto__","constructor","toString","01","1","ABC","abc","é","e\u0301"," padded","padded"].map((digest,i)=>({digest,bytes:i+1}));
+ const exactSpec={...s,objects:exactObjects};
+ const exactCache=["__proto__","toString","01","ABC","é"," padded"];
+ const exactTarget={...t,verifiedObjects:exactCache};
+ const exactBefore=JSON.stringify([exactSpec,exactTarget,p]);
+ const exactResult=restorePlan(exactSpec,exactTarget,p);
+ const exactMissing=exactObjects.filter(o=>!exactCache.includes(o.digest));
+ check("opaque digest membership is exact",exactResult.ok&&JSON.stringify(exactResult.missing)===JSON.stringify(exactMissing.map(o=>o.digest))&&exactResult.bytes===exactMissing.reduce((n,o)=>n+o.bytes,0));
+ check("unknown prototype key is not implicitly cached",restorePlan({...s,objects:[{digest:"__proto__",bytes:7}]},{...t,verifiedObjects:[]},p).bytes===7);
+ check("duplicate cached manifest digest refused",restorePlan({...s,objects:[{digest:"__proto__",bytes:7},{digest:"__proto__",bytes:0}]},exactTarget,p).reason==="invalid_object");
+ check("opaque digest inputs unchanged",JSON.stringify([exactSpec,exactTarget,p])===exactBefore);
  return tests;
 }
 
