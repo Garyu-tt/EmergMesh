@@ -77,6 +77,33 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+
+ const ring=createRegistry();
+ const install=x=>stage(ring,x,p,e).ok&&activate(ring,x.id,x.version,a);
+ const exit={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ const restore={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true};
+ const oldProvider={...m,id:"old-provider",provides:["old-network"]};
+ const consumer={...m,id:"consumer",provides:["client"],requires:["new-network"]};
+ const v1={...m,requires:["old-network"]};
+ const v2={...m,version:2,provides:["workspace.start","new-network"]};
+ check("install old dependency and original module",install(oldProvider)&&install(v1));
+ check("upgrade removes old requirement",install(v2));
+ check("install new capability consumer",install(consumer));
+ check("remove no-longer-needed provider",remove(ring,oldProvider.id,exit));
+ let before=JSON.stringify(ring);
+ check("rollback refuses missing old dependency without mutation",!rollback(ring,m.id,restore)&&JSON.stringify(ring)===before);
+ check("restore old dependency",install({...oldProvider,id:"replacement-provider"}));
+ before=JSON.stringify(ring);
+ check("rollback refuses loss of new capability without mutation",!rollback(ring,m.id,restore)&&JSON.stringify(ring)===before);
+ const alternative={...m,id:"alternative",provides:["new-network"]};
+ check("staged alternative is not sufficient",stage(ring,alternative,p,e).ok);
+ before=JSON.stringify(ring);
+ check("rollback still refuses with staged provider",!rollback(ring,m.id,restore)&&JSON.stringify(ring)===before);
+ check("activate alternative provider",activate(ring,alternative.id,1,a));
+ const journalLength=ring.journal.length;
+ check("rollback succeeds after both requirements satisfied",rollback(ring,m.id,restore));
+ check("rollback preserves consumer and alternate provider",ring.modules.filter(x=>x.state==="active").map(x=>x.id).sort().join(",")==="alternative,compute,consumer,replacement-provider");
+ check("rollback records exactly one transition",ring.journal.length===journalLength+1&&ring.journal.at(-1).event==="rollback"&&ring.journal.at(-1).version===1);
  return tests;
 }
 
