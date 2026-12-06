@@ -951,6 +951,7 @@ if(process.argv[2]==='race-child'){
  // Simulate a successful UPDATE whose final persisted state was altered.
  for(const [name,mutation] of [
   ['payload', "UPDATE control_state SET payload='{}' WHERE id=1"],
+  ['blob payload', 'UPDATE control_state SET payload=CAST(NEW.payload AS BLOB) WHERE id=1'],
   ['revision', 'UPDATE control_state SET revision=OLD.revision WHERE id=1'],
   ['deleted', 'DELETE FROM control_state WHERE id=1'],
   ['nul suffix', "UPDATE control_state SET payload=NEW.payload||char(0) WHERE id=1"]
