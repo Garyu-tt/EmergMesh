@@ -1244,6 +1244,34 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(evidence(store),before);
   }
  });
+ test('cyclic replay preserves a completed receipt and a separate pending event',t=>{
+  const path=fixture(t),s=use(t,path),first=req();
+  assert.equal(s.execute(actor,first).ok,true);
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  const second={...req('second',1),args:{...first.args,epoch:2,target:'n3'}};
+  assert.equal(s.execute(actor,second).ok,true);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows(),snapshot=s.snapshot(),pending=s.pending();
+  assert.equal(snapshot.revision,2);
+  assert.deepEqual(pending,[{...event,id:'second',revision:2}].map(e=>Object.assign(Object.create(null),e)));
+  const object={};object.self=object;
+  const array=[];array.push(array);
+  for(const store of [s,use(t,path)]){
+   for(const command of [first,second])for(const cycle of [object,array]){
+    assert.deepEqual(store.execute({...actor,extra:cycle},command),{ok:false,reason:'invalid'});
+    assert.deepEqual(store.execute(actor,{...command,args:{...command.args,extra:cycle}}),{ok:false,reason:'invalid_payload'});
+    assert.deepEqual(rows(),before);
+    assert.deepEqual(store.snapshot(),snapshot);
+    assert.deepEqual(store.pending(),pending);
+   }
+   assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.equal(store.execute(actor,first).replayed,true);
+   assert.equal(store.execute(actor,second).replayed,true);
+   assert.deepEqual(rows(),before);
+  }
+ });
  test('cyclic transition state and result roll back and permit exact retry',t=>{
   const path=fixture(t);let target='state',shape='object';
   const opts={initial:{count:0},authorize:()=>true,transition:state=>{
