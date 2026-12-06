@@ -137,6 +137,30 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.equal(reopened.execute(actor,command).replayed,true);assert.equal(reopened.pending().length,1);
  });
+ test('throwing policy rolls back both replay and fresh command without changing prior history',t=>{
+  const path=fixture(t);let fail=false,calls=0,policyCalls=0;
+  const opts={initial:{},authorize:(subject,command,state)=>{
+   policyCalls++;if(fail){subject.id='wrong';command.args.value=99;state.v=99;throw Error('policy_injected')}return true;
+  },transition:(state,kind,args)=>{calls++;state.v=args.value;return {ok:true,v:state.v}}};
+  const open=()=>{const s=new ControlStore(path,opts);cleanup.get(t).push(s);return s};
+  const s=open(),db=inspect(t,path);
+  const first={id:'first',kind:'set',expectedRevision:0,args:{value:1}};
+  const next={id:'next',kind:'set',expectedRevision:1,args:{value:2}};
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY 1').all());
+  assert.equal(s.execute(actor,first).revision,1);
+  const before=rows(),principal=structuredClone(actor);
+  fail=true;
+  for(const command of [first,next]){
+   assert.throws(()=>s.execute(actor,command),/policy_injected/);
+   assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),{revision:1,state:{v:1}});
+  }
+  assert.equal(calls,1);assert.deepEqual(actor,principal);assert.deepEqual(next.args,{value:2});
+  fail=false;const reopened=open();
+  assert.equal(reopened.execute(actor,first).replayed,true);assert.deepEqual(rows(),before);
+  assert.equal(reopened.execute(actor,next).revision,2);
+  assert.deepEqual(reopened.snapshot(),{revision:2,state:{v:2}});
+  assert.equal(calls,2);assert.equal(policyCalls,5);assert.equal(reopened.pending().length,2);
+ });
  test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
   const s=use(t,fixture(t));
   assert.equal(s.execute(actor,req()).ok,true);
