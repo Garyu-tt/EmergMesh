@@ -140,6 +140,26 @@ function runLayerTests(){
  check("indexed cache counts exact missing bytes",planned.bytes===absent.reduce((n,o)=>n+o.bytes,0));
  check("indexed cache does not mutate input",JSON.stringify([largeSpec,largeTarget,p])===largeBefore);
  check("cached invalid object still refused",restorePlan({...largeSpec,objects:[{digest:"object-0",bytes:-1}]},largeTarget,p).reason==="invalid_object");
+ // Proof flags must be affirmative booleans, not merely truthy values.
+ for(const [key,reason] of [
+  ["manifestVerified","unverified_checkpoint"],["consistentCheckpoint","unverified_checkpoint"],
+  ["keysAvailable","identity_or_keys_unavailable"],["machineStateVerified","identity_or_keys_unavailable"],
+  ["sourceFenced","exclusive_ownership_required"],["destinationGrant","exclusive_ownership_required"]
+ ]){
+  for(const value of [false,undefined,null,0,1,"true",{},[]]){
+   const bad={...p,[key]:value};
+   const before=JSON.stringify([s,t,bad]);
+   const refused=restorePlan(s,t,bad);
+   check("strict proof "+key+" "+tests.length,!refused.ok&&refused.reason===reason&&JSON.stringify([s,t,bad])===before);
+  }
+ }
+ for(const [key,reason] of [["generation","unverified_checkpoint"],["ownerEpoch","exclusive_ownership_required"]]){
+  for(const value of [String(p[key]),p[key]-1,p[key]+1,NaN,Infinity,null,undefined]){
+   const refused=restorePlan(s,t,{...p,[key]:value});
+   check("exact proof counter "+key+" "+tests.length,!refused.ok&&refused.reason===reason);
+  }
+ }
+ check("fresh proof after refusals",restorePlan(s,t,p).ok&&restorePlan(s,t,p).bytes===25);
  return tests;
 }
 
