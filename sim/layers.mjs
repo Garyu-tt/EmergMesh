@@ -168,6 +168,15 @@ function runLayerTests(){
   for(const args of cases)check("proxy rejected before traps "+tests.length,!restorePlan(...args).ok&&traps===0);
  }
  check("plain restore still succeeds after proxy refusal",restorePlan(s,t,p).bytes===25);
+ // Read-only records with null prototypes are still valid own-data evidence.
+ const readOnly=record=>Object.freeze(Object.assign(Object.create(null),record));
+ const immutableSpec=readOnly({...s,objects:Object.freeze(s.objects.map(readOnly))});
+ const immutableTarget=readOnly({...t,baseDigests:Object.freeze([...t.baseDigests]),verifiedObjects:Object.freeze([...t.verifiedObjects])});
+ const immutableProof=readOnly(p);
+ const immutableResult=restorePlan(immutableSpec,immutableTarget,immutableProof);
+ check("frozen own-data restore evidence accepted",immutableResult.ok&&immutableResult.bytes===25&&JSON.stringify(immutableResult.missing)===JSON.stringify(["delta2","machine-state"]));
+ check("frozen own-data restore remains repeatable",JSON.stringify(restorePlan(immutableSpec,immutableTarget,immutableProof))===JSON.stringify(immutableResult));
+ check("frozen own-data restore cannot bypass stale ownership",restorePlan(immutableSpec,immutableTarget,readOnly({...p,ownerEpoch:1})).reason==="exclusive_ownership_required");
  return tests;
 }
 
