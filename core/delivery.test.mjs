@@ -59,3 +59,25 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reconciliation cannot transfer ownership or verify a mismatched event',t=>{
+ const db=fixture(t),owner='worker',other='other-worker';
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ const mismatches=[{...event,id:'second'},{...event,tenant:'t2'},{...event,kind:'stop'},{...event,revision:2}];
+ let calls=0;
+ const mustNotVerify=()=>{calls++;return true};
+ assert.deepEqual(reserveDelivery(db,verify,event,owner),{ok:true,state:'reserved'});
+ for(const completed of [false,true]){
+  const before=snapshot();
+  assert.deepEqual(reserveDelivery(db,mustNotVerify,event,other),{ok:true,state:completed?'delivered':'reconcile'});
+  assert.deepEqual(finishDelivery(db,mustNotVerify,event,other,digest),rejected);
+  for(const mismatch of mismatches){
+   assert.deepEqual(reserveDelivery(db,mustNotVerify,mismatch,owner),rejected);
+   assert.deepEqual(finishDelivery(db,mustNotVerify,mismatch,owner,digest),rejected);
+  }
+  assert.equal(calls,0);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  assert.deepEqual(finishDelivery(db,verify,event,owner,digest),{ok:true,replayed:completed});
+ }
+});
