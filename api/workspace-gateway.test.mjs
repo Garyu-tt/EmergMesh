@@ -396,3 +396,33 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('identifier boundaries reject malformed requests before verification and preserve exact replay',async t=>{
+ const {api,counts,grants}=setup(t);
+ const T='workspace.thaw';
+ const malformed=['','_a','-a','.a','a b','a/b','a\\b','a\n','a\0','é','a'.repeat(97),123,null];
+ const longest='A'+'_.-z9'.repeat(19);
+ assert.equal(longest.length,96);
+ let verified=0;
+ const lookup=grants.get.bind(grants);
+ grants.get=context=>{verified++;return lookup(context)};
+ for(const bad of malformed){
+  assert.deepEqual(await api.handle(ctxA,get(bad)),invalid);
+  for(const kind of [F,T]){
+   assert.deepEqual(await api.handle(ctxA,{...freeze(),kind,workspaceId:bad}),invalid);
+   assert.deepEqual(await api.handle(ctxA,{...freeze(),kind,requestId:bad}),invalid);
+  }
+ }
+ assert.equal(verified,0);
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(await api.handle(ctxA,get('a')),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ // A syntactically valid maximum-length ID is not a grant to an absent resource.
+ assert.deepEqual(await api.handle(ctxA,get(longest)),denial);
+ assert.equal(verified,2);
+ const request=freeze('a',longest);
+ const workspace={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace});
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:true,workspace});
+ assert.equal(verified,4);
+ assert.deepEqual(counts(),[1,1]);
+});
