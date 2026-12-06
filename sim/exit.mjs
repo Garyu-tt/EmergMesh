@@ -1,3 +1,8 @@
+// Sparse arrays cannot stand in for missing recovery evidence.
+const dense=list=>Array.isArray(list)&&Array.from({length:list.length},(_,i)=>Object.hasOwn(list,i)).every(Boolean);
+const named=x=>typeof x==="string"&&x.trim().length>0;
+const eligible=x=>x&&x.active===true&&x.organizationManaged===true&&x.recoveryVerified===true&&named(x.id)&&named(x.factorDomain);
+
 function evaluateExit(component,now){
  const blockers=[];
  const check=(condition,code)=>{if(!condition)blockers.push(code)};
@@ -9,10 +14,10 @@ function evaluateExit(component,now){
  check(component.restoreVerified===true,"restore");
  check(component.exitVerified===true,"exit");
  check(component.escrowVerified===true,"recovery_escrow");
- const operators=Array.isArray(component.operators)?component.operators.filter(x=>x.active&&x.organizationManaged&&x.recoveryVerified&&typeof x.id==="string"&&x.id&&typeof x.factorDomain==="string"&&x.factorDomain):[];
+ const operators=dense(component.operators)?component.operators.filter(eligible):[];
  check(new Set(operators.map(x=>x.id)).size>=2&&new Set(operators.map(x=>x.factorDomain)).size>=2,"independent_operators");
- check(Array.isArray(component.dependencies)&&component.dependencies.every(x=>x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
- check(Array.isArray(component.renewals)&&component.renewals.every(x=>x.organizationManaged&&Number.isFinite(x.expires)&&x.expires>now),"renewals");
+ check(dense(component.dependencies)&&component.dependencies.every(x=>x&&x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
+ check(dense(component.renewals)&&component.renewals.every(x=>x&&x.organizationManaged===true&&Number.isFinite(x.expires)&&x.expires>now),"renewals");
  check(Number.isFinite(component.verifiedAt)&&component.verifiedAt<=now&&now-component.verifiedAt<=90*86400,"verification_freshness");
  return {ready:blockers.length===0,blockers};
 }
@@ -21,15 +26,15 @@ function handoverDecision(component,request,now){
  const status=evaluateExit(component,now);
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
  if(!request||request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
- const successor=component.operators.find(x=>x.id===request.successor&&x.active&&x.organizationManaged&&x.recoveryVerified);
- if(!successor||request.outgoing===request.successor)return {ok:false,reason:"successor"};
- const after={...component,operators:component.operators.filter(x=>x.id!==request.outgoing)};
+ const successor=component.operators.find(x=>eligible(x)&&x.id===request.successor);
+ if(!successor||!named(request.outgoing)||!component.operators.some(x=>x&&x.id===request.outgoing)||request.outgoing===request.successor)return {ok:false,reason:"successor"};
+ const after={...component,operators:component.operators.filter(x=>!x||x.id!==request.outgoing)};
  if(!evaluateExit(after,now).ready)return {ok:false,reason:"remaining_recovery_coverage"};
  return {ok:true,action:"eligible_for_reviewed_handover"};
 }
 
 function recoveryOrder(components){
- if(!Array.isArray(components)||components.some(c=>!c||typeof c.id!=="string"||!c.id||!Array.isArray(c.requires)))return {ok:false,reason:"invalid"};
+ if(!dense(components)||components.some(c=>!c||!named(c.id)||!dense(c.requires)||c.requires.some(d=>!named(d))))return {ok:false,reason:"invalid"};
  const ids=new Set(components.map(c=>c.id));
  if(ids.size!==components.length)return {ok:false,reason:"duplicate"};
  if(components.some(c=>c.requires.some(d=>!ids.has(d))))return {ok:false,reason:"missing_dependency"};
@@ -65,6 +70,22 @@ function runExitTests(){
  check("bootstrap recovery order",recoveryOrder([{id:"vm",requires:["host","keys"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order.at(-1)==="vm");
  check("circular recovery blocked",!recoveryOrder([{id:"vault",requires:["vm"]},{id:"vm",requires:["vault"]}]).ok);
  check("missing dependency blocked",!recoveryOrder([{id:"host",requires:["keys"]}]).ok);
+ for(const key of ["active","organizationManaged","recoveryVerified"]){
+  check("nonboolean operator evidence "+key,!evaluateExit({...c,operators:[op("a"),{...op("b"),[key]:"true"}]},20).ready);
+ }
+ check("blank factor domain refused",!evaluateExit({...c,operators:[op("a"),{...op("b"),factorDomain:" "}]},20).ready);
+ check("null operator not counted",!evaluateExit({...c,operators:[op("a"),null]},20).ready);
+ check("sparse operators refused",!evaluateExit({...c,operators:[op("a"),,op("b")]},20).ready);
+ check("sparse dependency refused",!evaluateExit({...c,dependencies:Array(1)},20).ready);
+ check("null dependency refused",!evaluateExit({...c,dependencies:[null]},20).ready);
+ check("sparse renewal refused",!evaluateExit({...c,renewals:Array(1)},20).ready);
+ check("null renewal refused",!evaluateExit({...c,renewals:[null]},20).ready);
+ check("nonboolean renewal refused",!evaluateExit({...c,renewals:[{organizationManaged:1,expires:1000}]},20).ready);
+ check("unknown outgoing operator refused",!handoverDecision(c,{...r,outgoing:"missing"},20).ok);
+ check("sparse recovery inventory refused",!recoveryOrder([{id:"host",requires:[]},,]).ok);
+ check("sparse recovery dependencies refused",!recoveryOrder([{id:"host",requires:Array(1)}]).ok);
+ check("blank recovery id refused",!recoveryOrder([{id:" ",requires:[]}]).ok);
+ check("blank dependency id refused",!recoveryOrder([{id:"host",requires:[" "]}]).ok);
  return tests;
 }
 
