@@ -4,7 +4,7 @@ function ledger(entries,currency){
  if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
  for(const e of entries){
- if(!e||!e.id||ids.has(e.id)||!e.category||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
+ if(!e||typeof e.id!=="string"||!e.id||ids.has(e.id)||typeof e.category!=="string"||!e.category||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  ids.add(e.id);if(e.cents===null){unknown.push(e.id);continue}
  if(!money(e.cents)||!Number.isSafeInteger(total+e.cents))return {ok:false,reason:"invalid_cost"};
  total+=e.cents;totals[e.category]=(totals[e.category]||0)+e.cents;
@@ -13,18 +13,25 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs?.ok||!money(costs.knownCents)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ if(costs?.ok!==true||typeof costs.complete!=="boolean"||!money(costs.knownCents)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
  const complete=costs.complete===true;
  return {ok:true,knownCostCents:costs.knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(costs.knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-costs.knownCents:null,marginPct:complete&&revenue>0?100*(revenue-costs.knownCents)/revenue:null};
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||!work.tenant)return {ok:false,reason:"invalid"};
+ if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&n.tenants?.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ // A node identity must name one evidence record, even if one record is ineligible.
+ const seen=new Set();
+ for(const n of candidates){
+  if(!n)continue;
+  if(typeof n.id!=="string"||!n.id||seen.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
+  seen.add(n.id);
+ }
+ const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&Array.isArray(n.tenants)&&n.tenants.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
+ const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -51,6 +58,40 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ check("duplicate candidate identity denied",recommendPlacement(w,[n,{...n,marginalCents:0}],p).reason==="invalid_candidate_identity");
+ check("contradictory candidate identity denied",recommendPlacement(w,[n,{...n,ready:false}],p).reason==="invalid_candidate_identity");
+ check("duplicate current node not preserved",recommendPlacement({...w,running:true,current:"a"},[n,{...n,ready:false}],p).reason==="invalid_candidate_identity");
+ for(const id of [1,{},[],null,""]){
+  check("malformed candidate identity denied",recommendPlacement(w,[n,{...b,id}],p).reason==="invalid_candidate_identity");
+ }
+ check("distinct candidates still selected",recommendPlacement(w,[n,b],p).node==="b");
+ const tiePairs=[["Z","a"],["e\u0301","\u00e9"],["a","A"],["\u00e4","z"]];
+ for(const [aId,bId] of tiePairs){
+  const a={...n,id:aId},b={...n,id:bId},expected=aId<bId?aId:bId;
+  for(const pair of [[a,b],[b,a]])check("equal-cost stable opaque-ID order "+tests.length,recommendPlacement(w,pair,p).node===expected);
+ }
+ check("latency precedes opaque-ID tie break",recommendPlacement(w,[{...n,id:"Z",latencyMs:21},{...n,id:"a"}],p).node==="a");
+ check("non-string eligible node identity refused",!recommendPlacement(w,[{...n,id:7}],p).ok);
+ for(const tenants of ["t10","t1",1,{},null,["t10"],["t2"]]){
+  check("invalid or foreign tenant scope excluded "+JSON.stringify(tenants),recommendPlacement(w,[n,{...b,tenants}],p).node==="a");
+  check("invalid scope cannot preserve running session "+JSON.stringify(tenants),recommendPlacement({...w,running:true,current:"b"},[n,{...b,tenants}],p).node==="a");
+ }
+ check("non-string workload tenant rejected",recommendPlacement({...w,tenant:1},[n,{...b,tenants:[1]}],p).reason==="invalid");
+ for(const [index,bad] of [0,1,true,{},[],null,undefined,""].entries()){
+  check("non-string or empty invoice id refused "+index,!ledger([{...e[0],id:bad}],"USD").ok);
+  check("non-string or empty category refused "+index,!ledger([{...e[0],category:bad}],"USD").ok);
+ }
+ let coerced=0;const objectKey={toString(){coerced++;throw Error("unexpected coercion")}};
+ check("object category rejected without coercion",!ledger([{...e[0],category:objectKey}],"USD").ok&&coerced===0);
+ check("mixed-type invoice alias rejected",!ledger([e[0],{...e[1],id:1}],"USD").ok);
+ const special=ledger([{...e[0],id:"__proto__",category:"__proto__"},{...e[1],id:"constructor",category:"constructor"}],"USD");
+ check("opaque prototype-named keys preserved",special.ok&&Object.getPrototypeOf(special.totals)===null&&special.totals.__proto__===10000&&special.totals.constructor===2000);
+ check("truthy ledger success is not verified",!economics({...l,ok:"false"},20000,4).ok);
+ check("numeric ledger success refused",!economics({...l,ok:1},20000,4).ok);
+ check("missing ledger completeness refused",!economics({...l,complete:undefined},20000,4).ok);
+ check("nonboolean ledger completeness refused",!economics({...l,complete:"true"},20000,4).ok);
+ check("valid incomplete ledger remains usable",economics({...l,complete:false},20000,4).ok&&economics({...l,complete:false},20000,4).marginCents===null);
+ check("duplicate identity defeats otherwise valid tenant and cost",recommendPlacement(w,[n,{...n,tenants:"t1",marginalCents:0}],p).reason==="invalid_candidate_identity");
  return tests;
 }
 
