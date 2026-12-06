@@ -168,6 +168,19 @@ function runLayerTests(){
   for(const args of cases)check("proxy rejected before traps "+tests.length,!restorePlan(...args).ok&&traps===0);
  }
  check("plain restore still succeeds after proxy refusal",restorePlan(s,t,p).bytes===25);
+ // BigInt oracle for the transfer limit, independent of Number accumulation.
+ const boundaryObjects=[Number.MAX_SAFE_INTEGER-1,1,1,0].map((bytes,i)=>({digest:"limit-"+i,bytes}));
+ const permutations=xs=>xs.length?xs.flatMap((x,i)=>permutations(xs.filter((_,j)=>j!==i)).map(rest=>[x,...rest])):[[]];
+ for(const objects of permutations(boundaryObjects))for(let mask=0;mask<16;mask++){
+  const wanted=objects.filter(o=>!(mask&(1<<Number(o.digest.slice(6)))));
+  const verifiedObjects=boundaryObjects.filter((_,i)=>mask&(1<<i)).map(o=>o.digest).reverse();
+  const total=wanted.reduce((sum,o)=>sum+BigInt(o.bytes),0n);
+  const spec={...s,objects},target={...t,verifiedObjects};
+  const before=JSON.stringify([spec,target,p]);
+  const got=restorePlan(spec,target,p);
+  const expected=total>BigInt(Number.MAX_SAFE_INTEGER)?{ok:false,reason:"invalid_object"}:{ok:true,missing:wanted.map(o=>o.digest),bytes:Number(total),mode:"cold_restore",ramSessionPreserved:false};
+  check("transfer boundary order/cache mask "+mask,JSON.stringify(got)===JSON.stringify(expected)&&JSON.stringify([spec,target,p])===before);
+ }
  return tests;
 }
 
