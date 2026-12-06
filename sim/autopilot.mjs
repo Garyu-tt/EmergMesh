@@ -93,6 +93,22 @@ function runAutopilotTests(){
   check("another plan proposed",propose(x,other,{...p,id:"other"}));
   check("unknown audit does not release fence",admit(x,"other",env).reason==="target_busy"&&x.audit.length===2);
  }
+
+ // Old outcome/rollback receipts must be inert while the next attempt is active.
+ for(const secondRisk of ["diagnostic","reversible","disruptive"]){
+  const q=createIncidentState(),iid=ingest(q,e);
+  const bad={now:21,known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false};
+  const restored={now:22,authoritative:true,epoch:1,restored:true};
+  check("retry receipt setup "+secondRisk,propose(q,iid,p)&&admit(q,p.id,env).ok&&outcome(q,p.id,bad)&&rollbackResult(q,p.id,restored));
+  const next={...p,id:"next-attempt",epoch:2,risk:secondRisk};
+  check("retry proposed "+secondRisk,propose(q,iid,next));
+  check("new epoch admitted "+secondRisk,admit(q,next.id,{...env,epoch:2,now:23,approved:true}).ok);
+  const snapshot=JSON.stringify(q);
+  check("old outcome inert during retry "+secondRisk,!outcome(q,p.id,{...bad,now:24,healthy:true,symptomCleared:true})&&JSON.stringify(q)===snapshot);
+  check("old rollback inert during retry "+secondRisk,!rollbackResult(q,p.id,{...restored,now:24})&&JSON.stringify(q)===snapshot);
+  check("new attempt resolves "+secondRisk,outcome(q,next.id,{...bad,now:25,epoch:2,healthy:true,symptomCleared:true})&&q.incidents[0].state==="resolved"&&q.incidents[0].attempts===2);
+  check("audit attributes both attempts "+secondRisk,JSON.stringify(q.audit.map(a=>[a.event,a.plan,a.incident,a.time]))===JSON.stringify([["admitted",p.id,iid,20],["rollback_required",p.id,iid,21],["rolled_back",p.id,iid,22],["admitted",next.id,iid,23],["verified",next.id,iid,25]]));
+ }
  return tests;
 }
 
