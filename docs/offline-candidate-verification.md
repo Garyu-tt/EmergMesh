@@ -9,3 +9,13 @@ Obtain the expected commit and digest through a separately trusted acceptance re
 This is a read-only integrity check, not a signature, authorization, content audit, safe extraction tool, or proof of production readiness. Use a stable directory under trusted local control, not a concurrently modified hostile filesystem. Run the normal lab acceptance separately. No live data or network is required. Rollback: revert the verifier and its tests; no runtime or storage changes.
 
 Focused acceptance: `node --test tools/verify-offline-candidate.test.mjs`.
+
+## Extract a verified copy on Windows
+
+In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. In these commands, $archive is the absolute path to the already verified copy and $destination is the absolute path to the empty lab directory.
+
+    $nativeTar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    & $nativeTar -xf $archive -C $destination
+    if ($LASTEXITCODE -ne 0) { throw "Candidate extraction failed: $LASTEXITCODE" }
+
+Run the documented acceptance from the resulting EmergMesh directory, not the tools checkout. Do not retry with another tar after a verification failure.
