@@ -85,6 +85,16 @@ function runLifecycleTests(){
  check("verified cleanup allowed before deadline",cloudCleanup(s,"r1",{...cleanup,now:199}).ok&&!cloudCleanup(s,"r1",{...cleanup,now:199}).deadlineReached);
  check("hold protection required",!cloudCleanup(s,"r1",{...cleanup,protectedArchiveVerified:false}).ok);
  check("reviewed cleanup eligibility",cloudCleanup(s,"r1",cleanup).ok);
+ const beforeCleanup=JSON.stringify(s);
+ for(const [key,value] of [["authorized",false],["authorized","true"],["tenant","t2"],["workspace","w2"],["generation",1],["generation",3],["inventoryVerified",false],["inventoryVerified",1],["independentRequiredRecordsVerified",false],["independentRequiredRecordsVerified","true"],["protectedArchiveVerified",false],["protectedArchiveVerified",1],["now",NaN],["now",Infinity],["now",-Infinity]]){
+  const result=cloudCleanup(s,"r1",{...cleanup,[key]:value});
+  check("cleanup rejects "+key+"="+String(value),result.ok===false&&result.reason==="retention_or_authorization"&&JSON.stringify(s)===beforeCleanup);
+ }
+ for(const now of [199,200,201]){
+  const result=cloudCleanup(s,"r1",{...cleanup,now});
+  check("cleanup deadline boundary "+now,result.ok===true&&result.action==="eligible_for_reviewed_cloud_cleanup"&&result.verifyTrash===true&&result.deadlineReached===(now>=200)&&JSON.stringify(s)===beforeCleanup);
+ }
+ check("cleanup requires existing retired record",!cloudCleanup(s,"missing",cleanup).ok&&!cloudCleanup(s,"r2",cleanup).ok&&JSON.stringify(s)===beforeCleanup);
  return t;
 }
 
