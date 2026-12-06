@@ -33,3 +33,32 @@ test('deterministic output, no mutation, empty access is explicit',()=>{
  f.domains.reverse();f.gateways.reverse();assert.deepEqual(rehearseRecoveryAccess(f),rows);
  f.gateways=[];for(const r of rehearseRecoveryAccess(f)){assert.deepEqual(r.operator,[]);assert.deepEqual(r.agent,[]);}
 });
+
+test('all host dependency masks preserve independent operator and agent paths',()=>{
+ const hosts=['h1','h2','h3'];
+ const domains=[...hosts.map(id=>({id,kind:'host'})),{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}];
+ const gateways=[];
+ for(let mask=1;mask<8;mask++)for(let role=1;role<4;role++){
+  const dependencies=hosts.filter((_,i)=>mask&(1<<i));
+  gateways.push({id:'g'+mask+'-'+role,host:dependencies[0],operator:!!(role&1),agent:!!(role&2),dependencies});
+ }
+ gateways.push({id:'online-only',host:'h1',operator:true,agent:true,dependencies:['h1','core']});
+ const input={domains,gateways};
+ const rows=rehearseRecoveryAccess(input);
+ assert.equal(rows.length,8);
+ const seen=new Set();
+ for(const row of rows){
+  assert.ok(row.failed.includes('core')&&row.failed.includes('vault'));
+  let failedMask=0;
+  for(let i=0;i<hosts.length;i++)if(row.failed.includes(hosts[i]))failedMask|=1<<i;
+  assert.ok(!seen.has(failedMask));seen.add(failedMask);
+  const expectedOperator=[],expectedAgent=[];
+  for(let mask=1;mask<8;mask++)if(!(mask&failedMask)){
+   expectedOperator.push('g'+mask+'-1','g'+mask+'-3');
+   expectedAgent.push('g'+mask+'-2','g'+mask+'-3');
+  }
+  assert.deepEqual(row.operator,expectedOperator);
+  assert.deepEqual(row.agent,expectedAgent);
+ }
+ assert.equal(seen.size,8);
+});
