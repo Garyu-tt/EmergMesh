@@ -31,7 +31,7 @@ function handoverDecision(component,request,now){
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
  if(!request||request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
  const successor=component.operators.find(x=>eligible(x)&&x.id===request.successor);
- if(!successor||!named(request.outgoing)||!component.operators.some(x=>x&&x.id===request.outgoing)||request.outgoing===request.successor)return {ok:false,reason:"successor"};
+ if(!successor||!named(request.outgoing)||component.operators.filter(x=>x?.id===request.outgoing).length!==1||request.outgoing===request.successor)return {ok:false,reason:"successor"};
  const after={...component,operators:component.operators.filter(x=>!x||x.id!==request.outgoing)};
  if(!evaluateExit(after,now).ready)return {ok:false,reason:"remaining_recovery_coverage"};
  return {ok:true,action:"eligible_for_reviewed_handover"};
@@ -90,6 +90,19 @@ function runExitTests(){
  check("sparse recovery dependencies refused",!recoveryOrder([{id:"host",requires:Array(1)}]).ok);
  check("blank recovery id refused",!recoveryOrder([{id:" ",requires:[]}]).ok);
  check("blank dependency id refused",!recoveryOrder([{id:"host",requires:[" "]}]).ok);
+ const duplicate={...c,operators:[...c.operators,{...op("a"),factorDomain:"separate"}]};
+ const blank={...c,operators:[...c.operators,op(" ")]};
+ for(const [name,component,request,ok] of [
+  ["known unique outgoing",c,r,true],
+  ["duplicate outgoing",duplicate,r,false],
+  ["blank outgoing",blank,{...r,outgoing:" "},false],
+  ["unknown outgoing",c,{...r,outgoing:"missing"},false],
+  ["malformed outgoing",c,{...r,outgoing:7},false]
+ ]){
+  const before=JSON.stringify([component,request]);
+  const decision=handoverDecision(component,request,20);
+  check("outgoing identity: "+name,decision.ok===ok&&JSON.stringify([component,request])===before);
+ }
  return tests;
 }
 
