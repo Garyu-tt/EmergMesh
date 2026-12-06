@@ -610,6 +610,26 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('PRAGMA encoding').get().encoding,encoding);
   }finally{db.close()}
  }
+ // Distinct malformed UTF-8 sequences must not be normalized into valid JSON.
+ // The original bytes are verified by injectEncoded before a cold open.
+ for(const target of ['state','result'])for(const [label,bytes] of [
+  ['overlong two-byte',[0xc0,0xaf]],['overlong three-byte',[0xe0,0x80,0xaf]],
+  ['encoded surrogate',[0xed,0xa0,0x80]],['above Unicode maximum',[0xf4,0x90,0x80,0x80]],
+  ['isolated continuation',[0x80]],['truncated sequence',[0xe2,0x82]]
+ ])test('cold reopen refuses '+label+' UTF-8 in '+target,t=>{
+  const path=fixture(t);seedEncoded(path,'UTF-8');
+  const s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   const payload=Buffer.concat([Buffer.from('{"ok":true,"value":"'),Buffer.from(bytes),Buffer.from('"}')]);
+   injectEncoded(db,target==='state'?'control_state':'operations',target==='state'?'payload':'result',payload);
+  }finally{db.close()}
+  const before=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+  assert.deepEqual(readFileSync(path),before);
+ });
  for(const encoding of ['UTF-8','UTF-16le','UTF-16be']){
   const targets=encoding==='UTF-8'?['state','result','id','tenant','kind','actor','consumer']:['state','result','consumer'];
   for(const target of targets)test('reopen refuses malformed '+encoding+' '+target+' without repair',t=>{
