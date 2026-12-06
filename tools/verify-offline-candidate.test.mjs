@@ -152,3 +152,19 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+test('invalid verifier CLI arguments refuse before opening evidence',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-verify-cli-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const dir=join(root,'missing'),commit='a'.repeat(40),sha256='b'.repeat(64);
+ const cases=[[],[dir],[dir,commit],['',commit,sha256],[dir,commit,sha256,'extra'],[dir,commit.toUpperCase(),sha256],[dir,commit+'\n',sha256],[dir,commit,sha256.toUpperCase()],[dir,commit,sha256+'\n'],[dir,'a'.repeat(39),sha256],[dir,'a'.repeat(41),sha256],[dir,'a'.repeat(63),sha256],[dir,'a'.repeat(65),sha256],[dir,commit,'b'.repeat(63)],[dir,commit,'b'.repeat(65)]];
+ const run=args=>spawnSync(process.execPath,[script,...args],{cwd:root,encoding:'utf8',timeout:15000,windowsHide:true});
+ for(const args of cases){
+  const r=run(args);assert.ifError(r.error);assert.equal(r.status,2,r.stderr);assert.equal(r.stdout,'');assert.match(r.stderr,/Usage:/);
+  assert.equal(existsSync(dir),false);
+ }
+ // Valid syntax reaches verification and fails for the missing directory.
+ for(const oid of [commit,'a'.repeat(64)]){
+  const r=run([dir,oid,sha256]);assert.ifError(r.error);assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');assert.match(r.stderr,/ENOENT/);
+ }
+});
