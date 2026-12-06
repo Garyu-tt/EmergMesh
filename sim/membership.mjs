@@ -113,6 +113,19 @@ function runMembershipTests(){
      JSON.stringify(q)===before));
   }
  }
+ // A previously valid proof cannot authorize a second move, even when the
+ // requested destination is ready and the source has been corrected.
+ {
+  const q=JSON.parse(JSON.stringify(p)),entry=q.workloads.find(x=>x.id==="work-0");
+  const first={workload:entry.id,source:entry.node,epoch:entry.epoch,sourceStopped:true,stateVerified:true};
+  const rev=q.revision,epoch=entry.epoch;
+  check("first relocation advances both counters",move(q,entry.id,"node-6",first)&&q.revision===rev+1&&entry.epoch===epoch+1);
+  const before=JSON.stringify(q);
+  check("old proof cannot move to another ready destination",!move(q,entry.id,"node-7",first)&&JSON.stringify(q)===before);
+  check("corrected source cannot revive stale epoch",!move(q,entry.id,"node-7",{...first,source:entry.node})&&JSON.stringify(q)===before);
+  check("fresh epoch cannot revive stale source",!move(q,entry.id,"node-7",{...first,epoch:entry.epoch})&&JSON.stringify(q)===before);
+  check("new proof permits second relocation",move(q,entry.id,"node-7",{...first,source:entry.node,epoch:entry.epoch})&&q.revision===rev+2&&entry.epoch===epoch+2);
+ }
  return tests
 }
 
