@@ -3,8 +3,16 @@ return {devices:[{id:"vm-1",tenant:"t1",kind:"workspace",owner:"u1",epoch:1,onli
 
 function issueGrant(s,issuer,g,now){
 const d=s.devices.find(x=>x.id===g?.target);
-if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(d.id)||!g.id||!g.task||!g.subject||!["human","agent"].includes(g.subjectKind)||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&issuer.actions?.includes(x)))return false;
-s.grants.push({...g,actions:[...new Set(g.actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
+// Validate exactly the dense action list that will be persisted; do not trust caller array methods.
+const input=g?.actions,actions=[];
+if(!Array.isArray(input)||!input.length)return false;
+for(let i=0;i<input.length;i++){
+ const entry=Object.getOwnPropertyDescriptor(input,String(i));
+ if(!entry||!Object.hasOwn(entry,"value"))return false;
+ actions.push(entry.value);
+}
+if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(d.id)||!g.id||!g.task||!g.subject||!["human","agent"].includes(g.subjectKind)||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!actions.every(x=>d.capabilities.includes(x)&&issuer.actions?.includes(x)))return false;
+s.grants.push({...g,actions:[...new Set(actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
 
 function authorize(s,subject,r,env){
 const deny=reason=>({ok:false,reason});
@@ -43,6 +51,17 @@ return ["ram","cpu","disk","gpu"].every(k=>Number.isFinite(w.minimum?.[k])&&Numb
 function runAccessTests(){
 const s=createAccessState(),issuer={valid:true,tenant:"t1",canDelegate:true,targets:["vm-1","laptop-1","personal-1","agent-vm"],actions:["diagnose","repair","screen","input"]},agent={valid:true,id:"a1",tenant:"t1",kind:"agent"},env={now:10,policyFresh:true,targetVerified:true,epoch:1,agentIdentityVerified:true,interactiveApproved:true,changeApproved:true},g={id:"g1",target:"vm-1",subject:"a1",subjectKind:"agent",task:"ticket-1",actions:["diagnose","screen","input","repair"],expires:100},r={session:"s1",grant:"g1",target:"vm-1",task:"ticket-1",action:"input"};const tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
 check("explicit scoped grant",issueGrant(s,issuer,g,10));
+// Caller-owned array methods must not widen the issuer's grant scope.
+const restricted={...issuer,actions:["diagnose"]};
+const forged=["repair"];forged.every=()=>true;
+check("overridden every cannot widen delegation",!issueGrant(s,restricted,{...g,id:"forged-every",actions:forged},10));
+const swapped=["diagnose"];swapped[Symbol.iterator]=function*(){yield "repair"};
+check("validated snapshot ignores overridden iterator",issueGrant(s,restricted,{...g,id:"swapped-iterator",actions:swapped},10)&&s.grants.find(x=>x.id==="swapped-iterator").actions.join(",")==="diagnose");
+const sparse=Array(1);
+check("sparse actions refused",!issueGrant(s,restricted,{...g,id:"sparse",actions:sparse},10));
+let read=false;const accessor=[];Object.defineProperty(accessor,"0",{get(){read=true;return "diagnose"}});
+check("action accessors refused without invocation",!issueGrant(s,restricted,{...g,id:"accessor",actions:accessor},10)&&!read);
+check("deduplicated grant actions preserved",issueGrant(s,restricted,{...g,id:"deduplicated",actions:["diagnose","diagnose"]},10)&&s.grants.find(x=>x.id==="deduplicated").actions.join(",")==="diagnose");
 check("cross tenant delegation denied",!issueGrant(s,issuer,{...g,id:"g2",target:"vm-2"},10));
 check("grant without typed subject refused",!issueGrant(s,issuer,{...g,id:"untyped",subjectKind:undefined},10));
 check("grant with invalid subject kind refused",!issueGrant(s,issuer,{...g,id:"bad-kind",subjectKind:"device"},10));
