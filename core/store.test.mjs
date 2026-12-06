@@ -948,7 +948,7 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
- test('inconsistent inserted journal or outbox row preserves completed delivery on cold retry',t=>{
+ test('inconsistent inserted journal, outbox or state row preserves completed delivery on cold retry',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
   const tables=['control_state','operations','outbox','delivery_receipts'];
@@ -961,15 +961,21 @@ if(process.argv[2]==='race-child'){
    const db=new DatabaseSync(path);
    try{
     before=rows(db);
-    for(const [table,sql] of [
+    for(const [table,sql,reason=/command_journal_inconsistent/] of [
      ['operations',"UPDATE operations SET actor='other' WHERE id=NEW.id"],
      ['operations','UPDATE operations SET result=result||char(0) WHERE id=NEW.id'],
      ['outbox',"UPDATE outbox SET tenant='t2' WHERE id=NEW.id"],
-     ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id']
+     ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+     ...['operations','outbox'].flatMap(table=>[
+      [table,"UPDATE control_state SET payload='{}' WHERE id=1",/command_state_inconsistent/],
+      [table,'UPDATE control_state SET revision=1 WHERE id=1',/command_state_inconsistent/],
+      [table,'UPDATE control_state SET payload=payload||char(0) WHERE id=1',/command_state_inconsistent/],
+      [table,'DELETE FROM control_state WHERE id=1',/command_state_inconsistent/]
+     ])
     ]){
      db.exec('CREATE TRIGGER command_journal_fault AFTER INSERT ON '+table+' BEGIN '+sql+'; END;');
      try{
-      assert.throws(()=>s.execute(actor,next),/command_journal_inconsistent/);
+      assert.throws(()=>s.execute(actor,next),reason);
       assert.deepEqual(rows(db),before);
       assert.equal(s.snapshot().revision,1);
       assert.equal(s.snapshot().state.workspaces.w.active,true);
