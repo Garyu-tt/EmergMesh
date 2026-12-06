@@ -662,15 +662,25 @@ if(process.argv[2]==='race-child'){
    }finally{reopened.close()}
   });
  }
- for(const version of [0,1])test('legacy v'+version+' refuses malformed UTF-8 state before migration',t=>{
-  const path=fixture(t);seedEncoded(path,'UTF-8');
+ for(const version of [0,1])for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])for(const target of ['state','result'])test('legacy v'+version+' refuses malformed '+encoding+' '+target+' before migration',t=>{
+  const path=fixture(t);seedEncoded(path,encoding);
   const db=new DatabaseSync(path);
   try{
    if(version===1)db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
-   injectEncoded(db,'control_state','payload',malformedText('UTF-8','{"value":"','"}'));
+   if(target==='state'){
+    injectEncoded(db,'control_state','payload',malformedText(encoding,'{"value":"','"}'));
+   }else{
+    const args={epoch:1,fenced:true,target:'n2',workspace:'w'};
+    const hash=createHash('sha256').update(JSON.stringify({actor:'admin',args,kind:'move',tenant:'t1'})).digest('hex');
+    db.prepare('UPDATE control_state SET revision=1,payload=? WHERE id=1').run(JSON.stringify({workspaces:{w:{tenant:'t1',owner:'n2',epoch:2,active:true}}}));
+    db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move',hash,'{"ok":true,"epoch":2}',1);
+    db.exec("INSERT INTO outbox VALUES('move','t1','move',1,0)");
+    injectEncoded(db,'operations','result',malformedText(encoding,'{"ok":true,"value":"','"}'));
+   }
+   assert.equal(db.prepare('PRAGMA foreign_key_check').get(),undefined);
   }finally{db.close()}
   const bytes=readFileSync(path);
-  assert.throws(()=>new ControlStore(path,handlers),/invalid_control_state/);
+  assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
   assert.deepEqual(readFileSync(path),bytes);
  });
  // A malformed fingerprint must not be truncated to a valid replay identity.
