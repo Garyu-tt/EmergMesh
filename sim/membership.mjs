@@ -126,6 +126,27 @@ function runMembershipTests(){
   check("fresh epoch cannot revive stale source",!move(q,entry.id,"node-7",{...first,epoch:entry.epoch})&&JSON.stringify(q)===before);
   check("new proof permits second relocation",move(q,entry.id,"node-7",{...first,source:entry.node,epoch:entry.epoch})&&q.revision===rev+2&&entry.epoch===epoch+2);
  }
+ // Retirement requires both literal evidence flags and removal from the voter set.
+ {
+  const copy=()=>JSON.parse(JSON.stringify(p));
+  const evidence={lastCopySafe:true,identityRevoked:true};
+  for(const [key,values] of [["lastCopySafe",[false,undefined,1,"true"]],["identityRevoked",[false,undefined,1,"true"]]]){
+   for(const value of values){
+    const q=copy();check("retirement fixture drain "+key+"/"+String(value),beginDrain(q,"node-6"));
+    const before=JSON.stringify(q);
+    check("retirement rejects "+key+"/"+String(value),!retire(q,"node-6",{...evidence,[key]:value})&&JSON.stringify(q)===before);
+   }
+  }
+  const q=copy();check("retirement fixture voter drain",beginDrain(q,"node-6"));
+  q.voters.push("node-6");
+  const before=JSON.stringify(q);
+  check("drained voter cannot retire",!retire(q,"node-6",evidence)&&JSON.stringify(q)===before);
+  q.voters=q.voters.filter(id=>id!=="node-6");
+  const rev=q.revision,node=q.nodes.find(n=>n.id==="node-6");
+  check("removed voter can retire",retire(q,"node-6",evidence)&&node.state==="retired"&&!node.fresh&&q.revision===rev+1);
+  const after=JSON.stringify(q);
+  check("retirement cannot replay",!retire(q,"node-6",evidence)&&JSON.stringify(q)===after);
+ }
  return tests
 }
 
