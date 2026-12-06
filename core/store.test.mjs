@@ -909,6 +909,35 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
  });
+ for(const phase of ['policy','transition'])test('reentrant command from '+phase+' rolls back and permits retry',t=>{
+  const path=fixture(t);let armed=true,policies=0,transitions=0,s;
+  const command={id:'outer',kind:'increment',expectedRevision:0,args:{}};
+  const nested={...command,id:'nested'};
+  const opts={initial:{count:0},authorize:()=>{
+   policies++;if(armed&&phase==='policy')s.execute(actor,nested);return true;
+  },transition:state=>{
+   transitions++;state.count++;if(armed&&phase==='transition')s.execute(actor,nested);
+   return {ok:true,count:state.count};
+  }};
+  s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  assert.throws(()=>s.execute(actor,command),/within a transaction/);
+  assert.deepEqual(rows(),before);
+  assert.deepEqual([policies,transitions],[1,phase==='transition'?1:0]);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{count:0}});
+  armed=false;
+  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,count:1},revision:1});
+  const after=rows();
+  assert.deepEqual(after.slice(1).map(table=>table.map(row=>row.id)),[['outer'],['outer'],[]]);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,count:1},revision:1});
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{count:1}});
+  assert.deepEqual(rows(),after);
+  assert.deepEqual([policies,transitions],[3,phase==='transition'?2:1]);
+ });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
