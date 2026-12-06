@@ -1,6 +1,6 @@
 function createLifecycle(){return {records:[],journal:[]}}
 
-function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Number.isInteger(p.version)&&p.version>0&&["human","agent"].includes(p.kind)&&["windows","linux"].includes(p.os)&&typeof p.baseDigest==="string"&&p.baseDigest.length>0&&Array.isArray(p.roles)&&p.roles.every(x=>typeof x==="string")&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(p.minimum?.[k])&&Number.isFinite(p.maximum?.[k])&&p.minimum[k]>=0&&p.maximum[k]>=p.minimum[k])&&p.minimum.ram>0&&p.minimum.cpu>0&&p.minimum.disk>0}
+function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Number.isSafeInteger(p.version)&&p.version>0&&["human","agent"].includes(p.kind)&&["windows","linux"].includes(p.os)&&typeof p.baseDigest==="string"&&p.baseDigest.length>0&&Array.isArray(p.roles)&&Array.from(p.roles).every(x=>typeof x==="string"&&x.length>0)&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(p.minimum?.[k])&&Number.isFinite(p.maximum?.[k])&&p.minimum[k]>=0&&p.maximum[k]>=p.minimum[k])&&p.minimum.ram>0&&p.minimum.cpu>0&&p.minimum.disk>0}
 
 function onboard(s,r,p,auth){
  const deny=reason=>({ok:false,reason});
@@ -53,6 +53,13 @@ function runLifecycleTests(){
  check("cross-tenant onboarding denied",!onboard(s,{...r,tenant:"t2"},p,a).ok);
  check("unapproved role denied",!onboard(s,r,{...p,roles:["admin"]},a).ok);
  check("invalid profile denied",!onboard(s,r,{...p,maximum:{...p.maximum,ram:1}},a).ok);
+ for(const version of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1,Infinity])check("invalid profile version "+version,!validProfile({...p,version}));
+ check("maximum safe profile version accepted",validProfile({...p,version:Number.MAX_SAFE_INTEGER}));
+ for(const roles of [Array(1),["office",,"admin"],[""],[null],["office",1]]) {
+  const before=JSON.stringify(s);
+  check("malformed role list refused",!validProfile({...p,roles})&&!onboard(s,r,{...p,roles},a).ok&&JSON.stringify(s)===before);
+ }
+ check("empty explicit role list allowed",validProfile({...p,roles:[]}));
  check("onboard",onboard(s,r,p,a).ok);
  check("retry idempotent",onboard(s,r,p,a).replayed);
  check("changed request conflicts",!onboard(s,{...r,workspace:"w2"},p,a).ok);
