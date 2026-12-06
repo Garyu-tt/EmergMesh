@@ -41,7 +41,7 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
+ if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<1)return false;
  const old=inbox.find(x=>x.id===event.id);
  if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
  inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
@@ -76,6 +76,22 @@ function runFaultTests(){
  check("outbox survives restart",event.id==="move1"&&!event.delivered);
  check("consumer handles repeated delivery",consume(inbox,event)&&consume(inbox,event)&&inbox.length===1);
  check("conflicting duplicate event rejected",!consume(inbox,{...event,tenant:"t2"}));
+
+ // The synthetic producer emits nonempty string IDs, tenants and kinds, and
+ // positive safe-integer revisions. Refuse malformed envelopes before deduplication.
+ const malformed=[
+  ...["id","tenant","kind"].flatMap(key=>[undefined,null,"",0,1,true,[],{}].map(value=>({...event,[key]:value}))),
+  ...[undefined,null,0,-1,1.5,"1",NaN,Infinity,Number.MAX_SAFE_INTEGER+1].map(revision=>({...event,revision})),
+ ];
+ for(const [index,invalid] of malformed.entries()){
+  const fresh=[],before=JSON.stringify(inbox);
+  check("malformed envelope rejected before insertion "+index,!consume(fresh,invalid)&&fresh.length===0);
+  check("malformed envelope rejected before replay "+index,!consume(inbox,invalid)&&JSON.stringify(inbox)===before);
+ }
+ const second={...event,id:"second",revision:2};
+ check("valid envelope accepted after refusals",consume(inbox,second)&&consume(inbox,second)&&inbox.length===2);
+ check("changed kind or revision rejected",!consume(inbox,{...second,kind:"other"})&&!consume(inbox,{...second,revision:3})&&inbox.length===2);
+
  check("wrong revision ack blocked",!acknowledge(recovered,event.id,99));
  check("ack idempotent",acknowledge(recovered,event.id,event.revision)&&acknowledge(recovered,event.id,event.revision)&&recovered.outbox[0].delivered);
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
