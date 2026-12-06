@@ -30,14 +30,14 @@ function health(s,id,now,maxAge=90){
 
 function reconcile(s,id,r,auth){
  const a=s.accounts.find(x=>x.id===id),o=s.observations.find(x=>x.account===id);
- if(!a||!a.enabled||!r||!r.id||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth.workspaces,a.workspace)||!hasScope(auth.actions,"sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
+ if(!a||!a.enabled||!r||typeof r.id!=="string"||!r.id.trim()||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth.workspaces,a.workspace)||!hasScope(auth.actions,"sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
  if(!o||o.revision!==a.revision||o.time>r.now||r.now-o.time>90||o.call!=="idle")return {ok:false,reason:"active_or_unknown_call"};
  if(s.changes.some(x=>x.account===id&&x.state==="pending"))return {ok:false,reason:"pending"};
  s.changes.push({id:r.id,account:id,revision:r.revision,state:"pending"});return {ok:true,action:"eligible_for_scoped_apply"}
 }
 
-function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth.actions,"sip.manage")||!hasScope(auth.workspaces,a.workspace))return false;a.enabled=false;a.revision++;return true}
+function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth.actions,"sip.manage")||!hasScope(auth.workspaces,a.workspace))return false;if(!a.enabled)return true;a.enabled=false;a.revision++;return true}
 
 function runSipTests(){
  const s=createSip(),auth={verified:true,tenant:"t1",actions:["sip.manage","sip.apply"],workspaces:["w1"]},a={id:"a1",tenant:"t1",principal:"u1",workspace:"w1",provider:"p1",secretRef:"vault-ref-1",mode:"direct"},tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
@@ -55,6 +55,11 @@ function runSipTests(){
  check("healthy verified",observe(s,{...o,time:13,media:"healthy"})&&health(s,"a1",13)==="healthy");
  check("old health unknown",health(s,"a1",200)==="unknown");
  const r={id:"c1",revision:1,targetVerified:true,secretAvailable:true,ownershipVerified:true,rollbackVerified:true,now:14};
+ for(const [name,badId] of [["numeric",1],["boolean",true],["object",{}],["array",["c1"]],["blank","  "],["empty",""],["null",null],["undefined",undefined],["symbol",Symbol("id")]]){
+  const before=JSON.stringify(s);
+  const result=reconcile(s,"a1",{...r,id:badId,now:13},auth);
+  check("reject "+name+" change ID before mutation",!result.ok&&result.reason==="authority_or_recovery"&&JSON.stringify(s)===before);
+ }
  check("active call blocks change",observe(s,{...o,time:14,call:"active"})&&!reconcile(s,"a1",r,auth).ok);
  check("unknown call blocks change",observe(s,{...o,time:15,call:"unknown"})&&!reconcile(s,"a1",{...r,now:15},auth).ok);
  check("idle allows reviewed apply",observe(s,{...o,time:16})&&reconcile(s,"a1",{...r,now:16},auth).ok);
@@ -80,6 +85,12 @@ function runSipTests(){
   check("malformed scope apply "+i,!reconcile(lab,"a1",r,bad).ok&&JSON.stringify(lab)===before);
   check("malformed scope revoke "+i,!revoke(lab,"a1",bad)&&JSON.stringify(lab)===before);
  }
+ const revoked=JSON.stringify(s);
+ check("authorized repeat revoke is idempotent",revoke(s,"a1",auth)&&JSON.stringify(s)===revoked);
+ check("foreign repeat revoke is denied",!revoke(s,"a1",{...auth,tenant:"t2"})&&JSON.stringify(s)===revoked);
+ check("unverified repeat revoke is denied",!revoke(s,"a1",{...auth,verified:false})&&JSON.stringify(s)===revoked);
+ check("out of scope repeat revoke is denied",!revoke(s,"a1",{...auth,workspaces:["w2"]})&&JSON.stringify(s)===revoked);
+ check("repeat revoke without action is denied",!revoke(s,"a1",{...auth,actions:["sip.apply"]})&&JSON.stringify(s)===revoked);
  return tests
 }
 
