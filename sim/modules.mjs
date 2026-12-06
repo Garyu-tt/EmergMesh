@@ -1,7 +1,18 @@
+import {isProxy} from "node:util/types";
 function createRegistry(){return {modules:[],journal:[]}}
 
+// Manifest arrays are JSON-style dense own data, not executable collection interfaces.
+function manifestArray(a){
+ if(isProxy(a)||!Array.isArray(a)||Object.getPrototypeOf(a)!==Array.prototype||Reflect.ownKeys(a).length!==a.length+1)return false;
+ for(let i=0;i<a.length;i++){
+  const d=Object.getOwnPropertyDescriptor(a,String(i));
+  if(!d||!d.enumerable||!Object.hasOwn(d,"value")||typeof d.value!=="string"||!d.value.length)return false;
+ }
+ return true;
+}
+
 function validManifest(m){
- return !!m&&typeof m.id==="string"&&/^[a-z][a-z0-9.-]{0,80}$/.test(m.id)&&Number.isSafeInteger(m.version)&&m.version>0&&Number.isSafeInteger(m.api)&&m.api>0&&typeof m.digest==="string"&&/^sha256:[a-f0-9]{64}$/.test(m.digest)&&Array.isArray(m.provides)&&m.provides.length>0&&Array.isArray(m.requires)&&Array.isArray(m.permissions)&&[...m.provides,...m.requires,...m.permissions].every(x=>typeof x==="string"&&x.length>0)&&new Set(m.provides).size===m.provides.length&&!m.requires.some(x=>m.provides.includes(x));
+ return !!m&&typeof m.id==="string"&&/^[a-z][a-z0-9.-]{0,80}$/.test(m.id)&&Number.isSafeInteger(m.version)&&m.version>0&&Number.isSafeInteger(m.api)&&m.api>0&&typeof m.digest==="string"&&/^sha256:[a-f0-9]{64}$/.test(m.digest)&&manifestArray(m.provides)&&m.provides.length>0&&manifestArray(m.requires)&&manifestArray(m.permissions)&&new Set(m.provides).size===m.provides.length&&!m.requires.some(x=>m.provides.includes(x));
 }
 
 function planInstall(s,m,policy,e){
@@ -60,6 +71,19 @@ function runModuleTests(){
  check("API incompatible blocked",!stage(s,{...m,api:2},p,e).ok);
  check("privilege expansion blocked",!stage(s,{...m,permissions:["root"]},p,e).ok);
  check("dependency missing blocked",!stage(s,{...m,requires:["network"]},p,e).ok);
+ let manifestReads=0;
+ for(const field of ["provides","requires","permissions"]){
+  const value=field==="provides"?"workspace.start":field==="requires"?"network":"root";
+  const accessor=Object.defineProperty([value],"0",{enumerable:true,get(){manifestReads++;return value}});
+  const override=Object.assign([value],{every:()=>true,some:()=>false});
+  const iterable=Object.assign([value],{[Symbol.iterator]:function*(){yield "workspace.start"}});
+  const inherited=Object.setPrototypeOf([value],Object.create(Array.prototype));
+  for(const [label,array] of [["accessor",accessor],["method override",override],["iterator override",iterable],["custom prototype",inherited],["hole",Array(1)]]){
+   const before=JSON.stringify(s);
+   check("manifest "+field+" "+label+" rejected",!stage(s,{...m,[field]:array},p,e).ok&&JSON.stringify(s)===before);
+  }
+ }
+ check("manifest accessor was not invoked",manifestReads===0);
  check("stage verified module",stage(s,m,p,e).ok);
  check("staged not active",s.modules[0].state==="staged");
  check("canary required",!activate(s,"compute",1,{...a,canaryVerified:false}));
