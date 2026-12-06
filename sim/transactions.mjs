@@ -6,7 +6,11 @@ function canonical(v){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
  if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";
- if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype)return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
+ if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype){
+  const fields=Object.getOwnPropertyDescriptors(v),keys=Reflect.ownKeys(fields);
+  if(keys.some(k=>typeof k!=="string"||!fields[k].enumerable||!Object.hasOwn(fields[k],"value")))throw Error("non_json_value");
+  return "{"+keys.sort().map(k=>JSON.stringify(k)+":"+canonical(fields[k].value)).join(",")+"}";
+ }
  throw Error("non_json_value")
 }
 
@@ -72,6 +76,17 @@ function runFaultTests(){
  const bad=prepare(recovered,request("bad","test",{},recovered.revision),state=>{state.counter=99;throw Error("fault")});
  check("transition exception has no partial state",!bad.ok&&recovered.state.counter===0);
  check("non-json input rejected",!prepare(recovered,request("bad2","test",{x:undefined},recovered.revision),freeze).ok);
+ let invoked=0;
+ const accessor={};Object.defineProperty(accessor,"x",{enumerable:true,get(){invoked++;return 1}});
+ const hidden={};Object.defineProperty(hidden,"toJSON",{value(){invoked++;return {x:2}}});
+ const symbolic={[Symbol("hidden")]:1};
+ for(const [name,args] of [["accessor",accessor],["hidden toJSON",hidden],["symbol",symbolic]]){
+  const before=copy(recovered);
+  check(name+" rejected before transition",prepare(recovered,request("bad-record","test",args,recovered.revision),()=>{invoked++;return {ok:true}}).reason==="invalid_payload");
+  check(name+" leaves state intact",JSON.stringify(recovered)===JSON.stringify(before)&&invoked===0);
+ }
+ check("accessor transition result rejected",prepare(recovered,request("bad-result","test",{},recovered.revision),()=>({ok:true,nested:accessor})).reason==="transition_failed"&&invoked===0);
+ check("plain record remains valid",prepare(recovered,request("good-record","test",{x:1},recovered.revision),()=>({ok:true})).ok);
  const inbox=[],event=recovered.outbox[0];
  check("outbox survives restart",event.id==="move1"&&!event.delivered);
  check("consumer handles repeated delivery",consume(inbox,event)&&consume(inbox,event)&&inbox.length===1);
