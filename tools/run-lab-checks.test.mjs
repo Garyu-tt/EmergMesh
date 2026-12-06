@@ -222,3 +222,16 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('synchronous launcher exceptions retain fail-closed evidence at every stage',()=>{
+ for(let stage=0;stage<7;stage++)for(const [thrown,kind] of [[Error('launcher threw'),'launch'],[null,'launch'],[Object.assign(Error('timed out'),{code:'ETIMEDOUT'}),'timeout']]){
+  let calls=0,tick=0;const reports=[],logs=[],errors=[];
+  const status=runAcceptance({runStage:()=>{if(calls++===stage)throw thrown;return {status:0}},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(status,1);assert.equal(calls,stage+1);assert.equal(reports.length,1);
+  const report=reports[0];assert.equal(report.exitCode,1);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(stage).fill('pass'),'fail',...Array(6-stage).fill('not_run')]);
+  assert.equal(report.stages[stage].failureKind,kind);assert.equal(report.stages[stage].durationMs,1);
+  assert.ok(report.stages.slice(stage+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.equal(errors.length,1);assert.match(errors[0],/^FAILED: /);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+});
