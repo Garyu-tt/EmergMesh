@@ -89,6 +89,44 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('nested nonplain objects cannot alias durable JSON or invoke toJSON',t=>{
+  const path=fixture(t);let hooks=0,malformed=null,target='state';
+  class Foreign {toJSON(){hooks++;return {value:1}}}
+  const values=[new Date(0),new Map([['x',1]]),new Set([1]),new Uint8Array([1]),Object.create(null),new Foreign(),new Number(1)];
+  const initial={nested:[{value:0}]};
+  const opts={authorize:()=>true,transition:state=>{
+   state.nested=[{value:target==='state'&&malformed?malformed:1}];
+   return {ok:true,nested:[{value:target==='result'&&malformed?malformed:1}]};
+  }};
+  for(const value of values){
+   assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
+   const db=new DatabaseSync(path);try{
+    assert.deepEqual(meta(db),[0,0]);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   }finally{db.close()}
+  }
+  const command={id:'nonplain-values',kind:'check',expectedRevision:0,args:{}};
+  const s=new ControlStore(path,{...opts,initial});
+  try{
+   const db=new DatabaseSync(path,{readOnly:true});try{
+    const tables=['control_state','operations','outbox','delivery_receipts'];
+    const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+    const before=rows();
+    for(target of ['state','result'])for(malformed of values){
+     assert.throws(()=>s.execute(actor,command),/invalid_json/);
+     assert.deepEqual(rows(),before);
+     assert.deepEqual(s.snapshot(),{revision:0,state:initial});
+     assert.deepEqual(s.pending(),[]);
+    }
+   }finally{db.close()}
+   assert.equal(hooks,0);malformed=null;
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,nested:[{value:1}]},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{nested:[{value:1}]}});
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,nested:[{value:1}]},revision:1});
+  assert.equal(reopened.pending().length,1);assert.equal(hooks,0);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
