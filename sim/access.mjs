@@ -13,7 +13,7 @@ if(subject?.valid!==true||!subject.id||!["human","agent"].includes(subject.kind)
 if(subject.tenant!==d.tenant||g.tenant!==d.tenant||g.subject!==subject.id||g.subjectKind!==subject.kind||g.target!==d.id||g.task!==r.task||!g.actions.includes(r.action)||!d.capabilities.includes(r.action))return deny("scope");
 if(g.revoked||env.now>=g.expires||env.policyFresh!==true||env.targetVerified!==true||env.epoch!==d.epoch||g.epoch!==d.epoch||!d.online)return deny("stale_or_unavailable");
 if(subject.kind==="agent"&&env.agentIdentityVerified!==true)return deny("agent_identity");
-if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.task===r.task&&env.consent.session===r.session&&env.consent.actions?.includes(r.action)&&env.consent.expires>env.now))return deny("personal_consent");
+if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.subjectKind===subject.kind&&env.consent.task===r.task&&env.consent.session===r.session&&env.consent.actions?.includes(r.action)&&env.consent.expires>env.now))return deny("personal_consent");
 if(["screen","input"].includes(r.action)&&d.kind!=="agent_workspace"&&d.owner!==subject.id&&env.interactiveApproved!==true)return deny("interactive_approval");
 if(r.action==="repair"&&env.changeApproved!==true)return deny("change_approval");
 if(r.action==="input"&&s.sessions.some(x=>x.target===d.id&&x.id!==r.session&&x.active&&x.input))return deny("input_busy");
@@ -65,8 +65,18 @@ check("corporate diagnostics independent of guest VM",openSession(s,agent,{...r,
 check("personal grant",issueGrant(s,issuer,{...g,id:"g4",target:"personal-1",actions:["screen"]},10));
 const pr={...r,session:"s4",grant:"g4",target:"personal-1",action:"screen"};
 check("personal requires explicit consent",!openSession(s,agent,pr,env).ok);
-const consent={active:true,owner:"u1",target:"personal-1",subject:"a1",task:"ticket-1",session:"s4",actions:["screen"],expires:50};
+const consent={active:true,owner:"u1",target:"personal-1",subject:"a1",subjectKind:"agent",task:"ticket-1",session:"s4",actions:["screen"],expires:50};
+check("untyped consent refused",!openSession(s,agent,pr,{...env,consent:{...consent,subjectKind:undefined}}).ok);
+check("human consent cannot authorize agent",!openSession(s,agent,pr,{...env,consent:{...consent,subjectKind:"human"}}).ok);
 check("personal scoped consent",openSession(s,agent,pr,{...env,consent}).ok);
+const auditBefore=s.journal.length;
+check("changed consent kind refuses continued use",!execute(s,agent,pr,{...env,consent:{...consent,subjectKind:"human"}}).ok&&s.journal.length===auditBefore);
+check("missing consent kind refuses continued use",!execute(s,agent,pr,{...env,consent:{...consent,subjectKind:undefined}}).ok&&s.journal.length===auditBefore);
+check("separate same-id human grant",issueGrant(s,issuer,{...g,id:"personal-human",target:"personal-1",subjectKind:"human",actions:["screen"]},10));
+const hr={...pr,grant:"personal-human",session:"human-personal"};
+const hc={...consent,session:hr.session};
+check("human with matching ID cannot consume agent consent",!openSession(s,{...agent,kind:"human"},hr,{...env,consent:hc}).ok);
+check("human can use explicitly human consent",openSession(s,{...agent,kind:"human"},hr,{...env,consent:{...hc,subjectKind:"human"}}).ok);
 check("withdrawn consent blocks continued use",!execute(s,agent,pr,{...env,consent:{...consent,active:false}}).ok);
 check("own agent workspace grant",issueGrant(s,issuer,{...g,id:"g5",target:"agent-vm",actions:["input"]},10));
 check("agent workspace same session interface",openSession(s,agent,{...r,session:"s5",grant:"g5",target:"agent-vm"},env).ok);
