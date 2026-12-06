@@ -86,7 +86,7 @@ function projection(s,tenant){
  const nodes=[],edges=[],add=(id,type,props={})=>nodes.push({id,type,...props}),edge=(from,to,type)=>edges.push({from,to,type});
  add("tenant:"+tenant,"tenant");
  for(const r of s.life.records.filter(x=>x.tenant===tenant)){
- const id="workspace:"+r.workspace,person="principal:"+r.principal;
+ const id="workspace:"+r.workspace,person="principal:"+r.kind+":"+r.principal;
  if(!nodes.some(n=>n.id===person))add(person,r.kind);add(id,"workspace",{state:r.state,generation:r.generation});edge(person,id,"owns");edge(id,"tenant:"+tenant,"belongs_to");
  const w=s.pool.workloads.find(x=>x.id===r.workspace);if(w){const host="node:"+w.node;if(!nodes.some(n=>n.id===host))add(host,"node_ref");edge(id,host,"assigned_to")}
  for(const a of s.sip.accounts.filter(a=>a.workspace===r.workspace&&a.tenant===tenant)){add("sip:"+a.id,"sip",{enabled:a.enabled});edge("sip:"+a.id,id,"assigned_to")}
@@ -143,6 +143,18 @@ function runIntegrationTests(){
  const graph=projection(s,"t1");
  check("projection endpoints valid",graph.edges.every(e=>graph.nodes.some(n=>n.id===e.from)&&graph.nodes.some(n=>n.id===e.to)));
  check("graph does not expose secret refs",!JSON.stringify(graph).includes("secretRef"));
+ // A retired identity may share its textual ID with a subsequently enrolled principal of another kind.
+ const history=createMesh();
+ history.life.records.push(
+  {workspace:"old",tenant:"t1",principal:"shared",kind:"human",state:"retired",generation:2},
+  {workspace:"new",tenant:"t1",principal:"shared",kind:"agent",state:"active",generation:1},
+  {workspace:"foreign",tenant:"t2",principal:"shared",kind:"human",state:"active",generation:1});
+ const typed=projection(history,"t1");
+ check("historical human and agent principal nodes are distinct",typed.nodes.some(n=>n.id==="principal:human:shared"&&n.type==="human")&&typed.nodes.some(n=>n.id==="principal:agent:shared"&&n.type==="agent"));
+ check("historical human owns only its workspace",typed.edges.some(e=>e.from==="principal:human:shared"&&e.to==="workspace:old"&&e.type==="owns")&&!typed.edges.some(e=>e.from==="principal:human:shared"&&e.to==="workspace:new"));
+ check("current agent owns only its workspace",typed.edges.some(e=>e.from==="principal:agent:shared"&&e.to==="workspace:new"&&e.type==="owns")&&!typed.edges.some(e=>e.from==="principal:agent:shared"&&e.to==="workspace:old"));
+ check("typed projection excludes foreign workspace",!typed.nodes.some(n=>n.id==="workspace:foreign")&&!typed.edges.some(e=>e.to==="workspace:foreign"));
+ check("typed projection has unique nodes and valid endpoints",new Set(typed.nodes.map(n=>n.id)).size===typed.nodes.length&&typed.edges.every(e=>typed.nodes.some(n=>n.id===e.from)&&typed.nodes.some(n=>n.id===e.to)));
  return tests
 }
 
