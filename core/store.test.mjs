@@ -965,7 +965,15 @@ if(process.argv[2]==='race-child'){
      ['operations',"UPDATE operations SET actor='other' WHERE id=NEW.id"],
      ['operations','UPDATE operations SET result=result||char(0) WHERE id=NEW.id'],
      ['outbox',"UPDATE outbox SET tenant='t2' WHERE id=NEW.id"],
-     ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id']
+     ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+     ['operations',"UPDATE operations SET tenant='other' WHERE id=NEW.id"],
+     ['operations',"UPDATE operations SET kind='other' WHERE id=NEW.id"],
+     ['operations',"UPDATE operations SET fingerprint='other' WHERE id=NEW.id"],
+     ['operations','UPDATE operations SET revision=NEW.revision+1 WHERE id=NEW.id'],
+     ['operations','UPDATE operations SET result=CAST(result AS BLOB) WHERE id=NEW.id'],
+     ['outbox',"UPDATE outbox SET kind='other' WHERE id=NEW.id"],
+     ['outbox','UPDATE outbox SET revision=NEW.revision+1 WHERE id=NEW.id'],
+     ['outbox','DELETE FROM outbox WHERE id=NEW.id']
     ]){
      db.exec('CREATE TRIGGER command_journal_fault AFTER INSERT ON '+table+' BEGIN '+sql+'; END;');
      try{
