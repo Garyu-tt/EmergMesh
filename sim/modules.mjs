@@ -60,6 +60,25 @@ function runModuleTests(){
  check("API incompatible blocked",!stage(s,{...m,api:2},p,e).ok);
  check("privilege expansion blocked",!stage(s,{...m,permissions:["root"]},p,e).ok);
  check("dependency missing blocked",!stage(s,{...m,requires:["network"]},p,e).ok);
+ // Every activation proof must be an explicit true, bound to the staged digest.
+ {
+  const isolated=createRegistry();
+  check("evidence matrix stages",stage(isolated,m,p,e).ok);
+  const before=JSON.stringify(isolated);
+  for(const field of ["approved","healthVerified","canaryVerified","policyRechecked","dependenciesRechecked","activeOperationsSafe"]){
+   for(const value of [false,undefined,null,1,"true"]){
+    check("activation rejects "+field+"="+String(value),!activate(isolated,m.id,m.version,{...a,[field]:value})&&JSON.stringify(isolated)===before);
+   }
+  }
+  for(const value of [undefined,null,"sha256:"+"b".repeat(64)]){
+   check("activation rejects unbound digest "+String(value),!activate(isolated,m.id,m.version,{...a,digest:value})&&JSON.stringify(isolated)===before);
+  }
+  check("activation rejects absent evidence",!activate(isolated,m.id,m.version,undefined)&&JSON.stringify(isolated)===before);
+  check("activation rejects wrong version",!activate(isolated,m.id,m.version+1,a)&&JSON.stringify(isolated)===before);
+  check("activation succeeds after refusal",activate(isolated,m.id,m.version,a)&&isolated.modules[0].state==="active"&&isolated.journal.length===2);
+  const after=JSON.stringify(isolated);
+  check("activation does not duplicate journal",!activate(isolated,m.id,m.version,a)&&JSON.stringify(isolated)===after);
+ }
  check("stage verified module",stage(s,m,p,e).ok);
  check("staged not active",s.modules[0].state==="staged");
  check("canary required",!activate(s,"compute",1,{...a,canaryVerified:false}));
