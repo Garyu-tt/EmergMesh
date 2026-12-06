@@ -190,6 +190,15 @@ function runLayerTests(){
  check("proxy refusals leave valid evidence unchanged",JSON.stringify([s,t,p])===stableBefore);
  const retry=restorePlan(s,t,p);
  check("clean retry after late refusals",retry.ok&&retry.bytes===25&&JSON.stringify(retry.missing)===JSON.stringify(["delta2","machine-state"]));
+ // Read-only records with null prototypes are still valid own-data evidence.
+ const readOnly=record=>Object.freeze(Object.assign(Object.create(null),record));
+ const immutableSpec=readOnly({...s,objects:Object.freeze(s.objects.map(readOnly))});
+ const immutableTarget=readOnly({...t,baseDigests:Object.freeze([...t.baseDigests]),verifiedObjects:Object.freeze([...t.verifiedObjects])});
+ const immutableProof=readOnly(p);
+ const immutableResult=restorePlan(immutableSpec,immutableTarget,immutableProof);
+ check("frozen own-data restore evidence accepted",immutableResult.ok&&immutableResult.bytes===25&&JSON.stringify(immutableResult.missing)===JSON.stringify(["delta2","machine-state"]));
+ check("frozen own-data restore remains repeatable",JSON.stringify(restorePlan(immutableSpec,immutableTarget,immutableProof))===JSON.stringify(immutableResult));
+ check("frozen own-data restore cannot bypass stale ownership",restorePlan(immutableSpec,immutableTarget,readOnly({...p,ownerEpoch:1})).reason==="exclusive_ownership_required");
  return tests;
 }
 
