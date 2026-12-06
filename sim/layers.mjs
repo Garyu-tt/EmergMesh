@@ -240,6 +240,28 @@ function runLayerTests(){
  }
  const cleanFrozenRetry=restorePlan(frozenSpec,frozenTarget,frozenProof);
  check("frozen clean retry after late descriptor denial",JSON.stringify(cleanFrozenRetry)===JSON.stringify(frozenPlan));
+ // Proof fields are exact typed values, not truthy or coercible evidence.
+ let coercions=0;
+ const coercible=Object.freeze({[Symbol.toPrimitive](){coercions++;return true}});
+ const fullyCached={...t,verifiedObjects:s.objects.map(o=>o.digest)};
+ for(const [key,reason] of [
+  ["manifestVerified","unverified_checkpoint"],["consistentCheckpoint","unverified_checkpoint"],
+  ["keysAvailable","identity_or_keys_unavailable"],["machineStateVerified","identity_or_keys_unavailable"],
+  ["sourceFenced","exclusive_ownership_required"],["destinationGrant","exclusive_ownership_required"]
+ ]){
+  for(const value of [1,"true",new Boolean(true),[],{},coercible,NaN,null,undefined]){
+   const result=restorePlan(s,fullyCached,{...p,[key]:value});
+   check("non-boolean proof "+key+" "+tests.length,result.ok===false&&result.reason===reason&&Object.keys(result).length===2&&coercions===0);
+  }
+ }
+ for(const [key,reason] of [["generation","unverified_checkpoint"],["ownerEpoch","exclusive_ownership_required"]]){
+  for(const value of [String(p[key]),BigInt(p[key]),new Number(p[key]),coercible,NaN]){
+   const result=restorePlan(s,fullyCached,{...p,[key]:value});
+   check("non-numeric proof "+key+" "+tests.length,result.ok===false&&result.reason===reason&&Object.keys(result).length===2&&coercions===0);
+  }
+ }
+ const typedRetry=restorePlan(s,fullyCached,p);
+ check("typed proof clean retry",typedRetry.ok&&typedRetry.bytes===0&&typedRetry.missing.length===0&&coercions===0);
  return tests;
 }
 
