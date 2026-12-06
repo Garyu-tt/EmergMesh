@@ -34,7 +34,7 @@ function reconcile(s,id,r,auth){
  s.changes.push({id:r.id,account:id,revision:r.revision,state:"pending"});return {ok:true,action:"eligible_for_scoped_apply"}
 }
 
-function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace))return false;a.enabled=false;a.revision++;return true}
+function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace))return false;if(!a.enabled)return true;a.enabled=false;a.revision++;return true}
 
 function runSipTests(){
  const s=createSip(),auth={verified:true,tenant:"t1",actions:["sip.manage","sip.apply"],workspaces:["w1"]},a={id:"a1",tenant:"t1",principal:"u1",workspace:"w1",provider:"p1",secretRef:"vault-ref-1",mode:"direct"},tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
@@ -59,6 +59,12 @@ function runSipTests(){
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
+ const revoked=JSON.stringify(s);
+ check("authorized repeat revoke is idempotent",revoke(s,"a1",auth)&&JSON.stringify(s)===revoked);
+ check("foreign repeat revoke is denied",!revoke(s,"a1",{...auth,tenant:"t2"})&&JSON.stringify(s)===revoked);
+ check("unverified repeat revoke is denied",!revoke(s,"a1",{...auth,verified:false})&&JSON.stringify(s)===revoked);
+ check("out of scope repeat revoke is denied",!revoke(s,"a1",{...auth,workspaces:["w2"]})&&JSON.stringify(s)===revoked);
+ check("repeat revoke without action is denied",!revoke(s,"a1",{...auth,actions:["sip.apply"]})&&JSON.stringify(s)===revoked);
  return tests
 }
 
