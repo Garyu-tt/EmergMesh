@@ -53,6 +53,17 @@ function runModuleTests(){
  const s=createRegistry(),tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
  const digest="sha256:"+"a".repeat(64),m={id:"compute",version:1,api:1,digest,provides:["workspace.start"],requires:[],permissions:["vm.start"]},p={apiVersions:[1],allowedPermissions:["vm.start"]},e={signatureVerified:true,digestVerified:true,metadataFresh:true,publisherApproved:true,artifactDigest:digest,backupVerified:true,rollbackVerified:true};
  const a={approved:true,digest,healthVerified:true,canaryVerified:true,policyRechecked:true,dependenciesRechecked:true,activeOperationsSafe:true};
+ // Manifest scalar validation must not coerce values or accept unsafe versions.
+ for(const key of ['version','api']){
+  for(const value of [0,-1,1.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,'1',true,null,undefined])
+   check("invalid manifest "+key+": "+String(value),!validManifest({...m,[key]:value}));
+  for(const value of [1,Number.MAX_SAFE_INTEGER])
+   check("valid manifest "+key+": "+value,validManifest({...m,[key]:value}));
+ }
+ for(const id of ['', 'A','1a','a/b','a\n','a'.repeat(82)])
+  check("invalid manifest id: "+JSON.stringify(id),!validManifest({...m,id}));
+ for(const id of ['a','a'.repeat(81)])
+  check("valid manifest id length: "+id.length,validManifest({...m,id}));
  check("unsigned blocked",!stage(s,m,p,{...e,signatureVerified:false}).ok);
  check("artifact digest mismatch blocked",!stage(s,m,p,{...e,artifactDigest:"other"}).ok);
  check("expired metadata blocked",!stage(s,m,p,{...e,metadataFresh:false}).ok);
