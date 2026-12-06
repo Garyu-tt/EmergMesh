@@ -45,7 +45,12 @@ export function reserveDelivery(db,verify,event,consumer){
   if(!e)return rejected();
   if(e.delivered===1)return {ok:true,state:'delivered'};
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
-  db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer);
+  if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
+   throw Error('outbox_receipt_invariant');
+  // Verify exact SQL storage before Node can truncate embedded NUL in TEXT.
+  if(!db.prepare("SELECT 1 FROM delivery_receipts WHERE id COLLATE BINARY=? AND typeof(consumer)='text' AND consumer COLLATE BINARY=? AND receipt_digest IS NULL").get(e.id,consumer)||
+   !db.prepare("SELECT 1 FROM outbox WHERE id COLLATE BINARY=? AND tenant COLLATE BINARY=? AND kind COLLATE BINARY=? AND revision=? AND delivered=0").get(snapshot.id,snapshot.tenant,snapshot.kind,snapshot.revision))
+   throw Error('outbox_receipt_invariant');
   return {ok:true,state:'reserved'};
  });
 }
