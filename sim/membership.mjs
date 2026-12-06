@@ -19,7 +19,7 @@ function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&
 
 function schedule(p,w){
  if(!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||!Array.isArray(w.requires)||p.workloads.some(x=>x.id===w.id))return null;
- const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
+ const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||(a.n.id<b.n.id?-1:a.n.id>b.n.id?1:0));
  if(!choices.length)return null;
  const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],node:id,epoch:1});p.revision++;return id
 }
@@ -62,6 +62,22 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+ // Equal load must be ordered by opaque ID, not host collation or input order.
+ const ids=["z","a","A","ä","a\u0308"];
+ const expected=ids.slice().sort()[0];
+ for(let i=0;i<ids.length;i++)for(let j=0;j<ids.length;j++){
+  if(i===j)continue;
+  const q=createPool();
+  const pair=[ids[i],ids[j]];
+  for(const id of pair){
+   if(!invite(q,"ticket-"+id,["compute"],100)||!join(q,{...req(id),id,invite:"ticket-"+id},1)||!ready(q,id,{checksPassed:true,identity:"key-"+id}))throw Error("tie setup");
+  }
+  check("stable opaque-ID tie "+i+"/"+j,schedule(q,w("tie"))===pair.slice().sort()[0]);
+ }
+ const q=createPool();
+ for(const id of ids){if(!invite(q,"ticket-"+id,["compute"],100)||!join(q,{...req(id),id,invite:"ticket-"+id},1)||!ready(q,id,{checksPassed:true,identity:"key-"+id}))throw Error("tie setup")}
+ check("stable tie among all IDs",schedule(q,w("first"))===expected);
+ check("lower load takes precedence over ID",schedule(q,w("second"))===ids.filter(id=>id!==expected).sort()[0]);
  return tests
 }
 
