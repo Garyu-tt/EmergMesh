@@ -152,3 +152,18 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+// A commit ID is at most 64 hex digits; diagnostic output is bounded too.
+test('refuses excessive embedded-commit probe output on either pipe',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t),bin=join(f.dir,'bin');mkdirSync(bin);
+ const before=readFileSync(f.manifest);
+ const shim=join(bin,'git');
+ for(const stream of ['stdout','stderr']){
+  writeFileSync(shim,`#!${process.execPath}\nprocess.${stream}.write(' '.repeat(128*1024));\nprocess.stdout.write(${JSON.stringify(f.commit+'\n')});\n`,{mode:0o700});
+  f.refuse(f.run(undefined,undefined,{env:{...process.env,PATH:bin}}),/ENOBUFS/);
+  assert.deepEqual(readFileSync(f.manifest),before);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
