@@ -36,6 +36,21 @@ function runPowerTests(){
  const u2={...u,id:"u2",tenant:"t2"},r2={id:"c",workspace:"w2",action:"restart"},e2={...e,owner:"n2"};
  check("movable restart requires grant",!requestPower(s,u2,r2,e2).ok);
  check("movable restart with grant",requestPower(s,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+ // Force-restart requires explicit boolean consent, including on replay.
+ const force=powerState(),request={id:"force",workspace:"w1",action:"force_restart"};
+ const untouched=JSON.stringify(force);
+ for(const [label,confirmed] of [["missing",undefined],["false",false],["one",1],["string","true"],["object",{}],["null",null]]){
+  const denied=requestPower(force,u,{...request,confirmed},e);
+  check("force confirmation rejects "+label,denied.ok===false&&denied.reason==="confirmation_required"&&JSON.stringify(force)===untouched);
+ }
+ check("explicit force confirmation accepted",requestPower(force,u,{...request,confirmed:true},e).status==="queued");
+ const queued=JSON.stringify(force);
+ for(const confirmed of [undefined,false,1,"true",{},null]){
+  const denied=requestPower(force,u,{...request,confirmed},e);
+  check("force replay still requires explicit consent "+String(confirmed),denied.ok===false&&denied.reason==="confirmation_required"&&JSON.stringify(force)===queued);
+ }
+ check("force replay still requires capability",requestPower(force,{...u,capabilities:[]},{...request,confirmed:true},e).reason==="not_authorized"&&JSON.stringify(force)===queued);
+ check("confirmed force replay leaves queue unchanged",requestPower(force,u,{...request,confirmed:true},e).replayed===true&&JSON.stringify(force)===queued);
  return tests;
 }
 
