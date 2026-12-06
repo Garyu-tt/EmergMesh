@@ -59,6 +59,22 @@ function runSipTests(){
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
+ // Reconciliation requires an idle observation within the inclusive 90-unit window.
+ for(const [now,eligible] of [[9,false],[10,true],[99,true],[100,true],[101,false],[NaN,false],[Infinity,false]]){
+  const sample=createSip();
+  addAccount(sample,a,auth);
+  observe(sample,{...o,media:"healthy"});
+  const before=JSON.stringify(sample);
+  const outcome=reconcile(sample,"a1",{...r,now},auth);
+  check("SIP reconciliation age "+now,outcome.ok===eligible);
+  check("SIP health age "+now,health(sample,"a1",now)===(eligible?"healthy":"unknown"));
+  check("SIP reconciliation state "+now,eligible?sample.changes.length===1&&sample.changes[0].state==="pending":JSON.stringify(sample)===before);
+ }
+ for(const [now,maxAge,healthy] of [[10,0,true],[11,0,false],[9,0,false],[10,-1,false],[10,NaN,false],[10,Infinity,false],[20,10,true],[20,9,false]]){
+  const sample=createSip();
+  addAccount(sample,a,auth);observe(sample,{...o,media:"healthy"});
+  check("SIP custom health window "+now+"/"+maxAge,health(sample,"a1",now,maxAge)===(healthy?"healthy":"unknown"));
+ }
  return tests
 }
 
