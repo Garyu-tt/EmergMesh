@@ -11,7 +11,7 @@ function ingest(s,e){
 
 function propose(s,id,p){
  const i=s.incidents.find(x=>x.id===id);
- if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!p.id||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!p.action||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isInteger(p.epoch)||p.epoch<1)return false;
+ if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!p.id||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!p.action||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isSafeInteger(p.epoch)||p.epoch<1)return false;
  s.plans.push({...p,incident:id,state:"proposed"});i.state="planned";return true;
 }
 
@@ -55,6 +55,11 @@ function runAutopilotTests(){
  check("tenant separation",ingest(s,{...e,tenant:"t2"})!==id);
  const p={id:"p1",tenant:"t1",target:"vm1",action:"repair.audio",risk:"reversible",epoch:1};
  check("target substitution denied",!propose(s,id,{...p,target:"vm2"}));
+ for(const epoch of [0,-1,1.5,NaN,Infinity,-Infinity,2**53,Number.MAX_VALUE,"1",null]){
+  const before=JSON.stringify(s);check("invalid epoch refused: "+String(epoch),!propose(s,id,{...p,epoch})&&JSON.stringify(s)===before);
+ }
+ const edge=createIncidentState(),edgeId=ingest(edge,e);
+ check("max safe epoch accepted",propose(edge,edgeId,{...p,epoch:Number.MAX_SAFE_INTEGER}));
  check("plan created",propose(s,id,p));
  const env={policyFresh:true,targetVerified:true,agentVerified:true,grantValid:true,tenant:"t1",target:"vm1",epoch:1,now:20,allowedActions:["repair.audio"],rollbackVerified:true,checkpointVerified:true,changeWindow:true};
  check("stale epoch denied",!admit(s,"p1",{...env,epoch:2}).ok);
