@@ -32,7 +32,7 @@ function admit(s,planId,env){
 function outcome(s,id,e){
  const p=s.plans.find(x=>x.id===id),i=s.incidents.find(x=>x.id===p?.incident);
  if(!p||!i||p.state!=="executing"||!e||!Number.isFinite(e.now))return false;
- if(e.known!==true||e.authoritative!==true||e.epoch!==p.epoch){p.state="unknown";i.state="reconcile";return true}
+ if(e.known!==true||e.authoritative!==true||e.epoch!==p.epoch){p.state="unknown";i.state="reconcile";s.audit.push({event:p.state,plan:p.id,incident:i.id,time:e.now});return true}
  if(e.healthy===true&&e.symptomCleared===true){p.state="verified";i.state="resolved"}
  else if(p.risk==="diagnostic"){p.state="failed";i.state=i.attempts>=2?"escalated":"retry"}
  else{p.state="rollback_required";i.state="rollback_required"}
@@ -73,6 +73,17 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // An accepted unknown outcome must be traceable exactly once, even on stale or untrusted evidence.
+ for(const evidence of [{known:false,authoritative:true,epoch:1},{known:true,authoritative:false,epoch:1},{known:true,authoritative:true,epoch:2}]){
+  const q=createIncidentState(),incident=ingest(q,e);
+  check("unknown audit setup",propose(q,incident,p)&&admit(q,p.id,env).ok);
+  const before=JSON.stringify(q.audit);
+  check("invalid timestamp leaves audit unchanged",!outcome(q,p.id,{...evidence,now:NaN})&&JSON.stringify(q.audit)===before);
+  check("unknown outcome reconciles",outcome(q,p.id,{...evidence,now:21})&&q.plans[0].state==="unknown"&&q.incidents[0].state==="reconcile");
+  check("unknown outcome records exactly one audit entry",q.audit.length===2&&JSON.stringify(q.audit[1])===JSON.stringify({event:"unknown",plan:p.id,incident,time:21}));
+  const snapshot=JSON.stringify(q);
+  check("duplicate outcome leaves audit and state unchanged",!outcome(q,p.id,{...evidence,now:22})&&JSON.stringify(q)===snapshot);
+ }
  return tests;
 }
 
