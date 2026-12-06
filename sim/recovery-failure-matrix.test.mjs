@@ -60,3 +60,19 @@ test('stable ordering, no fixture mutation and empty gateways',()=>{
  f.gateways=[];assert.equal(rehearseRecoveryAccess(f,options).length,8);
  assert.throws(()=>rehearseRecoveryAccess(f,{includeGatewayFailures:1}),/invalid_fixture/);
 });
+
+test('shared network failure differs from every single gateway failure',()=>{
+ const f={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),{id:'isp',kind:'network'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],gateways:[
+  {id:'g1',host:'h1',operator:true,agent:true,dependencies:['h1','isp']},
+  {id:'g2',host:'h2',operator:true,agent:false,dependencies:['h2','isp']},
+  {id:'g3',host:'h3',operator:false,agent:true,dependencies:['h3']}
+ ]};
+ const rows=rehearseRecoveryAccess(f,{includeGatewayFailures:true});
+ assert.deepEqual(rows.filter(r=>r.failedGateway===undefined),rehearseRecoveryAccess(f));
+ assert.deepEqual(rows.find(r=>r.failed.includes('isp')),{failed:['core','isp','vault'],operator:[],agent:['g3']});
+ assert.deepEqual(rows.filter(r=>r.failedGateway!==undefined),[
+  {failed:['core','vault'],operator:['g2'],agent:['g3'],failedGateway:'g1'},
+  {failed:['core','vault'],operator:['g1'],agent:['g1','g3'],failedGateway:'g2'},
+  {failed:['core','vault'],operator:['g1','g2'],agent:['g1'],failedGateway:'g3'}
+ ]);
+});
