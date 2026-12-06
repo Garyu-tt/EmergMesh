@@ -73,6 +73,29 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // Rollback evidence must be scoped to the active plan epoch and accepted only once.
+ for(const restored of [false,true]){
+  const q=createIncidentState(),first=ingest(q,e);
+  check("rollback matrix setup "+restored,propose(q,first,p)&&admit(q,p.id,env).ok&&outcome(q,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false}));
+  const evidence={now:22,authoritative:true,epoch:1,restored};
+  for(const [label,receipt] of [["stale",{...evidence,epoch:0}],["future",{...evidence,epoch:2}],["untrusted",{...evidence,authoritative:1}],["nonfinite",{...evidence,now:Infinity}],["missing",null]]){
+   const before=JSON.stringify(q);
+   check("rollback refuses "+label+" "+restored,!rollbackResult(q,p.id,receipt)&&JSON.stringify(q)===before);
+  }
+  check("valid rollback evidence "+restored,rollbackResult(q,p.id,evidence)&&q.plans[0].state===(restored?"rolled_back":"unknown")&&q.incidents[0].state===(restored?"retry":"escalated"));
+  const beforeReplay=JSON.stringify(q);
+  check("duplicate rollback inert "+restored,!rollbackResult(q,p.id,evidence)&&JSON.stringify(q)===beforeReplay);
+  check("late outcome inert "+restored,!outcome(q,p.id,{now:23,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&JSON.stringify(q)===beforeReplay);
+  const second=ingest(q,{...e,id:"rollback-second",kind:"network"});
+  check("second incident planned "+restored,propose(q,second,{...p,id:"rollback-next"}));
+  const beforeNext=JSON.stringify(q),result=admit(q,"rollback-next",env);
+  check("rollback fencing "+restored,restored?result.ok:!result.ok&&result.reason==="target_busy"&&JSON.stringify(q)===beforeNext);
+  for(const [tenant,target] of [["t2","vm1"],["t1","vm2"]]){
+   const iid=ingest(q,{...e,id:"rollback-scope-"+tenant+target,tenant,target});
+   const pid="rollback-plan-"+tenant+target;
+   check("rollback independent scope "+restored+" "+pid,propose(q,iid,{...p,id:pid,tenant,target})&&admit(q,pid,{...env,tenant,target}).ok);
+  }
+ }
  return tests;
 }
 
