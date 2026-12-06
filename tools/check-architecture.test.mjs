@@ -119,3 +119,20 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks forbidden nested path components for all supported literal dependency forms',t=>{
+ const f=fixture(t);f.dir('core/feature');f.dir('shared/fixture-tools');
+ f.source('shared/fixture-tools/helper.mjs');
+ const forms=[s=>`import '${s}';`,s=>`export {ok} from '${s}';`,s=>`import('${s}');`,s=>`require('${s}');`];
+ for(const name of ['sim','lab','fixtures','tests','legacy']){
+  f.dir(`shared/${name}`);f.source(`shared/${name}/helper.mjs`);
+  for(const form of forms){
+   f.source('core/feature/store.mjs',form(`../../shared/${name}/helper.mjs`));
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+ }
+ for(const form of forms){
+  f.source('core/feature/store.mjs',form('../../shared/fixture-tools/helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/1 production source files checked/);
+ }
+});
