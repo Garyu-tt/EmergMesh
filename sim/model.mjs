@@ -64,7 +64,7 @@ function resourceDecision(s,id,requested,metrics){
  return {ok:true,allocatedGiB:next};
 }
 
-function resolveWorkspace(s,subject,workspace){const w=s.workspaces.find(x=>x.id===workspace);return Boolean(w&&subject?.valid===true&&subject.tenant===w.tenant&&subject.workspaceIds?.includes(workspace))}
+function resolveWorkspace(s,subject,workspace){const w=s.workspaces.find(x=>x.id===workspace);return Boolean(w&&subject?.valid===true&&subject.tenant===w.tenant&&Array.isArray(subject.workspaceIds)&&Array.prototype.includes.call(subject.workspaceIds,workspace))}
 
 function supportAllowed(mode,session){return Boolean(session?.admin&&session?.mfa&&(mode==="corporate"?session.corporateDevice===true:mode==="personal"&&session.consent===true&&(!session.elevated||session.elevationConsent===true)))}
 
@@ -81,6 +81,10 @@ function runTests(){
  check("valid edge endpoints",g.edges.every(e=>g.nodes.some(n=>n.id===e.from)&&g.nodes.some(n=>n.id===e.to)));
  check("cross-tenant deny",!resolveWorkspace(s,{valid:true,tenant:"tenant-1",workspaceIds:["vm-0"]},"vm-0"));
  check("unassigned workspace deny",!resolveWorkspace(s,{valid:true,tenant:"tenant-0",workspaceIds:[]},"vm-0"));
+ const scoped={valid:true,tenant:"tenant-0"};
+ for(const [ids,expected] of [[["vm-0"],true],[["vm-00"],false],["vm-00",false],["vm-0",false],[null,false],[undefined,false],[{},false],[{includes:()=>true},false],[[],false],[["vm-1","vm-0"],true],[Object.assign([],{includes:()=>true}),false]]){
+  check("workspace grant must be array with exact membership",resolveWorkspace(s,{...scoped,workspaceIds:ids},"vm-0")===expected);
+ }
  check("personal consent required",!supportAllowed("personal",{admin:true,mfa:true}));
  check("personal elevation consent required",!supportAllowed("personal",{admin:true,mfa:true,consent:true,elevated:true}));
  s.translator=false;check("translation failure does not leak raw audio",audioDecision(s,"translation")==="translation_unavailable_no_raw_fallback");check("direct audio independent",audioDecision(s,"direct")==="direct");
