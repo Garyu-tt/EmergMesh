@@ -119,3 +119,13 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks re-exports, dynamic imports and CommonJS literal dependencies',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const form of [s=>`export * from '${s}';`,s=>`export {ok} from "${s}";`,s=>`const m=import(\n '${s}');`,s=>`const m=require(\n "${s}");`]){
+  f.source('core/store.mjs',form('../sim/model.mjs'));
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',form('./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+ }
+});
