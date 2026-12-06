@@ -13,7 +13,7 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs?.ok||!money(costs.knownCents)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ if(costs?.ok!==true||typeof costs.complete!=="boolean"||!money(costs.knownCents)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
  const complete=costs.complete===true;
  return {ok:true,knownCostCents:costs.knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(costs.knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-costs.knownCents:null,marginPct:complete&&revenue>0?100*(revenue-costs.knownCents)/revenue:null};
 }
@@ -39,6 +39,11 @@ function runEconomyTests(){
  check("missing costs not zero",!ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD").complete);
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
+ for(const bad of [1,"true",{},[],null,undefined]){
+  check("nonboolean ledger success refused: "+String(bad),!economics({...l,ok:bad},20000,4).ok);
+  check("nonboolean completeness refused: "+String(bad),!economics({...l,complete:bad},20000,4).ok);
+ }
+ check("valid incomplete ledger preserves known costs",economics({...l,complete:false},20000,4).ok&&economics({...l,complete:false},20000,4).marginCents===null);
  check("zero desks no division",economics(l,20000,0).averageCostCents===null);
  const w={tenant:"t1",minimum:{ram:4,cpu:2,disk:10,gpu:0}};
  const n={id:"a",ready:true,fresh:true,policyVerified:true,tenants:["t1"],reserveVerified:true,recoveryVerified:true,compatible:true,latencyMs:20,free:{ram:8,cpu:4,disk:20,gpu:0},marginalCents:200},b={...n,id:"b",marginalCents:100},p={maxLatencyMs:60};
