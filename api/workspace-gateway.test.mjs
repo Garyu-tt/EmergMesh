@@ -396,3 +396,34 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+ 
+test('malformed principal identifiers deny every command even with a valid leading grant',async t=>{
+ const {api,counts,grants}=setup(t);
+ const T='workspace.thaw', list={version:1,kind:'workspace.list'};
+ const valid=who('red','a',[G,F,T]);
+ const malformed=['','_a','-a','.a','a b','a/b','a\\b','a\n','a\0','é','a'.repeat(97),123,null];
+ for(const bad of malformed){
+  const candidates=[{...valid,id:bad},{...valid,tenant:bad},
+   {...valid,grants:[...valid.grants,{kind:G,workspaceId:bad}]}];
+  for(const principal of candidates){
+   grants.set(ctxA,principal);
+   for(const req of [get(),list,freeze(),{...freeze(),kind:T}])
+    assert.deepEqual(await api.handle(ctxA,req),denial);
+  }
+ }
+ assert.deepEqual(counts(),[0,0]);
+ const longest='A'+'_.-z9'.repeat(19);
+ assert.equal(longest.length,96);
+ for(const actor of ['a',longest]){
+  grants.set(ctxA,{...valid,id:actor});
+  assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ }
+ const request=freeze();
+ const workspace={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace});
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:true,workspace});
+ grants.set(ctxA,{...valid,id:'a'});
+ assert.deepEqual(await api.handle(ctxA,request),conflict);
+ assert.deepEqual(counts(),[1,1]);
+});
