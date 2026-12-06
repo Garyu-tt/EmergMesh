@@ -59,3 +59,37 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('delivery revision must be an exact positive safe integer, including at the upper boundary',t=>{
+ const db=fixture(t),max=Number.MAX_SAFE_INTEGER;
+ const boundary={...event,revision:max};
+ db.prepare('UPDATE outbox SET revision=? WHERE id=?').run(max,event.id);
+ const malformed=[undefined,null,false,true,'1',String(max),1n,-1,-0,0,1.5,NaN,Infinity,-Infinity,max+1];
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const empty=snapshot();
+ for(const revision of malformed){
+  const input={...boundary,revision};
+  assert.deepEqual(reserveDelivery(noSQL,noVerify,input,'worker'),rejected);
+  assert.deepEqual(finishDelivery(noSQL,noVerify,input,'worker',digest),rejected);
+  assert.deepEqual(reserveDelivery(db,noVerify,input,'worker'),rejected);
+ }
+ assert.deepEqual(snapshot(),empty);
+ assert.deepEqual(reserveDelivery(db,noVerify,boundary,'worker'),{ok:true,state:'reserved'});
+ const reserved=snapshot();
+ for(const revision of [...malformed,max-1]){
+  assert.deepEqual(finishDelivery(db,noVerify,{...boundary,revision},'worker',digest),rejected);
+  assert.deepEqual(snapshot(),reserved);
+ }
+ let calls=0;
+ const check=e=>{calls++;assert.deepEqual(e,{...boundary,consumer:'worker',digest});return true};
+ assert.deepEqual(finishDelivery(db,check,boundary,'worker',digest),{ok:true,replayed:false});
+ const completed=snapshot();
+ for(const revision of [...malformed,max-1]){
+  assert.deepEqual(finishDelivery(db,noVerify,{...boundary,revision},'worker',digest),rejected);
+  assert.deepEqual(snapshot(),completed);
+ }
+ assert.deepEqual(finishDelivery(db,check,boundary,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,2);
+});
