@@ -13,7 +13,8 @@ function emit(s,type,record){s.events.push({sequence:s.events.length+1,type,tena
 
 function attach(s,id,proof){
  const r=active(s,id),w=s.pool.workloads.find(x=>x.id===id);
- if(!r||!w||w.tenant!==r.tenant||proof?.verified!==true||proof.epoch!==w.epoch||proof.node!==w.node||s.access.devices.some(d=>d.id===id)||s.power.workspaces.some(d=>d.id===id))return false;
+ const host=s.pool.nodes.find(n=>n.id===w?.node);
+ if(!r||!w||!host||host.state!=="ready"||host.fresh!==true||w.tenant!==r.tenant||proof?.verified!==true||proof.epoch!==w.epoch||proof.node!==w.node||s.access.devices.some(d=>d.id===id)||s.power.workspaces.some(d=>d.id===id))return false;
  s.access.devices.push({id,tenant:r.tenant,owner:r.principal,kind:r.kind==="agent"?"agent_workspace":"workspace",epoch:w.epoch,online:true,capabilities:["diagnose","repair","screen","input"]});
  s.power.workspaces.push({id,tenant:r.tenant,assigned:[r.principal],owner:w.node,epoch:w.epoch,mode:"movable",exclusive:true,status:"running"});
  emit(s,"workspace.attached",r);return true
@@ -143,6 +144,17 @@ function runIntegrationTests(){
  const graph=projection(s,"t1");
  check("projection endpoints valid",graph.edges.every(e=>graph.nodes.some(n=>n.id===e.from)&&graph.nodes.some(n=>n.id===e.to)));
  check("graph does not expose secret refs",!JSON.stringify(graph).includes("secretRef"));
+ const readyProof={verified:true,epoch:1,node:"n1"};
+ // A provisioned record may outlive the admission readiness of its host.
+ for(const [name,nodeState,fresh] of [["draining","draining",true],["joining","joining",false],["stale","ready",false],["retired","retired",false],["missing",null,false]]){
+  const t=createMesh();t.life.records.push({workspace:"w",tenant:"t1",principal:"u",kind:"human",state:"active",accessEnabled:true,generation:1});
+  t.pool.workloads.push({id:"w",tenant:"t1",node:"n1",epoch:1});
+  if(nodeState!==null)t.pool.nodes.push({id:"n1",state:nodeState,fresh});
+  const before=JSON.stringify(t);
+  check("new attachment refused on "+name+" placement",!attach(t,"w",readyProof)&&JSON.stringify(t)===before);
+  t.pool.nodes=[{id:"n1",state:"ready",fresh:true}];
+  check("attachment succeeds after readiness: "+name,attach(t,"w",readyProof)&&t.access.devices.length===1&&t.power.workspaces.length===1&&t.events.length===1);
+ }
  return tests
 }
 
