@@ -89,6 +89,23 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('nonfinite initial state is refused before schema creation or stamping',t=>{
+  const path=fixture(t);
+  const opts={authorize:()=>true,transition:()=>({ok:true})};
+  for(const value of [NaN,Infinity,-Infinity])for(const initial of [value,{n:value},{nested:[{n:value}]}]){
+   assert.throws(()=>new ControlStore(path,{...opts,initial}),/invalid_json/);
+   const db=new DatabaseSync(path);try{
+    assert.deepEqual(meta(db),[0,0]);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   }finally{db.close()}
+  }
+  const initial={n:Number.MAX_VALUE,small:Number.MIN_VALUE};
+  const s=new ControlStore(path,{...opts,initial});cleanup.get(t).push(s);
+  assert.deepEqual(s.snapshot(),{revision:0,state:initial});
+  assert.deepEqual(s.pending(),[]);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:initial});
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
