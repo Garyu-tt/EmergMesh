@@ -145,3 +145,18 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight reports disabled SQLite independently of the other prerequisites',t=>{
+ const run=fixture(t,process.versions.node+'\n');
+ const env={...process.env,NODE_OPTIONS:'--no-experimental-sqlite'};
+ const checks=report(run([],env),1);
+ assert.deepEqual(checks.sqlite,{ok:false,reason:'ERR_UNKNOWN_BUILTIN_MODULE'});
+ assert.equal(checks.node.ok,true);
+ for(const key of ['git','tar']){
+  assert.equal(checks[key].ok,true);
+  assert.ok(checks[key].version);
+ }
+ const restored=report(run([],{...env,NODE_OPTIONS:''}),0);
+ assert.equal(restored.sqlite.ok,true);
+ assert.ok(restored.sqlite.version);
+});
