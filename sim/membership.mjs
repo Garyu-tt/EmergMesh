@@ -30,7 +30,7 @@ function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.node
 
 function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
-function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum,controlRedundancy:p.voters.length>=3&&new Set(p.voters.map(id=>p.nodes.find(n=>n.id===id)?.domain)).size>=3?"candidate":"not_guaranteed"}}
+function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);const voters=new Set(p.voters),active=ready.filter(n=>voters.has(n.id));return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum,controlRedundancy:p.quorum===true&&voters.size===p.voters.length&&active.length===voters.size&&active.length>=3&&new Set(active.map(n=>n.domain)).size>=3?"candidate":"not_guaranteed"}}
 
 function runMembershipTests(){
  const p=createPool(), tests=[];const check=(n,ok)=>{if(!ok)throw Error(n);tests.push(n)};
@@ -62,6 +62,25 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+ // Candidate is evidence only, not a consensus or availability guarantee.
+ const health=createPool();
+ health.nodes=[0,1,2].map(i=>({id:"v"+i,domain:"d"+i,state:"ready",fresh:true}));
+ health.voters=["v0","v1","v2"];
+ check("three fresh distinct voters are a candidate",poolHealth(health).controlRedundancy==="candidate");
+ health.voters=["v0","v1","missing"];
+ check("unknown voter cannot count as a domain",poolHealth(health).controlRedundancy==="not_guaranteed");
+ health.voters=["v0","v1","v2","v2"];
+ check("duplicate voter list fails closed",poolHealth(health).controlRedundancy==="not_guaranteed");
+ health.voters=["v0","v1","v2"];health.nodes[2].fresh=false;
+ check("stale voter blocks candidate",poolHealth(health).controlRedundancy==="not_guaranteed");
+ health.nodes[2].fresh=true;health.nodes[2].state="draining";
+ check("draining voter blocks candidate",poolHealth(health).controlRedundancy==="not_guaranteed");
+ health.nodes[2].state="ready";health.nodes[2].domain="d1";
+ check("shared failure domain blocks candidate",poolHealth(health).controlRedundancy==="not_guaranteed");
+ health.nodes[2].domain="d2";health.quorum=false;
+ check("quorum loss blocks candidate",poolHealth(health).controlRedundancy==="not_guaranteed");
+ health.quorum=true;
+ check("restored evidence permits candidate",poolHealth(health).controlRedundancy==="candidate");
  return tests
 }
 
