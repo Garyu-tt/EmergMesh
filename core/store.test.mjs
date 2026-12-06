@@ -89,6 +89,29 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('escaped JSON payloads preserve exact code units and replay identity',t=>{
+  const path=fixture(t);let calls=0;
+  const values=['\ud800','\udfff','\ufffd','\u0000','\ud83d\ude00','\u00e9','e\u0301'];
+  const payload=value=>({value,keyed:{[value]:value}});
+  const opts={initial:{items:[]},authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;state.items.push(args);return {ok:true,payload:args};
+  }};
+  const command=(i,j=i)=>({id:'unicode-'+i,kind:'unicode',expectedRevision:i,args:payload(values[j])});
+  const s=new ControlStore(path,opts);
+  try{
+   for(let i=0;i<values.length;i++)
+    assert.deepEqual(s.execute(actor,command(i)),{ok:true,result:{ok:true,payload:payload(values[i])},revision:i+1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const snapshot={revision:values.length,state:{items:values.map(payload)}};
+  assert.deepEqual(reopened.snapshot(),snapshot);
+  for(let i=0;i<values.length;i++)for(let j=0;j<values.length;j++){
+   const expected=i===j?{ok:true,replayed:true,result:{ok:true,payload:payload(values[i])},revision:i+1}:{ok:false,reason:'id_conflict'};
+   assert.deepEqual(reopened.execute(actor,command(i,j)),expected);
+  }
+  assert.equal(calls,values.length);assert.deepEqual(reopened.snapshot(),snapshot);
+  assert.equal(reopened.pending().length,values.length);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
