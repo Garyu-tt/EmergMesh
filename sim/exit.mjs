@@ -11,6 +11,17 @@ function evidenceList(list){
  return result;
 }
 const named=x=>typeof x==="string"&&x.trim().length>0;
+// Operator identity and recovery proofs must be own data, not prototype or getter evidence.
+function operatorRecord(x){
+ if(!x||typeof x!=="object"||Array.isArray(x))return null;
+ const record={};
+ for(const key of ["id","active","organizationManaged","recoveryVerified","factorDomain"]){
+  const field=Object.getOwnPropertyDescriptor(x,key);
+  if(field&&!Object.hasOwn(field,"value"))return null;
+  record[key]=field?.value;
+ }
+ return named(record.id)?record:null;
+}
 const eligible=x=>x&&x.active===true&&x.organizationManaged===true&&x.recoveryVerified===true&&named(x.id)&&named(x.factorDomain);
 
 function evaluateExit(component,now){
@@ -24,7 +35,7 @@ function evaluateExit(component,now){
  check(component.restoreVerified===true,"restore");
  check(component.exitVerified===true,"exit");
  check(component.escrowVerified===true,"recovery_escrow");
- const inventory=evidenceList(component.operators);
+ const rawInventory=evidenceList(component.operators),inventory=rawInventory?.map(operatorRecord)??null;
  // Every declared identity must be unambiguous, including inactive operators.
  const validInventory=inventory!==null&&inventory.every(x=>x!==null&&typeof x==="object"&&!Array.isArray(x)&&named(x.id))&&new Set(inventory.map(x=>x.id)).size===inventory.length;
  check(validInventory,"operator_inventory");
@@ -41,8 +52,8 @@ function handoverDecision(component,request,now){
  const status=evaluateExit(component,now);
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
  if(!request||request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
- const operators=evidenceList(component.operators);
- if(!operators)return {ok:false,reason:"successor"};
+ const operators=evidenceList(component.operators)?.map(operatorRecord);
+ if(!operators||operators.some(x=>!x))return {ok:false,reason:"successor"};
  const successor=operators.find(x=>eligible(x)&&x.id===request.successor);
  if(!successor||!named(request.outgoing)||operators.filter(x=>x?.id===request.outgoing).length!==1||request.outgoing===request.successor)return {ok:false,reason:"successor"};
  const after={...component,operators:operators.filter(x=>!x||x.id!==request.outgoing)};
@@ -158,6 +169,18 @@ function runExitTests(){
  }
  const inactive={...c,operators:[...c.operators,{...op("d"),active:false}]};
  check("unique inactive inventory accepted",evaluateExit(inactive,20).ready&&handoverDecision(inactive,r,20).ok);
+ for(const key of ["id","active","organizationManaged","recoveryVerified","factorDomain"]){
+  const original=op("b"), inherited=Object.create({[key]:original[key]});
+  for(const k of Object.keys(original))if(k!==key)inherited[k]=original[k];
+  check("inherited operator proof refused: "+key,!evaluateExit({...c,operators:[op("a"),inherited]},20).ready);
+  let reads=0;const accessor=op("b");
+  Object.defineProperty(accessor,key,{get(){reads++;throw Error("operator getter invoked")}});
+  const subject={...c,operators:[op("a"),accessor,op("c")]};
+  check("operator accessor rejected: "+key,!evaluateExit(subject,20).ready&&reads===0);
+  check("handover operator accessor rejected: "+key,!handoverDecision(subject,r,20).ok&&reads===0);
+ }
+ const frozen={...c,operators:c.operators.map(x=>Object.freeze({...x}))};
+ check("frozen data records remain usable",evaluateExit(frozen,20).ready&&handoverDecision(frozen,r,20).ok);
  return tests;
 }
 
