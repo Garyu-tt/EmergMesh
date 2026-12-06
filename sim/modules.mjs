@@ -77,6 +77,29 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ // Rollback must re-evaluate both sides of the current dependency graph.
+ const rb={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true};
+ const rm={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ const install=(reg,manifest)=>stage(reg,manifest,p,e).ok&&activate(reg,manifest.id,manifest.version,a);
+ {
+  const reg=createRegistry(),provider={...m,id:"network",provides:["network.connect"]};
+  const old={...m,requires:["network.connect"]},next={...m,version:2};
+  check("rollback provider installed",install(reg,provider)&&install(reg,old)&&install(reg,next));
+  check("unused provider retired after upgrade",remove(reg,provider.id,rm));
+  const before=JSON.stringify(reg);
+  check("rollback missing former dependency refused",!rollback(reg,m.id,rb)&&JSON.stringify(reg)===before);
+  check("former dependency restored",install(reg,{...provider,version:2}));
+  check("rollback retries with restored dependency",rollback(reg,m.id,rb)&&reg.modules.some(x=>x.id===m.id&&x.version===1&&x.state==="active"));
+ }
+ {
+  const reg=createRegistry(),next={...m,version:2,provides:["workspace.new"]};
+  const client={...m,id:"client",provides:["client.connect"],requires:["workspace.new"]};
+  check("late dependent installed",install(reg,m)&&install(reg,next)&&install(reg,client));
+  const before=JSON.stringify(reg);
+  check("rollback losing live capability refused",!rollback(reg,m.id,rb)&&JSON.stringify(reg)===before);
+  check("alternative provider installed",install(reg,{...m,id:"alternative",provides:["workspace.new"]}));
+  check("rollback with alternate provider",rollback(reg,m.id,rb)&&reg.modules.some(x=>x.id===client.id&&x.state==="active")&&reg.modules.some(x=>x.id===m.id&&x.version===1&&x.state==="active"));
+ }
  return tests;
 }
 
