@@ -49,9 +49,9 @@ function commitPlacement(s,plan,evidence){
 
 function resourceDecision(s,id,requested,metrics){
  const w=s.workspaces.find(x=>x.id===id);
- if(!w||!Number.isFinite(requested)||!metrics||metrics.fresh!==true||!s.controlPlane)return {ok:false,reason:"unknown_or_stale"};
+ if(!w||!Number.isFinite(requested)||!metrics||metrics.fresh!==true||s.controlPlane!==true||s.quorum!==true)return {ok:false,reason:"unknown_or_stale"};
  const h=s.hosts.find(x=>x.id===w.host);
- if(!available(s,h))return {ok:false,reason:"host_unavailable"};
+ if(!h||!available(s,h))return {ok:false,reason:"host_unavailable"};
  const next=Math.max(w.minimumGiB,Math.min(w.maximumGiB,requested));
  if(next<w.allocatedGiB&&(metrics.paging||metrics.interactivePressure))return {ok:false,reason:"guest_pressure"};
  if(usage(s,h.id).ram-w.allocatedGiB+next>h.usableRamGiB)return {ok:false,reason:"capacity"};
@@ -96,6 +96,15 @@ function runTests(){
  for(const w of s.workspaces.filter(w=>w.host==="host-0")){const e={vm:w.id,source:w.host,epoch:w.epoch,fenced:true};const target=["host-1","host-2"].find(h=>planPlacement(s,w.id,h,e).ok);if(!target||!commitPlacement(s,planPlacement(s,w.id,target,e),e).ok)throw Error("N-1 evacuation")}
  check("40 desks fit in two synthetic hosts",s.workspaces.every(w=>w.host!=="host-0")&&["host-1","host-2"].every(h=>usage(s,h).slots===20));
  check("capacity blocks further allocation",!planPlacement(s,"vm-0","host-2",{vm:"vm-0",source:"host-1",epoch:2,fenced:true}).ok);
+
+ const fenced=fixture({siteCount:1,workspaceCount:1,tenantCount:1,reserveFailures:0});
+ for(const gate of ["quorum","controlPlane"])for(const value of [false,undefined,null,0,1,"true",{}]){
+  const bad={...fenced,[gate]:value},before=JSON.stringify(bad);
+  check("resource change requires explicit "+gate+" "+String(value),resourceDecision(bad,"vm-0",8,{fresh:true}).reason==="unknown_or_stale"&&JSON.stringify(bad)===before);
+ }
+ const missingHost={...fenced,hosts:[]};
+ check("missing assigned host refuses resource change",resourceDecision(missingHost,"vm-0",8,{fresh:true}).reason==="host_unavailable");
+ check("resource change resumes after quorum restored",resourceDecision(fenced,"vm-0",8,{fresh:true}).ok);
  return tests;
 }
 
