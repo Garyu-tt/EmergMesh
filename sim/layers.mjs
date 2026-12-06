@@ -168,6 +168,21 @@ function runLayerTests(){
   for(const args of cases)check("proxy rejected before traps "+tests.length,!restorePlan(...args).ok&&traps===0);
  }
  check("plain restore still succeeds after proxy refusal",restorePlan(s,t,p).bytes===25);
+ // Inventory is authoritative own indexed data, never a caller iterator or array method.
+ for(const key of ["baseDigests","verifiedObjects"]){
+  let calls=0;
+  const poison=()=>{calls++;throw Error("caller inventory method executed")};
+  const actual=key==="baseDigests"?["base-B"]:["delta1"];
+  for(const name of [Symbol.iterator,"includes","values","map","forEach","constructor"])
+   Object.defineProperty(actual,name,{get:poison});
+  const planned=restorePlan(s,{...t,[key]:actual},p);
+  check("inventory ignores caller methods "+key,calls===0&&(key==="baseDigests"?planned.reason==="exact_base_required":planned.ok&&planned.bytes===25));
+  const valid=key==="baseDigests"?["base-A"]:s.objects.map(o=>o.digest);
+  for(const name of [Symbol.iterator,"includes","values","map","forEach","constructor"])
+   Object.defineProperty(valid,name,{get:poison});
+  const accepted=restorePlan(s,{...t,[key]:valid},p);
+  check("valid own inventory ignores methods "+key,calls===0&&accepted.ok&&accepted.bytes===(key==="baseDigests"?25:0));
+ }
  return tests;
 }
 
