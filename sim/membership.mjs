@@ -30,7 +30,7 @@ function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.node
 
 function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
-function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum,controlRedundancy:p.voters.length>=3&&new Set(p.voters.map(id=>p.nodes.find(n=>n.id===id)?.domain)).size>=3?"candidate":"not_guaranteed"}}
+function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);const voterIds=new Set(p.voters);const readyVoterDomains=new Set(ready.filter(n=>voterIds.has(n.id)).map(n=>n.domain));return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum,controlRedundancy:p.quorum&&readyVoterDomains.size>=3?"candidate":"not_guaranteed"}}
 
 function runMembershipTests(){
  const p=createPool(), tests=[];const check=(n,ok)=>{if(!ok)throw Error(n);tests.push(n)};
@@ -62,6 +62,20 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+
+ // A topology candidate needs three currently ready voting failure domains.
+ const health=createPool();
+ health.nodes=[0,1,2,3].map(i=>({id:"v"+i,domain:"d"+i,state:"ready",fresh:true}));
+ const candidate=()=>poolHealth(health).controlRedundancy==="candidate";
+ health.voters=["v0","v1","missing"];check("unknown voter is not a failure domain",!candidate());
+ health.voters=["v0","v1","v1"];check("duplicate voter cannot add a domain",!candidate());
+ health.voters=["v0","v1","v2"];check("three ready voting domains are a candidate",candidate());
+ health.nodes[2].fresh=false;check("stale voter is not redundancy",!candidate());
+ health.nodes[2].fresh=true;health.nodes[2].state="retired";check("retired voter is not redundancy",!candidate());
+ health.nodes[2].state="ready";health.nodes[2].domain="d1";check("colocated voters are not independent",!candidate());
+ health.nodes[2].domain="d2";health.quorum=false;check("quorum loss removes redundancy candidate",!candidate());
+ health.quorum=true;check("restored valid topology is a candidate",candidate());
+ health.nodes[2].fresh=false;health.voters.push("v3");check("three other ready domains remain a candidate",candidate());
  return tests
 }
 
