@@ -90,12 +90,14 @@ if(process.argv[2]==='race-child'){
  process.exit(0);
 }else{
  test('nested initial proxies refuse schema creation and permit cold retry',t=>{
-  const path=fixture(t);let traps=0;
+  const path=fixture(t);let traps=0,calls=0;
   const trap={get(){traps++;throw Error('unexpected_get')},
    getPrototypeOf(){traps++;throw Error('unexpected_prototype')},
-   ownKeys(){traps++;throw Error('unexpected_keys')}};
+   ownKeys(){traps++;throw Error('unexpected_keys')},
+   getOwnPropertyDescriptor(){traps++;throw Error('unexpected_descriptor')},
+   has(){traps++;throw Error('unexpected_has')}};
   const revoked=Proxy.revocable([],{});revoked.revoke();
-  const opts={authorize:()=>true,transition:()=>({ok:true})};
+  const opts={authorize:()=>true,transition:()=>{calls++;return {ok:true}}};
   for(const value of [new Proxy({},trap),new Proxy([1],trap),revoked.proxy]){
    assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
    const db=new DatabaseSync(path);try{
@@ -103,18 +105,32 @@ if(process.argv[2]==='race-child'){
     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
    }finally{db.close()}
   }
-  assert.equal(traps,0);
+  assert.equal(traps,0);assert.equal(calls,0);
   const initial={nested:[{value:[1,null]}]};
   const command={id:'proxy-retry',kind:'check',expectedRevision:0,args:{}};
+  const expectedEvent={id:command.id,tenant:actor.tenant,kind:command.kind,revision:1};
+  const durableRows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());}
+   finally{db.close()}
+  };
+  let committed;
   const s=new ControlStore(path,{...opts,initial});
   try{
    assert.deepEqual(s.snapshot(),{revision:0,state:initial});
    assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true},revision:1});
+   assert.equal(calls,1);
+   assert.deepEqual(s.pending().map(row=>({...row})),[expectedEvent]);
+   committed=durableRows();assert.deepEqual(committed.map(rows=>rows.length),[1,1,1,0]);
   }finally{s.close()}
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.deepEqual(reopened.snapshot(),{revision:1,state:initial});
+  assert.deepEqual(durableRows(),committed);
+  assert.deepEqual(reopened.pending().map(row=>({...row})),[expectedEvent]);
   assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true},revision:1});
-  assert.equal(reopened.pending().length,1);
+  assert.equal(calls,1);
+  assert.deepEqual(reopened.pending().map(row=>({...row})),[expectedEvent]);
+  assert.deepEqual(durableRows(),committed);
  });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
