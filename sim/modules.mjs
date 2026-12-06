@@ -8,7 +8,7 @@ function planInstall(s,m,policy,e){
  const deny=reason=>({ok:false,reason});
  if(!validManifest(m)||!policy||!e)return deny("invalid");
  if(e.signatureVerified!==true||e.digestVerified!==true||e.metadataFresh!==true||e.publisherApproved!==true||e.artifactDigest!==m.digest)return deny("untrusted_artifact");
- if(!policy.apiVersions?.includes(m.api)||!m.permissions.every(x=>policy.allowedPermissions?.includes(x)))return deny("incompatible_or_permission");
+ if(!Array.isArray(policy.apiVersions)||![...policy.apiVersions].every(x=>Number.isSafeInteger(x)&&x>0)||!Array.isArray(policy.allowedPermissions)||![...policy.allowedPermissions].every(x=>typeof x==="string"&&x.length>0)||!Array.prototype.includes.call(policy.apiVersions,m.api)||!m.permissions.every(x=>Array.prototype.includes.call(policy.allowedPermissions,x)))return deny("incompatible_or_permission");
  if(s.modules.some(x=>x.id===m.id&&x.state==="staged"))return deny("pending");
  const prior=s.modules.filter(x=>x.id===m.id&&x.state==="active");
  if(prior.length&&m.version<=prior[0].version)return deny("version_not_forward");
@@ -60,6 +60,11 @@ function runModuleTests(){
  check("API incompatible blocked",!stage(s,{...m,api:2},p,e).ok);
  check("privilege expansion blocked",!stage(s,{...m,permissions:["root"]},p,e).ok);
  check("dependency missing blocked",!stage(s,{...m,requires:["network"]},p,e).ok);
+ const policySnapshot=JSON.stringify(s);
+ for(const [key,value] of [["apiVersions","1"],["apiVersions",[1,"2"]],["apiVersions",[1,,]],["apiVersions",{includes:()=>true}],["allowedPermissions","not-vm.start"],["allowedPermissions",["vm.start",null]],["allowedPermissions",["vm.start",,]],["allowedPermissions",{includes:()=>true}],["allowedPermissions",Object.assign(["other"],{includes:()=>true})],["apiVersions",Object.assign([2],{includes:()=>true})]]){
+  check("malformed policy refuses "+tests.length,!stage(s,m,{...p,[key]:value},e).ok);
+  check("policy refusal preserves registry "+tests.length,JSON.stringify(s)===policySnapshot);
+ }
  check("stage verified module",stage(s,m,p,e).ok);
  check("staged not active",s.modules[0].state==="staged");
  check("canary required",!activate(s,"compute",1,{...a,canaryVerified:false}));
