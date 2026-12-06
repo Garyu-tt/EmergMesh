@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,foreignCwd=false}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -156,11 +156,17 @@ function cliFixture(t,{fail=false}={}){
    writeFileSync(target,code);
   }
  }
+ const caller=foreignCwd?join(root,'foreign caller'):root;
+ if(foreignCwd){
+  const decoy=join(caller,'tools','check-architecture.mjs');
+  mkdirSync(dirname(decoy),{recursive:true});
+  writeFileSync(decoy,'console.error("foreign decoy executed"); process.exitCode=99;\n');
+ }
  // Do not propagate the parent node:test worker protocol to the fixture CLI.
  const env={...process.env};
  delete env.NODE_TEST_CONTEXT;
  return (...args)=>{
-  const result=spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  const result=spawnSync(process.execPath,[runner,...args],{cwd:caller,env,encoding:'utf8',timeout:30_000,windowsHide:true});
   assert.ifError(result.error);
   assert.equal(result.signal,null);
   return result;
@@ -221,4 +227,16 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('CLI resolves every gate from the runner root, not a foreign caller directory',t=>{
+ const run=cliFixture(t,{foreignCwd:true});
+ const result=run('--report');
+ assert.equal(result.status,0,result.stderr);
+ assert.deepEqual(parseSingleReport(result).stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.doesNotMatch(result.stderr,/foreign decoy executed/);
+ const ordinary=run();
+ assert.equal(ordinary.status,0,ordinary.stderr);
+ assert.match(ordinary.stdout,/PASS: all 7 offline gates/);
+ assert.doesNotMatch(ordinary.stderr,/foreign decoy executed/);
 });
