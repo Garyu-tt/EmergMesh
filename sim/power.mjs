@@ -8,7 +8,7 @@ function requestPower(s,subject,r,env){
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
  const previous=s.requests.find(q=>q.id===r.id);
- if(previous)return previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
+ if(previous)return previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
  if(!env.localAvailable||!env.policyFresh||!env.storageAvailable||env.owner!==w.owner||env.epoch!==w.epoch||!w.exclusive||env.transferPending||!env.bootGuardValid)return deny("ownership_or_health");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&q.status==="queued"))return deny("busy");
@@ -36,6 +36,18 @@ function runPowerTests(){
  const u2={...u,id:"u2",tenant:"t2"},r2={id:"c",workspace:"w2",action:"restart"},e2={...e,owner:"n2"};
  check("movable restart requires grant",!requestPower(s,u2,r2,e2).ok);
  check("movable restart with grant",requestPower(s,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+ // A queued receipt belongs to the ownership generation that admitted it.
+ for(const change of [{epoch:2},{owner:"n3"},{owner:"n3",epoch:2}]){
+  const state=powerState();
+  check("original request queued",requestPower(state,u,r,e).status==="queued");
+  check("same ownership retry",requestPower(state,u,r,e).replayed===true);
+  Object.assign(state.workspaces[0],change);
+  const before=JSON.stringify(state);
+  for(const env of [e,{...e,...change}]){
+   const result=requestPower(state,u,r,env);
+   check("previous ownership receipt conflicts",!result.ok&&result.reason==="request_conflict"&&JSON.stringify(state)===before);
+  }
+ }
  return tests;
 }
 
