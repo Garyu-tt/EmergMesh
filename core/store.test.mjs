@@ -137,6 +137,30 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.equal(reopened.execute(actor,command).replayed,true);assert.equal(reopened.pending().length,1);
  });
+ test('nonfinite trusted state or result cannot commit a transaction',t=>{
+  const path=fixture(t);let target='state',value=NaN,nested=false,calls=0;
+  const opts={initial:{v:0},authorize:()=>true,transition:state=>{
+   calls++;
+   const invalid=nested?[{n:value}]:value;
+   state.v=target==='state'?invalid:1;
+   return {ok:true,v:target==='result'?invalid:1};
+  }};
+  const open=()=>{const s=new ControlStore(path,opts);cleanup.get(t).push(s);return s};
+  const s=open(),db=inspect(t,path),command={id:'nonfinite',kind:'number',expectedRevision:0,args:{}};
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const original=rows();
+  for(target of ['state','result'])for(value of [NaN,Infinity,-Infinity])for(nested of [false,true]){
+   assert.throws(()=>s.execute(actor,command),/invalid_json/);
+   assert.deepEqual(s.snapshot(),{revision:0,state:{v:0}});
+   assert.deepEqual(s.pending(),[]);assert.deepEqual(rows(),original);
+  }
+  target='valid';
+  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,v:1},revision:1});
+  const committed=rows(),reopened=open();
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{v:1}});
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,v:1},revision:1});
+  assert.equal(calls,13);assert.equal(reopened.pending().length,1);assert.deepEqual(rows(),committed);
+ });
  test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
   const s=use(t,fixture(t));
   assert.equal(s.execute(actor,req()).ok,true);
