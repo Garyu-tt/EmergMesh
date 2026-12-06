@@ -120,6 +120,9 @@ if(process.argv[2]==='race-child'){
   const valid={values:[0,1,-1,'18446744073709551616']};
   const command={id:'bigint',kind:'numeric',expectedRevision:0,args:valid};
   const invalid=[0n,1n,-1n,2n**64n].flatMap(value=>[value,{values:[value]},{values:[{value}]}]);
+  for(const [i,value] of [0n,1n,-1n,2n**64n].entries()){
+   const values=[...valid.values];values[i]=value;invalid.push({values});
+  }
   const rows=db=>['control_state','operations','outbox','delivery_receipts'].map(table=>
    db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
   const refuse=(store,db)=>{
