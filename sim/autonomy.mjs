@@ -3,9 +3,14 @@ function localState(){return {node:"n1",globalAvailable:false,localAvailable:tru
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
  if(!s.localAvailable||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
- const w=s.workspaces.find(w=>w.id===req.vm);
+ // Ambiguous local authority must not select the first matching record.
+ const targets=s.workspaces.filter(w=>w.id===req.vm);
+ if(targets.length!==1)return no("ownership");
+ const w=targets[0];
  if(!w||w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
- const prev=s.journal.find(x=>x.id===req.operationId);
+ const history=s.journal.filter(x=>x.id===req.operationId);
+ if(history.length>1)return no("operation_id_conflict");
+ const prev=history[0];
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
  if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
  if(req.action!=="inspect"&&req.action!=="stop"){
@@ -36,6 +41,23 @@ function runAutonomyTests(){
  s.storageAvailable=true;s.policyFresh=false;check("expired policy blocks restart",!localAction(s,{...r,operationId:"op10"}).ok);
  s.policyFresh=true;s.globalAvailable=true;check("movable VM needs live grant",!localAction(s,{...r,operationId:"op11",vm:"vm2",epoch:2}).ok);
  check("movable VM restarts with live grant",localAction(s,{...r,operationId:"op12",vm:"vm2",epoch:2,currentOwnerGrant:true}).ok);
+ // Reject ambiguity in both record orders, without altering state or journal.
+ for(const owner of ["n1","n2"])for(const reverse of [false,true]){
+  for(const action of ["inspect","stop","start","restart"]){
+   const fresh=localState();fresh.workspaces.push({...fresh.workspaces[0],owner});
+   if(reverse)fresh.workspaces.reverse();
+   const before=JSON.stringify(fresh);
+   const outcome=localAction(fresh,{...r,action});
+   check("ambiguous workspace "+owner+" "+reverse+" "+action,!outcome.ok&&outcome.reason==="ownership"&&JSON.stringify(fresh)===before);
+  }
+ }
+ for(const action of ["restart","stop"])for(const reverse of [false,true]){
+  const fresh=localState();localAction(fresh,r);
+  fresh.journal.push({...fresh.journal[0],action});
+  if(reverse)fresh.journal.reverse();
+  const before=JSON.stringify(fresh),outcome=localAction(fresh,r);
+  check("ambiguous journal "+action+" "+reverse,!outcome.ok&&outcome.reason==="operation_id_conflict"&&JSON.stringify(fresh)===before);
+ }
  return tests;
 }
 
