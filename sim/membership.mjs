@@ -147,6 +147,33 @@ function runMembershipTests(){
   check("all GPUs accounted for after move and placement",
     schedule(q,w(33,"gpu",1))===null&&JSON.stringify(q)===full);
  }
+ // A fresh move proof does not bypass any destination eligibility gate.
+ {
+  const q=createPool();
+  for(const id of [40,41]){
+   check("target gate fixture "+id,invite(q,"ticket-"+id,["gpu"],100)&&join(q,req(id,"gpu",1),1)
+     &&ready(q,"node-"+id,{checksPassed:true,identity:"key-"+id}));
+  }
+  check("target gate source",schedule(q,{...w(40,"gpu",1),allowedDomains:["domain-40","domain-41"]})==="node-40");
+  const scenarios=[
+   ["joining",n=>n.state="joining"],["draining",n=>n.state="draining"],
+   ["retired",n=>n.state="retired"],["stale",n=>n.fresh=false],
+   ["role",n=>n.roles=["compute"]],["capability",n=>n.capabilities=["kvm"]],
+   ["domain",n=>n.domain="outside"],["RAM",n=>n.capacity.ram=3],
+   ["CPU",n=>n.capacity.cpu=1],["disk",n=>n.capacity.disk=9],
+   ["GPU",n=>n.capacity.gpu=0]
+  ];
+  for(const [name,alter] of scenarios){
+   const copy=JSON.parse(JSON.stringify(q)),entry=copy.workloads[0],target=copy.nodes[1];
+   alter(target);
+   const proof={workload:entry.id,source:entry.node,epoch:entry.epoch,sourceStopped:true,stateVerified:true};
+   const before=JSON.stringify(copy);
+   check("move refuses target "+name,!move(copy,entry.id,target.id,proof)&&JSON.stringify(copy)===before);
+   Object.assign(target,JSON.parse(JSON.stringify(q.nodes[1])));
+   const revision=copy.revision;
+   check("move retries after target "+name+" restored",move(copy,entry.id,target.id,proof)&&entry.node===target.id&&entry.epoch===2&&copy.revision===revision+1);
+  }
+ }
  return tests
 }
 
