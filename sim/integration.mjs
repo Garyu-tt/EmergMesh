@@ -125,6 +125,21 @@ function runIntegrationTests(){
  const manifest={workspace:"w",tenant:"t1",generation:1,ownerEpoch:1,baseDigest:"base",objects:[{digest:"delta",bytes:100},{digest:"machine",bytes:5}]},cache={node:"n2",tenant:"t1",baseDigests:["base"],verifiedObjects:["delta"]},proof={workload:"w",source:"n1",destination:"n2",epoch:1,ownerEpoch:1,sourceStopped:true,stateVerified:true,manifestVerified:true,consistentCheckpoint:true,generation:1,keysAvailable:true,machineStateVerified:true,sourceFenced:true,destinationGrant:true};
  check("missing fence blocks move",!relocate(s,"w","n2",manifest,cache,{...proof,sourceFenced:false}).ok);
  check("destination cache binding",!relocate(s,"w","n2",manifest,{...cache,node:"n3"},proof).ok);
+ // Pending and uncertain side effects must fence relocation without changing any simulator state.
+ for(const status of ["queued","reconcile_required"]){
+  s.power.requests.push({workspace:"w",status});
+  const before=JSON.stringify(s);
+  const refused=relocate(s,"w","n2",manifest,cache,proof);
+  check("power "+status+" fences relocation without mutation",!refused.ok&&refused.reason==="pending_change"&&JSON.stringify(s)===before);
+  s.power.requests.pop();
+ }
+ for(const state of ["pending","reconcile_required"]){
+  s.sip.changes.push({account:"sip1",state});
+  const before=JSON.stringify(s);
+  const refused=relocate(s,"w","n2",manifest,cache,proof);
+  check("SIP "+state+" fences relocation without mutation",!refused.ok&&refused.reason==="pending_change"&&JSON.stringify(s)===before);
+  s.sip.changes.pop();
+ }
  check("cold restore transfers only missing state",relocate(s,"w","n2",manifest,cache,proof).bytes===5);
  check("old access revoked after move",!session(s,actor,request,env).ok&&!s.access.sessions[0].active);
  check("old SIP observation invalidated",Sip.health(s.sip,"sip1",13)==="unknown"&&!observeSip(s,{...obs,time:13}));
