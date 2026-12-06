@@ -89,6 +89,38 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('reopen rejects duplicate JSON keys in durable state and operation results',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   for(const [table,column,diagnostic] of [
+    ['control_state','payload',/invalid_control_state/],
+    ['operations','result',/invalid_operation_result/]
+   ]){
+    const original=db.prepare('SELECT '+column+' AS value FROM '+table).get().value;
+    const set=db.prepare('UPDATE '+table+' SET '+column+'=?');
+    for(const extra of [
+     '"duplicate":1,"duplicate":1,',
+     '"extra":[{"name":1,"\\u006eame":2}],',
+     '"__proto__":1,"__proto__":2,'
+    ]){
+     const malformed='{'+extra+original.slice(1);
+     set.run(malformed);
+     assert.throws(()=>new ControlStore(path,handlers),diagnostic);
+     assert.equal(db.prepare('SELECT '+column+' AS value FROM '+table).get().value,malformed);
+    }
+    const valid='{"extra":[{"name":1},{"name":2}],'+original.slice(1);
+    set.run(valid);
+    new ControlStore(path,handlers).close();
+    set.run(original);
+   }
+  }finally{db.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.snapshot().revision,1);
+  assert.equal(reopened.pending().length,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
