@@ -1,3 +1,16 @@
+// Synthetic evidence is exact: truthy strings are not verified facts.
+const record=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
+const nonempty=x=>typeof x==="string"&&x.length>0;
+function denseRecords(values,predicate=record){
+ if(!Array.isArray(values))return false;
+ for(let i=0;i<values.length;i++)if(!Object.hasOwn(values,i)||!predicate(values[i]))return false;
+ return true;
+}
+const verifiedOperator=x=>record(x)&&x.active===true&&x.organizationManaged===true&&x.recoveryVerified===true&&nonempty(x.id)&&nonempty(x.factorDomain);
+function operatorInventory(values){
+ return denseRecords(values,x=>record(x)&&nonempty(x.id))&&new Set(values.map(x=>x.id)).size===values.length;
+}
+
 function evaluateExit(component,now){
  const blockers=[];
  const check=(condition,code)=>{if(!condition)blockers.push(code)};
@@ -9,10 +22,10 @@ function evaluateExit(component,now){
  check(component.restoreVerified===true,"restore");
  check(component.exitVerified===true,"exit");
  check(component.escrowVerified===true,"recovery_escrow");
- const operators=Array.isArray(component.operators)?component.operators.filter(x=>x.active&&x.organizationManaged&&x.recoveryVerified&&typeof x.id==="string"&&x.id&&typeof x.factorDomain==="string"&&x.factorDomain):[];
+ const operators=operatorInventory(component.operators)?component.operators.filter(verifiedOperator):[];
  check(new Set(operators.map(x=>x.id)).size>=2&&new Set(operators.map(x=>x.factorDomain)).size>=2,"independent_operators");
- check(Array.isArray(component.dependencies)&&component.dependencies.every(x=>x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
- check(Array.isArray(component.renewals)&&component.renewals.every(x=>x.organizationManaged&&Number.isFinite(x.expires)&&x.expires>now),"renewals");
+ check(denseRecords(component.dependencies,x=>record(x)&&x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
+ check(denseRecords(component.renewals,x=>record(x)&&x.organizationManaged===true&&Number.isFinite(x.expires)&&x.expires>now),"renewals");
  check(Number.isFinite(component.verifiedAt)&&component.verifiedAt<=now&&now-component.verifiedAt<=90*86400,"verification_freshness");
  return {ready:blockers.length===0,blockers};
 }
@@ -21,15 +34,15 @@ function handoverDecision(component,request,now){
  const status=evaluateExit(component,now);
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
  if(!request||request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
- const successor=component.operators.find(x=>x.id===request.successor&&x.active&&x.organizationManaged&&x.recoveryVerified);
- if(!successor||request.outgoing===request.successor)return {ok:false,reason:"successor"};
+ const successor=component.operators.find(x=>x.id===request.successor&&verifiedOperator(x));
+ if(!successor||!nonempty(request.outgoing)||!component.operators.some(x=>x.id===request.outgoing)||request.outgoing===request.successor)return {ok:false,reason:"successor"};
  const after={...component,operators:component.operators.filter(x=>x.id!==request.outgoing)};
  if(!evaluateExit(after,now).ready)return {ok:false,reason:"remaining_recovery_coverage"};
  return {ok:true,action:"eligible_for_reviewed_handover"};
 }
 
 function recoveryOrder(components){
- if(!Array.isArray(components)||components.some(c=>!c||typeof c.id!=="string"||!c.id||!Array.isArray(c.requires)))return {ok:false,reason:"invalid"};
+ if(!denseRecords(components,c=>record(c)&&nonempty(c.id)&&denseRecords(c.requires,nonempty)))return {ok:false,reason:"invalid"};
  const ids=new Set(components.map(c=>c.id));
  if(ids.size!==components.length)return {ok:false,reason:"duplicate"};
  if(components.some(c=>c.requires.some(d=>!ids.has(d))))return {ok:false,reason:"missing_dependency"};
@@ -65,6 +78,28 @@ function runExitTests(){
  check("bootstrap recovery order",recoveryOrder([{id:"vm",requires:["host","keys"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order.at(-1)==="vm");
  check("circular recovery blocked",!recoveryOrder([{id:"vault",requires:["vm"]},{id:"vm",requires:["vault"]}]).ok);
  check("missing dependency blocked",!recoveryOrder([{id:"host",requires:["keys"]}]).ok);
+ // All evidence below is synthetic. Invalid records cannot count toward recovery.
+ for(const key of ["active","organizationManaged","recoveryVerified"]){
+  for(const value of ["false",1]){
+   const bad={...c,operators:[op("a"),{...op("b"),[key]:value}]};
+   check("operator requires exact "+key+" "+typeof value,!evaluateExit(bad,20).ready);
+  }
+ }
+ check("duplicate operator identities refuse ambiguity",!evaluateExit({...c,operators:[op("a"),op("b"),{...op("a"),factorDomain:"other"}]},20).ready);
+ check("sparse operator inventory refuses readiness",!evaluateExit({...c,operators:[op("a"),,op("b")]},20).ready);
+ check("null operator refuses readiness",!evaluateExit({...c,operators:[op("a"),null,op("b")]},20).ready);
+ check("sparse dependency evidence refuses readiness",!evaluateExit({...c,dependencies:Array(1)},20).ready);
+ check("null dependency refuses readiness",!evaluateExit({...c,dependencies:[null]},20).ready);
+ check("sparse renewal evidence refuses readiness",!evaluateExit({...c,renewals:Array(1)},20).ready);
+ check("null renewal refuses readiness",!evaluateExit({...c,renewals:[null]},20).ready);
+ check("truthy renewal proof is not verified",!evaluateExit({...c,renewals:[{organizationManaged:"false",expires:1000}]},20).ready);
+ check("unknown outgoing operator refused",!handoverDecision(c,{...r,outgoing:"absent"},20).ok);
+ check("empty outgoing operator refused",!handoverDecision(c,{...r,outgoing:""},20).ok);
+ check("unverified successor refused even with other qualified operators",!handoverDecision({...c,operators:[...c.operators,{...op("d"),recoveryVerified:"false"}]},{...r,successor:"d"},20).ok);
+ check("sparse component list refused",!recoveryOrder(Array(1)).ok);
+ check("sparse dependency list refused",!recoveryOrder([{id:"host",requires:Array(1)}]).ok);
+ check("non-string dependency refused",!recoveryOrder([{id:"host",requires:[1]}]).ok);
+ check("no mutation of input evidence",JSON.stringify(c.operators)===JSON.stringify([op("a"),op("b"),op("c")]));
  return tests;
 }
 
