@@ -512,6 +512,33 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,handlers);
   try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
  });
+ // Repeated decoded keys cannot silently change persisted state or replay.
+ for(const target of ['state','result'])for(const payload of [
+  '{"ok":true,"ok":true}',
+  '{"ok":true,"nested":[{"a":1,"\\u0061":2}]}',
+  '{"ok":true,"nested":{"😀":1,"\\ud83d\\ude00":2}}'
+ ])test('durable duplicate key is refused in '+target+': '+payload,t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   db.prepare(target==='state'?'UPDATE control_state SET payload=?':'UPDATE operations SET result=?').run(payload);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+  assert.deepEqual(readFileSync(path),bytes);
+ });
+ test('durable distinct object scopes allow repeated names',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const payload='{"ok":true,"a":1,"nested":[{"a":2},{"a":3}]}';
+  const db=new DatabaseSync(path);
+  try{db.prepare('UPDATE control_state SET payload=?').run(payload);
+      db.prepare('UPDATE operations SET result=?').run(payload)}finally{db.close()}
+  const reopened=new ControlStore(path,handlers);
+  try{assert.deepEqual(reopened.snapshot().state,JSON.parse(payload))}finally{reopened.close()}
+ });
  // JSON exponent overflow parses without a syntax error but yields Infinity.
  for(const version of [0,1,2])for(const target of ['state','result'])for(const exponent of ['1e400','-1e400'])
   test('v'+version+' refuses non-finite persisted '+target+': '+exponent,t=>{
