@@ -2,7 +2,7 @@ function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],o
 
 function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
- if(subject?.valid!==true||!subject.id||!Array.isArray(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||!Number.isFinite(env?.now))return deny("invalid_request");
+ if(subject?.valid!==true||!subject.id||!Array.isArray(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
  const w=s.workspaces.find(w=>w.id===r.workspace);
  if(!w||subject.tenant!==w.tenant||!w.assigned.includes(subject.id)||!subject.capabilities.includes("workspace.power."+r.action))return deny("not_authorized");
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
@@ -36,6 +36,14 @@ function runPowerTests(){
  const u2={...u,id:"u2",tenant:"t2"},r2={id:"c",workspace:"w2",action:"restart"},e2={...e,owner:"n2"};
  check("movable restart requires grant",!requestPower(s,u2,r2,e2).ok);
  check("movable restart with grant",requestPower(s,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+ // Action identifiers are data, not coercible values. Refusal must not execute
+ // caller-provided coercion or leave a queued request.
+ for(const action of [null,undefined,7,true,["restart"],Symbol("restart"),{toString(){throw Error("unexpected coercion")}}]){
+  const fresh=powerState(),before=JSON.stringify(fresh);
+  const rejected=requestPower(fresh,u,{...r,action},e);
+  check("non-string power action refused atomically",!rejected.ok&&rejected.reason==="invalid_request"&&JSON.stringify(fresh)===before);
+  check("valid retry after invalid action",requestPower(fresh,u,r,e).status==="queued");
+ }
  return tests;
 }
 
