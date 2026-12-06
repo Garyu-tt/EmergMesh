@@ -27,7 +27,7 @@ function health(s,id,now,maxAge=90){
 
 function reconcile(s,id,r,auth){
  const a=s.accounts.find(x=>x.id===id),o=s.observations.find(x=>x.account===id);
- if(!a||!a.enabled||!r||!r.id||auth?.verified!==true||auth.tenant!==a.tenant||!auth.workspaces?.includes(a.workspace)||!auth.actions?.includes("sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
+ if(!a||!a.enabled||!r||typeof r.id!=="string"||!r.id.trim()||auth?.verified!==true||auth.tenant!==a.tenant||!auth.workspaces?.includes(a.workspace)||!auth.actions?.includes("sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
  if(!o||o.revision!==a.revision||o.time>r.now||r.now-o.time>90||o.call!=="idle")return {ok:false,reason:"active_or_unknown_call"};
  if(s.changes.some(x=>x.account===id&&x.state==="pending"))return {ok:false,reason:"pending"};
@@ -52,6 +52,11 @@ function runSipTests(){
  check("healthy verified",observe(s,{...o,time:13,media:"healthy"})&&health(s,"a1",13)==="healthy");
  check("old health unknown",health(s,"a1",200)==="unknown");
  const r={id:"c1",revision:1,targetVerified:true,secretAvailable:true,ownershipVerified:true,rollbackVerified:true,now:14};
+ for(const [name,badId] of [["numeric",1],["boolean",true],["object",{}],["array",["c1"]],["blank","  "],["empty",""],["null",null],["undefined",undefined],["symbol",Symbol("id")]]){
+  const before=JSON.stringify(s);
+  const result=reconcile(s,"a1",{...r,id:badId,now:13},auth);
+  check("reject "+name+" change ID before mutation",!result.ok&&result.reason==="authority_or_recovery"&&JSON.stringify(s)===before);
+ }
  check("active call blocks change",observe(s,{...o,time:14,call:"active"})&&!reconcile(s,"a1",r,auth).ok);
  check("unknown call blocks change",observe(s,{...o,time:15,call:"unknown"})&&!reconcile(s,"a1",{...r,now:15},auth).ok);
  check("idle allows reviewed apply",observe(s,{...o,time:16})&&reconcile(s,"a1",{...r,now:16},auth).ok);
