@@ -91,6 +91,32 @@ function runAutopilotTests(){
    check("same-time rollback evidence accepted",rollbackResult(x,plan.id,{...rollback,now:21})&&x.plans[0].state==="rolled_back"&&x.incidents[0].state==="retry");
   }
  }
+
+ // Reject malformed clock values at every evidence boundary without mutation.
+ for(const risk of ["diagnostic","reversible","disruptive"]){
+  const x=createIncidentState(),iid=ingest(x,e),plan={...p,risk};
+  check("invalid clock plan proposed",propose(x,iid,plan));
+  const invalid=[NaN,Infinity,-Infinity,"20",null,undefined,true,{}];
+  const before=JSON.stringify(x);
+  for(const now of invalid){
+   check("invalid admission clock rejected atomically",!admit(x,plan.id,{...env,approved:true,now}).ok&&JSON.stringify(x)===before);
+  }
+  check("valid admission after clock refusal",admit(x,plan.id,{...env,approved:true}).ok);
+  const executing=JSON.stringify(x);
+  const result={known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false};
+  for(const now of invalid){
+   check("invalid outcome clock rejected atomically",!outcome(x,plan.id,{...result,now})&&JSON.stringify(x)===executing);
+  }
+  check("valid outcome after clock refusal",outcome(x,plan.id,{...result,now:21}));
+  if(risk!=="diagnostic"){
+   const pending=JSON.stringify(x);
+   const rollback={authoritative:true,epoch:1,restored:true};
+   for(const now of invalid){
+    check("invalid rollback clock rejected atomically",!rollbackResult(x,plan.id,{...rollback,now})&&JSON.stringify(x)===pending);
+   }
+   check("valid rollback after clock refusal",rollbackResult(x,plan.id,{...rollback,now:22})&&x.plans[0].state==="rolled_back"&&x.incidents[0].state==="retry");
+  }
+ }
  return tests;
 }
 
