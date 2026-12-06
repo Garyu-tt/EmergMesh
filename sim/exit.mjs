@@ -24,7 +24,20 @@ function operatorRecord(x){
 }
 const eligible=x=>x&&x.active===true&&x.organizationManaged===true&&x.recoveryVerified===true&&named(x.id)&&named(x.factorDomain);
 
+// Snapshot only the fields used by the gate, without reading inherited data or invoking getters.
+function componentRecord(x){
+ if(!x||typeof x!=="object"||Array.isArray(x))return null;
+ const result=Object.create(null);
+ for(const key of ["id","ownerType","nativeAccessVerified","runbookVerified","exportVerified","restoreVerified","exitVerified","escrowVerified","operators","dependencies","renewals","verifiedAt"]){
+  const field=Object.getOwnPropertyDescriptor(x,key);
+  if(field&&!Object.hasOwn(field,"value"))return null;
+  result[key]=field?.value;
+ }
+ return result;
+}
+
 function evaluateExit(component,now){
+ component=componentRecord(component);
  const blockers=[];
  const check=(condition,code)=>{if(!condition)blockers.push(code)};
  if(!component||!Number.isFinite(now))return {ready:false,blockers:["invalid_input"]};
@@ -49,6 +62,7 @@ function evaluateExit(component,now){
 }
 
 function handoverDecision(component,request,now){
+ component=componentRecord(component);
  const status=evaluateExit(component,now);
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
  // Handover assertions must be explicit own data, never inherited or accessor values.
@@ -60,7 +74,7 @@ function handoverDecision(component,request,now){
   proof[key]=field.value;
  }
  request=proof;
- if(request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
+ if(request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||!named(component.id)||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
  const operators=evidenceList(component.operators)?.map(operatorRecord);
  if(!operators||operators.some(x=>!x))return {ok:false,reason:"successor"};
  const successor=operators.find(x=>eligible(x)&&x.id===request.successor);
@@ -204,6 +218,24 @@ function runExitTests(){
  check("frozen handover request accepted",handoverDecision(c,Object.freeze({...r}),20).ok);
  check("null-prototype handover request accepted",handoverDecision(c,Object.assign(Object.create(null),r),20).ok);
  check("array handover request refused",handoverDecision(c,Object.assign([],r),20).reason==="handover_evidence");
+ for(const key of Object.keys(c)){
+  const inherited=Object.assign(Object.create({[key]:c[key]}),c);
+  delete inherited[key];
+  if(key!=="id")check("inherited component field refused: "+key,!evaluateExit(inherited,20).ready);
+  check("inherited component field blocks handover: "+key,!handoverDecision(inherited,r,20).ok);
+  let reads=0;const accessor={...c};
+  Object.defineProperty(accessor,key,{get(){reads++;throw Error("component getter invoked")}});
+  check("component accessor refused: "+key,!evaluateExit(accessor,20).ready&&reads===0);
+  check("handover component accessor refused: "+key,!handoverDecision(accessor,r,20).ok&&reads===0);
+ }
+ const metadata={...c};let metadataReads=0;
+ Object.defineProperty(metadata,"metadata",{enumerable:true,get(){metadataReads++;throw Error("unrelated getter invoked")}});
+ check("handover ignores unrelated metadata",handoverDecision(metadata,r,20).ok&&metadataReads===0);
+ const hiddenComponent=Object.create(null);
+ for(const key of Object.keys(c))Object.defineProperty(hiddenComponent,key,{value:c[key]});
+ Object.freeze(hiddenComponent);
+ check("frozen nonenumerable component evidence accepted",evaluateExit(hiddenComponent,20).ready&&handoverDecision(hiddenComponent,r,20).ok);
+ check("unnamed component cannot authorize handover",!handoverDecision({...c,id:undefined},{...r,target:undefined},20).ok);
  return tests;
 }
 
