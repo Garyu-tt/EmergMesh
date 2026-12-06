@@ -33,7 +33,7 @@ function recommendPlacement(work,candidates,policy){
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
- if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
+ if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
 }
 
@@ -92,6 +92,12 @@ function runEconomyTests(){
  check("nonboolean ledger completeness refused",!economics({...l,complete:"true"},20000,4).ok);
  check("valid incomplete ledger remains usable",economics({...l,complete:false},20000,4).ok&&economics({...l,complete:false},20000,4).marginCents===null);
  check("duplicate identity defeats otherwise valid tenant and cost",recommendPlacement(w,[n,{...n,tenants:"t1",marginalCents:0}],p).reason==="invalid_candidate_identity");
+ const unknownNodes=[{...n,id:"z",marginalCents:null},{...n,id:"A"},{...n,id:"a",marginalCents:null}];
+ for(const a of unknownNodes)for(const b of unknownNodes)for(const c of unknownNodes){
+  if(a===b||b===c||a===c)continue;
+  const result=recommendPlacement(w,[a,b,c],p);
+  check("unknown cost diagnostic order "+tests.length,!result.ok&&result.reason==="cost_unknown"&&JSON.stringify(result.eligible)===JSON.stringify(["A","a","z"]));
+ }
  return tests;
 }
 
