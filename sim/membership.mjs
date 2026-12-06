@@ -5,6 +5,7 @@ function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.i
 function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
+ if(!request||typeof request!=="object"||Array.isArray(request))return false;
  const t=p.invites.find(i=>i.id===request.invite);
  if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
@@ -62,6 +63,14 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+ // A malformed request must not consume a ticket or change the pool.
+ const q=createPool(),ticket="ticket-22",valid=req(22);
+ check("malformed join setup",invite(q,ticket,["compute"],100));
+ const before=JSON.stringify(q);
+ for(const bad of [null,undefined,false,42,"ticket-22",Object.assign([],valid)]){
+  check("malformed join refused "+String(bad),join(q,bad,1)===false&&JSON.stringify(q)===before);
+ }
+ check("valid retry after malformed join",join(q,valid,1)&&q.revision===1&&q.nodes.length===1&&q.invites[0].used);
  return tests
 }
 
