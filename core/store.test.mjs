@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -966,6 +967,37 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(r.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
   assert.deepEqual(r.pending(),[]);
  });
+ test('delivery rejects malformed event descriptors before reservation or acknowledgement',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT, kind TEXT, revision INTEGER, delivered INTEGER);');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox VALUES(?,?,?,?,0)').run('move','t1','move',1);
+  const event={id:'move',tenant:'t1',kind:'move',revision:1}, digest='a'.repeat(64);
+  let reads=0,verifications=0;
+  const verify=()=>{verifications++;return true};
+  const revoked=Proxy.revocable({...event},{});revoked.revoke();
+  const malformed=[
+   ...Object.keys(event).map(key=>Object.defineProperty({...event},key,{enumerable:true,get(){reads++;return event[key]}})),
+   ...Object.keys(event).map(key=>Object.defineProperty({...event},key,{enumerable:false,value:event[key]})),
+   {...event,[Symbol('extra')]:true},Object.assign(Object.create({id:event.id}),{tenant:event.tenant,kind:event.kind,revision:event.revision}),
+   new Proxy({...event},{ownKeys(){reads++;return Reflect.ownKeys(event)}}),revoked.proxy
+  ];
+  const reject={ok:false,reason:'rejected'};
+  for(const item of malformed)assert.deepEqual(reserveDelivery(db,verify,item,'worker'),reject);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  const row=db.prepare('SELECT id,tenant,kind,revision FROM outbox').get();
+  assert.deepEqual(reserveDelivery(db,verify,row,'worker'),{ok:true,state:'reserved'});
+  for(const item of malformed)assert.deepEqual(finishDelivery(db,verify,item,'worker',digest),reject);
+  assert.equal(reads,0);assert.equal(verifications,0);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+  assert.equal(db.prepare('SELECT receipt_digest FROM delivery_receipts').get().receipt_digest,null);
+  assert.deepEqual(finishDelivery(db,verify,row,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.equal(verifications,2);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,1);
+ }finally{db.close()}
+});
  test('wrong scope, unverified, no claim and wrong worker cannot mark delivered',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());
   assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
