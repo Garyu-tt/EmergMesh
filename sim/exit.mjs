@@ -1,5 +1,9 @@
 // Sparse arrays cannot stand in for missing recovery evidence.
-const dense=list=>Array.isArray(list)&&Array.from({length:list.length},(_,i)=>Object.hasOwn(list,i)).every(Boolean);
+function dense(list){
+ if(!Array.isArray(list))return false;
+ for(let i=0;i<list.length;i++)if(!Object.hasOwn(list,i))return false;
+ return true;
+}
 const named=x=>typeof x==="string"&&x.trim().length>0;
 const eligible=x=>x&&x.active===true&&x.organizationManaged===true&&x.recoveryVerified===true&&named(x.id)&&named(x.factorDomain);
 
