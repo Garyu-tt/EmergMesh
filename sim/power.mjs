@@ -36,6 +36,22 @@ function runPowerTests(){
  const u2={...u,id:"u2",tenant:"t2"},r2={id:"c",workspace:"w2",action:"restart"},e2={...e,owner:"n2"};
  check("movable restart requires grant",!requestPower(s,u2,r2,e2).ok);
  check("movable restart with grant",requestPower(s,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+
+ const timed=powerState();
+ const first=requestPower(timed,u,r,e);check("cooldown baseline queued",first.status==="queued");
+ timed.requests[0].status="succeeded";
+ const snapshot=JSON.stringify(timed);
+ for(const now of [99,100,159]) {
+  const denied=requestPower(timed,u,{...r,id:"next"},{...e,now});
+  check("cooldown refusal at "+now,denied.reason==="cooldown"&&JSON.stringify(timed)===snapshot);
+ }
+ const retry=requestPower(timed,u,r,{...e,now:159});
+ check("historical retry does not extend cooldown",retry.replayed===true&&JSON.stringify(timed)===snapshot);
+ const other=requestPower(timed,u2,r2,{...e2,now:159,currentOwnerGrant:true});
+ check("cooldown is scoped to the workspace",other.status==="queued"&&timed.requests.length===2);
+ check("exact 60 second boundary permits a new request",requestPower(timed,u,{...r,id:"next"},{...e,now:160}).status==="queued"&&timed.requests.length===3);
+ const queuedSnapshot=JSON.stringify(timed);
+ check("queued operation remains interlocked after cooldown",requestPower(timed,u,{...r,id:"later"},{...e,now:221}).reason==="busy"&&JSON.stringify(timed)===queuedSnapshot);
  return tests;
 }
 
