@@ -60,3 +60,12 @@ test('stable ordering, no fixture mutation and empty gateways',()=>{
  f.gateways=[];assert.equal(rehearseRecoveryAccess(f,options).length,8);
  assert.throws(()=>rehearseRecoveryAccess(f,{includeGatewayFailures:1}),/invalid_fixture/);
 });
+
+test('one process loss is narrower than a shared dependency failure',()=>{
+ const rows=rehearseRecoveryAccess(fixture(),{includeGatewayFailures:true});
+ const shared=rows.find(x=>!Object.hasOwn(x,'failedGateway')&&x.failed.includes('isp'));
+ assert.deepEqual(shared,{failed:['core','isp','vault'],operator:[],agent:[]});
+ assert.deepEqual(rows.find(x=>x.failedGateway==='g1'),{
+  failed:['core','vault'],operator:['g2'],agent:['g3'],failedGateway:'g1'
+ });
+});
