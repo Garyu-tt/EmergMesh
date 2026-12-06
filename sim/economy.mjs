@@ -40,6 +40,17 @@ function runEconomyTests(){
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
  check("zero desks no division",economics(l,20000,0).averageCostCents===null);
+ const max=Number.MAX_SAFE_INTEGER;
+ const line=(id,category,cents)=>({id,category,currency:"USD",cents});
+ for(const category of ["compute","storage"]){
+  const entries=[line("a","compute",max-1),line("b",category,1)];
+  const boundary=ledger(entries,"USD");
+  check("exact safe ledger total "+category,boundary.ok&&boundary.knownCents===max&&boundary.complete&&boundary.totals.compute===(category==="compute"?max:max-1));
+  check("overflow total refused "+category,ledger([...entries,line("c",category,1)],"USD").reason==="invalid_cost");
+  const incomplete=ledger([...entries,line("c",category,null)],"USD");
+  check("unknown cost at safe limit "+category,incomplete.ok&&!incomplete.complete&&incomplete.knownCents===max&&incomplete.unknown.length===1&&incomplete.unknown[0]==="c"&&economics(incomplete,max,2).marginCents===null);
+  check("safe average rounded up "+category,economics(boundary,0,2).averageCostCents===4503599627370496&&economics(boundary,0,2).marginCents===-max);
+ }
  const w={tenant:"t1",minimum:{ram:4,cpu:2,disk:10,gpu:0}};
  const n={id:"a",ready:true,fresh:true,policyVerified:true,tenants:["t1"],reserveVerified:true,recoveryVerified:true,compatible:true,latencyMs:20,free:{ram:8,cpu:4,disk:20,gpu:0},marginalCents:200},b={...n,id:"b",marginalCents:100},p={maxLatencyMs:60};
  check("lower cost safe node",recommendPlacement(w,[n,b],p).node==="b");
