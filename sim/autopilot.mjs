@@ -73,6 +73,24 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // Admission refusals must not consume retry budget, dispatch, or write audit evidence.
+ const refusalCases=[
+  ["authority",{policyFresh:false}],["authority",{targetVerified:false}],["authority",{agentVerified:false}],
+  ["authority",{grantValid:false}],["authority",{tenant:"t2"}],["authority",{target:"vm2"}],
+  ["authority",{epoch:2}],["authority",{now:NaN}],["action_not_allowed",{allowedActions:[]}],
+  ["action_not_allowed",{allowedActions:"repair.audio"}],["consent",{personal:true}],
+  ["approval",{approved:false}],["recovery_gate",{rollbackVerified:false}],
+  ["recovery_gate",{checkpointVerified:false}],["recovery_gate",{changeWindow:false}]
+ ];
+ for(const [reason,override] of refusalCases){
+  const q=createIncidentState(),incident=ingest(q,e);
+  const plan={...p,risk:"disruptive"};
+  if(!propose(q,incident,plan))throw Error("refusal setup");
+  const good={...env,approved:true,consent:false};
+  const before=JSON.stringify(q),decision=admit(q,p.id,{...good,...override});
+  check("admission refusal atomic "+JSON.stringify(override),!decision.ok&&decision.reason===reason&&JSON.stringify(q)===before);
+  check("valid retry after refusal "+JSON.stringify(override),admit(q,p.id,good).ok&&q.incidents[0].attempts===1&&q.audit.length===1);
+ }
  return tests;
 }
 
