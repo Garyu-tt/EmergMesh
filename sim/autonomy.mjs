@@ -4,7 +4,7 @@ function localAction(s,req){
  const no=reason=>({ok:false,reason});
  if(!s.localAvailable||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  const w=s.workspaces.find(w=>w.id===req.vm);
- if(!w||w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
+ if(!w||w.owner!==s.node||!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch!==req.epoch)return no("ownership");
  const prev=s.journal.find(x=>x.id===req.operationId);
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
  if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
@@ -36,6 +36,13 @@ function runAutonomyTests(){
  s.storageAvailable=true;s.policyFresh=false;check("expired policy blocks restart",!localAction(s,{...r,operationId:"op10"}).ok);
  s.policyFresh=true;s.globalAvailable=true;check("movable VM needs live grant",!localAction(s,{...r,operationId:"op11",vm:"vm2",epoch:2}).ok);
  check("movable VM restarts with live grant",localAction(s,{...r,operationId:"op12",vm:"vm2",epoch:2,currentOwnerGrant:true}).ok);
+ for(const epoch of [undefined,null,false,"1",0,-1,1.5,Infinity,Number.MAX_SAFE_INTEGER+1]){
+  const bad=localState();bad.workspaces[0].epoch=epoch;
+  const before=JSON.stringify(bad);
+  check("invalid matching epoch refused: "+String(epoch),localAction(bad,{...r,epoch}).reason==="ownership"&&JSON.stringify(bad)===before);
+ }
+ const max=localState();max.workspaces[0].epoch=Number.MAX_SAFE_INTEGER;
+ check("maximum safe epoch remains valid",localAction(max,{...r,epoch:Number.MAX_SAFE_INTEGER}).ok&&max.journal[0].epoch===Number.MAX_SAFE_INTEGER);
  return tests;
 }
 
