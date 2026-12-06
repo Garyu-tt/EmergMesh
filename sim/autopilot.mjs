@@ -73,6 +73,22 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // Admission denial must be side-effect free and leave a plan eligible for retry.
+ const denied=[
+  [{policyFresh:false},"authority"],[{targetVerified:1},"authority"],[{agentVerified:null},"authority"],
+  [{grantValid:false},"authority"],[{tenant:"t2"},"authority"],[{target:"vm2"},"authority"],
+  [{epoch:"1"},"authority"],[{now:Infinity},"authority"],[{allowedActions:null},"action_not_allowed"],
+  [{allowedActions:[]},"action_not_allowed"],[{personal:true,consent:1},"consent"],
+  [{rollbackVerified:false},"recovery_gate"],[{checkpointVerified:1},"recovery_gate"],
+  [{changeWindow:undefined},"recovery_gate"]
+ ];
+ for(const [patch,reason] of denied){
+  const q=createIncidentState(),incident=ingest(q,e);
+  check("admission denial setup "+reason,propose(q,incident,p));
+  const before=JSON.stringify(q);
+  check("admission denial atomic "+JSON.stringify(patch),admit(q,p.id,{...env,...patch}).reason===reason&&JSON.stringify(q)===before);
+  check("admission valid retry "+reason,admit(q,p.id,env).ok&&q.incidents[0].attempts===1&&q.audit.length===1);
+ }
  return tests;
 }
 
