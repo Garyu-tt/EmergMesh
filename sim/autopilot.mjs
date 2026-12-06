@@ -93,6 +93,25 @@ function runAutopilotTests(){
   check("another plan proposed",propose(x,other,{...p,id:"other"}));
   check("unknown audit does not release fence",admit(x,"other",env).reason==="target_busy"&&x.audit.length===2);
  }
+
+ // A replay is scoped by tenant and must not reopen a completed incident.
+ {
+  const x=createIncidentState(),iid=ingest(x,e);
+  check("replay fixture proposed",propose(x,iid,p));
+  check("replay fixture admitted",admit(x,p.id,env).ok);
+  check("replay fixture verified",outcome(x,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true}));
+  const before=JSON.stringify(x);
+  check("terminal event replay remains idempotent",ingest(x,{...e,now:22})===iid&&JSON.stringify(x)===before);
+  check("same event cannot change target",ingest(x,{...e,target:"vm2",now:22})===null&&JSON.stringify(x)===before);
+  check("same event cannot change symptom",ingest(x,{...e,kind:"network",now:22})===null&&JSON.stringify(x)===before);
+  const fresh=ingest(x,{...e,id:"new-event",now:23});
+  check("new event opens a fresh incident",fresh!==iid&&x.incidents.length===2&&x.incidents[1].state==="detected"&&x.incidents[1].attempts===0);
+  const snapshot=JSON.stringify(x);
+  check("old replay does not attach to new incident",ingest(x,{...e,now:24})===iid&&JSON.stringify(x)===snapshot);
+  const foreign=ingest(x,{...e,tenant:"t2",now:25});
+  check("same event identifier in another tenant remains independent",foreign!==iid&&foreign!==fresh&&x.incidents.length===3);
+  check("terminal audit and plan preserved",JSON.stringify(x.audit)===JSON.stringify(JSON.parse(before).audit)&&x.plans[0].state==="verified"&&x.incidents[0].state==="resolved");
+ }
  return tests;
 }
 
