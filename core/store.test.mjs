@@ -989,6 +989,50 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.snapshot().state.workspaces.w.active,false);
   assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
  });
+ test('inconsistent inserted journal or outbox row preserves completed delivery on cold retry',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  let before;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path);
+   try{
+    before=rows(db);
+    for(const [table,sql,reason='command_journal_inconsistent'] of [
+     ['operations',"UPDATE operations SET actor='other' WHERE id=NEW.id"],
+     ['operations','UPDATE operations SET result=result||char(0) WHERE id=NEW.id'],
+     ['outbox',"UPDATE outbox SET tenant='t2' WHERE id=NEW.id"],
+     ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+     ...['operations','outbox'].flatMap(table=>[
+      [table,'UPDATE control_state SET payload=CAST(payload AS BLOB) WHERE id=1','command_state_inconsistent'],
+      [table,'UPDATE control_state SET payload=payload||char(0) WHERE id=1','command_state_inconsistent']
+     ])
+    ]){
+     db.exec('CREATE TRIGGER command_journal_fault AFTER INSERT ON '+table+' BEGIN '+sql+'; END;');
+     try{
+      assert.throws(()=>s.execute(actor,next),new RegExp(reason));
+      assert.deepEqual(rows(db),before);
+      assert.equal(s.snapshot().revision,1);
+      assert.equal(s.snapshot().state.workspaces.w.active,true);
+      assert.deepEqual(s.pending(),[]);
+     }finally{db.exec('DROP TRIGGER command_journal_fault')}
+    }
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),before);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(reopened.execute(actor,next).revision,2);
+  assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.equal(reopened.snapshot().state.workspaces.w.active,false);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+  assert.deepEqual(rows(db).map(list=>list.length),[1,2,2,1]);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
