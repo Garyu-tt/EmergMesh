@@ -1,5 +1,8 @@
 function createLifecycle(){return {records:[],journal:[]}}
 
+// Evidence references are opaque, nonblank string identifiers, not objects.
+const validEvidenceRef=ref=>typeof ref==="string"&&ref.trim().length>0;
+
 function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Number.isInteger(p.version)&&p.version>0&&["human","agent"].includes(p.kind)&&["windows","linux"].includes(p.os)&&typeof p.baseDigest==="string"&&p.baseDigest.length>0&&Array.isArray(p.roles)&&p.roles.every(x=>typeof x==="string")&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(p.minimum?.[k])&&Number.isFinite(p.maximum?.[k])&&p.minimum[k]>=0&&p.maximum[k]>=p.minimum[k])&&p.minimum.ram>0&&p.minimum.cpu>0&&p.minimum.disk>0}
 
 function onboard(s,r,p,auth){
@@ -14,7 +17,7 @@ function onboard(s,r,p,auth){
 
 function provision(s,id,e){
  const r=s.records.find(x=>x.id===id),steps=["identity_created","policy_applied","capacity_reserved","image_verified","workspace_ready","backup_verified","access_verified"];
- if(!r||r.state!=="provisioning"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.step]||!e.ref||r.evidence.includes(e.ref))return false;
+ if(!r||r.state!=="provisioning"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.step]||!validEvidenceRef(e.ref)||r.evidence.includes(e.ref))return false;
  r.evidence.push(e.ref);r.step++;s.journal.push({id,step:e.step,ref:e.ref});
  if(r.step===steps.length){r.state="active";r.accessEnabled=true}return true;
 }
@@ -30,7 +33,7 @@ function beginOffboard(s,id,req,auth){
 function offboard(s,id,e){
  const r=s.records.find(x=>x.id===id);
  const steps=["credentials_revoked","sessions_terminated","workspace_stopped","retention_classified","recovery_verified","resources_released","cloud_retention_registered","retirement_verified"];
- if(!r||r.state!=="offboarding"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.offboardStep]||!e.ref||r.evidence.includes(e.ref))return false;
+ if(!r||r.state!=="offboarding"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.offboardStep]||!validEvidenceRef(e.ref)||r.evidence.includes(e.ref))return false;
  if(e.step==="retention_classified"&&r.legalHold&&e.protectedArchivePlanned!==true)return false;
  if(e.step==="recovery_verified"&&e.independentCopyVerified!==true)return false;
  if(e.step==="resources_released"&&e.exclusiveOwnershipCleared!==true)return false;
@@ -61,6 +64,10 @@ function runLifecycleTests(){
  const ev=(step,i,extra={})=>({verified:true,tenant:"t1",workspace:"w1",generation:1,step,ref:"proof-"+i,...extra});
  check("cannot skip identity",!provision(s,"r1",ev("workspace_ready",1)));
  check("foreign evidence denied",!provision(s,"r1",ev("identity_created",0,{tenant:"t2"})));
+ for(const [i,ref] of [null,undefined,0,1,true,{},[],new String("proof"),""," \t"].entries()){
+  const before=JSON.stringify(s);
+  check("provision refuses malformed reference "+i,!provision(s,"r1",ev("identity_created",0,{ref}))&&JSON.stringify(s)===before);
+ }
  for(const [i,step] of ["identity_created","policy_applied","capacity_reserved","image_verified","workspace_ready","backup_verified","access_verified"].entries())check("provision "+step,provision(s,"r1",ev(step,i)));
  check("access after all checks",s.records[0].state==="active"&&s.records[0].accessEnabled);
  check("same lifecycle for agent",onboard(s,{...r,id:"r2",principal:"a1",workspace:"w2",kind:"agent"},{...p,kind:"agent",os:"linux"},a).ok);
@@ -71,6 +78,11 @@ function runLifecycleTests(){
  check("offboard replay",beginOffboard(s,"r1",q,a));
  const oe=(step,i,extra={})=>ev(step,i+20,{generation:2,...extra});
  check("retention cannot precede revocation",!offboard(s,"r1",oe("retention_classified",3)));
+ for(const [i,ref] of [null,undefined,0,1,true,{},[],new String("proof"),""," \t"].entries()){
+  const before=JSON.stringify(s);
+  check("offboard refuses malformed reference "+i,!offboard(s,"r1",oe("credentials_revoked",0,{ref}))&&JSON.stringify(s)===before);
+ }
+ {const before=JSON.stringify(s);check("offboard refuses reused provisioning proof",!offboard(s,"r1",oe("credentials_revoked",0,{ref:"proof-0"}))&&JSON.stringify(s)===before);}
  for(const [i,step] of ["credentials_revoked","sessions_terminated","workspace_stopped"].entries())check("offboard "+step,offboard(s,"r1",oe(step,i)));
  check("hold requires archive plan",!offboard(s,"r1",oe("retention_classified",3)));
  check("archive plan verified",offboard(s,"r1",oe("retention_classified",3,{protectedArchivePlanned:true})));
