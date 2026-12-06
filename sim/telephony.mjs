@@ -1,3 +1,5 @@
+import {isProxy} from 'node:util/types';
+
 // Scope is a dense array of nonempty string identifiers, never a substring or a sparse list.
 function hasScope(scope,id){return Array.isArray(scope)&&scope.length>0&&Array.from(scope).every(x=>typeof x==="string"&&x.length>0)&&scope.includes(id)}
 
@@ -10,6 +12,11 @@ function addAccount(s,a,auth){
 }
 
 function observe(s,e){
+ // Telemetry is a fixed, flat record; never retain unknown fields (including secrets).
+ const fields=["account","tenant","workspace","revision","verified","time","registration","media","microphone","call"];
+ if(!e||typeof e!=="object"||isProxy(e)||Object.getPrototypeOf(e)!==Object.prototype||Reflect.ownKeys(e).length!==fields.length)return false;
+ for(const key of fields){const d=Object.getOwnPropertyDescriptor(e,key);if(!d?.enumerable||!Object.hasOwn(d,"value"))return false}
+ if(!["account","tenant","workspace"].every(k=>typeof e[k]==="string"&&e[k].trim())||!Number.isSafeInteger(e.revision)||e.revision<1)return false;
  const a=s.accounts.find(x=>x.id===e?.account);
  if(!a||a.enabled!==true||e.tenant!==a.tenant||e.workspace!==a.workspace||e.revision!==a.revision||e.verified!==true||!Number.isFinite(e.time)||!["registered","auth_failed","unreachable","unregistered","unknown"].includes(e.registration)||!["healthy","failed","unknown"].includes(e.media)||!["ready","failed","unknown"].includes(e.microphone)||!["idle","active","unknown"].includes(e.call))return false;
  const old=s.observations.find(x=>x.account===a.id);
@@ -80,6 +87,31 @@ function runSipTests(){
   check("malformed scope apply "+i,!reconcile(lab,"a1",r,bad).ok&&JSON.stringify(lab)===before);
   check("malformed scope revoke "+i,!revoke(lab,"a1",bad)&&JSON.stringify(lab)===before);
  }
+ const lab=createSip();
+ check("telemetry shape fixture",addAccount(lab,a,auth)&&observe(lab,o));
+ let traps=0;
+ const newer={...o,time:20,media:"healthy"};
+ const accessor={...newer};Object.defineProperty(accessor,"time",{enumerable:true,get(){traps++;return 20}});
+ const hidden={...newer};Object.defineProperty(hidden,"time",{enumerable:false});
+ const inherited=Object.assign(Object.create({time:20}),newer);delete inherited.time;
+ const missing={...newer};delete missing.call;
+ const proxy=new Proxy(newer,{getPrototypeOf(){traps++;throw Error("unexpected trap")}});
+ const revoked=Proxy.revocable(newer,{});revoked.revoke();
+ const before=JSON.stringify(lab);
+ const malformedTelemetry=[
+  ["raw password",{...newer,password:"synthetic"}],
+  ["symbol",{...newer,[Symbol("extra")]:1}],
+  ["accessor",accessor],["hidden",hidden],["inherited",inherited],["missing",missing],
+  ["proxy",proxy],["revoked proxy",revoked.proxy],
+  ["object identity",{...newer,account:{id:"a1"}}],
+  ["unsafe revision",{...newer,revision:Number.MAX_SAFE_INTEGER+1}],
+  ["nested media",{...newer,media:{secret:"synthetic"}}]
+ ];
+ for(const [name,bad] of malformedTelemetry)
+  check("telemetry refuses "+name,!observe(lab,bad)&&JSON.stringify(lab)===before);
+ check("no telemetry accessor or proxy trap",traps===0);
+ check("valid telemetry still replaces old record",observe(lab,newer)&&health(lab,"a1",20)==="healthy"&&lab.observations.length===1);
+ newer.media="failed";check("telemetry stored by value",health(lab,"a1",20)==="healthy");
  return tests
 }
 
