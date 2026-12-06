@@ -2,15 +2,21 @@ function localState(){return {node:"n1",globalAvailable:false,localAvailable:tru
 
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
- if(!s.localAvailable||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
- const w=s.workspaces.find(w=>w.id===req.vm);
- if(!w||w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
- const prev=s.journal.find(x=>x.id===req.operationId);
+ if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
+ // Ambiguous local authority must not select the first matching record.
+ const targets=s.workspaces.filter(w=>w.id===req.vm);
+ if(targets.length!==1)return no("ownership");
+ const w=targets[0];
+ if(!w||w.owner!==s.node||!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch!==req.epoch)return no("ownership");
+ const history=s.journal.filter(x=>x.id===req.operationId);
+ if(history.length>1)return no("operation_id_conflict");
+ const prev=history[0];
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
  if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
  if(req.action!=="inspect"&&req.action!=="stop"){
-  if(!s.policyFresh||!s.storageAvailable||!s.bootGuardValid||w.transferPending||!w.exclusiveLocalStorage)return no("unsafe_local_start");
-  if(w.mode!=="pinned"&&!s.globalAvailable)return no("movable_requires_authority");
+  if(w.mode!=="pinned"&&w.mode!=="movable")return no("unknown_placement_mode");
+  if(s.policyFresh!==true||s.storageAvailable!==true||s.bootGuardValid!==true||w.transferPending!==false||w.exclusiveLocalStorage!==true)return no("unsafe_local_start");
+  if(w.mode!=="pinned"&&s.globalAvailable!==true)return no("movable_requires_authority");
   if(w.mode!=="pinned"&&req.currentOwnerGrant!==true)return no("owner_grant_required");
  }
  if(req.action==="stop")w.running=false;
@@ -36,6 +42,70 @@ function runAutonomyTests(){
  s.storageAvailable=true;s.policyFresh=false;check("expired policy blocks restart",!localAction(s,{...r,operationId:"op10"}).ok);
  s.policyFresh=true;s.globalAvailable=true;check("movable VM needs live grant",!localAction(s,{...r,operationId:"op11",vm:"vm2",epoch:2}).ok);
  check("movable VM restarts with live grant",localAction(s,{...r,operationId:"op12",vm:"vm2",epoch:2,currentOwnerGrant:true}).ok);
+ // Reject ambiguity in both record orders, without altering state or journal.
+ for(const owner of ["n1","n2"])for(const reverse of [false,true]){
+  for(const action of ["inspect","stop","start","restart"]){
+   const fresh=localState();fresh.workspaces.push({...fresh.workspaces[0],owner});
+   if(reverse)fresh.workspaces.reverse();
+   const before=JSON.stringify(fresh);
+   const outcome=localAction(fresh,{...r,action});
+   check("ambiguous workspace "+owner+" "+reverse+" "+action,!outcome.ok&&outcome.reason==="ownership"&&JSON.stringify(fresh)===before);
+  }
+ }
+ for(const action of ["restart","stop"])for(const reverse of [false,true]){
+  const fresh=localState();localAction(fresh,r);
+  fresh.journal.push({...fresh.journal[0],action});
+  if(reverse)fresh.journal.reverse();
+  const before=JSON.stringify(fresh),outcome=localAction(fresh,r);
+  check("ambiguous journal "+action+" "+reverse,!outcome.ok&&outcome.reason==="operation_id_conflict"&&JSON.stringify(fresh)===before);
+ }
+ const malformed=[1,"true",{},[],null,undefined];
+ for(const key of ["localAvailable","policyFresh","storageAvailable","bootGuardValid"]){
+  for(const value of malformed){
+   const fresh=localState();fresh[key]=value;const before=JSON.stringify(fresh);
+   check("malformed "+key+" denied "+String(value),!localAction(fresh,r).ok&&JSON.stringify(fresh)===before);
+  }
+ }
+ for(const key of ["transferPending","exclusiveLocalStorage","mode"]){
+  for(const value of malformed){
+   const fresh=localState();fresh.workspaces[0][key]=value;const before=JSON.stringify(fresh);
+   check("malformed "+key+" denied "+String(value),!localAction(fresh,r).ok&&JSON.stringify(fresh)===before);
+  }
+ }
+ for(const value of malformed){
+  const fresh=localState();fresh.globalAvailable=value;const before=JSON.stringify(fresh);
+  check("malformed global evidence denied "+String(value),!localAction(fresh,{...r,vm:"vm2",epoch:2,currentOwnerGrant:true}).ok&&JSON.stringify(fresh)===before);
+ }
+ const unknown=localState();unknown.globalAvailable=true;unknown.workspaces[0].mode="unknown";
+ check("unknown mode denied",!localAction(unknown,{...r,currentOwnerGrant:true}).ok&&unknown.journal.length===0);
+ const safeStop=localState();safeStop.policyFresh=null;
+ check("stop still available with local authority",localAction(safeStop,{...r,action:"stop"}).ok&&!safeStop.workspaces[0].running);
+ const safeInspect=localState();safeInspect.storageAvailable=null;
+ check("inspect still available with local authority",localAction(safeInspect,{...r,action:"inspect"}).ok);
+ for(const epoch of [undefined,null,false,"1",0,-1,1.5,Infinity,Number.MAX_SAFE_INTEGER+1]){
+  const bad=localState();bad.workspaces[0].epoch=epoch;
+  const before=JSON.stringify(bad);
+  check("invalid matching epoch refused: "+String(epoch),localAction(bad,{...r,epoch}).reason==="ownership"&&JSON.stringify(bad)===before);
+ }
+ const max=localState();max.workspaces[0].epoch=Number.MAX_SAFE_INTEGER;
+ check("maximum safe epoch remains valid",localAction(max,{...r,epoch:Number.MAX_SAFE_INTEGER}).ok&&max.journal[0].epoch===Number.MAX_SAFE_INTEGER);
+ // An unknown placement mode must not become a movable workspace merely
+ // because a live global authority and owner grant are present.
+ for(const mode of [undefined,null,"", "future", 0, true, {}, ["movable"]]){
+  for(const action of ["start","restart"]){
+   const fresh=localState();fresh.globalAvailable=true;
+   fresh.workspaces[0].mode=mode;fresh.workspaces[0].running=false;
+   const before=JSON.stringify(fresh),request={...r,action,currentOwnerGrant:true};
+   const result=localAction(fresh,request);
+   check("unknown placement blocks "+action+" "+String(mode),!result.ok&&result.reason==="unknown_placement_mode"&&JSON.stringify(fresh)===before);
+   fresh.workspaces[0].mode="movable";
+   check("known mode permits exact retry "+action+" "+String(mode),localAction(fresh,request).ok&&fresh.workspaces[0].running&&fresh.journal.length===1);
+  }
+  for(const action of ["inspect","stop"]){
+   const fresh=localState();fresh.workspaces[0].mode=mode;
+   check("unknown placement allows safe "+action+" "+String(mode),localAction(fresh,{...r,action}).ok&&fresh.journal.length===1&&fresh.workspaces[0].running===(action==="inspect"));
+  }
+ }
  return tests;
 }
 
