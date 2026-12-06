@@ -1,7 +1,8 @@
+import {types} from 'node:util';
 // Evidence arrays must contain own data elements, not holes or accessors.
 // Copy before iteration so caller-provided array methods cannot forge evidence.
 function evidenceList(list){
- if(!Array.isArray(list))return null;
+ if(types.isProxy(list)||!Array.isArray(list))return null;
  const result=[];
  for(let i=0;i<list.length;i++){
   const item=Object.getOwnPropertyDescriptor(list,i);
@@ -12,7 +13,7 @@ function evidenceList(list){
 }
 // Recovery dependencies and renewals must supply own data proof fields.
 function proofRecord(x,keys){
- if(!x||typeof x!=="object"||Array.isArray(x))return null;
+ if(!x||typeof x!=="object"||types.isProxy(x)||Array.isArray(x))return null;
  const result={};
  for(const key of keys){
   const field=Object.getOwnPropertyDescriptor(x,key);
@@ -24,7 +25,7 @@ function proofRecord(x,keys){
 const named=x=>typeof x==="string"&&x.trim().length>0;
 // Operator identity and recovery proofs must be own data, not prototype or getter evidence.
 function operatorRecord(x){
- if(!x||typeof x!=="object"||Array.isArray(x))return null;
+ if(!x||typeof x!=="object"||types.isProxy(x)||Array.isArray(x))return null;
  const record={};
  for(const key of ["id","active","organizationManaged","recoveryVerified","factorDomain"]){
   const field=Object.getOwnPropertyDescriptor(x,key);
@@ -37,7 +38,7 @@ const eligible=x=>x&&x.active===true&&x.organizationManaged===true&&x.recoveryVe
 
 // Snapshot only the fields used by the gate, without reading inherited data or invoking getters.
 function componentRecord(x){
- if(!x||typeof x!=="object"||Array.isArray(x))return null;
+ if(!x||typeof x!=="object"||types.isProxy(x)||Array.isArray(x))return null;
  const result=Object.create(null);
  for(const key of ["id","ownerType","nativeAccessVerified","runbookVerified","exportVerified","restoreVerified","exitVerified","escrowVerified","operators","dependencies","renewals","verifiedAt"]){
   const field=Object.getOwnPropertyDescriptor(x,key);
@@ -78,7 +79,7 @@ function handoverDecision(component,request,now){
  const status=evaluateExit(component,now);
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
  // Handover assertions must be explicit own data, never inherited or accessor values.
- if(!request||typeof request!=="object"||Array.isArray(request))return {ok:false,reason:"handover_evidence"};
+ if(!request||typeof request!=="object"||types.isProxy(request)||Array.isArray(request))return {ok:false,reason:"handover_evidence"};
  const proof={};
  for(const key of ["authorized","successorVerified","rotationPlanVerified","target","outgoing","successor"]){
   const field=Object.getOwnPropertyDescriptor(request,key);
@@ -286,6 +287,31 @@ function runExitTests(){
  const frozenGraph=Object.freeze([Object.freeze({id:"vm",requires:Object.freeze(["host"])}),Object.freeze(Object.assign(Object.create(null),{id:"host",requires:Object.freeze([])}))]);
  check("frozen and null-prototype own graph records accepted",JSON.stringify(recoveryOrder(frozenGraph))===JSON.stringify({ok:true,order:["host","vm"]}));
  check("array masquerading as graph record rejected",recoveryOrder([Object.assign([],{id:"host",requires:[]})]).reason==="invalid");
+ // Reject live, transparent and revoked proxies before any reflection or access.
+ for(const kind of ["transparent","trapping","revoked"]){
+  let calls=0;
+  const trap=()=>{calls++;throw Error("unexpected proxy trap")};
+  const wrap=value=>{
+   const p=Proxy.revocable(value,kind==="trapping"?{get:trap,getOwnPropertyDescriptor:trap}: {});
+   if(kind==="revoked")p.revoke();
+   return p.proxy;
+  };
+  const cases=[["component",wrap(c)],["operators",{...c,operators:wrap(c.operators)}],
+   ["operator",{...c,operators:[...c.operators,wrap(op("d"))]}],
+   ["dependencies",{...c,dependencies:wrap(c.dependencies)}],
+   ["dependency",{...c,dependencies:[...c.dependencies,wrap(c.dependencies[0])]}],
+   ["renewals",{...c,renewals:wrap(c.renewals)}],
+   ["renewal",{...c,renewals:[...c.renewals,wrap(c.renewals[0])]}]];
+  for(const [label,subject] of cases){
+   check(kind+" "+label+" refused",!evaluateExit(subject,20).ready&&calls===0);
+   check(kind+" "+label+" handover refused",handoverDecision(subject,r,20).reason==="exit_gate"&&calls===0);
+  }
+  check(kind+" handover request refused",handoverDecision(c,wrap(r),20).reason==="handover_evidence"&&calls===0);
+  const graph=[{id:"host",requires:[]},{id:"vm",requires:["host"]}];
+  for(const subject of [wrap(graph),[graph[0],wrap(graph[1])],[graph[0],{id:"vm",requires:wrap(["host"])}]]){
+   check(kind+" recovery graph refused",recoveryOrder(subject).reason==="invalid"&&calls===0);
+  }
+ }
  return tests;
 }
 
