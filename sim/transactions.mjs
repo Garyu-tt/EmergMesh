@@ -16,9 +16,9 @@ function prepare(store,req,apply){
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
- const state=copy(store.state);let output;
- try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ const state=copy(store.state);let output,preparedState;
+ try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state);preparedState=copy(state)}catch{return {ok:false,reason:"transition_failed"}}
+ return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:preparedState,result:copy(output)}
 }
 
 function commit(store,p,fault="none"){
@@ -81,6 +81,14 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ const isolated=createStore({nested:{value:1}});let retained,retainedResult;
+ const isolatedPlan=prepare(isolated,request("isolated","test",{},0),(state)=>{retained=state;state.nested.value=2;retainedResult={ok:true,nested:{value:2}};return retainedResult});
+ check("prepared transition leaves live state untouched",isolatedPlan.ok&&isolated.state.nested.value===1);
+ retained.nested.value=99;retainedResult.nested.value=99;
+ check("prepared state and result detached from transition callback",isolatedPlan.state.nested.value===2&&isolatedPlan.result.nested.value===2);
+ check("commit preserves validated transition snapshot",commit(isolated,isolatedPlan).ok&&isolated.state.nested.value===2&&isolated.operations[0].result.nested.value===2&&isolated.outbox.length===1);
+ retained.nested.value=100;
+ check("committed state detached from callback",isolated.state.nested.value===2);
  return tests;
 }
 
