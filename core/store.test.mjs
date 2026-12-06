@@ -1007,6 +1007,8 @@ if(process.argv[2]==='race-child'){
      ['operations','UPDATE operations SET result=result||char(0) WHERE id=NEW.id'],
      ['outbox',"UPDATE outbox SET tenant='t2' WHERE id=NEW.id"],
      ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+     ['outbox',"INSERT INTO delivery_receipts(id,consumer) VALUES(NEW.id,'unexpected-worker')"],
+     ['outbox',"INSERT INTO delivery_receipts(id,consumer,receipt_digest) VALUES(NEW.id,'unexpected-worker','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')"],
      ['outbox','DELETE FROM outbox WHERE id=NEW.id'],
      ['outbox','DELETE FROM outbox WHERE id=NEW.id; DELETE FROM operations WHERE id=NEW.id'],
      ...['operations','outbox'].flatMap(table=>[
