@@ -11,7 +11,7 @@ function addAccount(s,a,auth){
 
 function observe(s,e){
  const a=s.accounts.find(x=>x.id===e?.account);
- if(!a||e.tenant!==a.tenant||e.workspace!==a.workspace||e.revision!==a.revision||e.verified!==true||!Number.isFinite(e.time)||!["registered","auth_failed","unreachable","unregistered","unknown"].includes(e.registration)||!["healthy","failed","unknown"].includes(e.media)||!["ready","failed","unknown"].includes(e.microphone)||!["idle","active","unknown"].includes(e.call))return false;
+ if(!a||a.enabled!==true||e.tenant!==a.tenant||e.workspace!==a.workspace||e.revision!==a.revision||e.verified!==true||!Number.isFinite(e.time)||!["registered","auth_failed","unreachable","unregistered","unknown"].includes(e.registration)||!["healthy","failed","unknown"].includes(e.media)||!["ready","failed","unknown"].includes(e.microphone)||!["idle","active","unknown"].includes(e.call))return false;
  const old=s.observations.find(x=>x.account===a.id);
  if(old&&old.time>=e.time)return false;
  s.observations=s.observations.filter(x=>x.account!==a.id);s.observations.push({...e});return true
@@ -62,6 +62,14 @@ function runSipTests(){
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
+ const retained=JSON.stringify(s);
+ for(const revision of [1,2,3]){
+  for(const registration of ["registered","unregistered","unknown"]){
+   check("disabled account rejects telemetry "+revision+" "+registration,!observe(s,{...o,revision,registration,time:18})&&JSON.stringify(s)===retained);
+  }
+ }
+ check("disabled health remains disabled",health(s,"a1",18)==="disabled_or_missing");
+ check("other enabled account still accepts telemetry",observe(s,{...o,account:"a2",time:18,media:"healthy"})&&health(s,"a2",18)==="healthy");
  const malformed=[{actions:"prefix-sip.manage-sip.apply-suffix"},{workspaces:"prefix-w1-suffix"},{actions:["sip.manage","sip.apply",null]},{workspaces:["w1",1]},{actions:["sip.manage","sip.apply",,"other"]},{workspaces:["w1",""]}];
  for(const [i,extra] of malformed.entries()){
   const lab=createSip(),bad={...auth,...extra};
