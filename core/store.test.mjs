@@ -89,6 +89,33 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('non-JSON principal and argument values refuse before policy or replay',t=>{
+  const path=fixture(t);let authorized=0,applied=0;
+  const opts={initial:{n:0},authorize:()=>{authorized++;return true},transition:state=>{applied++;state.n++;return {ok:true}}};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'json-types',kind:'test',expectedRevision:0,args:{nested:[null]}};
+  const malformed=[undefined,1n,Symbol('invalid'),()=>null];
+  function refused(){
+   for(const v of malformed){
+    for(const args of [v,{v},{nested:[v]}])
+     assert.deepEqual(s.execute(actor,{...command,args}),{ok:false,reason:'invalid_payload'});
+    for(const subject of [{...actor,extra:v},{...actor,extra:[v]}])
+     assert.deepEqual(s.execute(subject,command),{ok:false,reason:'invalid'});
+   }
+  }
+  refused();assert.equal(authorized,0);assert.equal(applied,0);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{n:0}});assert.deepEqual(s.pending(),[]);
+  assert.equal(s.execute(actor,command).revision,1);
+  refused();assert.equal(authorized,1);assert.equal(applied,1);
+  assert.deepEqual(s.snapshot(),{revision:1,state:{n:1}});
+  assert.equal(s.pending().length,1);
+  const db=inspect(t,path);
+  for(const table of ['operations','outbox'])
+   assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.equal(authorized,2);assert.equal(applied,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
