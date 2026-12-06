@@ -965,7 +965,10 @@ if(process.argv[2]==='race-child'){
      ['operations',"UPDATE operations SET actor='other' WHERE id=NEW.id"],
      ['operations','UPDATE operations SET result=result||char(0) WHERE id=NEW.id'],
      ['outbox',"UPDATE outbox SET tenant='t2' WHERE id=NEW.id"],
-     ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id']
+     ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+     // An outbox trigger can mutate the journal after its INSERT returned.
+     ['outbox',"UPDATE operations SET actor='other' WHERE id=NEW.id"],
+     ['outbox','UPDATE operations SET result=result||char(0) WHERE id=NEW.id']
     ]){
      db.exec('CREATE TRIGGER command_journal_fault AFTER INSERT ON '+table+' BEGIN '+sql+'; END;');
      try{
