@@ -10,6 +10,17 @@ function evidenceList(list){
  }
  return result;
 }
+// Recovery dependencies and renewals must supply own data proof fields.
+function proofRecord(x,keys){
+ if(!x||typeof x!=="object"||Array.isArray(x))return null;
+ const result={};
+ for(const key of keys){
+  const field=Object.getOwnPropertyDescriptor(x,key);
+  if(!field||!Object.hasOwn(field,"value"))return null;
+  result[key]=field.value;
+ }
+ return result;
+}
 const named=x=>typeof x==="string"&&x.trim().length>0;
 // Operator identity and recovery proofs must be own data, not prototype or getter evidence.
 function operatorRecord(x){
@@ -54,7 +65,8 @@ function evaluateExit(component,now){
  check(validInventory,"operator_inventory");
  const operators=validInventory?inventory.filter(eligible):[];
  check(new Set(operators.map(x=>x.id)).size>=2&&new Set(operators.map(x=>x.factorDomain)).size>=2,"independent_operators");
- const dependencies=evidenceList(component.dependencies),renewals=evidenceList(component.renewals);
+ const dependencies=evidenceList(component.dependencies)?.map(x=>proofRecord(x,["ownerType","recoveryVerified"]))??null;
+ const renewals=evidenceList(component.renewals)?.map(x=>proofRecord(x,["organizationManaged","expires"]))??null;
  check(dependencies!==null&&dependencies.every(x=>x&&x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
  check(renewals!==null&&renewals.every(x=>x&&x.organizationManaged===true&&Number.isFinite(x.expires)&&x.expires>now),"renewals");
  check(Number.isFinite(component.verifiedAt)&&component.verifiedAt<=now&&now-component.verifiedAt<=90*86400,"verification_freshness");
@@ -88,7 +100,8 @@ function recoveryOrder(components){
  const inventory=evidenceList(components);
  if(!inventory)return {ok:false,reason:"invalid"};
  components=[];
- for(const c of inventory){
+ for(const entry of inventory){
+  const c=proofRecord(entry,["id","requires"]);
   if(!c||!named(c.id))return {ok:false,reason:"invalid"};
   const requires=evidenceList(c.requires);
   if(!requires||requires.some(d=>!named(d)))return {ok:false,reason:"invalid"};
@@ -236,6 +249,43 @@ function runExitTests(){
  Object.freeze(hiddenComponent);
  check("frozen nonenumerable component evidence accepted",evaluateExit(hiddenComponent,20).ready&&handoverDecision(hiddenComponent,r,20).ok);
  check("unnamed component cannot authorize handover",!handoverDecision({...c,id:undefined},{...r,target:undefined},20).ok);
+ // Own-data proof contract applies to every dependency and renewal, including late records.
+ for(const [list,keys,blocker] of [["dependencies",["ownerType","recoveryVerified"],"dependency_recovery"],["renewals",["organizationManaged","expires"],"renewals"]]){
+  const original=c[list][0];
+  for(const key of keys){
+   const inherited=Object.create({[key]:original[key]});
+   for(const k of Object.keys(original))if(k!==key)inherited[k]=original[k];
+   for(const position of [0,1]){
+    let calls=0;
+    const getter={...original};
+    Object.defineProperty(getter,key,{get(){calls++;throw Error("proof getter invoked")}});
+    for(const [kind,bad] of [["inherited",inherited],["accessor",getter],["array",Object.assign([],{...original})]]){
+     const items=[{...original},{...original}];items[position]=bad;
+     const subject={...c,[list]:items};
+     const status=evaluateExit(subject,20);
+     check(list+" "+key+" "+position+" "+kind,!status.ready&&status.blockers.includes(blocker)&&calls===0);
+     check("handover "+list+" "+key+" "+position+" "+kind,handoverDecision(subject,r,20).reason==="exit_gate"&&calls===0);
+    }
+   }
+  }
+  const own=Object.freeze(Object.assign(Object.create(null),original));
+  const subject={...c,[list]:[own]};
+  check("own frozen "+list,evaluateExit(subject,20).ready&&handoverDecision(subject,r,20).ok);
+ }
+ for(const key of ["id","requires"]){
+  const valid={id:"host",requires:[]};
+  const inherited=Object.create({[key]:valid[key]});
+  for(const k of Object.keys(valid))if(k!==key)inherited[k]=valid[k];
+  check("inherited recovery graph field refused: "+key,recoveryOrder([inherited]).reason==="invalid");
+  let reads=0;const accessor={...valid};
+  Object.defineProperty(accessor,key,{get(){reads++;throw Error("graph getter invoked")}});
+  check("accessor recovery graph field refused: "+key,recoveryOrder([accessor]).reason==="invalid"&&reads===0);
+  const missing={...valid};delete missing[key];
+  check("missing recovery graph field refused: "+key,recoveryOrder([missing]).reason==="invalid");
+ }
+ const frozenGraph=Object.freeze([Object.freeze({id:"vm",requires:Object.freeze(["host"])}),Object.freeze(Object.assign(Object.create(null),{id:"host",requires:Object.freeze([])}))]);
+ check("frozen and null-prototype own graph records accepted",JSON.stringify(recoveryOrder(frozenGraph))===JSON.stringify({ok:true,order:["host","vm"]}));
+ check("array masquerading as graph record rejected",recoveryOrder([Object.assign([],{id:"host",requires:[]})]).reason==="invalid");
  return tests;
 }
 
