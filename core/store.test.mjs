@@ -1224,6 +1224,26 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,{...command,args:{...command.args,left:{value:1},right:{value:1}}}).replayed,true);
   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ test('cyclic principal and replay payload cannot alter committed durable rows',t=>{
+  const path=fixture(t),s=use(t,path),command=req();
+  assert.equal(s.execute(actor,command).ok,true);
+  const db=inspect(t,path);
+  const evidence=store=>({snapshot:store.snapshot(),pending:store.pending(),
+   operations:db.prepare('SELECT * FROM operations ORDER BY id').all(),
+   outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+  const before=evidence(s);
+  const object={};object.self=object;
+  const array=[];array.push(array);
+  for(const store of [s,use(t,path)]){
+   for(const cycle of [object,array]){
+    assert.deepEqual(store.execute({...actor,extra:cycle},command),{ok:false,reason:'invalid'});
+    assert.deepEqual(store.execute(actor,{...command,args:{...command.args,extra:cycle}}),{ok:false,reason:'invalid_payload'});
+    assert.deepEqual(evidence(store),before);
+   }
+   assert.equal(store.execute(actor,command).replayed,true);
+   assert.deepEqual(evidence(store),before);
+  }
+ });
  test('independent processes replay one identical command without duplicate writes',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
   const results=await race(path,'execute',['move','move']);
