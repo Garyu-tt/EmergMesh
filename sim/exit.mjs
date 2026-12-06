@@ -29,7 +29,8 @@ function handoverDecision(component,request,now){
 }
 
 function recoveryOrder(components){
- if(!Array.isArray(components)||components.some(c=>!c||typeof c.id!=="string"||!c.id||!Array.isArray(c.requires)))return {ok:false,reason:"invalid"};
+ const dense=a=>{if(!Array.isArray(a))return false;for(let i=0;i<a.length;i++)if(!Object.hasOwn(a,i))return false;return true};
+ if(!dense(components)||components.some(c=>!c||typeof c.id!=="string"||!c.id||!dense(c.requires)||c.requires.some(d=>typeof d!=="string"||!d)))return {ok:false,reason:"invalid"};
  const ids=new Set(components.map(c=>c.id));
  if(ids.size!==components.length)return {ok:false,reason:"duplicate"};
  if(components.some(c=>c.requires.some(d=>!ids.has(d))))return {ok:false,reason:"missing_dependency"};
@@ -65,6 +66,13 @@ function runExitTests(){
  check("bootstrap recovery order",recoveryOrder([{id:"vm",requires:["host","keys"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order.at(-1)==="vm");
  check("circular recovery blocked",!recoveryOrder([{id:"vault",requires:["vm"]},{id:"vm",requires:["vault"]}]).ok);
  check("missing dependency blocked",!recoveryOrder([{id:"host",requires:["keys"]}]).ok);
+
+ check("sparse component list denied",recoveryOrder(Array(1)).reason==="invalid");
+ check("sparse dependency list denied",recoveryOrder([{id:"host",requires:Array(1)}]).reason==="invalid");
+ check("mixed sparse dependency denied",recoveryOrder([{id:"host",requires:["keys",,]},{id:"keys",requires:[]}]).reason==="invalid");
+ for(const d of [null,undefined,0,"",{},true])check("invalid dependency type "+String(d),recoveryOrder([{id:"host",requires:[d]}]).reason==="invalid");
+ check("empty recovery graph",recoveryOrder([]).ok);
+ check("independent sorted recovery layers",JSON.stringify(recoveryOrder([{id:"vm",requires:["keys","host"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order)===JSON.stringify(["host","keys","vm"]));
  return tests;
 }
 
