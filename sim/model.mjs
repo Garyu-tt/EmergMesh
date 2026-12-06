@@ -64,7 +64,17 @@ function resourceDecision(s,id,requested,metrics){
  return {ok:true,allocatedGiB:next};
 }
 
-function resolveWorkspace(s,subject,workspace){const w=s.workspaces.find(x=>x.id===workspace);return Boolean(w&&subject?.valid===true&&subject.tenant===w.tenant&&subject.workspaceIds?.includes(workspace))}
+// Scope evidence is a dense list of exact workspace identifiers, not a substring or a custom includes method.
+function resolveWorkspace(s,subject,workspace){
+ const w=s.workspaces.find(x=>x.id===workspace),ids=subject?.workspaceIds;
+ if(!w||subject?.valid!==true||subject.tenant!==w.tenant||!Array.isArray(ids))return false;
+ let matched=false;
+ for(let i=0;i<ids.length;i++){
+  if(!Object.hasOwn(ids,i)||typeof ids[i]!=="string"||!ids[i])return false;
+  if(ids[i]===workspace)matched=true;
+ }
+ return matched;
+}
 
 function supportAllowed(mode,session){return Boolean(session?.admin&&session?.mfa&&(mode==="corporate"?session.corporateDevice===true:mode==="personal"&&session.consent===true&&(!session.elevated||session.elevationConsent===true)))}
 
@@ -81,6 +91,15 @@ function runTests(){
  check("valid edge endpoints",g.edges.every(e=>g.nodes.some(n=>n.id===e.from)&&g.nodes.some(n=>n.id===e.to)));
  check("cross-tenant deny",!resolveWorkspace(s,{valid:true,tenant:"tenant-1",workspaceIds:["vm-0"]},"vm-0"));
  check("unassigned workspace deny",!resolveWorkspace(s,{valid:true,tenant:"tenant-0",workspaceIds:[]},"vm-0"));
+ // A malformed scope must never authorize a workspace, even when it contains the ID.
+ const scope={valid:true,tenant:"tenant-0"};
+ check("exact workspace scope accepted",resolveWorkspace(s,{...scope,workspaceIds:["vm-0","vm-3"]},"vm-0"));
+ check("neighbor identifier does not authorize",!resolveWorkspace(s,{...scope,workspaceIds:["vm-01"]},"vm-0"));
+ for(const [label,ids] of [["substring","vm-01"],["string","vm-0"],["object",{includes:()=>true}],["number",1],["null",null],["hole",["vm-0",,]],["mixed",["vm-0",1]],["empty id",["vm-0",""]]]){
+  check("malformed workspace scope denied: "+label,!resolveWorkspace(s,{...scope,workspaceIds:ids},"vm-0"));
+ }
+ const spoofed=["vm-3"];spoofed.includes=()=>true;
+ check("custom includes cannot grant workspace",!resolveWorkspace(s,{...scope,workspaceIds:spoofed},"vm-0"));
  check("personal consent required",!supportAllowed("personal",{admin:true,mfa:true}));
  check("personal elevation consent required",!supportAllowed("personal",{admin:true,mfa:true,consent:true,elevated:true}));
  s.translator=false;check("translation failure does not leak raw audio",audioDecision(s,"translation")==="translation_unavailable_no_raw_fallback");check("direct audio independent",audioDecision(s,"direct")==="direct");
