@@ -948,6 +948,30 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
+ // A silently ignored journal/outbox write is not a successful transaction.
+ for(const table of ['operations','outbox'])test('command rolls back when '+table+' insert is ignored',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   const db=new DatabaseSync(path);
+   try{
+    const tables=['control_state','operations','outbox','delivery_receipts'];
+    const rows=()=>tables.map(name=>db.prepare('SELECT * FROM '+name).all());
+    const before=rows();
+    db.exec(`CREATE TRIGGER command_ignored BEFORE INSERT ON ${table} BEGIN SELECT RAISE(IGNORE); END;`);
+    assert.throws(()=>s.execute(actor,req()),table==='operations'?/operation_insert_failed/:/outbox_insert_failed/);
+    assert.deepEqual(rows(),before);
+    assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+    assert.deepEqual(s.pending(),[]);
+    db.exec('DROP TRIGGER command_ignored');
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+  assert.deepEqual(['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT count(*) AS n FROM '+name).get().n),[1,1,1,0]);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
