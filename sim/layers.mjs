@@ -207,6 +207,39 @@ function runLayerTests(){
   }
  }
  check("plain restore after transparent proxy refusals",restorePlan(s,t,p).bytes===25);
+ // Ordinary frozen, non-enumerable own data are valid; inherited or executable
+ // late entries must never produce even a partial transfer plan.
+ const ownFrozen=record=>Object.freeze(Object.defineProperties(Object.create(null),Object.fromEntries(Object.entries(record).map(([key,value])=>[key,{value}]))));
+ const frozenArray=values=>Object.freeze(values.slice());
+ const frozenSpec=ownFrozen({...s,objects:frozenArray(s.objects.map(ownFrozen))});
+ const frozenTarget=ownFrozen({...t,baseDigests:frozenArray(t.baseDigests),verifiedObjects:frozenArray(t.verifiedObjects)});
+ const frozenProof=ownFrozen(p);
+ const frozenPlan=restorePlan(frozenSpec,frozenTarget,frozenProof);
+ check("frozen non-enumerable records restore",frozenPlan.ok&&frozenPlan.bytes===25&&JSON.stringify(frozenPlan.missing)===JSON.stringify(["delta2","machine-state"])&&frozenPlan.mode==="cold_restore"&&frozenPlan.ramSessionPreserved===false);
+ let lateCalls=0;
+ for(const kind of ["hole","inherited","inheritedGetter","accessor"]){
+  const late=(values,value)=>{
+   const a=values.slice(),index=a.length;a.length++;
+   const getter=()=>{lateCalls++;return value};
+   if(kind==="inherited"||kind==="inheritedGetter"){
+    const proto=Object.create(Array.prototype);
+    Object.defineProperty(proto,index,kind==="inherited"?{value}:{get:getter});
+    Object.setPrototypeOf(a,proto);
+   }else if(kind==="accessor")Object.defineProperty(a,index,{get:getter});
+   return a;
+  };
+  const cases=[
+   [{...s,objects:late(s.objects,{digest:"new",bytes:1})},t,p,"invalid_object"],
+   [s,{...t,baseDigests:late(t.baseDigests,"base-B")},p,"invalid_target"],
+   [s,{...t,verifiedObjects:late(t.verifiedObjects,"delta2")},p,"invalid_target"]
+  ];
+  for(const [spec,target,proof,reason] of cases){
+   const result=restorePlan(spec,target,proof);
+   check("late array "+kind+" "+tests.length,result.ok===false&&result.reason===reason&&Object.keys(result).length===2&&lateCalls===0);
+  }
+ }
+ const cleanFrozenRetry=restorePlan(frozenSpec,frozenTarget,frozenProof);
+ check("frozen clean retry after late descriptor denial",JSON.stringify(cleanFrozenRetry)===JSON.stringify(frozenPlan));
  return tests;
 }
 
