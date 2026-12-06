@@ -948,6 +948,25 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
+ for(const [table,reason] of [['operations',/operation_insert_failed/],['outbox',/outbox_insert_failed/]])test('ignored '+table+' insert rolls back the entire command',t=>{
+   const path=fixture(t);
+   const s=new ControlStore(path,handlers),db=new DatabaseSync(path);
+   try{
+    db.exec('CREATE TRIGGER command_insert_ignore BEFORE INSERT ON '+table+' BEGIN SELECT RAISE(IGNORE); END');
+    try{
+     assert.throws(()=>s.execute(actor,req()),reason);
+     assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+     assert.deepEqual(s.pending(),[]);
+     for(const name of ['operations','outbox','delivery_receipts'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0);
+    }finally{db.exec('DROP TRIGGER command_insert_ignore')}
+   }finally{db.close();s.close()}
+   const reopened=new ControlStore(path,handlers);
+   try{
+    assert.equal(reopened.execute(actor,req()).revision,1);
+    assert.equal(reopened.execute(actor,req()).replayed,true);
+    assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+   }finally{reopened.close()}
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
