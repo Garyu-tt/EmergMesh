@@ -73,6 +73,36 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+
+ // Diagnostic and reversible attempts share one incident budget, regardless
+ // of order; denied admission must not spend it or emit audit evidence.
+ for(const risks of [["diagnostic","reversible"],["reversible","diagnostic"]]){
+  const trial=createIncidentState(),incident=ingest(trial,e);
+  for(const [index,risk] of risks.entries()){
+   const plan={...p,id:"mixed-"+index,risk};
+   check("mixed budget proposes "+risk,propose(trial,incident,plan));
+   const before=JSON.stringify(trial);
+   check("denied consent preserves mixed budget "+risk,
+    admit(trial,plan.id,{...env,personal:true,consent:false}).reason==="consent"&&JSON.stringify(trial)===before);
+   check("mixed budget spends one attempt "+risk,
+    admit(trial,plan.id,env).ok&&trial.incidents[0].attempts===index+1);
+   check("mixed attempt reports failure "+risk,
+    outcome(trial,plan.id,{now:21,known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false}));
+   if(risk==="reversible")check("mixed attempt verifies rollback",
+    rollbackResult(trial,plan.id,{now:22,authoritative:true,epoch:1,restored:true}));
+   check("mixed budget state after "+risk,
+    trial.incidents[0].state===(index===0?"retry":"escalated"));
+  }
+  const terminal=JSON.stringify(trial);
+  check("mixed budget prohibits third attempt",
+   !propose(trial,incident,{...p,id:"mixed-third"})&&JSON.stringify(trial)===terminal);
+  check("mixed budget audit has exactly two dispatches",
+   trial.audit.filter(a=>a.event==="admitted").length===2);
+  const other=ingest(trial,{...e,id:"different-symptom",kind:"network"});
+  check("verified cleanup frees target for independent incident",
+   other!==incident&&propose(trial,other,{...p,id:"independent"})&&admit(trial,"independent",env).ok&&
+   trial.incidents.find(x=>x.id===other).attempts===1&&trial.incidents[0].attempts===2);
+ }
  return tests;
 }
 
