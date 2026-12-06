@@ -8,7 +8,7 @@ function addAccount(s,a,auth){
 
 function observe(s,e){
  const a=s.accounts.find(x=>x.id===e?.account);
- if(!a||e.tenant!==a.tenant||e.workspace!==a.workspace||e.revision!==a.revision||e.verified!==true||!Number.isFinite(e.time)||!["registered","auth_failed","unreachable","unregistered","unknown"].includes(e.registration)||!["healthy","failed","unknown"].includes(e.media)||!["ready","failed","unknown"].includes(e.microphone)||!["idle","active","unknown"].includes(e.call))return false;
+ if(!a||!a.enabled||e.tenant!==a.tenant||e.workspace!==a.workspace||e.revision!==a.revision||e.verified!==true||!Number.isFinite(e.time)||!["registered","auth_failed","unreachable","unregistered","unknown"].includes(e.registration)||!["healthy","failed","unknown"].includes(e.media)||!["ready","failed","unknown"].includes(e.microphone)||!["idle","active","unknown"].includes(e.call))return false;
  const old=s.observations.find(x=>x.account===a.id);
  if(old&&old.time>=e.time)return false;
  s.observations=s.observations.filter(x=>x.account!==a.id);s.observations.push({...e});return true
@@ -34,7 +34,7 @@ function reconcile(s,id,r,auth){
  s.changes.push({id:r.id,account:id,revision:r.revision,state:"pending"});return {ok:true,action:"eligible_for_scoped_apply"}
 }
 
-function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace))return false;a.enabled=false;a.revision++;return true}
+function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace))return false;if(a.enabled){a.enabled=false;a.revision++}return true}
 
 function runSipTests(){
  const s=createSip(),auth={verified:true,tenant:"t1",actions:["sip.manage","sip.apply"],workspaces:["w1"]},a={id:"a1",tenant:"t1",principal:"u1",workspace:"w1",provider:"p1",secretRef:"vault-ref-1",mode:"direct"},tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
@@ -59,6 +59,11 @@ function runSipTests(){
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
+ const disabledState=JSON.stringify(s);
+ check("current-revision telemetry cannot revive a revoked account",!observe(s,{...o,revision:2,time:18})&&JSON.stringify(s)===disabledState);
+ check("revocation retry does not advance the fence again",revoke(s,"a1",auth)&&JSON.stringify(s)===disabledState);
+ check("disabled account remains disabled",health(s,"a1",18)==="disabled_or_missing");
+ check("unauthorized retry remains denied",!revoke(s,"a1",{...auth,tenant:"t2"})&&JSON.stringify(s)===disabledState);
  return tests
 }
 
