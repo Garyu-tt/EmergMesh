@@ -27,14 +27,14 @@ function grant(s,issuer,g,now){
 
 function session(s,subject,r,env,opening=false){
  const rec=active(s,r?.target),w=s.pool.workloads.find(x=>x.id===r?.target);
- if(!rec||!w||rec.tenant!==subject?.tenant||env?.epoch!==w.epoch)return {ok:false,reason:"inactive_or_stale"};
+ if(!rec||!w||w.tenant!==rec.tenant||rec.tenant!==subject?.tenant||env?.epoch!==w.epoch)return {ok:false,reason:"inactive_or_stale"};
  if(subject.kind==="agent"&&!s.life.records.some(x=>x.principal===subject.id&&x.tenant===subject.tenant&&x.kind==="agent"&&x.state==="active"&&x.accessEnabled))return {ok:false,reason:"agent_inactive"};
  return opening?Access.openSession(s.access,subject,r,env):Access.execute(s.access,subject,r,env)
 }
 
 function power(s,subject,r,env){
  const rec=active(s,r?.workspace),w=s.pool.workloads.find(x=>x.id===r?.workspace);
- if(!rec||!w||rec.tenant!==subject?.tenant||env?.epoch!==w.epoch||env.owner!==w.node)return {ok:false,reason:"inactive_or_stale"};
+ if(!rec||!w||w.tenant!==rec.tenant||rec.tenant!==subject?.tenant||env?.epoch!==w.epoch||env.owner!==w.node)return {ok:false,reason:"inactive_or_stale"};
  if(s.power.workspaces.find(x=>x.id===r.workspace)?.status==="unknown")return {ok:false,reason:"boot_reconciliation_required"};
  return Power.requestPower(s.power,subject,r,env)
 }
@@ -43,7 +43,7 @@ function addSip(s,a,auth){const rec=active(s,a?.workspace);return !!rec&&rec.ten
 
 function observeSip(s,e){
  const a=s.sip.accounts.find(x=>x.id===e?.account),w=s.pool.workloads.find(x=>x.id===a?.workspace);
- return !!a&&a.enabled&&!!active(s,a.workspace)&&!!w&&s.access.devices.some(d=>d.id===a.workspace&&d.online&&d.epoch===w.epoch)&&e.epoch===w.epoch&&e.node===w.node&&Sip.observe(s.sip,e)
+ return !!a&&a.enabled&&active(s,a.workspace)?.tenant===a.tenant&&!!w&&w.tenant===a.tenant&&s.access.devices.some(d=>d.id===a.workspace&&d.online&&d.epoch===w.epoch)&&e.epoch===w.epoch&&e.node===w.node&&Sip.observe(s.sip,e)
 }
 
 function invalidate(s,id){
@@ -57,7 +57,7 @@ function invalidate(s,id){
 
 function relocate(s,id,target,manifest,cache,proof){
  const r=active(s,id),w=s.pool.workloads.find(x=>x.id===id),d=s.access.devices.find(x=>x.id===id),p=s.power.workspaces.find(x=>x.id===id);
- if(!r||!w||!d||!p||d.epoch!==w.epoch||p.epoch!==w.epoch||p.owner!==w.node||manifest?.workspace!==id||manifest.tenant!==r.tenant||manifest.ownerEpoch!==w.epoch||cache?.node!==target||proof?.destination!==target||proof.source!==w.node||proof.epoch!==w.epoch)return {ok:false,reason:"scope"};
+ if(!r||!w||w.tenant!==r.tenant||!d||!p||d.epoch!==w.epoch||p.epoch!==w.epoch||p.owner!==w.node||manifest?.workspace!==id||manifest.tenant!==r.tenant||manifest.ownerEpoch!==w.epoch||cache?.node!==target||proof?.destination!==target||proof.source!==w.node||proof.epoch!==w.epoch)return {ok:false,reason:"scope"};
  if(s.power.requests.some(q=>q.workspace===id&&["queued","reconcile_required"].includes(q.status))||s.sip.changes.some(c=>["pending","reconcile_required"].includes(c.state)&&s.sip.accounts.some(a=>a.id===c.account&&a.workspace===id)))return {ok:false,reason:"pending_change"};
  const plan=Layers.restorePlan(manifest,cache,proof);if(!plan.ok)return plan;
  if(!Pool.move(s.pool,id,target,proof))return {ok:false,reason:"placement"};
@@ -66,7 +66,7 @@ function relocate(s,id,target,manifest,cache,proof){
 
 function confirmBoot(s,id,e){
  const r=active(s,id),w=s.pool.workloads.find(x=>x.id===id),d=s.access.devices.find(x=>x.id===id),p=s.power.workspaces.find(x=>x.id===id);
- if(!r||!w||!d||!p||e?.verified!==true||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
+ if(!r||!w||w.tenant!==r.tenant||!d||!p||e?.verified!==true||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
  if(d.online&&p.status==="running")return true;
  if(d.online||p.status!=="unknown")return false;
  d.online=true;p.status="running";emit(s,"workspace.boot_verified",r);return true
@@ -88,7 +88,7 @@ function projection(s,tenant){
  for(const r of s.life.records.filter(x=>x.tenant===tenant)){
  const id="workspace:"+r.workspace,person="principal:"+r.principal;
  if(!nodes.some(n=>n.id===person))add(person,r.kind);add(id,"workspace",{state:r.state,generation:r.generation});edge(person,id,"owns");edge(id,"tenant:"+tenant,"belongs_to");
- const w=s.pool.workloads.find(x=>x.id===r.workspace);if(w){const host="node:"+w.node;if(!nodes.some(n=>n.id===host))add(host,"node_ref");edge(id,host,"assigned_to")}
+ const w=s.pool.workloads.find(x=>x.id===r.workspace);if(w&&w.tenant===r.tenant){const host="node:"+w.node;if(!nodes.some(n=>n.id===host))add(host,"node_ref");edge(id,host,"assigned_to")}
  for(const a of s.sip.accounts.filter(a=>a.workspace===r.workspace&&a.tenant===tenant)){add("sip:"+a.id,"sip",{enabled:a.enabled});edge("sip:"+a.id,id,"assigned_to")}
  }
  return {nodes,edges}
@@ -123,6 +123,20 @@ function runIntegrationTests(){
  const obs={account:"sip1",tenant:"t1",workspace:"w",revision:1,verified:true,time:12,registration:"registered",media:"healthy",microphone:"ready",call:"idle",epoch:1,node:"n1"};
  check("current telephony observation",observeSip(s,obs)&&Sip.health(s.sip,"sip1",12)==="healthy");
  const manifest={workspace:"w",tenant:"t1",generation:1,ownerEpoch:1,baseDigest:"base",objects:[{digest:"delta",bytes:100},{digest:"machine",bytes:5}]},cache={node:"n2",tenant:"t1",baseDigests:["base"],verifiedObjects:["delta"]},proof={workload:"w",source:"n1",destination:"n2",epoch:1,ownerEpoch:1,sourceStopped:true,stateVerified:true,manifestVerified:true,consistentCheckpoint:true,generation:1,keysAvailable:true,machineStateVerified:true,sourceFenced:true,destinationGrant:true};
+ // Simulate an inconsistent workload projection; the lifecycle record remains authoritative.
+ const drift=s.pool.workloads.find(x=>x.id==="w");drift.tenant="t2";
+ const beforeDrift=JSON.stringify(s);
+ const driftUser={valid:true,id:"u",tenant:"t1",capabilities:["workspace.power.restart"]};
+ const driftPower={now:13,localAvailable:true,policyFresh:true,storageAvailable:true,owner:"n1",epoch:1,bootGuardValid:true,currentOwnerGrant:true};
+ check("foreign workload blocks session open",session(s,actor,{...request,session:"foreign"},env,true).reason==="inactive_or_stale");
+ check("foreign workload blocks existing session",session(s,actor,request,env).reason==="inactive_or_stale");
+ check("foreign workload blocks power",power(s,driftUser,{id:"drift-power",workspace:"w",action:"restart"},driftPower).reason==="inactive_or_stale");
+ check("foreign workload blocks SIP",!observeSip(s,{...obs,time:13}));
+ check("foreign workload blocks relocation",relocate(s,"w","n2",manifest,cache,proof).reason==="scope");
+ check("foreign workload blocks boot proof",!confirmBoot(s,"w",{verified:true,node:"n1",epoch:1,tenant:"t1"}));
+ check("foreign workload not projected",!projection(s,"t1").edges.some(e=>e.from==="workspace:w"&&e.type==="assigned_to"));
+ check("foreign workload rejection preserves state",JSON.stringify(s)===beforeDrift);
+ drift.tenant="t1";
  check("missing fence blocks move",!relocate(s,"w","n2",manifest,cache,{...proof,sourceFenced:false}).ok);
  check("destination cache binding",!relocate(s,"w","n2",manifest,{...cache,node:"n3"},proof).ok);
  check("cold restore transfers only missing state",relocate(s,"w","n2",manifest,cache,proof).bytes===5);
