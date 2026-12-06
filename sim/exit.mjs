@@ -158,6 +158,24 @@ function runExitTests(){
  }
  const inactive={...c,operators:[...c.operators,{...op("d"),active:false}]};
  check("unique inactive inventory accepted",evaluateExit(inactive,20).ready&&handoverDecision(inactive,r,20).ok);
+ // Exhaust all recovery-factor assignments and active-operator masks for a three-person inventory.
+ // Removing an outgoing identity must leave two eligible, independently recoverable identities.
+ for(let pattern=0;pattern<27;pattern++)for(let mask=0;mask<8;mask++){
+  const operators=["a","b","c"].map((id,j)=>({...op(id),active:!!(mask&(1<<j)),factorDomain:"domain-"+(Math.floor(pattern/3**j)%3)}));
+  const subject={...c,operators};
+  const activeDomains=operators.filter(x=>x.active).map(x=>x.factorDomain);
+  const ready=new Set(activeDomains).size>=2;
+  check("factor readiness "+pattern+"/"+mask,evaluateExit(subject,20).ready===ready);
+  for(const outgoing of operators)for(const successor of operators){
+   if(outgoing.id===successor.id)continue;
+   const request={...r,outgoing:outgoing.id,successor:successor.id};
+   const remaining=operators.filter(x=>x.id!==outgoing.id&&x.active);
+   const expected=ready&&successor.active&&remaining.length===2&&remaining[0].factorDomain!==remaining[1].factorDomain;
+   const before=JSON.stringify([subject,request]);
+   check("factor handover "+pattern+"/"+mask+"/"+outgoing.id+"/"+successor.id,
+    handoverDecision(subject,request,20).ok===expected&&JSON.stringify([subject,request])===before);
+  }
+ }
  return tests;
 }
 
