@@ -89,6 +89,36 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('nested request and principal accessors cannot replay a delivered operation after reopen',t=>{
+  const path=fixture(t);let reads=0,policyCalls=0,transitions=0;
+  const opts={...handlers,authorize:(...args)=>{policyCalls++;return handlers.authorize(...args)},
+   transition:(...args)=>{transitions++;return handlers.transition(...args)}};
+  const command={...req(),args:{...req().args,metadata:{labels:[{value:1}]}}};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.equal(s.execute(actor,command).ok,true);
+   assert.equal(s.reserveDelivery(event,'worker').state,'reserved');
+   assert.equal(s.finishDelivery(event,'worker',receipt).ok,true);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows(),snapshot=reopened.snapshot();
+  const record=Object.defineProperty({},'value',{enumerable:true,get(){reads++;return 1}});
+  const array=Object.defineProperty([0],'0',{enumerable:true,get(){reads++;return {value:1}}});
+  for(const labels of [[record],array]){
+   const malformed={...command,args:{...command.args,metadata:{labels}}};
+   assert.deepEqual(reopened.execute(actor,malformed),{ok:false,reason:'invalid_payload'});
+   assert.deepEqual(reopened.execute({...actor,metadata:{labels}},command),{ok:false,reason:'invalid'});
+   assert.deepEqual(rows(),before);
+  }
+  assert.equal(reads,0);assert.equal(policyCalls,1);assert.equal(transitions,1);
+  assert.equal(reopened.execute(actor,command).replayed,true);
+  assert.equal(policyCalls,2);assert.equal(transitions,1);
+  assert.deepEqual(rows(),before);assert.deepEqual(reopened.snapshot(),snapshot);
+  assert.deepEqual(reopened.pending(),[]);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
