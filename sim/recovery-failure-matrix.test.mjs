@@ -33,3 +33,39 @@ test('deterministic output, no mutation, empty access is explicit',()=>{
  f.domains.reverse();f.gateways.reverse();assert.deepEqual(rehearseRecoveryAccess(f),rows);
  f.gateways=[];for(const r of rehearseRecoveryAccess(f)){assert.deepEqual(r.operator,[]);assert.deepEqual(r.agent,[]);}
 });
+
+const gatewayFixture=()=>({domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],gateways:[
+ {id:'h1',host:'h1',operator:true,agent:true,dependencies:['h1']},
+ {id:'g2',host:'h1',operator:true,agent:false,dependencies:['h1']},
+ {id:'g3',host:'h3',operator:false,agent:true,dependencies:['h3']},
+ {id:'blocked',host:'h2',operator:true,agent:true,dependencies:['h2','vault']}
+]});
+test('gateway outages are opt-in and do not alter domain scenarios',()=>{
+ const f=gatewayFixture(),old=rehearseRecoveryAccess(f),rows=rehearseRecoveryAccess(f,{includeGatewayFailures:true});
+ assert.equal(old.length,8);assert.deepEqual(rows.slice(0,old.length),old);
+ assert.equal(rows.length,12);assert.deepEqual(rows.slice(8).map(x=>x.failedGateway),['blocked','g2','g3','h1']);
+});
+test('gateway failure leaves colocated path alive and cannot enable vault-dependent access',()=>{
+ const f=gatewayFixture(),rows=rehearseRecoveryAccess(f,{includeGatewayFailures:true});
+ const get=id=>rows.find(x=>x.failedGateway===id);
+ assert.deepEqual(get('h1'),{failed:['core','vault'],operator:['g2'],agent:['g3'],failedGateway:'h1'});
+ assert.deepEqual(get('g2').operator,['h1']);assert.deepEqual(get('g3').agent,['h1']);
+ assert.deepEqual(get('blocked').operator,['g2','h1']);
+ assert.ok(rows.every(x=>!x.operator.includes('blocked')&&!x.agent.includes('blocked')));
+});
+test('stable ordering, no fixture mutation and empty gateways',()=>{
+ const f=gatewayFixture(),copy=structuredClone(f),options={includeGatewayFailures:true};
+ const rows=rehearseRecoveryAccess(f,options);assert.deepEqual(f,copy);
+ f.gateways.reverse();f.domains.reverse();assert.deepEqual(rehearseRecoveryAccess(f,options),rows);
+ f.gateways=[];assert.equal(rehearseRecoveryAccess(f,options).length,8);
+ assert.throws(()=>rehearseRecoveryAccess(f,{includeGatewayFailures:1}),/invalid_fixture/);
+});
+
+test('one process loss is narrower than a shared dependency failure',()=>{
+ const rows=rehearseRecoveryAccess(fixture(),{includeGatewayFailures:true});
+ const shared=rows.find(x=>!Object.hasOwn(x,'failedGateway')&&x.failed.includes('isp'));
+ assert.deepEqual(shared,{failed:['core','isp','vault'],operator:[],agent:[]});
+ assert.deepEqual(rows.find(x=>x.failedGateway==='g1'),{
+  failed:['core','vault'],operator:['g2'],agent:['g3'],failedGateway:'g1'
+ });
+});
