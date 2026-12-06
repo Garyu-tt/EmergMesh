@@ -73,6 +73,27 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // Cross-product: diagnostics bypass recovery gates, not consent; disruptive
+ // repairs additionally require approval. Every refusal must be atomic.
+ for(const risk of ["diagnostic","reversible","disruptive"]){
+  for(let bits=0;bits<64;bits++){
+   const q=createIncidentState(),incident=ingest(q,e);
+   if(!propose(q,incident,{...p,risk}))throw Error("risk matrix setup");
+   const personal=!!(bits&1),consent=!!(bits&2),approved=!!(bits&4),
+    rollbackVerified=!!(bits&8),checkpointVerified=!!(bits&16),changeWindow=!!(bits&32);
+   const expected=personal&&!consent?"consent":risk==="disruptive"&&!approved?"approval":
+    risk!=="diagnostic"&&!(rollbackVerified&&checkpointVerified&&changeWindow)?"recovery_gate":null;
+   const before=JSON.stringify(q);
+   const decision=admit(q,p.id,{...env,personal,consent,approved,rollbackVerified,checkpointVerified,changeWindow});
+   const label=risk+" "+bits;
+   if(expected){
+    check("risk gate refusal "+label,decision.ok===false&&decision.reason===expected&&JSON.stringify(q)===before);
+    check("risk gate retry "+label,admit(q,p.id,{...env,personal,consent:true,approved:true}).ok===true);
+   }else check("risk gate admission "+label,decision.ok===true);
+   check("risk gate single dispatch "+label,q.plans[0].state==="executing"&&q.incidents[0].state==="executing"&&
+    q.incidents[0].attempts===1&&q.audit.length===1&&q.audit[0].event==="admitted");
+  }
+ }
  return tests;
 }
 
