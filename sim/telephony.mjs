@@ -1,7 +1,10 @@
 function createSip(){return {accounts:[],observations:[],changes:[]}}
 
+// Scope grants are explicit lists, never substring membership in strings.
+function hasScope(auth,field,value){return Array.isArray(auth?.[field])&&auth[field].includes(value)}
+
 function addAccount(s,a,auth){
- if(!a||!a.id||!a.tenant||!a.principal||!a.workspace||!a.provider||!a.secretRef||!["direct","pbx"].includes(a.mode)||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
+ if(!a||!a.id||!a.tenant||!a.principal||!a.workspace||!a.provider||!a.secretRef||!["direct","pbx"].includes(a.mode)||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth,"actions","sip.manage")||!hasScope(auth,"workspaces",a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
  if(Object.keys(a).some(k=>!["id","tenant","principal","workspace","provider","secretRef","mode"].includes(k)))return false;
  s.accounts.push({...a,revision:1,enabled:true});return true
 }
@@ -27,20 +30,26 @@ function health(s,id,now,maxAge=90){
 
 function reconcile(s,id,r,auth){
  const a=s.accounts.find(x=>x.id===id),o=s.observations.find(x=>x.account===id);
- if(!a||!a.enabled||!r||!r.id||auth?.verified!==true||auth.tenant!==a.tenant||!auth.workspaces?.includes(a.workspace)||!auth.actions?.includes("sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
+ if(!a||!a.enabled||!r||!r.id||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth,"workspaces",a.workspace)||!hasScope(auth,"actions","sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
  if(!o||o.revision!==a.revision||o.time>r.now||r.now-o.time>90||o.call!=="idle")return {ok:false,reason:"active_or_unknown_call"};
  if(s.changes.some(x=>x.account===id&&x.state==="pending"))return {ok:false,reason:"pending"};
  s.changes.push({id:r.id,account:id,revision:r.revision,state:"pending"});return {ok:true,action:"eligible_for_scoped_apply"}
 }
 
-function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace))return false;a.enabled=false;a.revision++;return true}
+function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth,"actions","sip.manage")||!hasScope(auth,"workspaces",a.workspace))return false;a.enabled=false;a.revision++;return true}
 
 function runSipTests(){
  const s=createSip(),auth={verified:true,tenant:"t1",actions:["sip.manage","sip.apply"],workspaces:["w1"]},a={id:"a1",tenant:"t1",principal:"u1",workspace:"w1",provider:"p1",secretRef:"vault-ref-1",mode:"direct"},tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
  check("cross tenant denied",!addAccount(s,{...a,tenant:"t2"},auth));
  check("raw secret rejected",!addAccount(s,{...a,password:"synthetic"},auth));
+ for(const malformed of [{...auth,actions:"not-sip.manage"},{...auth,workspaces:"w10"},{...auth,actions:{}},{...auth,workspaces:{}}]){
+  check("malformed create scope denied",!addAccount(s,a,malformed)&&s.accounts.length===0);
+ }
  check("account created",addAccount(s,a,auth));
+ for(const malformed of [{...auth,actions:"not-sip.manage"},{...auth,workspaces:"w10"},{...auth,actions:{}},{...auth,workspaces:{}}]){
+  check("malformed revoke scope denied",!revoke(s,"a1",malformed)&&s.accounts[0].enabled&&s.accounts[0].revision===1);
+ }
  check("multiple accounts per workspace",addAccount(s,{...a,id:"a2",provider:"p2",mode:"pbx"},auth));
  check("no telemetry is unknown",health(s,"a1",10)==="unknown");
  const o={account:"a1",tenant:"t1",workspace:"w1",revision:1,verified:true,time:10,registration:"registered",media:"unknown",microphone:"ready",call:"idle"};
@@ -54,7 +63,11 @@ function runSipTests(){
  const r={id:"c1",revision:1,targetVerified:true,secretAvailable:true,ownershipVerified:true,rollbackVerified:true,now:14};
  check("active call blocks change",observe(s,{...o,time:14,call:"active"})&&!reconcile(s,"a1",r,auth).ok);
  check("unknown call blocks change",observe(s,{...o,time:15,call:"unknown"})&&!reconcile(s,"a1",{...r,now:15},auth).ok);
- check("idle allows reviewed apply",observe(s,{...o,time:16})&&reconcile(s,"a1",{...r,now:16},auth).ok);
+ check("idle observation accepted",observe(s,{...o,time:16}));
+ for(const malformed of [{...auth,actions:"not-sip.apply"},{...auth,workspaces:"w10"},{...auth,actions:{}},{...auth,workspaces:{}}]){
+  check("malformed apply scope denied",!reconcile(s,"a1",{...r,now:16},malformed).ok&&s.changes.length===0);
+ }
+ check("idle allows reviewed apply",reconcile(s,"a1",{...r,now:16},auth).ok);
  check("replay idempotent",reconcile(s,"a1",{...r,now:16},auth).replayed);
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
