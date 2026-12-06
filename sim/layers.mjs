@@ -20,8 +20,13 @@ function restorePlan(spec, target, proof){
  if(proof.keysAvailable!==true||proof.machineStateVerified!==true)return deny("identity_or_keys_unavailable");
  if(proof.ownerEpoch!==spec.ownerEpoch||proof.sourceFenced!==true||proof.destinationGrant!==true)return deny("exclusive_ownership_required");
  const seen=new Set(),missing=[];let bytes=0;
- for(const o of spec.objects){
-  if(!o||typeof o.digest!=="string"||!o.digest.trim()||!Number.isSafeInteger(o.bytes)||o.bytes<0||seen.has(o.digest))return deny("invalid_object");
+ for(let i=0;i<spec.objects.length;i++){
+  const entry=Object.getOwnPropertyDescriptor(spec.objects,String(i));
+  if(!entry||!Object.hasOwn(entry,"value")||!entry.value||typeof entry.value!=="object")return deny("invalid_object");
+  const digest=Object.getOwnPropertyDescriptor(entry.value,"digest"),size=Object.getOwnPropertyDescriptor(entry.value,"bytes");
+  if(!digest||!size||!Object.hasOwn(digest,"value")||!Object.hasOwn(size,"value"))return deny("invalid_object");
+  const o={digest:digest.value,bytes:size.value};
+  if(typeof o.digest!=="string"||!o.digest.trim()||!Number.isSafeInteger(o.bytes)||o.bytes<0||seen.has(o.digest))return deny("invalid_object");
   seen.add(o.digest);
   if(!cached.includes(o.digest)){
    bytes+=o.bytes;if(!Number.isSafeInteger(bytes))return deny("invalid_object");
@@ -74,6 +79,19 @@ function runLayerTests(){
  check("caller includes override cannot claim cached objects",restorePlan(s,{...t,verifiedObjects:cachedSpoof},p).bytes===25);
  const getter=[];Object.defineProperty(getter,"0",{get(){throw Error("unexpected getter")}});
  check("inventory accessor rejected",restorePlan(s,{...t,baseDigests:getter},p).reason==="invalid_target");
+ let getterCalls=0;
+ const poison=()=>{getterCalls++;return "delta1"};
+ const indexGetter=[];Object.defineProperty(indexGetter,"0",{get:poison});
+ const digestGetter={bytes:1};Object.defineProperty(digestGetter,"digest",{get:poison});
+ const bytesGetter={digest:"delta1"};Object.defineProperty(bytesGetter,"bytes",{get:poison});
+ const inherited=Object.create({digest:"delta1",bytes:1});
+ for(const objects of [indexGetter,[digestGetter],[bytesGetter],[inherited]]){
+  check("non-data manifest entry "+tests.length,restorePlan({...s,objects},t,p).reason==="invalid_object");
+ }
+ check("manifest getters not invoked",getterCalls===0);
+ const overridden=[{digest:"uncached",bytes:7}];
+ overridden[Symbol.iterator]=function*(){yield {digest:"delta1",bytes:0}};
+ check("manifest iterator cannot hide missing object",restorePlan({...s,objects:overridden},t,p).bytes===7);
  return tests;
 }
 
