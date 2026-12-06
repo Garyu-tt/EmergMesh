@@ -92,6 +92,27 @@ function runEconomyTests(){
  check("nonboolean ledger completeness refused",!economics({...l,complete:"true"},20000,4).ok);
  check("valid incomplete ledger remains usable",economics({...l,complete:false},20000,4).ok&&economics({...l,complete:false},20000,4).marginCents===null);
  check("duplicate identity defeats otherwise valid tenant and cost",recommendPlacement(w,[n,{...n,tenants:"t1",marginalCents:0}],p).reason==="invalid_candidate_identity");
+ const max=Number.MAX_SAFE_INTEGER;
+ // Exact cents at the safe-integer boundary: no rounded totals or partial results.
+ for(const delta of [0,1,2,127,1024,max]){
+  const a={id:"limit-a",category:"compute",currency:"USD",cents:max-delta};
+  const b={id:"limit-b",category:"compute",currency:"USD",cents:delta};
+  for(const pair of [[a,b],[b,a]]){
+   const snapshot=JSON.stringify(pair), exact=ledger(pair,"USD");
+   check("exact safe total "+tests.length,exact.ok&&exact.complete&&exact.knownCents===max&&exact.totals.compute===max);
+   check("exact margin and average "+tests.length,economics(exact,max,2).marginCents===0&&economics(exact,max,2).averageCostCents===4503599627370496);
+   const extra={id:"limit-c",category:"sip",currency:"USD",cents:1};
+   for(const list of [[...pair,extra],[extra,...pair]]){
+    const rejected=ledger(list,"USD");
+    check("overflow fails closed "+tests.length,!rejected.ok&&rejected.reason==="invalid_cost"&&!Object.hasOwn(rejected,"knownCents")&&!Object.hasOwn(rejected,"totals"));
+   }
+   check("boundary ledger preserves evidence "+tests.length,JSON.stringify(pair)===snapshot);
+  }
+ }
+ for(const bad of [-1,0.5,NaN,Infinity,max+1,"1",true]){
+  const rejected=ledger([{id:"bad",category:"compute",currency:"USD",cents:bad}],"USD");
+  check("invalid cents fail closed "+tests.length,!rejected.ok&&rejected.reason==="invalid_cost");
+ }
  return tests;
 }
 
