@@ -22,6 +22,13 @@ function recommendPlacement(work,candidates,policy){
  if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||!work.tenant)return {ok:false,reason:"invalid"};
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
+ // A node identity must name one evidence record, even if one record is ineligible.
+ const seen=new Set();
+ for(const n of candidates){
+  if(!n)continue;
+  if(typeof n.id!=="string"||!n.id||seen.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
+  seen.add(n.id);
+ }
  const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&n.tenants?.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
@@ -51,6 +58,13 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ check("duplicate candidate identity denied",recommendPlacement(w,[n,{...n,marginalCents:0}],p).reason==="invalid_candidate_identity");
+ check("contradictory candidate identity denied",recommendPlacement(w,[n,{...n,ready:false}],p).reason==="invalid_candidate_identity");
+ check("duplicate current node not preserved",recommendPlacement({...w,running:true,current:"a"},[n,{...n,ready:false}],p).reason==="invalid_candidate_identity");
+ for(const id of [1,{},[],null,""]){
+  check("malformed candidate identity denied",recommendPlacement(w,[n,{...b,id}],p).reason==="invalid_candidate_identity");
+ }
+ check("distinct candidates still selected",recommendPlacement(w,[n,b],p).node==="b");
  return tests;
 }
 
