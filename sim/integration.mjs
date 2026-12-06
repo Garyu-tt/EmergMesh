@@ -155,6 +155,17 @@ function runIntegrationTests(){
   t.pool.nodes=[{id:"n1",state:"ready",fresh:true}];
   check("attachment succeeds after readiness: "+name,attach(t,"w",readyProof)&&t.access.devices.length===1&&t.power.workspaces.length===1&&t.events.length===1);
  }
+ // An existing attachment is not evicted or duplicated by retries as readiness changes.
+ const attached=createMesh();
+ attached.life.records.push({workspace:"w",tenant:"t1",principal:"u",kind:"human",state:"active",accessEnabled:true,generation:1});
+ attached.pool.workloads.push({id:"w",tenant:"t1",node:"n1",epoch:1});
+ attached.pool.nodes.push({id:"n1",state:"ready",fresh:true});
+ check("initial attachment succeeds",attach(attached,"w",readyProof));
+ for(const [name,nodeState,fresh] of [["ready","ready",true],["draining","draining",true],["stale","ready",false],["retired","retired",false],["missing",null,false]]){
+  attached.pool.nodes=nodeState===null?[]:[{id:"n1",state:nodeState,fresh}];
+  const before=JSON.stringify(attached);
+  check("existing attachment unchanged by retry: "+name,!attach(attached,"w",readyProof)&&JSON.stringify(attached)===before);
+ }
  return tests
 }
 
