@@ -61,3 +61,29 @@ for(const [name,fault,expected] of [
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+for(const [name,sql,error] of [
+ ['aborted',"RAISE(ABORT,'first_write_aborted')",/first_write_aborted/],
+ ['ignored','RAISE(IGNORE)',/outbox_receipt_invariant/],
+ ['rolled back',"RAISE(ROLLBACK,'first_write_rolled_back')",/first_write_rolled_back/]
+])test('first receipt write '+name+' prevents the delivery update and permits retry',t=>{
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+ db.exec(deliverySql);
+ db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ let attempts=0;
+ db.function('count_delivery_attempt',()=>++attempts);
+ db.exec(`CREATE TEMP TRIGGER first_write_fault BEFORE UPDATE OF receipt_digest ON delivery_receipts BEGIN SELECT ${sql}; END;
+ CREATE TEMP TRIGGER observe_delivery BEFORE UPDATE OF delivered ON outbox BEGIN SELECT count_delivery_attempt(); END;`);
+ const state=()=>[...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all().map(r=>[r.consumer,r.receipt_digest]),...db.prepare('SELECT delivered FROM outbox').all().map(r=>r.delivered)];
+ assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),error);
+ assert.equal(attempts,0);
+ assert.deepEqual(state(),[[consumer,null],0]);
+ db.exec('DROP TRIGGER first_write_fault');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.equal(attempts,1);
+ assert.deepEqual(state(),[[consumer,digest],1]);
+});
