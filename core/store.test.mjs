@@ -1224,6 +1224,27 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,{...command,args:{...command.args,left:{value:1},right:{value:1}}}).replayed,true);
   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ test('cyclic principals and replay payloads cannot alter a committed journal',t=>{
+  const path=fixture(t),s=use(t,path);
+  const command=req();
+  assert.equal(s.execute(actor,command).ok,true);
+  const before=s.snapshot(),pending=s.pending();
+  const fresh=use(t,path),db=inspect(t,path);
+  const object={};object.self=object;
+  const array=[];array.push(array);
+  const mixed={};mixed.child=[mixed];
+  for(const cycle of [object,array,mixed]){
+   assert.deepEqual(fresh.execute({...actor,extra:cycle},command),{ok:false,reason:'invalid'});
+   assert.deepEqual(fresh.execute(actor,{...command,args:{...command.args,extra:cycle}}),{ok:false,reason:'invalid_payload'});
+   assert.deepEqual(fresh.snapshot(),before);
+   assert.deepEqual(fresh.pending(),pending);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
+  }
+  const replay=fresh.execute(actor,command);
+  assert.equal(replay.ok,true);assert.equal(replay.replayed,true);
+  assert.deepEqual(fresh.snapshot(),before);assert.deepEqual(fresh.pending(),pending);
+ });
  test('independent processes replay one identical command without duplicate writes',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
   const results=await race(path,'execute',['move','move']);
