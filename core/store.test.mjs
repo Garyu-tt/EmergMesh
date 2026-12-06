@@ -966,6 +966,30 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(r.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
   assert.deepEqual(r.pending(),[]);
  });
+ test('completed receipt replay requires current verification without altering durable rows',t=>{
+  const path=fixture(t);let allow=true,calls=0;
+  const verifyReceipt=e=>{
+   calls++;assert.deepEqual(e,{...event,consumer:'worker',digest:receipt});return allow;
+  };
+  const opts={...handlers,verifyReceipt};
+  const first=new ControlStore(path,opts);
+  try{
+   assert.equal(first.execute(actor,req()).ok,true);
+   assert.deepEqual(first.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(first.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  }finally{first.close()}
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows();assert.equal(before[3].length,1);
+  assert.equal(before[3][0].receipt_digest,receipt);
+  allow=false;
+  assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:false,reason:'unverified'});
+  assert.equal(calls,2);assert.deepEqual(rows(),before);assert.deepEqual(s.pending(),[]);
+  allow=true;
+  assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(calls,3);assert.deepEqual(rows(),before);assert.deepEqual(s.pending(),[]);
+ });
  test('wrong scope, unverified, no claim and wrong worker cannot mark delivered',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());
   assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
