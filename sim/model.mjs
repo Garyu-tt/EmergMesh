@@ -66,7 +66,7 @@ function resourceDecision(s,id,requested,metrics){
 
 function resolveWorkspace(s,subject,workspace){const w=s.workspaces.find(x=>x.id===workspace);return Boolean(w&&subject?.valid===true&&subject.tenant===w.tenant&&subject.workspaceIds?.includes(workspace))}
 
-function supportAllowed(mode,session){return Boolean(session?.admin&&session?.mfa&&(mode==="corporate"?session.corporateDevice===true:mode==="personal"&&session.consent===true&&(!session.elevated||session.elevationConsent===true)))}
+function supportAllowed(mode,session){return Boolean(session?.admin===true&&session?.mfa===true&&(mode==="corporate"?session.corporateDevice===true:mode==="personal"&&session.consent===true&&(session.elevated===undefined||session.elevated===false||session.elevated===true&&session.elevationConsent===true)))}
 
 function audioDecision(s,requested){return requested==="translation"&&!s.translator?"translation_unavailable_no_raw_fallback":requested==="direct"?"direct":requested==="translation"?"translation":"denied"}
 
@@ -83,6 +83,19 @@ function runTests(){
  check("unassigned workspace deny",!resolveWorkspace(s,{valid:true,tenant:"tenant-0",workspaceIds:[]},"vm-0"));
  check("personal consent required",!supportAllowed("personal",{admin:true,mfa:true}));
  check("personal elevation consent required",!supportAllowed("personal",{admin:true,mfa:true,consent:true,elevated:true}));
+
+ for(const mode of ["corporate","personal"]){
+  const session={admin:true,mfa:true,corporateDevice:true,consent:true,elevated:false};
+  check(mode+" legitimate support allowed",supportAllowed(mode,session));
+  for(const field of ["admin","mfa"])for(const invalid of [false,0,1,"true",[],{},null,undefined]){
+   check(mode+" "+field+" requires literal true "+String(invalid),!supportAllowed(mode,{...session,[field]:invalid}));
+  }
+ }
+ const personal={admin:true,mfa:true,consent:true};
+ check("ordinary personal support allowed",supportAllowed("personal",personal));
+ check("explicit elevation consent allowed",supportAllowed("personal",{...personal,elevated:true,elevationConsent:true}));
+ check("truthy nonboolean elevation consent denied",!supportAllowed("personal",{...personal,elevated:true,elevationConsent:1}));
+ for(const invalid of [null,0,1,"false","true",[],{}])check("malformed elevation state denied "+String(invalid),!supportAllowed("personal",{...personal,elevated:invalid,elevationConsent:true}));
  s.translator=false;check("translation failure does not leak raw audio",audioDecision(s,"translation")==="translation_unavailable_no_raw_fallback");check("direct audio independent",audioDecision(s,"direct")==="direct");
  s.controlPlane=false;check("control failure blocks changes",!resourceDecision(s,"vm-0",8,{fresh:true}).ok);
  s=fixture();check("stale telemetry blocked",!resourceDecision(s,"vm-0",4,{fresh:false}).ok);
