@@ -152,6 +152,26 @@ function runLayerTests(){
  check("unknown prototype key is not implicitly cached",restorePlan({...s,objects:[{digest:"__proto__",bytes:7}]},{...t,verifiedObjects:[]},p).bytes===7);
  check("duplicate cached manifest digest refused",restorePlan({...s,objects:[{digest:"__proto__",bytes:7},{digest:"__proto__",bytes:0}]},exactTarget,p).reason==="invalid_object");
  check("opaque digest inputs unchanged",JSON.stringify([exactSpec,exactTarget,p])===exactBefore);
+ // A fully cached manifest is not a substitute for restore authorization.
+ const allCached=Object.freeze({...t,baseDigests:Object.freeze(["base-A"]),verifiedObjects:Object.freeze(s.objects.map(o=>o.digest))});
+ const frozenSpec=Object.freeze({...s,objects:Object.freeze(s.objects.map(o=>Object.freeze({...o})))});
+ const frozenProof=Object.freeze({...p});
+ const full=restorePlan(frozenSpec,allCached,frozenProof);
+ check("frozen fully cached restore still requires cold mode",full.ok&&full.bytes===0&&full.missing.length===0&&full.mode==="cold_restore"&&full.ramSessionPreserved===false);
+ for(const [key,value,reason] of [
+  ["manifestVerified",false,"unverified_checkpoint"],["consistentCheckpoint",false,"unverified_checkpoint"],
+  ["generation",3,"unverified_checkpoint"],["keysAvailable",false,"identity_or_keys_unavailable"],
+  ["machineStateVerified",false,"identity_or_keys_unavailable"],["ownerEpoch",1,"exclusive_ownership_required"],
+  ["sourceFenced",false,"exclusive_ownership_required"],["destinationGrant",false,"exclusive_ownership_required"]
+ ]){
+  const denied=restorePlan(frozenSpec,allCached,{...frozenProof,[key]:value});
+  check("fully cached still denies "+key,!denied.ok&&denied.reason===reason);
+ }
+ check("fully cached still denies wrong tenant",restorePlan(frozenSpec,{...allCached,tenant:"other"},frozenProof).reason==="tenant_mismatch");
+ check("fully cached still requires exact base",restorePlan(frozenSpec,{...allCached,baseDigests:["base-a"]},frozenProof).reason==="exact_base_required");
+ const record=x=>Object.freeze(Object.assign(Object.create(null),x));
+ const plain=restorePlan(record(frozenSpec),record(allCached),record(frozenProof));
+ check("null prototype own data records remain compatible",JSON.stringify(plain)===JSON.stringify(full));
  return tests;
 }
 
