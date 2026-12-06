@@ -65,6 +65,31 @@ function runExitTests(){
  check("bootstrap recovery order",recoveryOrder([{id:"vm",requires:["host","keys"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order.at(-1)==="vm");
  check("circular recovery blocked",!recoveryOrder([{id:"vault",requires:["vm"]},{id:"vm",requires:["vault"]}]).ok);
  check("missing dependency blocked",!recoveryOrder([{id:"host",requires:["keys"]}]).ok);
+ const windowSeconds=90*86400;
+ const now=windowSeconds+100;
+ const fresh={...c,verifiedAt:now,renewals:[]};
+ const freshnessCases=[
+  ["at verification",now,true],["one second after",now-1,true],
+  ["exact 90 days",now-windowSeconds,true],["older by one second",now-windowSeconds-1,false],
+  ["future by one second",now+1,false],["NaN",NaN,false],["positive infinity",Infinity,false],
+  ["negative infinity",-Infinity,false],["numeric text",String(now),false],["missing",undefined,false]
+ ];
+ for(const [label,verifiedAt,ready] of freshnessCases){
+  const sample=Object.freeze({...fresh,verifiedAt});
+  const before=JSON.stringify(sample);
+  const result=evaluateExit(sample,now);
+  check("freshness boundary: "+label,result.ready===ready&&JSON.stringify(result.blockers)===JSON.stringify(ready?[]:["verification_freshness"])&&JSON.stringify(sample)===before);
+ }
+ for(const badNow of [NaN,Infinity,-Infinity,String(now),undefined]){
+  const result=evaluateExit(fresh,badNow);
+  check("invalid clock: "+String(badNow),!result.ready&&result.blockers.length===1&&result.blockers[0]==="invalid_input");
+ }
+ for(const [label,expires,ready] of [["future",now+1,true],["equal",now,false],["past",now-1,false],["nonfinite",Infinity,false],["numeric text",String(now+1),false]]){
+  const sample=Object.freeze({...fresh,renewals:Object.freeze([Object.freeze({organizationManaged:true,expires})])});
+  const before=JSON.stringify(sample);
+  const result=evaluateExit(sample,now);
+  check("renewal boundary: "+label,result.ready===ready&&JSON.stringify(result.blockers)===JSON.stringify(ready?[]:["renewals"])&&JSON.stringify(sample)===before);
+ }
  return tests;
 }
 
