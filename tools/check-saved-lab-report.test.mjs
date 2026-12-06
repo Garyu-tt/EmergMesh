@@ -166,3 +166,21 @@ test('CLI rejects replacement of a regular report between lstat and open',t=>{
  assert.equal(readFileSync(file,'utf8'),valid);
  assert.equal(readFileSync(file+'.old','utf8'),'invalid');
 });
+
+test('every required stage independently refuses contradictory success diagnostics',()=>{
+ const invalid=[
+  ['failureKind',['timeout','exit','launch','signal',null]],
+  ['durationMs',[-1,0.5,'1',null,Number.MAX_SAFE_INTEGER+1]],
+  ['timeoutMs',[0,-1,0.5,'60000',null,Number.MAX_SAFE_INTEGER+1]],
+ ];
+ for(let i=0;i<7;i++){
+  for(const [key,values] of invalid)for(const value of values){
+   const r=record();r.stages[i][key]=value;
+   assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+  }
+  const r=record();
+  Object.assign(r.stages[i],{durationMs:0,timeoutMs:1,futureDiagnostic:{note:'accepted'}});
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(checkReport({...record(),stages:record().stages.map(({name,status})=>({name,status}))},pin).passedStages,7);
+});
