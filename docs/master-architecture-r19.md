@@ -36,16 +36,23 @@ Each domain has one writer per state and explicit conflict/migration rules; phys
 
 ## 4. Dependencies and bootstrap DAG
 
-Direction below means prerequisites before dependents; actual workload ordering is derived from verified inventory.
-- A: Existing authorized native access and target identity; minimal local trust and out-of-band recovery where available.
-- B: Independent recovery gateway, local signed Atlas bootstrap manifest, authorized read-only inventory. B depends on A, never on Core or online vault.
-- C: Minimal network, DNS, identity/secrets foundation using bootstrap configuration; depends on A/B. Avoid circular requirements (e.g. vault needs DNS whose credentials need vault).
-- D: Storage catalog, verified independently recoverable backup and key path; depends on A/B/C.
-- E: Durable standalone Core, scoped command API and Node Runtime; depends on B/C/D for stateful release; local lab may use isolated synthetic prerequisites.
-- F: Real node/hypervisor/network/identity/storage adapters, Scheduler and workspace lifecycle; depends on E plus native sources C/D.
-- G: One disposable Windows workspace, VPN connection modes, remote desktop, independent basic mic/audio and applicable SIP, minimal client and Guest Companion; depends on F and scoped Media service.
-- H: Observability and policy-bound runbooks, additional nodes and measured recovery; basic telemetry is a prerequisite for G, rich UI is not.
-- I: Motes, external Noosphere adoption and advanced shared AI/media capabilities, then broader estate migration in approved waves. Adoption can begin independently after applicable A–F gates; do not make AI a dependency for basic VDI or recovery.
+Direction below means prerequisites before dependents; actual workload ordering is derived from verified inventory. The table is the proposed P0 dependency contract (not an acceptance record).
+
+| Gate | Direct prerequisites | Required boundary |
+| --- | --- | --- |
+| A | none | Existing authorized native access and target identity; minimal local trust and out-of-band recovery where available |
+| B | A | Independent recovery gateway, signed local Atlas bootstrap manifest and authorized read-only inventory; never requires Core or online vault |
+| C | A, B | Minimal network, DNS, identity and secrets foundation using bootstrap configuration; avoid circular bootstrap dependencies |
+| D | A, B, C | Storage catalog, independently recoverable verified backup and key path |
+| E | B, C, D | Durable standalone Core, scoped command API and Node Runtime; isolated synthetic prerequisites are lab-only |
+| F | C, D, E | Real native adapters, Scheduler and workspace lifecycle |
+| T | E, F | Minimal telemetry and observed state for the P0 session, including scope, freshness and failure diagnostics; no AI or rich UI dependency |
+| M | C, E, F | Scoped basic Media endpoint and transport, authorized microphone and applicable SIP; no advanced AI dependency |
+| G | F, T, M | One disposable Windows workspace, VPN modes, remote desktop, independent basic audio, applicable SIP and minimal Client/Guest Companion |
+| H | G | Advanced observability, policy-bound runbooks, additional nodes and measured multi-node recovery |
+| I | G, H | Broader estate migration in approved waves; optional Motes, Noosphere and advanced media adoption may begin independently after their applicable A–F gates |
+
+F integrates contracts owned by separate domains; it does not transfer their authority to Core. M and T are explicit prerequisites of the P0 session, not postponed to H. Before G is accepted, verify each of its required gates on the exact authorized candidate; NOT RUN or FAIL in any required predecessor is NO-GO. Do not treat this graph as proof of readiness or require optional applications for recovery or basic VDI.
 
 First GPU host is standalone bootstrap and temporary buffer; no HA claim until independent hosts and failure domains are measured. Never destroy old access or data before verified replacement. Evacuate/rebuild/rejoin one host at a time, after capacity, restore, authorization and rollback gates.
 
@@ -75,7 +82,10 @@ As inspected before this ADR: main tree 5f7cde8cb0502113d790866e8cf30e08a0af3750
 
 | Gate | Status at review | Required evidence |
 | --- | --- | --- |
-| Offline exact candidate | CI PASS at inspected SHA only | Separate reproducible operator evidence and independent acceptance |
+| Baseline offline CI | PASS at inspected integration SHA only | Exact commit, workflow event and both platform job verdicts |
+| Selected-candidate transfer | NOT RUN in this ADR | Expected commit and archive SHA-256 from the release record; destination checker exit and raw output |
+| Selected-candidate operator run | NOT RUN in this ADR | Native runner exit, saved report and separate raw diagnostics tied to the verified transferred archive |
+| Independent operator acceptance | NOT RUN in this ADR | Named reviewer, environment, exact archive/commit and verdict bound to the operator receipt |
 | Real independent agent/human access | NOT RUN | Gateway multi-enrollment, authorized MCP compatibility, failure-domain and fallback test |
 | Actual estate inventory and capacity | NOT RUN | Private read-only inventory, dependency map, resource floors and N-1/N-2 feasibility |
 | Native execution and scoped auth | NOT RUN | Authorized lab identity, revocation, adapter and fencing evidence |
