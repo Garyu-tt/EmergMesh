@@ -73,6 +73,17 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // Plan IDs are global in this simulator: reject collisions without mutating either incident.
+ for(const phase of ["proposed","executing","verified"]){
+  const q=createIncidentState(),first=ingest(q,e),other=ingest(q,{...e,tenant:"t2"});
+  check("collision setup "+phase,propose(q,first,p));
+  if(phase!=="proposed")check("collision admit "+phase,admit(q,p.id,env).ok);
+  if(phase==="verified")check("collision verify",outcome(q,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true}));
+  const before=JSON.stringify(q);
+  check("cross tenant plan id collision "+phase,!propose(q,other,{...p,tenant:"t2"})&&JSON.stringify(q)===before);
+  check("distinct plan id accepted "+phase,propose(q,other,{...p,id:"other-plan",tenant:"t2"})&&admit(q,"other-plan",{...env,tenant:"t2"}).ok);
+  check("original plan unchanged "+phase,q.plans[0].state===phase&&q.plans[0].tenant==="t1"&&q.plans[1].tenant==="t2");
+ }
  return tests;
 }
 
