@@ -1,7 +1,8 @@
+const nonemptyString=value=>typeof value==='string'&&value.length>0;
 function createIncidentState(){return {incidents:[],plans:[],audit:[]}}
 
 function ingest(s,e){
- if(!e||!e.tenant||!e.target||!e.kind||!e.id||!Number.isFinite(e.now)||e.trustedSource!==true)return null;
+ if(!e||!nonemptyString(e.tenant)||!nonemptyString(e.target)||!nonemptyString(e.kind)||!nonemptyString(e.id)||!Number.isFinite(e.now)||e.trustedSource!==true)return null;
  const prior=s.incidents.find(i=>i.eventIds.includes(e.id)&&i.tenant===e.tenant);
  if(prior)return prior.target===e.target&&prior.kind===e.kind?prior.id:null;
  const found=s.incidents.find(i=>i.tenant===e.tenant&&i.target===e.target&&i.kind===e.kind&&!["resolved","closed"].includes(i.state));
@@ -11,7 +12,7 @@ function ingest(s,e){
 
 function propose(s,id,p){
  const i=s.incidents.find(x=>x.id===id);
- if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!p.id||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!p.action||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isInteger(p.epoch)||p.epoch<1)return false;
+ if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!nonemptyString(p.id)||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!nonemptyString(p.action)||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isInteger(p.epoch)||p.epoch<1)return false;
  s.plans.push({...p,incident:id,state:"proposed"});i.state="planned";return true;
 }
 
@@ -73,6 +74,15 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ const malformed=[null,undefined,"",0,1,true,[],{},new String("id")];
+ for(const field of ["id","tenant","target","kind"])for(const value of malformed){
+  const fresh=createIncidentState(),before=JSON.stringify(fresh);
+  check("malformed event "+field+" "+String(value),ingest(fresh,{...e,[field]:value})===null&&JSON.stringify(fresh)===before);
+ }
+ for(const field of ["id","action"])for(const value of malformed){
+  const fresh=createIncidentState(),incident=ingest(fresh,e),before=JSON.stringify(fresh);
+  check("malformed plan "+field+" "+String(value),!propose(fresh,incident,{...p,[field]:value})&&JSON.stringify(fresh)===before);
+ }
  return tests;
 }
 
