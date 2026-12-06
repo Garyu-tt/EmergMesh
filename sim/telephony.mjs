@@ -99,6 +99,31 @@ function runSipTests(){
  check("unverified repeat revoke is denied",!revoke(s,"a1",{...auth,verified:false})&&JSON.stringify(s)===revoked);
  check("out of scope repeat revoke is denied",!revoke(s,"a1",{...auth,workspaces:["w2"]})&&JSON.stringify(s)===revoked);
  check("repeat revoke without action is denied",!revoke(s,"a1",{...auth,actions:["sip.apply"]})&&JSON.stringify(s)===revoked);
+ // Health classifies registration before audio; microphone failure precedes media failure.
+ const statuses=["registered","auth_failed","unreachable","unregistered","unknown"];
+ const audio=["healthy","failed","unknown"],mic=["ready","failed","unknown"];
+ const expected=[["healthy","microphone_failed","registered_unverified"],["media_failed","microphone_failed","media_failed"],["registered_unverified","microphone_failed","registered_unverified"]];
+ for(const registration of statuses)for(const [i,media] of audio.entries())for(const [j,microphone] of mic.entries())for(const call of ["idle","active","unknown"]){
+  const isolated=createSip();
+  const sample={...o,registration,media,microphone,call};
+  const want=registration==="registered"?expected[i][j]:registration;
+  check(`health matrix ${registration}/${media}/${microphone}/${call}`,addAccount(isolated,a,auth)&&observe(isolated,sample)&&health(isolated,a.id,sample.time)===want);
+ }
+ // A health classification must never outlive its observation or account.
+ for(const registration of statuses)for(const media of audio)for(const microphone of mic){
+  const sample=createSip(),event={...o,registration,media,microphone};
+  check("health lifecycle setup "+registration+"/"+media+"/"+microphone,addAccount(sample,a,auth)&&observe(sample,event));
+  const before=JSON.stringify(sample);
+  check("future observation hidden",health(sample,a.id,event.time-1)==="unknown");
+  check("expired classification hidden",health(sample,a.id,event.time+91)==="unknown");
+  check("missing account takes precedence",health(sample,"absent",NaN)==="disabled_or_missing");
+  check("health reads do not mutate",JSON.stringify(sample)===before);
+  check("health lifecycle revoke",revoke(sample,a.id,auth));
+  const revoked=JSON.stringify(sample);
+  check("revoked account hides fresh classification",health(sample,a.id,event.time)==="disabled_or_missing");
+  check("revoked account hides invalid query",health(sample,a.id,NaN)==="disabled_or_missing");
+  check("revoked health read does not mutate",JSON.stringify(sample)===revoked);
+ }
  return tests
 }
 
