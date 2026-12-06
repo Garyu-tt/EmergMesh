@@ -28,7 +28,7 @@ function grant(s,issuer,g,now){
 function session(s,subject,r,env,opening=false){
  const rec=active(s,r?.target),w=s.pool.workloads.find(x=>x.id===r?.target);
  if(!rec||!w||rec.tenant!==subject?.tenant||env?.epoch!==w.epoch)return {ok:false,reason:"inactive_or_stale"};
- if(subject.kind==="agent"&&!s.life.records.some(x=>x.principal===subject.id&&x.tenant===subject.tenant&&x.kind==="agent"&&x.state==="active"&&x.accessEnabled))return {ok:false,reason:"agent_inactive"};
+ if(subject.kind==="agent"&&!s.life.records.some(x=>x.principal===subject.id&&x.tenant===subject.tenant&&x.kind==="agent"&&x.state==="active"&&x.accessEnabled===true))return {ok:false,reason:"agent_inactive"};
  return opening?Access.openSession(s.access,subject,r,env):Access.execute(s.access,subject,r,env)
 }
 
@@ -117,6 +117,20 @@ function runIntegrationTests(){
  check("cross tenant grant denied",!grant(s,issuer,{...g,id:"foreign",target:"other"},10));
  const actor={valid:true,id:"a",kind:"agent",tenant:"t1"},request={session:"ss",grant:"g",target:"w",task:"ticket",action:"diagnose"},env={now:11,policyFresh:true,targetVerified:true,epoch:1,agentIdentityVerified:true};
  check("agent session established",session(s,actor,request,env,true).ok);
+ // The lifecycle authority must explicitly enable an agent; truthy malformed
+ // values do not permit either opening or using an existing session.
+ const agentLife=s.life.records.find(x=>x.principal==="a"&&x.tenant==="t1");
+ for(const value of [false,0,1,"true",{},null,undefined]){
+  agentLife.accessEnabled=value;
+  const before=JSON.stringify(s);
+  const fresh={...request,session:"probe"};
+  check("agent lifecycle denies open "+String(value),session(s,actor,fresh,env,true).reason==="agent_inactive"&&JSON.stringify(s)===before);
+  check("agent lifecycle denies execute "+String(value),session(s,actor,request,env).reason==="agent_inactive"&&JSON.stringify(s)===before);
+ }
+ agentLife.accessEnabled=true;
+ check("agent lifecycle restores existing session",session(s,actor,request,env).ok);
+ check("agent lifecycle restores fresh session",session(s,actor,{...request,session:"probe"},env,true).ok);
+
  const account={id:"sip1",tenant:"t1",principal:"u",workspace:"w",provider:"p",secretRef:"ref",mode:"direct"};
  check("SIP assigned to correct owner",addSip(s,account,auth("t1")));
  check("incorrect SIP owner denied",!addSip(s,{...account,id:"bad",principal:"other"},auth("t1")));
