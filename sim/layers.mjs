@@ -1,5 +1,17 @@
 function restorePlan(spec, target, proof){
  const deny=reason=>({ok:false,reason});
+ const ownRecord=(record,keys)=>{
+  if(!record||typeof record!=="object")return null;
+  const snapshot=Object.create(null);
+  for(const key of keys){
+   const d=Object.getOwnPropertyDescriptor(record,key);
+   snapshot[key]=d&&Object.hasOwn(d,"value")?d.value:undefined;
+  }
+  return snapshot;
+ };
+ spec=ownRecord(spec,["workspace","tenant","generation","ownerEpoch","baseDigest","objects"]);
+ target=ownRecord(target,["tenant","baseDigests","verifiedObjects"]);
+ proof=ownRecord(proof,["manifestVerified","consistentCheckpoint","generation","keysAvailable","machineStateVerified","ownerEpoch","sourceFenced","destinationGrant"]);
  const identity=x=>typeof x==="string"&&x.trim().length>0;
  const inventory=x=>{
   if(!Array.isArray(x))return null;
@@ -102,6 +114,19 @@ function runLayerTests(){
  }
  check("restore planning leaves inputs unchanged",JSON.stringify([s,t,p])===before);
  check("safe split transfer limit",restorePlan({...s,objects:[{digest:"x",bytes:Number.MAX_SAFE_INTEGER-1},{digest:"y",bytes:1}]},t,p).bytes===Number.MAX_SAFE_INTEGER);
+ // Each authoritative field must be an own data property, not inherited or executable.
+ for(const [position,record] of [s,t,p].entries()){
+  for(const key of Object.keys(record)){
+   const inherited=Object.assign(Object.create({[key]:record[key]}),record);
+   delete inherited[key];
+   const accessor={...record};let calls=0;
+   Object.defineProperty(accessor,key,{get(){calls++;return record[key]}});
+   for(const [kind,bad] of [["inherited",inherited],["accessor",accessor]]){
+    const args=[s,t,p];args[position]=bad;
+    check("reject "+kind+" record "+position+" "+key,!restorePlan(...args).ok&&calls===0);
+   }
+  }
+ }
  return tests;
 }
 
