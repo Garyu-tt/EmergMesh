@@ -2,7 +2,18 @@ function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters
 
 function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
 
-function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
+// Only own indexed data values establish invitation roles. Never call a
+// method or iterator supplied by the invitation's role list.
+function invite(p,id,roles,expires){
+ if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!Number.isFinite(expires))return false;
+ const list=[];
+ for(let i=0;i<roles.length;i++){
+  const entry=Object.getOwnPropertyDescriptor(roles,String(i));
+  if(!entry||!Object.hasOwn(entry,"value")||typeof entry.value!=="string")return false;
+  list.push(entry.value);
+ }
+ p.invites.push({id,roles:[...new Set(list)],expires,used:false});return true
+}
 
 function join(p,request,now){
  const t=p.invites.find(i=>i.id===request.invite);
@@ -62,6 +73,20 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+ const isolated=createPool();let reads=0;
+ const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"admin"}));
+ const accessor=Object.defineProperty(["compute"],"0",{get(){reads++;throw Error("unexpected role getter")}});
+ const overridden=[17];overridden.every=()=>true;
+ const iter=["compute"];iter[Symbol.iterator]=()=>{reads++;throw Error("unexpected role iterator")};
+ for(const [name,roles] of [["sparse",Array(1)],["inherited",inherited],["accessor",accessor],["overridden validation",overridden]]){
+  check("invite rejects "+name,!invite(isolated,"bad",roles,100)&&isolated.invites.length===0&&isolated.revision===0);
+ }
+ check("invite ignores caller iterator",invite(isolated,"good",iter,100)&&reads===0&&isolated.invites[0].roles.join(",")==="compute");
+ const mutable=["compute","compute","gpu"];
+ check("invite deduplicates roles",invite(isolated,"snapshot",mutable,100)&&isolated.invites[1].roles.join(",")==="compute,gpu");
+ mutable[0]="admin";mutable.push("admin");
+ check("invite snapshots role values",isolated.invites[1].roles.join(",")==="compute,gpu");
+ check("invalid roles do not consume invitation id",invite(isolated,"bad",["compute"],100));
  return tests
 }
 
