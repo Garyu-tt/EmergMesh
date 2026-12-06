@@ -111,6 +111,50 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(Object.prototype.emergmeshProbe,undefined);
  });
+ test('prototype-named data remains isolated from current replay policy after cold reopen',t=>{
+  const path=fixture(t);
+  const principal=JSON.parse('{"id":"admin","tenant":"t1","allowed":true,"__proto__":{"emergmeshProbe":true}}');
+  const value=JSON.parse('{"__proto__":{"emergmeshProbe":true},"constructor":{"prototype":{"emergmeshProbe":false}},"prototype":[1]}');
+  const reordered=JSON.parse('{"prototype":[1],"constructor":{"prototype":{"emergmeshProbe":false}},"__proto__":{"emergmeshProbe":true}}');
+  let allow=true,checks=0,calls=0;
+  const opts={initial:{},authorize:(subject,command,state)=>{
+   checks++;
+   assert.equal(Object.hasOwn(subject,'__proto__'),true);
+   assert.equal(Object.getPrototypeOf(subject),Object.prototype);
+   assert.deepEqual(subject.__proto__,{emergmeshProbe:true});
+   assert.deepEqual(command.args,value);
+   subject.__proto__.emergmeshProbe=false;
+   command.args.__proto__.emergmeshProbe=false;
+   if(state.data)state.data.__proto__.emergmeshProbe=false;
+   return allow;
+  },transition:(state,kind,args,subject)=>{
+   calls++;assert.deepEqual(subject,principal);assert.deepEqual(args,value);
+   state.data=args;return {ok:true,data:args};
+  }};
+  const command={id:'prototype-policy',kind:'check',expectedRevision:0,args:value};
+  const result={ok:true,data:value};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(principal,command),{ok:true,result,revision:1});
+   assert.deepEqual(s.snapshot(),{revision:1,state:{data:value}});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  const retry={...command,args:reordered};
+  allow=false;
+  assert.deepEqual(reopened.execute(principal,retry),{ok:false,reason:'authorization'});
+  assert.deepEqual(rows(),before);
+  allow=true;
+  assert.deepEqual(reopened.execute(principal,retry),{ok:true,replayed:true,result,revision:1});
+  assert.deepEqual(rows(),before);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{data:value}});
+  assert.equal(checks,3);assert.equal(calls,1);
+  assert.deepEqual(principal.__proto__,{emergmeshProbe:true});
+  assert.equal(Object.prototype.emergmeshProbe,undefined);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
