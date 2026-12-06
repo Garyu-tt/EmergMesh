@@ -24,7 +24,11 @@ function evaluateExit(component,now){
  check(component.restoreVerified===true,"restore");
  check(component.exitVerified===true,"exit");
  check(component.escrowVerified===true,"recovery_escrow");
- const operators=(evidenceList(component.operators)||[]).filter(eligible);
+ const inventory=evidenceList(component.operators);
+ // Every declared identity must be unambiguous, including inactive operators.
+ const validInventory=inventory!==null&&inventory.every(x=>x!==null&&typeof x==="object"&&!Array.isArray(x)&&named(x.id))&&new Set(inventory.map(x=>x.id)).size===inventory.length;
+ check(validInventory,"operator_inventory");
+ const operators=validInventory?inventory.filter(eligible):[];
  check(new Set(operators.map(x=>x.id)).size>=2&&new Set(operators.map(x=>x.factorDomain)).size>=2,"independent_operators");
  const dependencies=evidenceList(component.dependencies),renewals=evidenceList(component.renewals);
  check(dependencies!==null&&dependencies.every(x=>x&&x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
@@ -140,6 +144,20 @@ function runExitTests(){
  check("dependency accessor refused",recoveryOrder([{id:"host",requires:hidden}]).reason==="invalid"&&reads===0);
  const inventory=[{id:"host",requires:[]}];Object.defineProperty(inventory,0,{get(){reads++;throw Error("unexpected read")}});
  check("inventory accessor refused",recoveryOrder(inventory).reason==="invalid"&&reads===0);
+ for(const [name,operators] of [
+  ["duplicate active identity",[...c.operators,{...op("c"),factorDomain:"other"}]],
+  ["duplicate inactive identity",[...c.operators,{...op("c"),active:false}]],
+  ["unidentified operator",[...c.operators,{...op("d"),id:" "}]],
+  ["null additional operator",[...c.operators,null]],
+  ["array operator",[...c.operators,Object.assign([],{id:"d"})]]
+ ]){
+  const subject={...c,operators},before=JSON.stringify(subject);
+  const status=evaluateExit(subject,20);
+  check("ambiguous inventory: "+name,!status.ready&&status.blockers.includes("operator_inventory")&&JSON.stringify(subject)===before);
+  check("handover rejects ambiguous inventory: "+name,handoverDecision(subject,r,20).reason==="exit_gate"&&JSON.stringify(subject)===before);
+ }
+ const inactive={...c,operators:[...c.operators,{...op("d"),active:false}]};
+ check("unique inactive inventory accepted",evaluateExit(inactive,20).ready&&handoverDecision(inactive,r,20).ok);
  return tests;
 }
 
