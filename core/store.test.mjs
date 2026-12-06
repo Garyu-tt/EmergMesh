@@ -189,6 +189,30 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ test('prototype-named JSON fields retain exact durable and replay identity',t=>{
+  const path=fixture(t);let calls=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;state.payload=args.payload;return {ok:true,payload:args.payload};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const payload=JSON.parse('{"toString":7,"constructor":{"prototype":{"marker":1}},"__proto__":{"marker":2}}');
+  const reordered=JSON.parse('{"__proto__":{"marker":2},"constructor":{"prototype":{"marker":1}},"toString":7}');
+  const command={id:'prototype-names',kind:'test',expectedRevision:0,args:{payload}};
+  const first=s.execute(actor,command);
+  assert.equal(first.ok,true);assert.deepEqual(first.result.payload,payload);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const actual=reopened.snapshot().state.payload;
+  assert.deepEqual(actual,payload);assert.equal(Object.getPrototypeOf(actual),Object.prototype);
+  assert.equal(Object.hasOwn(actual,'__proto__'),true);
+  assert.equal(Object.hasOwn(Object.prototype,'marker'),false);
+  const replay=reopened.execute(actor,{...command,args:{payload:reordered}});
+  assert.equal(replay.replayed,true);assert.deepEqual(replay.result,first.result);
+  for(const key of ['__proto__','constructor','toString']){
+   const changed=structuredClone(payload);delete changed[key];
+   assert.deepEqual(reopened.execute(actor,{...command,args:{payload:changed}}),{ok:false,reason:'id_conflict'});
+  }
+  assert.equal(calls,1);assert.equal(reopened.snapshot().revision,1);assert.equal(reopened.pending().length,1);
+ });
  test('command producer refuses identities outside the delivery contract before authorization',t=>{
   const path=fixture(t);let policyCalls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>{policyCalls++;return true},transition:()=>({ok:true}),verifyReceipt:()=>true});
