@@ -222,3 +222,31 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('each gate failure is isolated from subsequent acceptance runs',()=>{
+ const baseline=[];
+ const quiet={log:()=>{},error:()=>{}};
+ assert.equal(runAcceptance({...quiet,runStage:args=>{baseline.push([...args]);return {status:0}}}),0);
+ assert.equal(baseline.length,7);
+ for(let failed=0;failed<baseline.length;failed++){
+  let calls=0;const reports=[];
+  const status=runAcceptance({...quiet,now:()=>0,report:r=>reports.push(r),runStage:args=>{
+   assert.deepEqual(args,baseline[calls]);
+   args.splice(0,args.length,'mutated fixture argument');
+   return {status:calls++===failed?7:0};
+  }});
+  assert.equal(status,7);assert.equal(calls,failed+1);assert.equal(reports.length,1);
+  const first=reports[0];
+  assert.equal(first.exitCode,7);
+  assert.deepEqual(first.stages.map(s=>s.status),baseline.map((_,i)=>i<failed?'pass':i===failed?'fail':'not_run'));
+  for(const [i,s] of first.stages.entries()){
+   assert.equal(Object.hasOwn(s,'durationMs'),i<=failed);
+   assert.equal(Object.hasOwn(s,'failureKind'),i===failed);
+  }
+  const saved=structuredClone(first);const seen=[];
+  assert.equal(runAcceptance({...quiet,now:()=>0,report:r=>reports.push(r),runStage:args=>{seen.push([...args]);return {status:0}}}),0);
+  assert.deepEqual(seen,baseline);assert.deepEqual(first,saved);assert.equal(reports.length,2);
+  assert.equal(reports[1].exitCode,0);
+  assert.ok(reports[1].stages.every(s=>s.status==='pass'&&!Object.hasOwn(s,'failureKind')));
+ }
+});
