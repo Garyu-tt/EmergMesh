@@ -22,6 +22,12 @@ function recommendPlacement(work,candidates,policy){
  if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||!work.tenant)return {ok:false,reason:"invalid"};
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
+ // A placement recommendation must identify one unambiguous observed node.
+ const nodeIds=new Set();
+ for(const n of candidates){
+  if(!n||typeof n.id!=="string"||!n.id.trim()||nodeIds.has(n.id))return {ok:false,reason:"invalid_or_duplicate_node"};
+  nodeIds.add(n.id);
+ }
  const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&n.tenants?.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
@@ -51,6 +57,12 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ for(const id of [1,{},null,""," "]){
+  check("malformed candidate identity rejected",recommendPlacement(w,[n,{...b,id}],p).reason==="invalid_or_duplicate_node");
+ }
+ check("duplicate candidate identity rejected",recommendPlacement(w,[n,{...b,id:n.id}],p).reason==="invalid_or_duplicate_node");
+ check("contradictory duplicate blocks preservation",recommendPlacement({...w,running:true,current:"a"},[n,{...n,ready:false}],p).reason==="invalid_or_duplicate_node");
+ check("missing candidate rejected",recommendPlacement(w,[n,null],p).reason==="invalid_or_duplicate_node");
  return tests;
 }
 
