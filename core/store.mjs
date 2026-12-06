@@ -38,6 +38,18 @@ function canonical(v){
 // writer rejects. Refuse those persisted values before accepting a database.
 function parseDurableJson(text){
  const decoded=JSON.parse(text);
+ // JSON.parse already validated syntax, but discards repeated object keys.
+ // Scan valid tokens iteratively so deep legacy values remain supported.
+ const scopes=[];
+ for(const token of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}\[\]]/g)){
+  if(token[2]){
+   const key=JSON.parse(token[1]),keys=scopes.at(-1);
+   if(keys.has(key))throw Error('invalid_json');
+   keys.add(key);
+  }else if(token[0]==='{')scopes.push(new Set());
+  else if(token[0]==='[')scopes.push(null);
+  else if(token[0]==='}'||token[0]===']')scopes.pop();
+ }
  // A reviver recursively visits every value and can overflow the JS call
  // stack even for finite JSON that the writer successfully serialized.
  const pending=[decoded];
