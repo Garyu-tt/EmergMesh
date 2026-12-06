@@ -980,6 +980,11 @@ if(process.argv[2]==='race-child'){
      ['BEFORE','SELECT RAISE(IGNORE)'],
      ['AFTER',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
      ['AFTER','UPDATE delivery_receipts SET consumer=consumer||char(0) WHERE id=NEW.id'],
+     ['AFTER','UPDATE delivery_receipts SET consumer=CAST(consumer AS BLOB) WHERE id=NEW.id'],
+     ['AFTER','UPDATE outbox SET tenant=CAST(tenant AS BLOB) WHERE id=NEW.id'],
+     ['AFTER','UPDATE outbox SET kind=kind||char(0) WHERE id=NEW.id'],
+     ['AFTER','UPDATE outbox SET kind=CAST(kind AS BLOB) WHERE id=NEW.id'],
+     ['AFTER','UPDATE outbox SET revision=revision+1 WHERE id=NEW.id'],
      ['AFTER',"UPDATE delivery_receipts SET receipt_digest='"+receipt+"' WHERE id=NEW.id"],
      ['AFTER','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
      ['AFTER','DELETE FROM delivery_receipts WHERE id=NEW.id']
