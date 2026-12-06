@@ -909,6 +909,27 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
  });
+ test('opaque thenable policy and transition results never invoke then or commit',t=>{
+  const path=fixture(t);let reads=0,phase='policy',calls=0;
+  const opaque={get then(){reads++;throw Error('unexpected_then')}};
+  const opts={initial:{v:0},authorize:()=>phase==='policy'?opaque:true,
+   transition:state=>{calls++;state.v=1;return phase==='transition'?opaque:{ok:true}}};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path),command={id:'opaque',kind:'test',expectedRevision:0,args:{}};
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name).all());
+  const before=rows();
+  assert.deepEqual(s.execute(actor,command),{ok:false,reason:'authorization'});
+  assert.equal(calls,0);assert.deepEqual(rows(),before);
+  phase='transition';
+  assert.deepEqual(s.execute(actor,command),{ok:false,reason:'transition_rejected'});
+  assert.equal(calls,1);assert.deepEqual(rows(),before);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{v:0}});assert.deepEqual(s.pending(),[]);
+  phase='valid';assert.equal(s.execute(actor,command).revision,1);
+  const committed=rows(),reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  phase='policy';assert.deepEqual(reopened.execute(actor,command),{ok:false,reason:'authorization'});
+  phase='valid';assert.equal(reopened.execute(actor,command).replayed,true);
+  assert.equal(reads,0);assert.equal(calls,2);assert.deepEqual(rows(),committed);
+ });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
