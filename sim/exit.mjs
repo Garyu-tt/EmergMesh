@@ -30,7 +30,9 @@ function handoverDecision(component,request,now){
  const status=evaluateExit(component,now);
  if(!status.ready)return {ok:false,reason:"exit_gate",blockers:status.blockers};
  if(!request||request.authorized!==true||request.successorVerified!==true||request.rotationPlanVerified!==true||request.target!==component.id)return {ok:false,reason:"handover_evidence"};
- const successor=component.operators.find(x=>eligible(x)&&x.id===request.successor);
+ // An identity must resolve to one record, not whichever duplicate appears first.
+ const matches=component.operators.filter(x=>x?.id===request.successor);
+ const successor=matches.length===1&&eligible(matches[0]);
  if(!successor||!named(request.outgoing)||component.operators.filter(x=>x?.id===request.outgoing).length!==1||request.outgoing===request.successor)return {ok:false,reason:"successor"};
  const after={...component,operators:component.operators.filter(x=>!x||x.id!==request.outgoing)};
  if(!evaluateExit(after,now).ready)return {ok:false,reason:"remaining_recovery_coverage"};
@@ -102,6 +104,19 @@ function runExitTests(){
   const before=JSON.stringify([component,request]);
   const decision=handoverDecision(component,request,20);
   check("outgoing identity: "+name,decision.ok===ok&&JSON.stringify([component,request])===before);
+ }
+ const successorDuplicate={...c,operators:[...c.operators,{...op("b"),factorDomain:"other"}]};
+ const successorConflict={...c,operators:[...c.operators,{...op("b"),active:false}]};
+ for(const [name,component,request,ok] of [
+  ["unique successor",c,r,true],
+  ["duplicate successor",successorDuplicate,r,false],
+  ["conflicting successor",successorConflict,r,false],
+  ["unknown successor",c,{...r,successor:"missing"},false],
+  ["blank successor",c,{...r,successor:" "},false]
+ ]){
+  const before=JSON.stringify([component,request]);
+  const decision=handoverDecision(component,request,20);
+  check("successor identity: "+name,decision.ok===ok&&JSON.stringify([component,request])===before);
  }
  return tests;
 }
