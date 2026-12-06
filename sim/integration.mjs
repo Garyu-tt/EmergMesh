@@ -67,6 +67,8 @@ function relocate(s,id,target,manifest,cache,proof){
 function confirmBoot(s,id,e){
  const r=active(s,id),w=s.pool.workloads.find(x=>x.id===id),d=s.access.devices.find(x=>x.id===id),p=s.power.workspaces.find(x=>x.id===id);
  if(!r||!w||!d||!p||e?.verified!==true||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
+ // A current boot receipt cannot repair a stale or foreign placement projection.
+ if(w.tenant!==r.tenant||d.tenant!==r.tenant||p.tenant!==r.tenant||d.epoch!==w.epoch||p.epoch!==w.epoch||p.owner!==w.node)return false;
  if(d.online&&p.status==="running")return true;
  if(d.online||p.status!=="unknown")return false;
  d.online=true;p.status="running";emit(s,"workspace.boot_verified",r);return true
@@ -130,6 +132,21 @@ function runIntegrationTests(){
  check("old SIP observation invalidated",Sip.health(s.sip,"sip1",13)==="unknown"&&!observeSip(s,{...obs,time:13}));
  check("old boot proof rejected",!confirmBoot(s,"w",{verified:true,node:"n1",epoch:1,tenant:"t1"}));
  check("unverified destination cannot report healthy SIP",!observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
+ const boot={verified:true,node:"n2",epoch:2,tenant:"t1"};
+ const bootDevice=s.access.devices.find(d=>d.id==="w"),bootPower=s.power.workspaces.find(p=>p.id==="w"),bootPlacement=s.pool.workloads.find(w=>w.id==="w");
+ for(const [record,key,value,label] of [
+  [bootPlacement,"tenant","t2","foreign placement"],
+  [bootDevice,"tenant","t2","foreign access device"],
+  [bootPower,"tenant","t2","foreign power record"],
+  [bootDevice,"epoch",1,"stale access epoch"],
+  [bootPower,"epoch",1,"stale power epoch"],
+  [bootPower,"owner","n1","stale power owner"]
+ ]){
+  const prior=record[key];record[key]=value;
+  const before=JSON.stringify(s);
+  check("boot rejects "+label,!confirmBoot(s,"w",boot)&&JSON.stringify(s)===before);
+  record[key]=prior;
+ }
  check("new boot confirmed",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"}));
  check("boot replay is idempotent",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"})&&s.events.filter(e=>e.type==="workspace.boot_verified").length===1);
  check("new SIP observation accepted",observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
