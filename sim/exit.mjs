@@ -65,6 +65,22 @@ function runExitTests(){
  check("bootstrap recovery order",recoveryOrder([{id:"vm",requires:["host","keys"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order.at(-1)==="vm");
  check("circular recovery blocked",!recoveryOrder([{id:"vault",requires:["vm"]},{id:"vm",requires:["vault"]}]).ok);
  check("missing dependency blocked",!recoveryOrder([{id:"host",requires:["keys"]}]).ok);
+ // Recovery order must depend only on the graph, not collection order.
+ const permute=items=>items.length===0?[[]]:items.flatMap((item,i)=>permute(items.filter((_,j)=>i!==j)).map(rest=>[item,...rest]));
+ const layers=[{id:"Z",requires:[]},{id:"a",requires:[]},{id:"keys",requires:["Z","a"]},{id:"host",requires:["a"]},{id:"vm",requires:["keys","host"]}];
+ const expected=["Z","a","host","keys","vm"];
+ for(const [i,arr] of permute(layers).entries()){
+  for(const reverse of [false,true]){
+   const graph=Object.freeze(arr.map(c=>Object.freeze({...c,requires:Object.freeze(reverse?[...c.requires].reverse():[...c.requires])})));
+   const actual=recoveryOrder(graph);
+   check("recovery graph permutation "+i+"/"+reverse,actual.ok&&JSON.stringify(actual.order)===JSON.stringify(expected));
+  }
+ }
+ const cycle=[...layers,{id:"vault",requires:["backup"]},{id:"backup",requires:["vault"]}];
+ const blocked=recoveryOrder(cycle);
+ check("disconnected cycle blocks the entire plan",blocked.ok===false&&blocked.reason==="dependency_cycle"&&!Object.hasOwn(blocked,"order"));
+ const missing=recoveryOrder([...layers,{id:"vault",requires:["absent"]}]);
+ check("disconnected missing dependency blocks entire plan",missing.ok===false&&missing.reason==="missing_dependency"&&!Object.hasOwn(missing,"order"));
  return tests;
 }
 
