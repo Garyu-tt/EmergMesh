@@ -113,6 +113,31 @@ function runMembershipTests(){
      JSON.stringify(q)===before));
   }
  }
+ // A successful final revision-changing move must fence subsequent valid operations.
+ {
+  const q=JSON.parse(JSON.stringify(p)),entry=q.workloads.find(x=>x.id==="work-0");
+  invite(q,"ticket-98",["compute"],100);
+  invite(q,"ticket-99",["compute"],100);
+  join(q,req(99),1);
+  beginDrain(q,"node-7");
+  const proof={workload:entry.id,source:entry.node,epoch:entry.epoch,sourceStopped:true,stateVerified:true};
+  q.revision=Number.MAX_SAFE_INTEGER-1;
+  check("last revision consumed by move",move(q,entry.id,"node-6",proof)&&q.revision===Number.MAX_SAFE_INTEGER&&entry.node==="node-6"&&entry.epoch===proof.epoch+1);
+  const actions=[
+   r=>join(r,req(98),1),
+   r=>ready(r,"node-99",{checksPassed:true,identity:"key-99"}),
+   r=>schedule(r,w(98)),
+   r=>beginDrain(r,"node-8"),
+   r=>move(r,"work-0","node-8",{workload:"work-0",source:"node-6",epoch:entry.epoch,sourceStopped:true,stateVerified:true}),
+   r=>retire(r,"node-7",{lastCopySafe:true,identityRevoked:true})
+  ];
+  for(const [i,act] of actions.entries()){
+   const control=JSON.parse(JSON.stringify(q));control.revision--;
+   check("post-move positive control "+i,!!act(control)&&control.revision===Number.MAX_SAFE_INTEGER);
+   const before=JSON.stringify(q);
+   check("post-move exhausted revision "+i,!act(q)&&JSON.stringify(q)===before);
+  }
+ }
  return tests
 }
 
