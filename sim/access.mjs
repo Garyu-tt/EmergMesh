@@ -1,9 +1,12 @@
 function createAccessState(){
 return {devices:[{id:"vm-1",tenant:"t1",kind:"workspace",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"laptop-1",tenant:"t1",kind:"corporate",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"personal-1",tenant:"t1",kind:"personal",owner:"u1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"agent-vm",tenant:"t1",kind:"agent_workspace",owner:"a1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"vm-2",tenant:"t2",kind:"workspace",owner:"u2",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]}],grants:[],sessions:[],journal:[]}}
 
+// Scope collections are lists of exact identifiers, never substring searches or caller methods.
+const hasScope=(list,value)=>Array.isArray(list)&&Array.prototype.includes.call(list,value);
+
 function issueGrant(s,issuer,g,now){
 const d=s.devices.find(x=>x.id===g?.target);
-if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&issuer.actions?.includes(x)))return false;
+if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!hasScope(issuer.targets,d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&hasScope(issuer.actions,x)))return false;
 s.grants.push({...g,actions:[...new Set(g.actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
 
 function authorize(s,subject,r,env){
@@ -33,7 +36,7 @@ if(r.action==="input"&&!x.input)return {ok:false,reason:"input_session_required"
 s.journal.push({event:"authorized_action",session:x.id,target:x.target,subject:x.subject,task:x.task,action:r.action});return a}
 
 function revoke(s,issuer,id){
-const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(g.target))return false;
+const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!hasScope(issuer.targets,g.target))return false;
 g.revoked=true;for(const x of s.sessions)if(x.grant===id)x.active=false;return true}
 
 function validateWorkspace(w){
@@ -44,6 +47,15 @@ function runAccessTests(){
 const s=createAccessState(),issuer={valid:true,tenant:"t1",canDelegate:true,targets:["vm-1","laptop-1","personal-1","agent-vm"],actions:["diagnose","repair","screen","input"]},agent={valid:true,id:"a1",tenant:"t1",kind:"agent"},env={now:10,policyFresh:true,targetVerified:true,epoch:1,agentIdentityVerified:true,interactiveApproved:true,changeApproved:true},g={id:"g1",target:"vm-1",subject:"a1",task:"ticket-1",actions:["diagnose","screen","input","repair"],expires:100},r={session:"s1",grant:"g1",target:"vm-1",task:"ticket-1",action:"input"};const tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
 check("explicit scoped grant",issueGrant(s,issuer,g,10));
 check("cross tenant delegation denied",!issueGrant(s,issuer,{...g,id:"g2",target:"vm-2"},10));
+const forgedScope=Object.assign(["unrelated"],{includes:()=>true});
+for(const [field,malformed] of [["targets","prefix-vm-1-suffix"],["targets",{includes:()=>true}],["targets",forgedScope],["targets",null],["targets",42],["actions","prefix-diagnose-screen-input-repair-suffix"],["actions",{includes:()=>true}],["actions",forgedScope],["actions",null],["actions",42]]){
+ const isolated=createAccessState(),invalidIssuer={...issuer,[field]:malformed};
+ check("malformed "+field+" refuses delegation",!issueGrant(isolated,invalidIssuer,g,10)&&isolated.grants.length===0);
+ check("valid scope still delegates",issueGrant(isolated,issuer,g,10));
+ openSession(isolated,agent,r,env);
+ if(field==="targets")check("malformed targets cannot revoke",!revoke(isolated,invalidIssuer,g.id)&&!isolated.grants[0].revoked&&isolated.sessions[0]?.active===true);
+ check("valid targets still revoke",revoke(isolated,issuer,g.id)&&isolated.sessions[0]?.active===false);
+}
 check("agent can open approved employee VM",openSession(s,agent,r,env).ok);
 check("approved repair within session",execute(s,agent,{...r,action:"repair"},env).ok);
 check("repair requires change approval",!execute(s,agent,{...r,action:"repair"},{...env,changeApproved:false}).ok);
