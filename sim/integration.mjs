@@ -76,7 +76,7 @@ function freeze(s,id,request,auth){
  const r=s.life.records.find(x=>x.id===id);if(!r||!Life.beginOffboard(s.life,id,request,auth))return false;
  if(s.events.some(e=>e.type==="workspace.frozen"&&e.workspace===r.workspace&&e.generation===r.generation))return true;
  invalidate(s,r.workspace);
- for(const g of s.access.grants)if(g.tenant===r.tenant&&g.subject===r.principal){g.revoked=true;for(const x of s.access.sessions)if(x.grant===g.id)x.active=false}
+ for(const g of s.access.grants)if(g.tenant===r.tenant&&g.subject===r.principal&&g.subjectKind===r.kind){g.revoked=true;for(const x of s.access.sessions)if(x.grant===g.id)x.active=false}
  const d=s.access.devices.find(d=>d.id===r.workspace);if(d)d.online=false;
  for(const a of s.sip.accounts.filter(a=>a.workspace===r.workspace&&a.tenant===r.tenant)){a.enabled=false;a.revision++}
  emit(s,"workspace.frozen",r);return true
@@ -112,11 +112,13 @@ function runIntegrationTests(){
  check("agent same lifecycle",setup("r2","t1","a","agent","a-vm"));
  check("other tenant onboarding",setup("r3","t2","other-user","human","other"));
  check("second node joins",enroll(2));
- const issuer={valid:true,tenant:"t1",canDelegate:true,targets:["w","other"],actions:["diagnose"]},g={id:"g",target:"w",subject:"a",task:"ticket",actions:["diagnose"],expires:100};
+ const issuer={valid:true,tenant:"t1",canDelegate:true,targets:["w","other"],actions:["diagnose"]},g={id:"g",target:"w",subject:"a",subjectKind:"agent",task:"ticket",actions:["diagnose"],expires:100};
  check("grant to enrolled workspace",grant(s,issuer,g,10));
  check("cross tenant grant denied",!grant(s,issuer,{...g,id:"foreign",target:"other"},10));
  const actor={valid:true,id:"a",kind:"agent",tenant:"t1"},request={session:"ss",grant:"g",target:"w",task:"ticket",action:"diagnose"},env={now:11,policyFresh:true,targetVerified:true,epoch:1,agentIdentityVerified:true};
+ check("human identity cannot open session with agent grant",!session(s,{...actor,kind:"human"},request,{...env,agentIdentityVerified:false},true).ok);
  check("agent session established",session(s,actor,request,env,true).ok);
+ check("human identity cannot reuse agent session",!session(s,{...actor,kind:"human"},request,{...env,agentIdentityVerified:false}).ok);
  const account={id:"sip1",tenant:"t1",principal:"u",workspace:"w",provider:"p",secretRef:"ref",mode:"direct"};
  check("SIP assigned to correct owner",addSip(s,account,auth("t1")));
  check("incorrect SIP owner denied",!addSip(s,{...account,id:"bad",principal:"other"},auth("t1")));
