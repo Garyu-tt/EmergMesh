@@ -126,6 +126,27 @@ function runMembershipTests(){
   check("fresh epoch cannot revive stale source",!move(q,entry.id,"node-7",{...first,epoch:entry.epoch})&&JSON.stringify(q)===before);
   check("new proof permits second relocation",move(q,entry.id,"node-7",{...first,source:entry.node,epoch:entry.epoch})&&q.revision===rev+2&&entry.epoch===epoch+2);
  }
+ // Moving a GPU workload transfers capacity; refusing a move must not.
+ {
+  const q=createPool();
+  for(const id of [30,31,32]){
+   check("GPU pool admits ready node "+id,invite(q,"ticket-"+id,["gpu"],100)&&join(q,req(id,"gpu",1),1)
+     &&ready(q,"node-"+id,{checksPassed:true,identity:"key-"+id}));
+  }
+  check("GPU source initially occupied",schedule(q,w(30,"gpu",1))==="node-30");
+  check("GPU destination initially occupied",schedule(q,w(31,"gpu",1))==="node-31");
+  const entry=q.workloads.find(x=>x.id==="work-30");
+  const evidence={workload:entry.id,source:entry.node,epoch:entry.epoch,sourceStopped:true,stateVerified:true};
+  const before=JSON.stringify(q),rev=q.revision;
+  check("occupied GPU destination leaves entire pool unchanged",
+    !move(q,entry.id,"node-31",evidence)&&JSON.stringify(q)===before);
+  check("move to free GPU transfers workload and advances counters",
+    move(q,entry.id,"node-32",evidence)&&entry.node==="node-32"&&entry.epoch===2&&q.revision===rev+1);
+  check("moved workload consumes destination GPU and frees source GPU",schedule(q,w(32,"gpu",1))==="node-30");
+  const full=JSON.stringify(q);
+  check("all GPUs accounted for after move and placement",
+    schedule(q,w(33,"gpu",1))===null&&JSON.stringify(q)===full);
+ }
  return tests
 }
 
