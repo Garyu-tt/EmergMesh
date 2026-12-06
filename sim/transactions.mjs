@@ -17,8 +17,8 @@ function prepare(store,req,apply){
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const state=copy(store.state);let output;
- try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};output=JSON.parse(canonical(output));if(!output||typeof output!=="object"||Array.isArray(output)||!Object.hasOwn(output,"ok")||output.ok!==true)return {ok:false,reason:"rejected"};canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
+ return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:output}
 }
 
 function commit(store,p,fault="none"){
@@ -81,6 +81,16 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ const resultStore=createStore({counter:0}),resultReq=request("result-shape","test",{},0);
+ for(const value of [Object.assign([],{ok:true}),Object.assign([1],{ok:true})]){
+  const before=copy(resultStore);
+  const invalid=prepare(resultStore,resultReq,state=>{state.counter++;return value});
+  check("array result cannot masquerade as success",invalid.reason==="rejected"&&!commit(resultStore,invalid).ok&&canonical(resultStore)===canonical(before));
+ }
+ const valid=prepare(resultStore,resultReq,state=>{state.counter++;return {ok:true,count:state.counter}});
+ check("valid result can retry and commit",commit(resultStore,valid).ok&&resultStore.revision===1&&resultStore.operations.length===1&&resultStore.outbox.length===1);
+ const replay=prepare(resultStore,resultReq,()=>{throw Error("must not run")});
+ check("replay retains successful decoded result",replay.replayed&&replay.result.ok===true&&replay.result.count===1&&resultStore.state.counter===1);
  return tests;
 }
 
