@@ -24,12 +24,13 @@ if(r.action==="input"&&s.sessions.some(x=>x.target===d.id&&x.id!==r.session&&x.a
 return {ok:true}}
 
 function openSession(s,subject,r,env){
-if(!r?.session||s.sessions.some(x=>x.id===r.session))return {ok:false,reason:"session_id"};
+if(typeof r?.session!=="string"||r.session.length===0||s.sessions.some(x=>x.id===r.session))return {ok:false,reason:"session_id"};
 const a=authorize(s,subject,r,env);if(!a.ok)return a;
 s.sessions.push({id:r.session,target:r.target,subject:subject.id,grant:r.grant,task:r.task,input:r.action==="input",active:true});
 s.journal.push({event:"opened",session:r.session,target:r.target,subject:subject.id,task:r.task});return a}
 
 function execute(s,subject,r,env){
+if(typeof r?.session!=="string"||r.session.length===0)return {ok:false,reason:"session_scope"};
 const x=s.sessions.find(x=>x.id===r?.session);
 if(!x||!x.active||x.subject!==subject?.id||x.target!==r.target||x.grant!==r.grant||x.task!==r.task)return {ok:false,reason:"session_scope"};
 const a=authorize(s,subject,r,env);if(!a.ok)return a;
@@ -108,6 +109,25 @@ for(const online of ["false",1,{},null,undefined]){
 check("rejected evidence leaves journal unchanged",JSON.stringify(s.journal)===journalBefore);
 personal.online=true;
 check("finite consent permits existing session",execute(s,agent,pr,{...env,consent}).ok);
+
+// Session keys are durable audit identifiers, not caller-owned object identities.
+{
+const isolated=createAccessState();
+check("session identifier fixture grant",issueGrant(isolated,issuer,g,10));
+for(const [i,session] of [undefined,null,"",1,true,{},[],["s1"],new String("s1")].entries()){
+ const before=JSON.stringify(isolated);
+ const request={...r,session};
+ check("reject malformed session open "+i,openSession(isolated,agent,request,env).reason==="session_id");
+ check("reject malformed session execute "+i,execute(isolated,agent,request,env).reason==="session_scope");
+ check("malformed session leaves state unchanged "+i,JSON.stringify(isolated)===before);
+}
+check("valid session opens after malformed requests",openSession(isolated,agent,r,env).ok);
+check("valid session executes",execute(isolated,agent,r,env).ok);
+const before=JSON.stringify(isolated);
+check("duplicate string session refused",openSession(isolated,agent,r,env).reason==="session_id");
+check("duplicate refusal is atomic",JSON.stringify(isolated)===before);
+check("valid session can be revoked",revoke(isolated,issuer,g.id)&&!execute(isolated,agent,r,env).ok);
+}
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
