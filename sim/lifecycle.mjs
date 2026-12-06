@@ -14,7 +14,7 @@ function onboard(s,r,p,auth){
 
 function provision(s,id,e){
  const r=s.records.find(x=>x.id===id),steps=["identity_created","policy_applied","capacity_reserved","image_verified","workspace_ready","backup_verified","access_verified"];
- if(!r||r.state!=="provisioning"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.step]||!e.ref||r.evidence.includes(e.ref))return false;
+ if(!r||r.state!=="provisioning"||!Number.isInteger(r.step)||r.step<0||r.step>=steps.length||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.step]||!e.ref||r.evidence.includes(e.ref))return false;
  r.evidence.push(e.ref);r.step++;s.journal.push({id,step:e.step,ref:e.ref});
  if(r.step===steps.length){r.state="active";r.accessEnabled=true}return true;
 }
@@ -30,7 +30,7 @@ function beginOffboard(s,id,req,auth){
 function offboard(s,id,e){
  const r=s.records.find(x=>x.id===id);
  const steps=["credentials_revoked","sessions_terminated","workspace_stopped","retention_classified","recovery_verified","resources_released","cloud_retention_registered","retirement_verified"];
- if(!r||r.state!=="offboarding"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.offboardStep]||!e.ref||r.evidence.includes(e.ref))return false;
+ if(!r||r.state!=="offboarding"||!Number.isInteger(r.offboardStep)||r.offboardStep<0||r.offboardStep>=steps.length||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.offboardStep]||!e.ref||r.evidence.includes(e.ref))return false;
  if(e.step==="retention_classified"&&r.legalHold&&e.protectedArchivePlanned!==true)return false;
  if(e.step==="recovery_verified"&&e.independentCopyVerified!==true)return false;
  if(e.step==="resources_released"&&e.exclusiveOwnershipCleared!==true)return false;
@@ -59,6 +59,13 @@ function runLifecycleTests(){
  check("duplicate workspace denied",!onboard(s,{...r,id:"r2",principal:"u2"},p,a).ok);
  check("inactive until verified",!s.records[0].accessEnabled);
  const ev=(step,i,extra={})=>({verified:true,tenant:"t1",workspace:"w1",generation:1,step,ref:"proof-"+i,...extra});
+ for(const cursor of [-1,7,8,1.5,"0",null,undefined,NaN,Infinity,"length","constructor"]){
+  const candidate=JSON.parse(JSON.stringify(s)),record=candidate.records[0];record.step=cursor;
+  const before=JSON.stringify(candidate);
+  const invalid=ev(undefined,90);delete invalid.step;
+  check("invalid provision cursor "+String(cursor),!provision(candidate,"r1",invalid)&&JSON.stringify(candidate)===before&&Object.is(record.step,cursor));
+  check("invalid provision cursor with named evidence "+String(cursor),!provision(candidate,"r1",ev("identity_created",90))&&JSON.stringify(candidate)===before&&Object.is(record.step,cursor));
+ }
  check("cannot skip identity",!provision(s,"r1",ev("workspace_ready",1)));
  check("foreign evidence denied",!provision(s,"r1",ev("identity_created",0,{tenant:"t2"})));
  for(const [i,step] of ["identity_created","policy_applied","capacity_reserved","image_verified","workspace_ready","backup_verified","access_verified"].entries())check("provision "+step,provision(s,"r1",ev(step,i)));
@@ -70,6 +77,13 @@ function runLifecycleTests(){
  check("stale provisioning result denied",!provision(s,"r1",ev("access_verified",8)));
  check("offboard replay",beginOffboard(s,"r1",q,a));
  const oe=(step,i,extra={})=>ev(step,i+20,{generation:2,...extra});
+ for(const cursor of [-1,8,9,1.5,"0",null,undefined,NaN,Infinity,"length","constructor"]){
+  const candidate=JSON.parse(JSON.stringify(s)),record=candidate.records[0];record.offboardStep=cursor;
+  const before=JSON.stringify(candidate);
+  const invalid=oe(undefined,90);delete invalid.step;
+  check("invalid offboard cursor "+String(cursor),!offboard(candidate,"r1",invalid)&&JSON.stringify(candidate)===before&&Object.is(record.offboardStep,cursor));
+  check("invalid offboard cursor with named evidence "+String(cursor),!offboard(candidate,"r1",oe("credentials_revoked",90))&&JSON.stringify(candidate)===before&&Object.is(record.offboardStep,cursor));
+ }
  check("retention cannot precede revocation",!offboard(s,"r1",oe("retention_classified",3)));
  for(const [i,step] of ["credentials_revoked","sessions_terminated","workspace_stopped"].entries())check("offboard "+step,offboard(s,"r1",oe(step,i)));
  check("hold requires archive plan",!offboard(s,"r1",oe("retention_classified",3)));
