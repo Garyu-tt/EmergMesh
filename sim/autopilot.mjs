@@ -11,7 +11,7 @@ function ingest(s,e){
 
 function propose(s,id,p){
  const i=s.incidents.find(x=>x.id===id);
- if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!p.id||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!p.action||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isInteger(p.epoch)||p.epoch<1)return false;
+ if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!p.id||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!p.action||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isSafeInteger(p.epoch)||p.epoch<1)return false;
  s.plans.push({...p,incident:id,state:"proposed"});i.state="planned";return true;
 }
 
@@ -21,7 +21,14 @@ function admit(s,planId,env){
  if(!p||!i||i.state!=="planned"||p.state!=="proposed")return deny("state");
  if(!env||env.policyFresh!==true||env.targetVerified!==true||env.agentVerified!==true||env.grantValid!==true||env.tenant!==i.tenant||env.target!==i.target||env.epoch!==p.epoch||!Number.isFinite(env.now))return deny("authority");
  if(i.attempts>=2)return deny("attempt_limit");
- if(!Array.isArray(env.allowedActions)||!env.allowedActions.includes(p.action))return deny("action_not_allowed");
+ if(!Array.isArray(env.allowedActions))return deny("action_not_allowed");
+ let allowed=false;
+ for(let j=0;j<env.allowedActions.length;j++){
+  if(!Object.hasOwn(env.allowedActions,j)||typeof env.allowedActions[j]!=="string"||!env.allowedActions[j].length)return deny("action_not_allowed");
+  if(env.allowedActions[j]===p.action)allowed=true;
+ }
+ if(!allowed)return deny("action_not_allowed");
+ if(env.personal!==undefined&&typeof env.personal!=="boolean")return deny("authority");
  if(env.personal===true&&env.consent!==true)return deny("consent");
  if(p.risk==="disruptive"&&env.approved!==true)return deny("approval");
  if(p.risk!=="diagnostic"&&(env.rollbackVerified!==true||env.checkpointVerified!==true||env.changeWindow!==true))return deny("recovery_gate");
@@ -82,6 +89,25 @@ function runAutopilotTests(){
   const expected={event:"unknown",plan:p.id,incident,time:30};
   check("uncertain outcome audited exactly once",fresh.audit.length===2&&JSON.stringify(fresh.audit[1])===JSON.stringify(expected));
   check("duplicate uncertain outcome refused",!outcome(fresh,p.id,{now:31,...fields})&&fresh.audit.length===2);
+ }
+ // Explicitly malformed authority metadata must not bypass consent or allowlist gates.
+ for(const bad of [null,0,1,"true","false",{},[]]){
+  const fresh=createIncidentState(),incident=ingest(fresh,e);
+  propose(fresh,incident,p);const before=JSON.stringify(fresh);
+  check("malformed personal classification refused",!admit(fresh,p.id,{...env,personal:bad}).ok&&JSON.stringify(fresh)===before);
+  check("valid personal classification still requires consent",!admit(fresh,p.id,{...env,personal:true}).ok&&JSON.stringify(fresh)===before);
+  check("explicit nonpersonal control",admit(fresh,p.id,{...env,personal:false}).ok);
+ }
+ for(const list of [["repair.audio",null],["repair.audio",1],["repair.audio",""],["repair.audio",,],Object.assign(["other"],{includes:()=>true})]){
+  const fresh=createIncidentState(),incident=ingest(fresh,e);propose(fresh,incident,p);
+  const before=JSON.stringify(fresh);
+  check("malformed or unauthorized action list refused",!admit(fresh,p.id,{...env,allowedActions:list}).ok&&JSON.stringify(fresh)===before);
+  check("valid action list permits retry",admit(fresh,p.id,{...env,allowedActions:["other","repair.audio"]}).ok);
+ }
+ for(const epoch of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1,Infinity,"1"]){
+  const fresh=createIncidentState(),incident=ingest(fresh,e);const before=JSON.stringify(fresh);
+  check("unsafe proposal epoch refused",!propose(fresh,incident,{...p,epoch})&&JSON.stringify(fresh)===before);
+  check("maximum safe epoch allowed",propose(fresh,incident,{...p,epoch:Number.MAX_SAFE_INTEGER}));
  }
  return tests;
 }
