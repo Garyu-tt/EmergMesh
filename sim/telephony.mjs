@@ -124,6 +124,24 @@ function runSipTests(){
   check("revoked account hides invalid query",health(sample,a.id,NaN)==="disabled_or_missing");
   check("revoked health read does not mutate",JSON.stringify(sample)===revoked);
  }
+ // Every fresh apply and receipt replay requires exact current authority and recovery proof.
+ for(const [field,invalid] of [
+  ...["targetVerified","secretAvailable","ownershipVerified","rollbackVerified"].flatMap(key=>[false,0,1,"true",null,undefined,{}].map(value=>[key,value])),
+  ["revision",0],["revision","1"],["revision",2],["now",NaN],["now",Infinity],["now",-Infinity]
+ ]){
+  const lab=createSip(),request={...r,now:o.time};
+  const label=field+"/"+String(invalid);
+  check("proof setup "+label,addAccount(lab,a,auth)&&observe(lab,o));
+  const before=JSON.stringify(lab);
+  const denied=reconcile(lab,a.id,{...request,[field]:invalid},auth);
+  check("fresh proof denial "+label,denied.ok===false&&denied.reason==="authority_or_recovery"&&JSON.stringify(lab)===before);
+  check("fresh proof valid retry "+label,reconcile(lab,a.id,request,auth).ok&&lab.changes.length===1);
+  const admitted=JSON.stringify(lab);
+  const replayDenied=reconcile(lab,a.id,{...request,[field]:invalid},auth);
+  check("replay proof denial "+label,replayDenied.ok===false&&replayDenied.reason==="authority_or_recovery"&&JSON.stringify(lab)===admitted);
+  const replay=reconcile(lab,a.id,request,auth);
+  check("valid receipt replay "+label,replay.ok===true&&replay.replayed===true&&JSON.stringify(lab)===admitted);
+ }
  return tests
 }
 
