@@ -15,9 +15,9 @@ const deny=reason=>({ok:false,reason});
 const d=s.devices.find(x=>x.id===r?.target),g=s.grants.find(x=>x.id===r?.grant);
 if(subject?.valid!==true||!subject.id||!["human","agent"].includes(subject.kind)||!d||!g||!Number.isFinite(env?.now))return deny("invalid");
 if(subject.tenant!==d.tenant||g.tenant!==d.tenant||g.subject!==subject.id||g.target!==d.id||g.task!==r.task||!g.actions.includes(r.action)||!d.capabilities.includes(r.action))return deny("scope");
-if(g.revoked||env.now>=g.expires||env.policyFresh!==true||env.targetVerified!==true||env.epoch!==d.epoch||g.epoch!==d.epoch||!d.online)return deny("stale_or_unavailable");
+if(g.revoked||env.now>=g.expires||env.policyFresh!==true||env.targetVerified!==true||env.epoch!==d.epoch||g.epoch!==d.epoch||d.online!==true)return deny("stale_or_unavailable");
 if(subject.kind==="agent"&&env.agentIdentityVerified!==true)return deny("agent_identity");
-if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.task===r.task&&env.consent.session===r.session&&scopeIncludes(env.consent.actions,r.action)&&env.consent.expires>env.now))return deny("personal_consent");
+if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.task===r.task&&env.consent.session===r.session&&scopeIncludes(env.consent.actions,r.action)&&Number.isFinite(env.consent.expires)&&env.consent.expires>env.now))return deny("personal_consent");
 if(["screen","input"].includes(r.action)&&d.kind!=="agent_workspace"&&d.owner!==subject.id&&env.interactiveApproved!==true)return deny("interactive_approval");
 if(r.action==="repair"&&env.changeApproved!==true)return deny("change_approval");
 if(r.action==="input"&&s.sessions.some(x=>x.target===d.id&&x.id!==r.session&&x.active&&x.input))return deny("input_busy");
@@ -95,6 +95,19 @@ for(const bad of ["personal-1",["personal-1",null],["personal-1",,]]){
  check("malformed revoker targets denied",!revoke(strict,{...issuer,targets:bad},"strict")&&JSON.stringify(strict)===before);
 }
 check("exact revoke closes session",revoke(strict,issuer,"strict")&&!strict.sessions[0].active);
+
+const journalBefore=JSON.stringify(s.journal);
+for(const expires of [Infinity,"50",NaN,null,10,9]){
+ check("invalid personal consent expiry "+String(expires),!execute(s,agent,pr,{...env,consent:{...consent,expires}}).ok);
+}
+const personal=s.devices.find(x=>x.id==="personal-1");
+for(const online of ["false",1,{},null,undefined]){
+ personal.online=online;
+ check("nonboolean online observation "+String(online),!execute(s,agent,pr,{...env,consent}).ok);
+}
+check("rejected evidence leaves journal unchanged",JSON.stringify(s.journal)===journalBefore);
+personal.online=true;
+check("finite consent permits existing session",execute(s,agent,pr,{...env,consent}).ok);
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
