@@ -18,7 +18,7 @@ export function rehearseRecoveryAccess({domains,gateways}) {
   if(!g||!validId(g.id)||seen.has(g.id)||byId.get(g.host)!=='host'||
      typeof g.operator!=='boolean'||typeof g.agent!=='boolean'||!Array.isArray(g.dependencies)||
      g.dependencies.length>64||new Set(g.dependencies).size!==g.dependencies.length||
-     !g.dependencies.includes(g.host)||g.dependencies.some(id=>!byId.has(id)))throw Error('invalid_gateway');
+     !g.dependencies.includes(g.host)||[...g.dependencies].some(id=>!byId.has(id)))throw Error('invalid_gateway');
   seen.add(g.id);
   paths.push({id:g.id,host:g.host,operator:g.operator,agent:g.agent,dependencies:[...g.dependencies]});
  }
