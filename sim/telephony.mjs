@@ -1,7 +1,10 @@
+// Scope is a dense array of nonempty string identifiers, never a substring or a sparse list.
+function hasScope(scope,id){return Array.isArray(scope)&&scope.length>0&&Array.from(scope).every(x=>typeof x==="string"&&x.length>0)&&scope.includes(id)}
+
 function createSip(){return {accounts:[],observations:[],changes:[]}}
 
 function addAccount(s,a,auth){
- if(!a||!a.id||!a.tenant||!a.principal||!a.workspace||!a.provider||!a.secretRef||!["direct","pbx"].includes(a.mode)||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
+ if(!a||!a.id||!a.tenant||!a.principal||!a.workspace||!a.provider||!a.secretRef||!["direct","pbx"].includes(a.mode)||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth.actions,"sip.manage")||!hasScope(auth.workspaces,a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
  if(Object.keys(a).some(k=>!["id","tenant","principal","workspace","provider","secretRef","mode"].includes(k)))return false;
  s.accounts.push({...a,revision:1,enabled:true});return true
 }
@@ -27,14 +30,14 @@ function health(s,id,now,maxAge=90){
 
 function reconcile(s,id,r,auth){
  const a=s.accounts.find(x=>x.id===id),o=s.observations.find(x=>x.account===id);
- if(!a||!a.enabled||!r||!r.id||auth?.verified!==true||auth.tenant!==a.tenant||!auth.workspaces?.includes(a.workspace)||!auth.actions?.includes("sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
+ if(!a||!a.enabled||!r||!r.id||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth.workspaces,a.workspace)||!hasScope(auth.actions,"sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
  if(!o||o.revision!==a.revision||o.time>r.now||r.now-o.time>90||o.call!=="idle")return {ok:false,reason:"active_or_unknown_call"};
  if(s.changes.some(x=>x.account===id&&x.state==="pending"))return {ok:false,reason:"pending"};
  s.changes.push({id:r.id,account:id,revision:r.revision,state:"pending"});return {ok:true,action:"eligible_for_scoped_apply"}
 }
 
-function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace))return false;a.enabled=false;a.revision++;return true}
+function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!hasScope(auth.actions,"sip.manage")||!hasScope(auth.workspaces,a.workspace))return false;a.enabled=false;a.revision++;return true}
 
 function runSipTests(){
  const s=createSip(),auth={verified:true,tenant:"t1",actions:["sip.manage","sip.apply"],workspaces:["w1"]},a={id:"a1",tenant:"t1",principal:"u1",workspace:"w1",provider:"p1",secretRef:"vault-ref-1",mode:"direct"},tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
@@ -59,6 +62,16 @@ function runSipTests(){
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
+ const malformed=[{actions:"prefix-sip.manage-sip.apply-suffix"},{workspaces:"prefix-w1-suffix"},{actions:["sip.manage","sip.apply",null]},{workspaces:["w1",1]},{actions:["sip.manage","sip.apply",,"other"]},{workspaces:["w1",""]}];
+ for(const [i,extra] of malformed.entries()){
+  const lab=createSip(),bad={...auth,...extra};
+  const empty=JSON.stringify(lab);
+  check("malformed scope add "+i,!addAccount(lab,a,bad)&&JSON.stringify(lab)===empty);
+  check("valid scope control "+i,addAccount(lab,a,auth)&&observe(lab,o));
+  const before=JSON.stringify(lab);
+  check("malformed scope apply "+i,!reconcile(lab,"a1",r,bad).ok&&JSON.stringify(lab)===before);
+  check("malformed scope revoke "+i,!revoke(lab,"a1",bad)&&JSON.stringify(lab)===before);
+ }
  return tests
 }
 
