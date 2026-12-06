@@ -77,6 +77,29 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+
+ // Rollback must recheck dependencies against the current active set.
+ {
+  const t=createRegistry(),rb={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true};
+  const rm={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+  const provider={...m,id:"provider",provides:["storage.read"]};
+  const old={...m,requires:["storage.read"]},next={...m,version:2,provides:["workspace.start","workspace.fast"]};
+  const client={...m,id:"client",provides:["client.connect"],requires:["workspace.fast"]};
+  const install=x=>stage(t,x,p,e).ok&&activate(t,x.id,x.version,a);
+  check("rollback fixture provider and old version",install(provider)&&install(old));
+  check("rollback fixture upgrade drops old requirement",install(next));
+  check("remove provider no longer needed by current version",remove(t,"provider",rm));
+  let before=JSON.stringify(t);
+  check("rollback refuses missing previous dependency",!rollback(t,m.id,rb)&&JSON.stringify(t)===before);
+  check("restore previous dependency",install({...provider,version:2}));
+  check("install dependent of new capability",install(client));
+  before=JSON.stringify(t);
+  check("rollback refuses new dependent capability loss",!rollback(t,m.id,rb)&&JSON.stringify(t)===before);
+  check("remove new dependent",remove(t,"client",rm));
+  const journalLength=t.journal.length;
+  check("rollback retries after dependencies repaired",rollback(t,m.id,rb));
+  check("rollback restores exact version and one journal event",t.modules.find(x=>x.id===m.id&&x.version===1).state==="active"&&t.modules.find(x=>x.id===m.id&&x.version===2).state==="failed"&&t.journal.length===journalLength+1&&t.journal.at(-1).event==="rollback"&&t.journal.at(-1).version===1);
+ }
  return tests;
 }
 
