@@ -11,11 +11,12 @@ function canonical(v){
 }
 
 function prepare(store,req,apply){
- if(!req||typeof req.id!=="string"||!req.id||typeof req.tenant!=="string"||!req.tenant||typeof req.actor!=="string"||!req.actor||typeof req.kind!=="string"||!req.kind||!Number.isSafeInteger(req.expectedRevision))return {ok:false,reason:"invalid"};
+ if(!req||typeof req.id!=="string"||!req.id||typeof req.tenant!=="string"||!req.tenant||typeof req.actor!=="string"||!req.actor||typeof req.kind!=="string"||!req.kind||(!Number.isSafeInteger(req.expectedRevision)||req.expectedRevision<0))return {ok:false,reason:"invalid"};
  let fingerprint;try{fingerprint=canonical({tenant:req.tenant,actor:req.actor,kind:req.kind,args:req.args})}catch{return {ok:false,reason:"invalid_payload"}}
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ if(store.revision===Number.MAX_SAFE_INTEGER)return {ok:false,reason:"revision_exhausted"};
  const state=copy(store.state);let output;
  try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
  return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
@@ -26,6 +27,7 @@ function commit(store,p,fault="none"){
  const prior=store.operations.find(x=>x.id===p.id);
  if(prior)return prior.fingerprint===p.fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(p.baseRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ if(!Number.isSafeInteger(store.revision)||store.revision<0||store.revision===Number.MAX_SAFE_INTEGER)return {ok:false,reason:"revision_exhausted"};
  if(fault==="before_commit")return {ok:false,reason:"crash_before_commit"};
  const revision=store.revision+1;
  const next={revision,state:copy(p.state),operations:[...store.operations,{id:p.id,fingerprint:p.fingerprint,result:copy(p.result),revision}],outbox:[...store.outbox,{id:p.id,tenant:p.tenant,kind:p.kind,revision,delivered:false}]};
@@ -81,6 +83,24 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // The final safe revision can be committed and replayed, but no new revision
+ // can be issued after exhaustion. Refusal must not mutate any journal/state.
+ const edge=createStore({counter:0});edge.revision=Number.MAX_SAFE_INTEGER-1;
+ const edgeReq=request("edge","count",{},edge.revision);
+ const count=state=>{state.counter++;return {ok:true,counter:state.counter}};
+ const edgePlan=prepare(edge,edgeReq,count);
+ check("last safe revision commits",edgePlan.ok&&commit(edge,edgePlan).revision===Number.MAX_SAFE_INTEGER);
+ const edgeBefore=JSON.stringify(edge);
+ let calls=0;
+ const nextReq=request("next","count",{},edge.revision);
+ check("exhausted prepare refuses before transition",prepare(edge,nextReq,state=>{calls++;return count(state)}).reason==="revision_exhausted"&&calls===0);
+ const forced={...edgePlan,id:"next",baseRevision:edge.revision};
+ check("exhausted commit refuses without mutation",commit(edge,forced).reason==="revision_exhausted"&&JSON.stringify(edge)===edgeBefore);
+ check("historical replay remains available at exhaustion",prepare(edge,edgeReq,count).replayed&&commit(edge,edgePlan).replayed&&JSON.stringify(edge)===edgeBefore);
+ const invalid=createStore({counter:0});invalid.revision=-1;
+ check("negative revision request refused",prepare(invalid,request("bad-rev","count",{},-1),count).reason==="invalid");
+ check("negative revision commit refused",commit(invalid,{...edgePlan,baseRevision:-1}).reason==="revision_exhausted"&&invalid.revision===-1&&invalid.operations.length===0);
  return tests;
 }
 
