@@ -5,7 +5,7 @@ function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Numb
 function onboard(s,r,p,auth){
  const deny=reason=>({ok:false,reason});
  if(!r||!r.id||!r.principal||!r.tenant||!r.workspace||!validProfile(p)||r.kind!==p.kind)return deny("invalid");
- if(auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("onboard")||!auth.profiles?.includes(p.id)||!p.roles.every(x=>auth.roles?.includes(x)))return deny("authorization");
+ if(auth?.verified!==true||auth.tenant!==r.tenant||!Array.isArray(auth.actions)||!auth.actions.includes("onboard")||!Array.isArray(auth.profiles)||!auth.profiles.includes(p.id)||!Array.isArray(auth.roles)||!p.roles.every(x=>auth.roles.includes(x)))return deny("authorization");
  const existing=s.records.find(x=>x.id===r.id);
  if(existing)return existing.tenant===r.tenant&&existing.principal===r.principal&&existing.workspace===r.workspace&&existing.kind===r.kind&&existing.profile===p.id&&existing.profileVersion===p.version?{ok:true,replayed:true}:deny("request_conflict");
  if(s.records.some(x=>x.workspace===r.workspace||x.tenant===r.tenant&&x.principal===r.principal&&x.state!=="retired"))return deny("duplicate_identity_or_workspace");
@@ -21,7 +21,7 @@ function provision(s,id,e){
 
 function beginOffboard(s,id,req,auth){
  const r=s.records.find(x=>x.id===id);
- if(!r||!req?.id||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("offboard"))return false;
+ if(!r||!req?.id||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!Array.isArray(auth.actions)||!auth.actions.includes("offboard"))return false;
  if(r.offboardId===req.id)return r.state==="offboarding"||r.state==="retired";
  if(!["active","provisioning"].includes(r.state))return false;
  r.state="offboarding";r.accessEnabled=false;r.generation++;r.offboardId=req.id;r.cloudDeadline=req.cloudDeadline;r.legalHold=req.legalHold===true;r.offboardStep=0;s.journal.push({id,step:"access_denied_locally",ref:req.id});return true;
@@ -53,6 +53,13 @@ function runLifecycleTests(){
  check("cross-tenant onboarding denied",!onboard(s,{...r,tenant:"t2"},p,a).ok);
  check("unapproved role denied",!onboard(s,r,{...p,roles:["admin"]},a).ok);
  check("invalid profile denied",!onboard(s,r,{...p,maximum:{...p.maximum,ram:1}},a).ok);
+ for(const key of ["actions","profiles","roles"]){
+  const value=a[key][0];
+  for(const malformed of [value,"not-"+value,{includes:()=>true},null,42]){
+   const before=JSON.stringify(s);
+   check("malformed onboarding "+key,!onboard(s,r,p,{...a,[key]:malformed}).ok&&JSON.stringify(s)===before);
+  }
+ }
  check("onboard",onboard(s,r,p,a).ok);
  check("retry idempotent",onboard(s,r,p,a).replayed);
  check("changed request conflicts",!onboard(s,{...r,workspace:"w2"},p,a).ok);
@@ -66,6 +73,10 @@ function runLifecycleTests(){
  check("same lifecycle for agent",onboard(s,{...r,id:"r2",principal:"a1",workspace:"w2",kind:"agent"},{...p,kind:"agent",os:"linux"},a).ok);
  const q={id:"off1",now:100,cloudDeadline:200,legalHold:true};
  check("unauthorized offboard denied",!beginOffboard(s,"r1",q,{...a,verified:false}));
+ for(const malformed of ["offboard","not-offboard",{includes:()=>true},null,42]){
+  const before=JSON.stringify(s);
+  check("malformed offboard actions",!beginOffboard(s,"r1",q,{...a,actions:malformed})&&JSON.stringify(s)===before);
+ }
  check("offboard immediately denies broker access",beginOffboard(s,"r1",q,a)&&!s.records[0].accessEnabled);
  check("stale provisioning result denied",!provision(s,"r1",ev("access_verified",8)));
  check("offboard replay",beginOffboard(s,"r1",q,a));
