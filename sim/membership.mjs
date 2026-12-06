@@ -147,6 +147,32 @@ function runMembershipTests(){
   check("all GPUs accounted for after move and placement",
     schedule(q,w(33,"gpu",1))===null&&JSON.stringify(q)===full);
  }
+ // An invalid join must not spend an otherwise usable invitation.
+ {
+  const q=createPool();
+  check("seed existing member",invite(q,"ticket-40",["compute"],100)&&join(q,req(40),1)&&ready(q,"node-40",{checksPassed:true,identity:"key-40"}));
+  check("reserve retry invitation",invite(q,"ticket-41",["compute"],100));
+  const valid=req(41);
+  for(const [label,bad,now] of [
+   ["duplicate ID",{...valid,id:"node-40"},1],
+   ["duplicate identity",{...valid,identity:"key-40"},1],
+   ["unverified identity",{...valid,identityVerified:false},1],
+   ["incompatible member",{...valid,compatible:false},1],
+   ["invalid capacity",{...valid,capacity:{...valid.capacity,gpu:-1}},1],
+   ["expired invitation",valid,100]
+  ]){
+   const before=JSON.stringify(q);
+   check("failed join preserves retry invitation: "+label,!join(q,bad,now)&&JSON.stringify(q)===before);
+  }
+  q.quorum=false;
+  const before=JSON.stringify(q);
+  check("quorum loss preserves retry invitation",!join(q,valid,2)&&JSON.stringify(q)===before);
+  q.quorum=true;
+  const revision=q.revision;
+  check("valid retry consumes exactly one invitation",join(q,valid,2)&&q.revision===revision+1&&q.invites.find(t=>t.id===valid.invite).used===true);
+  const spent=JSON.stringify(q);
+  check("spent invitation cannot enroll a different member",!join(q,{...req(42),invite:valid.invite},3)&&JSON.stringify(q)===spent);
+ }
  return tests
 }
 
