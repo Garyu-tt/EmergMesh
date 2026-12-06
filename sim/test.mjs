@@ -12,6 +12,7 @@ import {runEconomyTests} from './economy.mjs';
 import {runModuleTests} from './modules.mjs';
 import {runIntegrationTests} from './integration.mjs';
 import {runFaultTests} from './transactions.mjs';
-const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests(),...runSipTests(),...runEconomyTests(),...runModuleTests(),...runIntegrationTests(),...runFaultTests()];
+import {runMediaProfileTests} from './media-profile.mjs';
+const tests=[...runMediaProfileTests(),...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests(),...runSipTests(),...runEconomyTests(),...runModuleTests(),...runIntegrationTests(),...runFaultTests()];
 for(const t of tests)console.log('PASS '+t);
 console.log(tests.length+' tests passed');
