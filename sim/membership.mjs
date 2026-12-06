@@ -60,6 +60,29 @@ function runMembershipTests(){
  check("last copy gate",!retire(p,"node-0",{lastCopySafe:false,identityRevoked:true}));
  check("safe retire",retire(p,"node-0",{lastCopySafe:true,identityRevoked:true}));
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
+ // Every mutator must fail without consuming tickets, changing state or bumping revision.
+ const q=createPool();
+ const qa=req(40),qb=req(41),qc=req(42);
+ check("quorum fixture setup",invite(q,qa.invite,["compute"],100)&&join(q,qa,1)&&ready(q,qa.id,{checksPassed:true,identity:qa.identity})&&invite(q,qb.invite,["compute"],100)&&join(q,qb,1)&&ready(q,qb.id,{checksPassed:true,identity:qb.identity})&&invite(q,qc.invite,["compute"],100)&&schedule(q,w(40))===qa.id&&beginDrain(q,qa.id));
+ q.quorum=false;
+ const before=JSON.stringify(q);
+ const denied=[
+  ["invite",()=>invite(q,"new-ticket",["compute"],100),false],
+  ["join",()=>join(q,qc,1),false],
+  ["schedule",()=>schedule(q,w(41)),null],
+  ["drain",()=>beginDrain(q,qb.id),false],
+  ["move",()=>move(q,"work-40",qb.id,{workload:"work-40",source:qa.id,epoch:1,sourceStopped:true,stateVerified:true}),false]
+ ];
+ for(const [name,action,result] of denied)check("quorum blocks "+name+" without mutation",action()===result&&JSON.stringify(q)===before);
+ q.quorum=true;
+ check("join retries unused ticket after quorum returns",join(q,qc,1));
+ check("move retries after quorum returns",move(q,"work-40",qb.id,{workload:"work-40",source:qa.id,epoch:1,sourceStopped:true,stateVerified:true}));
+ q.quorum=false;const beforeRetire=JSON.stringify(q);
+ check("quorum blocks ready without mutation",!ready(q,qc.id,{checksPassed:true,identity:qc.identity})&&JSON.stringify(q)===beforeRetire);
+ check("quorum blocks retire without mutation",!retire(q,qa.id,{lastCopySafe:true,identityRevoked:true})&&JSON.stringify(q)===beforeRetire);
+ q.quorum=true;
+ check("readiness retries after quorum returns",ready(q,qc.id,{checksPassed:true,identity:qc.identity}));
+ check("retire retries after quorum returns",retire(q,qa.id,{lastCopySafe:true,identityRevoked:true}));
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
  return tests
