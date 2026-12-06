@@ -119,3 +119,28 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('comment-separated literal imports retain the architecture boundary',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/helper.mjs');
+ const forms=[
+  spec=>"import /* note */ '"+spec+"';",
+  spec=>"import // note\n '"+spec+"';",
+  spec=>"import {x} from /* note */ '"+spec+"';",
+  spec=>"export {x} from // note\n '"+spec+"';",
+  spec=>"import /* before */ ( /* after */ '"+spec+"');",
+  spec=>"require /* before */ ( // after\n '"+spec+"');",
+  spec=>"import /* 'not a spec' */ '"+spec+"';",
+  spec=>"import // 'not a spec'\r\n '"+spec+"';",
+  spec=>"import // note\u2028 '"+spec+"';",
+  spec=>"import '"+spec+"';",
+  spec=>"import('"+spec+"');",
+  spec=>"require('"+spec+"');",
+  spec=>"import {x} from '"+spec+"';"
+ ];
+ for(const form of forms){
+  f.source('core/store.mjs',form('../sim/helper.mjs'));
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',form('./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
