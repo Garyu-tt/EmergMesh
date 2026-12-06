@@ -52,6 +52,15 @@ check("human cannot reuse an agent session",!execute(s,{...agent,kind:"human"},r
 check("human grant",issueGrant(s,issuer,{...g,id:"human-grant",subjectKind:"human",actions:["diagnose"]},10));
 check("agent cannot use human grant",!openSession(s,agent,{...r,session:"human-session",grant:"human-grant",action:"diagnose"},env).ok);
 check("human can use human grant",openSession(s,{...agent,kind:"human"},{...r,session:"human-session",grant:"human-grant",action:"diagnose"},env).ok);
+const human={...agent,kind:"human"},hr={...r,session:"human-session",grant:"human-grant",action:"diagnose"};
+const beforeMismatch=JSON.stringify(s);
+check("agent cannot execute matching human identifier session",!execute(s,agent,hr,env).ok);
+check("human cannot execute matching agent identifier session",!execute(s,human,r,env).ok);
+check("cross-kind rejected actions leave access state and audit unchanged",JSON.stringify(s)===beforeMismatch);
+check("human grant revocation closes only human session",revoke(s,issuer,"human-grant")&&!s.sessions.find(x=>x.id===hr.session).active&&s.sessions.find(x=>x.id===r.session).active);
+check("revoked human session cannot execute",!execute(s,human,hr,env).ok);
+check("agent grant remains unrevoked",!s.grants.find(x=>x.id===r.grant).revoked);
+
 check("approved repair within session",execute(s,agent,{...r,action:"repair"},env).ok);
 check("repair requires change approval",!execute(s,agent,{...r,action:"repair"},{...env,changeApproved:false}).ok);
 check("task substitution denied",!execute(s,agent,{...r,task:"other"},env).ok);
