@@ -152,3 +152,17 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+test('verifies literal copied evidence paths from a separate working directory',t=>{
+ const f=fixture(t),before=readFileSync(f.manifest),root=join(f.dir,'..');
+ const leaf="-copy [резерв] O'Brien",destination=join(root,leaf),cwd=join(root,'caller');
+ mkdirSync(cwd);renameSync(f.dir,destination);
+ const expected={version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length};
+ for(const path of [destination,join('..',leaf)]){
+  const r=spawnSync(process.execPath,[script,path,f.commit,f.sha256],{cwd,encoding:'utf8',timeout:15000,windowsHide:true});
+  assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),expected);
+  assert.deepEqual(readFileSync(join(destination,'manifest.json')),before);
+  assert.deepEqual(readFileSync(join(destination,f.m.archive)),f.bytes);
+  assert.equal(existsSync(join(destination,'EmergMesh')),false);
+ }
+});
