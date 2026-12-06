@@ -73,6 +73,21 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // A terminal decision is single-use: neither duplicate nor contradictory
+ // evidence may change it, or append another audit event.
+ for(const risk of ["diagnostic","reversible","disruptive"]){
+  const q=createIncidentState(),incident=ingest(q,e);
+  check("terminal setup "+risk,propose(q,incident,{...p,risk})&&admit(q,p.id,{...env,approved:true}).ok);
+  const proof={now:21,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true};
+  check("terminal success "+risk,outcome(q,p.id,proof)&&q.plans[0].state==="verified"&&q.incidents[0].state==="resolved");
+  check("terminal audit "+risk,q.audit.length===2&&q.audit[1].event==="verified"&&q.audit[1].plan===p.id&&q.audit[1].incident===incident&&q.audit[1].time===21);
+  const snapshot=JSON.stringify(q);
+  for(const evidence of [proof,{...proof,now:22,healthy:false},{...proof,now:23,known:false}]){
+   check("terminal outcome refused "+risk,!outcome(q,p.id,evidence)&&JSON.stringify(q)===snapshot);
+   check("terminal rollback refused "+risk,!rollbackResult(q,p.id,{...evidence,restored:true})&&JSON.stringify(q)===snapshot);
+  }
+  check("terminal readmission refused "+risk,!admit(q,p.id,env).ok&&JSON.stringify(q)===snapshot);
+ }
  return tests;
 }
 
