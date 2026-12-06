@@ -22,7 +22,7 @@ function provision(s,id,e){
 function beginOffboard(s,id,req,auth){
  const r=s.records.find(x=>x.id===id);
  if(!r||!req?.id||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("offboard"))return false;
- if(r.offboardId===req.id)return r.state==="offboarding"||r.state==="retired";
+ if(r.offboardId===req.id)return (r.state==="offboarding"||r.state==="retired")&&r.cloudDeadline===req.cloudDeadline&&r.legalHold===(req.legalHold===true);
  if(!["active","provisioning"].includes(r.state)||!Number.isSafeInteger(r.generation)||r.generation<1||r.generation>=Number.MAX_SAFE_INTEGER)return false;
  r.state="offboarding";r.accessEnabled=false;r.generation++;r.offboardId=req.id;r.cloudDeadline=req.cloudDeadline;r.legalHold=req.legalHold===true;r.offboardStep=0;s.journal.push({id,step:"access_denied_locally",ref:req.id});return true;
 }
@@ -80,6 +80,13 @@ function runLifecycleTests(){
  check("offboard immediately denies broker access",beginOffboard(s,"r1",q,a)&&!s.records[0].accessEnabled);
  check("stale provisioning result denied",!provision(s,"r1",ev("access_verified",8)));
  check("offboard replay",beginOffboard(s,"r1",q,a));
+ {
+  const before=JSON.stringify(s);
+  for(const change of [{cloudDeadline:201},{cloudDeadline:199},{legalHold:false},{legalHold:undefined}]){
+   check("changed offboard replay conflicts "+JSON.stringify(change),!beginOffboard(s,"r1",{...q,...change},a)&&JSON.stringify(s)===before);
+  }
+  check("same offboard replay is read only",beginOffboard(s,"r1",{...q,now:101},a)&&JSON.stringify(s)===before);
+ }
  const oe=(step,i,extra={})=>ev(step,i+20,{generation:2,...extra});
  check("retention cannot precede revocation",!offboard(s,"r1",oe("retention_classified",3)));
  for(const [i,step] of ["credentials_revoked","sessions_terminated","workspace_stopped"].entries())check("offboard "+step,offboard(s,"r1",oe(step,i)));
@@ -92,6 +99,12 @@ function runLifecycleTests(){
  check("wrong deadline denied",!offboard(s,"r1",oe("cloud_retention_registered",6,{deadline:201})));
  check("cloud retention registered",offboard(s,"r1",oe("cloud_retention_registered",6,{deadline:200})));
  check("retired",offboard(s,"r1",oe("retirement_verified",7))&&s.records[0].state==="retired");
+ {
+  const before=JSON.stringify(s);
+  check("retired exact replay is read only",beginOffboard(s,"r1",q,a)&&JSON.stringify(s)===before);
+  check("retired changed deadline conflicts",!beginOffboard(s,"r1",{...q,cloudDeadline:201},a)&&JSON.stringify(s)===before);
+  check("retired changed hold conflicts",!beginOffboard(s,"r1",{...q,legalHold:false},a)&&JSON.stringify(s)===before);
+ }
  const cleanup={authorized:true,tenant:"t1",workspace:"w1",generation:2,inventoryVerified:true,independentRequiredRecordsVerified:true,protectedArchiveVerified:true,now:200};
  check("verified cleanup allowed before deadline",cloudCleanup(s,"r1",{...cleanup,now:199}).ok&&!cloudCleanup(s,"r1",{...cleanup,now:199}).deadlineReached);
  check("hold protection required",!cloudCleanup(s,"r1",{...cleanup,protectedArchiveVerified:false}).ok);
