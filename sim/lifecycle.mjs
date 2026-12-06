@@ -21,8 +21,10 @@ function provision(s,id,e){
 
 function beginOffboard(s,id,req,auth){
  const r=s.records.find(x=>x.id===id);
- if(!r||!req?.id||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("offboard"))return false;
- if(r.offboardId===req.id)return r.state==="offboarding"||r.state==="retired";
+ if(!r||typeof req?.id!=="string"||!req.id.trim()||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)|| (req.legalHold!==undefined&&typeof req.legalHold!=="boolean")||auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("offboard"))return false;
+ // A retry acknowledges the original retention contract, never a changed one.
+ if(r.offboardId===req.id)return (r.state==="offboarding"||r.state==="retired")&&r.cloudDeadline===req.cloudDeadline&&r.legalHold===(req.legalHold===true);
+ if(req.cloudDeadline<req.now)return false;
  if(!["active","provisioning"].includes(r.state))return false;
  r.state="offboarding";r.accessEnabled=false;r.generation++;r.offboardId=req.id;r.cloudDeadline=req.cloudDeadline;r.legalHold=req.legalHold===true;r.offboardStep=0;s.journal.push({id,step:"access_denied_locally",ref:req.id});return true;
 }
@@ -66,9 +68,21 @@ function runLifecycleTests(){
  check("same lifecycle for agent",onboard(s,{...r,id:"r2",principal:"a1",workspace:"w2",kind:"agent"},{...p,kind:"agent",os:"linux"},a).ok);
  const q={id:"off1",now:100,cloudDeadline:200,legalHold:true};
  check("unauthorized offboard denied",!beginOffboard(s,"r1",q,{...a,verified:false}));
+ const beforeOffboard=JSON.stringify(s);
+ check("expired new request denied",!beginOffboard(s,"r1",{...q,now:201},a));
+ check("non-string offboard identity denied",!beginOffboard(s,"r1",{...q,id:1},a));
+ check("non-boolean hold denied",!beginOffboard(s,"r1",{...q,legalHold:"false"},a));
+ check("invalid new requests preserve state",JSON.stringify(s)===beforeOffboard);
  check("offboard immediately denies broker access",beginOffboard(s,"r1",q,a)&&!s.records[0].accessEnabled);
  check("stale provisioning result denied",!provision(s,"r1",ev("access_verified",8)));
  check("offboard replay",beginOffboard(s,"r1",q,a));
+ const beforeRetry=JSON.stringify(s);
+ check("changed retention deadline conflicts",!beginOffboard(s,"r1",{...q,cloudDeadline:201},a));
+ check("changed legal hold conflicts",!beginOffboard(s,"r1",{...q,legalHold:false},a));
+ check("missing hold conflicts with held record",!beginOffboard(s,"r1",{...q,legalHold:undefined},a));
+ check("malformed hold denied",!beginOffboard(s,"r1",{...q,legalHold:"true"},a));
+ check("late identical retry acknowledged",beginOffboard(s,"r1",{...q,now:201},a));
+ check("retries preserve all state",JSON.stringify(s)===beforeRetry);
  const oe=(step,i,extra={})=>ev(step,i+20,{generation:2,...extra});
  check("retention cannot precede revocation",!offboard(s,"r1",oe("retention_classified",3)));
  for(const [i,step] of ["credentials_revoked","sessions_terminated","workspace_stopped"].entries())check("offboard "+step,offboard(s,"r1",oe(step,i)));
