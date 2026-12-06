@@ -90,7 +90,7 @@ function runAutopilotTests(){
   const fresh=createIncidentState(),incident=ingest(fresh,e),before=JSON.stringify(fresh);
   check("malformed plan "+field+" "+String(value),!propose(fresh,incident,{...p,[field]:value})&&JSON.stringify(fresh)===before);
  }
- // An indeterminate outcome is a durable decision in the simulator audit,
+ // An indeterminate outcome is recorded in the simulator's in-memory audit,
  // not verified success. It must be recorded once and leave the target fenced.
  for(const bad of [{known:false},{authoritative:false},{epoch:2}]){
   const x=createIncidentState(),iid=ingest(x,e);
@@ -172,6 +172,23 @@ function runAutopilotTests(){
   const before=JSON.stringify(q),last=risk==="diagnostic"?21:22;
   check("backdated retry denied without mutation",admit(q,"next",{...env,now:last-1,approved:true}).reason==="authority"&&JSON.stringify(q)===before);
   check("same-time retry accepted",admit(q,"next",{...env,now:last,approved:true}).ok);
+ }
+ // Independent incidents may deliver evidence out of wall-clock order.
+ {
+  const x=createIncidentState(),other={...e,id:"interleaved-event",target:"vm2"};
+  const first=ingest(x,e),second=ingest(x,other),p2={...p,id:"interleaved-plan",target:other.target};
+  check("interleaved recovery uses two distinct incidents",first!==second&&propose(x,first,p)&&propose(x,second,p2));
+  check("both distinct targets start ordinary repairs",admit(x,p.id,env).ok&&admit(x,p2.id,{...env,target:other.target}).ok);
+  const completed={known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true};
+  check("first repair enters rollback",outcome(x,p.id,{...completed,now:40,healthy:false})&&x.plans[0].state==="rollback_required");
+  check("second repair succeeds with its own clock",outcome(x,p2.id,{...completed,now:30})&&x.incidents[1].state==="resolved"&&x.incidents[1].lastDecisionAt===30);
+  const before=JSON.stringify({incident:x.incidents[1],plan:x.plans[1]});
+  check("first rollback does not alter completed second repair",rollbackResult(x,p.id,{now:45,authoritative:true,epoch:1,restored:true})&&
+    x.incidents[0].state==="retry"&&x.incidents[0].lastDecisionAt===45&&JSON.stringify({incident:x.incidents[1],plan:x.plans[1]})===before);
+  check("audit retains decision order and ownership",JSON.stringify(x.audit.map(a=>[a.event,a.plan,a.incident,a.time]))===JSON.stringify([
+    ["admitted",p.id,first,20],["admitted",p2.id,second,20],["rollback_required",p.id,first,40],
+    ["verified",p2.id,second,30],["rolled_back",p.id,first,45]
+  ]));
  }
  return tests;
 }
