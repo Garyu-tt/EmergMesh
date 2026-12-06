@@ -29,7 +29,14 @@ function handoverDecision(component,request,now){
 }
 
 function recoveryOrder(components){
- if(!Array.isArray(components)||components.some(c=>!c||typeof c.id!=="string"||!c.id||!Array.isArray(c.requires)))return {ok:false,reason:"invalid"};
+ // Holes must not disappear through some/every/map: reject incomplete recovery graphs.
+ if(!Array.isArray(components))return {ok:false,reason:"invalid"};
+ for(let i=0;i<components.length;i++){
+  if(!Object.hasOwn(components,i))return {ok:false,reason:"invalid"};
+  const c=components[i];
+  if(!c||typeof c.id!=="string"||!c.id||!Array.isArray(c.requires))return {ok:false,reason:"invalid"};
+  for(let j=0;j<c.requires.length;j++)if(!Object.hasOwn(c.requires,j)||typeof c.requires[j]!=="string"||!c.requires[j])return {ok:false,reason:"invalid"};
+ }
  const ids=new Set(components.map(c=>c.id));
  if(ids.size!==components.length)return {ok:false,reason:"duplicate"};
  if(components.some(c=>c.requires.some(d=>!ids.has(d))))return {ok:false,reason:"missing_dependency"};
@@ -65,6 +72,15 @@ function runExitTests(){
  check("bootstrap recovery order",recoveryOrder([{id:"vm",requires:["host","keys"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order.at(-1)==="vm");
  check("circular recovery blocked",!recoveryOrder([{id:"vault",requires:["vm"]},{id:"vm",requires:["vault"]}]).ok);
  check("missing dependency blocked",!recoveryOrder([{id:"host",requires:["keys"]}]).ok);
+ const invalidGraphs=[Array(1),[{id:"host",requires:Array(1)}],[{id:"host",requires:[undefined]}],[{id:"host",requires:[null]}],[{id:"host",requires:[0]}],[{id:"host",requires:[""]}],[{id:"host",requires:[{}]}]];
+ for(const [i,graph] of invalidGraphs.entries())check("malformed recovery graph "+i,JSON.stringify(recoveryOrder(graph))===JSON.stringify({ok:false,reason:"invalid"}));
+ const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:{id:"host",requires:[]}}));
+ check("inherited component not evidence",recoveryOrder(inherited).reason==="invalid");
+ const requires=Array(1);Object.setPrototypeOf(requires,Object.assign(Object.create(Array.prototype),{0:"keys"}));
+ check("inherited dependency not evidence",recoveryOrder([{id:"host",requires},{id:"keys",requires:[]}]).reason==="invalid");
+ check("empty recovery graph",JSON.stringify(recoveryOrder([]))===JSON.stringify({ok:true,order:[]}));
+ const graph=Object.freeze([{id:"vm",requires:Object.freeze(["keys","host"])},{id:"keys",requires:Object.freeze([])},{id:"host",requires:Object.freeze([])}].map(Object.freeze));
+ check("deterministic nonmutating recovery graph",JSON.stringify(recoveryOrder(graph))===JSON.stringify({ok:true,order:["host","keys","vm"]}));
  return tests;
 }
 
