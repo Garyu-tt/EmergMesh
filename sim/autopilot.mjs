@@ -91,6 +91,20 @@ function runAutopilotTests(){
    check("same-time rollback evidence accepted",rollbackResult(x,plan.id,{...rollback,now:21})&&x.plans[0].state==="rolled_back"&&x.incidents[0].state==="retry");
   }
  }
+ // Equal-time evidence is legal; invalid timestamps and late duplicates must not mutate state.
+ for(const risk of ["diagnostic","reversible","disruptive"]){
+  const x=createIncidentState(),iid=ingest(x,e);
+  check("boundary plan proposed",propose(x,iid,{...p,risk}));
+  check("boundary plan admitted",admit(x,p.id,{...env,approved:true}).ok);
+  const evidence={now:env.now,known:true,authoritative:true,epoch:p.epoch,healthy:true,symptomCleared:true};
+  const before=JSON.stringify(x);
+  for(const now of [NaN,Infinity,-Infinity,undefined,"20",null])
+   check("invalid evidence clock refuses without mutation",!outcome(x,p.id,{...evidence,now})&&JSON.stringify(x)===before);
+  check("same-time success resolves",outcome(x,p.id,evidence)&&x.plans[0].state==="verified"&&x.incidents[0].state==="resolved");
+  check("same-time audit records verified outcome",x.audit.length===2&&x.audit[1].event==="verified"&&x.audit[1].time===env.now);
+  const after=JSON.stringify(x);
+  check("duplicate success refuses without mutation",!outcome(x,p.id,{...evidence,now:env.now+1})&&JSON.stringify(x)===after);
+ }
  return tests;
 }
 
