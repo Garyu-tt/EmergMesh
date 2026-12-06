@@ -32,6 +32,8 @@ function admit(s,planId,env){
 function outcome(s,id,e){
  const p=s.plans.find(x=>x.id===id),i=s.incidents.find(x=>x.id===p?.incident);
  if(!p||!i||p.state!=="executing"||!e||!Number.isFinite(e.now))return false;
+ const admitted=s.audit.find(x=>x.plan===id&&x.event==="admitted");
+ if(!admitted||e.now<admitted.time)return false;
  if(e.known!==true||e.authoritative!==true||e.epoch!==p.epoch){p.state="unknown";i.state="reconcile";return true}
  if(e.healthy===true&&e.symptomCleared===true){p.state="verified";i.state="resolved"}
  else if(p.risk==="diagnostic"){p.state="failed";i.state=i.attempts>=2?"escalated":"retry"}
@@ -42,6 +44,8 @@ function outcome(s,id,e){
 function rollbackResult(s,id,e){
  const p=s.plans.find(x=>x.id===id),i=s.incidents.find(x=>x.id===p?.incident);
  if(!p||!i||p.state!=="rollback_required"||!e||e.authoritative!==true||e.epoch!==p.epoch||!Number.isFinite(e.now))return false;
+ const requested=s.audit.find(x=>x.plan===id&&x.event==="rollback_required");
+ if(!requested||e.now<requested.time)return false;
  p.state=e.restored===true?"rolled_back":"unknown";i.state=e.restored===true&&i.attempts<2?"retry":"escalated";
  s.audit.push({event:p.state,plan:p.id,incident:i.id,time:e.now});return true;
 }
@@ -73,6 +77,23 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+
+ // Evidence cannot predate the transition it is acknowledging.
+ for(const known of [true,false]){
+  const x=createIncidentState(),iid=ingest(x,e);
+  check("temporal plan proposed",propose(x,iid,p));
+  check("temporal plan admitted",admit(x,p.id,env).ok);
+  const evidence={now:env.now-1,known,authoritative:true,epoch:1,healthy:false,symptomCleared:false};
+  const before=JSON.stringify(x);
+  check("pre-admission evidence refused",!outcome(x,p.id,evidence)&&JSON.stringify(x)===before);
+  check("same-time evidence allowed",outcome(x,p.id,{...evidence,now:env.now}));
+  if(!known)continue;
+  const after=JSON.stringify(x);
+  for(const restored of [true,false]){
+   check("pre-request rollback evidence refused",!rollbackResult(x,p.id,{now:env.now-1,authoritative:true,epoch:1,restored})&&JSON.stringify(x)===after);
+  }
+  check("same-time rollback evidence allowed",rollbackResult(x,p.id,{now:env.now,authoritative:true,epoch:1,restored:true})&&x.incidents[0].state==="retry");
+ }
  return tests;
 }
 
