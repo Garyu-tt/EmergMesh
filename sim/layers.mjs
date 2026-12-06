@@ -31,7 +31,7 @@ function restorePlan(spec, target, proof){
  if(!bases.includes(spec.baseDigest))return deny("exact_base_required");
  if(proof.keysAvailable!==true||proof.machineStateVerified!==true)return deny("identity_or_keys_unavailable");
  if(proof.ownerEpoch!==spec.ownerEpoch||proof.sourceFenced!==true||proof.destinationGrant!==true)return deny("exclusive_ownership_required");
- const seen=new Set(),missing=[];let bytes=0;
+ const cachedDigests=new Set(cached),seen=new Set(),missing=[];let bytes=0;
  for(let i=0;i<spec.objects.length;i++){
   const entry=Object.getOwnPropertyDescriptor(spec.objects,String(i));
   if(!entry||!Object.hasOwn(entry,"value")||!entry.value||typeof entry.value!=="object")return deny("invalid_object");
@@ -40,7 +40,7 @@ function restorePlan(spec, target, proof){
   const o={digest:digest.value,bytes:size.value};
   if(typeof o.digest!=="string"||!o.digest.trim()||!Number.isSafeInteger(o.bytes)||o.bytes<0||seen.has(o.digest))return deny("invalid_object");
   seen.add(o.digest);
-  if(!cached.includes(o.digest)){
+  if(!cachedDigests.has(o.digest)){
    bytes+=o.bytes;if(!Number.isSafeInteger(bytes))return deny("invalid_object");
    missing.push(o.digest);
   }
@@ -127,6 +127,19 @@ function runLayerTests(){
    }
   }
  }
+ // A large manifest and repeated cached digests preserve exact membership and ordering.
+ const largeObjects=Array.from({length:512},(_,i)=>({digest:"object-"+i,bytes:i}));
+ const largeSpec={...s,objects:largeObjects};
+ const largeCache=largeObjects.filter((_,i)=>i%3===0).map(o=>o.digest).reverse();
+ largeCache.push(...largeCache.slice(0,20),"object-01");
+ const largeTarget={...t,baseDigests:["base-B","base-A","base-A"],verifiedObjects:largeCache};
+ const largeBefore=JSON.stringify([largeSpec,largeTarget,p]);
+ const absent=largeObjects.filter((_,i)=>i%3!==0);
+ const planned=restorePlan(largeSpec,largeTarget,p);
+ check("indexed cache preserves manifest order",planned.ok&&JSON.stringify(planned.missing)===JSON.stringify(absent.map(o=>o.digest)));
+ check("indexed cache counts exact missing bytes",planned.bytes===absent.reduce((n,o)=>n+o.bytes,0));
+ check("indexed cache does not mutate input",JSON.stringify([largeSpec,largeTarget,p])===largeBefore);
+ check("cached invalid object still refused",restorePlan({...largeSpec,objects:[{digest:"object-0",bytes:-1}]},largeTarget,p).reason==="invalid_object");
  return tests;
 }
 
