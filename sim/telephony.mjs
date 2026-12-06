@@ -65,6 +65,18 @@ function runSipTests(){
  check("other account can reconcile independently",observe(s,{...o,account:"a2",time:16})&&reconcile(s,"a2",{...r,id:"other",now:16},auth).ok);
  s.changes[0].state="succeeded";
  check("resolved apply permits new change",reconcile(s,"a1",{...r,id:"c3",now:16},auth).ok);
+ // A receipt ID binds to one account even when both accounts share a workspace.
+ const replayBefore=JSON.stringify(s);
+ for(const state of ["pending","reconcile_required","succeeded"]){
+  s.changes.find(x=>x.id==="c1").state=state;
+  const snapshot=JSON.stringify(s);
+  check("cross-account replay conflict "+state,reconcile(s,"a2",{...r,now:16},auth).reason==="conflict"&&JSON.stringify(s)===snapshot);
+  check("original account replay "+state,reconcile(s,"a1",{...r,now:16},auth).replayed===true&&JSON.stringify(s)===snapshot);
+  for(const denied of [{...auth,verified:false},{...auth,tenant:"t2"},{...auth,workspaces:[]},{...auth,actions:["sip.manage"]}]){
+   check("receipt replay requires current authority "+state,reconcile(s,"a1",{...r,now:16},denied).reason==="authority_or_recovery"&&JSON.stringify(s)===snapshot);
+  }
+ }
+ check("replay matrix restores starting state",JSON.stringify(s)===replayBefore);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
  return tests
