@@ -173,6 +173,25 @@ function runAutopilotTests(){
   check("backdated retry denied without mutation",admit(q,"next",{...env,now:last-1,approved:true}).reason==="authority"&&JSON.stringify(q)===before);
   check("same-time retry accepted",admit(q,"next",{...env,now:last,approved:true}).ok);
  }
+
+ // Rejected future evidence must not poison a later valid retry's chronology.
+ for(const risk of ["reversible","disruptive"]){
+  const q=createIncidentState(),iid=ingest(q,e);
+  check("clock isolation initial admission",propose(q,iid,{...p,risk})&&admit(q,p.id,{...env,approved:true}).ok);
+  check("clock isolation rollback required",outcome(q,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:false}));
+  const before=JSON.stringify(q);
+  const evidence={now:1000,authoritative:true,epoch:1,restored:true};
+  for(const bad of [{authoritative:false},{epoch:2},{authoritative:"true"},{epoch:"1"}])
+   check("future invalid rollback leaves clock unchanged",!rollbackResult(q,p.id,{...evidence,...bad})&&JSON.stringify(q)===before);
+  check("earlier valid rollback accepted",rollbackResult(q,p.id,{...evidence,now:22})&&q.incidents[0].lastDecisionAt===22);
+  check("clock isolation next plan",propose(q,iid,{...p,id:"next",risk}));
+  const pending=JSON.stringify(q);
+  check("future denied admission leaves clock unchanged",admit(q,"next",{...env,now:1000,approved:true,grantValid:false}).reason==="authority"&&JSON.stringify(q)===pending);
+  check("future duplicate rollback leaves clock unchanged",!rollbackResult(q,p.id,evidence)&&JSON.stringify(q)===pending);
+  check("earlier authorized retry accepted",admit(q,"next",{...env,now:22,approved:true}).ok&&q.incidents[0].attempts===2);
+  check("retry can verify at same time",outcome(q,"next",{now:22,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&q.incidents[0].state==="resolved");
+  check("audit contains only accepted decisions",q.audit.map(a=>a.time).join(",")==="20,21,22,22,22");
+ }
  return tests;
 }
 
