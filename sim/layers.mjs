@@ -1,6 +1,7 @@
 function restorePlan(spec, target, proof){
  const deny=reason=>({ok:false,reason});
  if(!spec||!target||!proof||!Number.isSafeInteger(spec.generation)||spec.generation<1||!spec.workspace||!spec.baseDigest||!Array.isArray(spec.objects)||!spec.objects.length)return deny("invalid_manifest");
+ if(typeof spec.tenant!=="string"||!spec.tenant||typeof spec.workspace!=="string"||!spec.workspace||typeof spec.baseDigest!=="string"||!spec.baseDigest||!Number.isSafeInteger(spec.ownerEpoch)||spec.ownerEpoch<1)return deny("invalid_manifest");
  if(spec.tenant!==target.tenant)return deny("tenant_mismatch");
  if(proof.manifestVerified!==true||proof.consistentCheckpoint!==true||proof.generation!==spec.generation)return deny("unverified_checkpoint");
  if(!target.baseDigests.includes(spec.baseDigest))return deny("exact_base_required");
@@ -26,6 +27,15 @@ function runLayerTests(){
  check("stale epoch denied",!restorePlan(s,t,{...p,ownerEpoch:1}).ok);
  check("source fence required",!restorePlan(s,t,{...p,sourceFenced:false}).ok);
  check("destination grant required",!restorePlan(s,t,{...p,destinationGrant:false}).ok);
+
+ for(const epoch of [undefined,null,0,-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,"2",true]){
+  check("malformed matching ownership epoch refused "+String(epoch),!restorePlan({...s,ownerEpoch:epoch},t,{...p,ownerEpoch:epoch}).ok);
+ }
+ for(const key of ["tenant","workspace","baseDigest"])for(const value of [undefined,null,"",1,true,{}]){
+  const bad={...s,[key]:value},candidate=key==="tenant"?{...t,tenant:value}:key==="baseDigest"?{...t,baseDigests:[value]}:t;
+  check("invalid manifest identity "+key+" "+String(value),!restorePlan(bad,candidate,p).ok);
+ }
+ check("maximum safe epoch accepted",restorePlan({...s,ownerEpoch:Number.MAX_SAFE_INTEGER},t,{...p,ownerEpoch:Number.MAX_SAFE_INTEGER}).ok);
  return tests;
 }
 
