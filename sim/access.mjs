@@ -75,14 +75,18 @@ const rs=createAccessState();
 const rg={...g,id:"revocation-scope",actions:["diagnose"]},rr={...r,session:"revocation-session",grant:rg.id,action:"diagnose"};
 check("revocation fixture grant",issueGrant(rs,issuer,rg,10));
 check("revocation fixture session",openSession(rs,agent,rr,env).ok);
+const otherGrant={...rg,id:"surviving-grant"},otherRequest={...rr,session:"surviving-session",grant:otherGrant.id};
+check("unrelated grant established",issueGrant(rs,issuer,otherGrant,10));
+check("unrelated session established",openSession(rs,agent,otherRequest,env).ok);
 for(const [label,invalid] of [["unverified",{...issuer,valid:false}],["foreign tenant",{...issuer,tenant:"t2"}],["no delegation",{...issuer,canDelegate:false}],["wrong target",{...issuer,targets:["laptop-1"]}]]){
  const prior=JSON.stringify(rs);
  check(label+" cannot revoke",!revoke(rs,invalid,rg.id));
  check(label+" denial preserves access state",JSON.stringify(rs)===prior);
 }
 check("denied revocations leave session usable",execute(rs,agent,rr,env).ok);
-check("authorized revocation closes only matching grant",revoke(rs,issuer,rg.id)&&!rs.sessions[0].active&&rs.grants[0].revoked);
+check("authorized revocation closes only matching grant",revoke(rs,issuer,rg.id)&&!rs.sessions[0].active&&rs.grants[0].revoked&&!rs.grants[1].revoked&&rs.sessions[1].active);
 check("revoked session cannot execute",!execute(rs,agent,rr,env).ok);
+check("unrelated session remains usable",execute(rs,agent,otherRequest,env).ok);
 const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDigest:"base1",profile:"office",recoveryPolicy:"r1",minimum:{ram:4,cpu:2,disk:20,gpu:0},maximum:{ram:12,cpu:4,disk:80,gpu:0}};
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
