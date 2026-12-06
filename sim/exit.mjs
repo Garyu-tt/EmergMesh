@@ -24,6 +24,12 @@ function operatorRecord(x){
 }
 const eligible=x=>x&&x.active===true&&x.organizationManaged===true&&x.recoveryVerified===true&&named(x.id)&&named(x.factorDomain);
 
+// Read proof fields from own data descriptors without executing accessors.
+function ownEvidence(record,key){
+ if(!record||typeof record!=="object"||Array.isArray(record))return undefined;
+ const field=Object.getOwnPropertyDescriptor(record,key);
+ return field&&Object.hasOwn(field,"value")?field.value:undefined;
+}
 function evaluateExit(component,now){
  const blockers=[];
  const check=(condition,code)=>{if(!condition)blockers.push(code)};
@@ -42,8 +48,8 @@ function evaluateExit(component,now){
  const operators=validInventory?inventory.filter(eligible):[];
  check(new Set(operators.map(x=>x.id)).size>=2&&new Set(operators.map(x=>x.factorDomain)).size>=2,"independent_operators");
  const dependencies=evidenceList(component.dependencies),renewals=evidenceList(component.renewals);
- check(dependencies!==null&&dependencies.every(x=>x&&x.ownerType==="organization"&&x.recoveryVerified===true),"dependency_recovery");
- check(renewals!==null&&renewals.every(x=>x&&x.organizationManaged===true&&Number.isFinite(x.expires)&&x.expires>now),"renewals");
+ check(dependencies!==null&&dependencies.every(x=>ownEvidence(x,"ownerType")==="organization"&&ownEvidence(x,"recoveryVerified")===true),"dependency_recovery");
+ check(renewals!==null&&renewals.every(x=>{const expires=ownEvidence(x,"expires");return ownEvidence(x,"organizationManaged")===true&&Number.isFinite(expires)&&expires>now}),"renewals");
  check(Number.isFinite(component.verifiedAt)&&component.verifiedAt<=now&&now-component.verifiedAt<=90*86400,"verification_freshness");
  return {ready:blockers.length===0,blockers};
 }
@@ -181,6 +187,19 @@ function runExitTests(){
  }
  const frozen={...c,operators:c.operators.map(x=>Object.freeze({...x}))};
  check("frozen data records remain usable",evaluateExit(frozen,20).ready&&handoverDecision(frozen,r,20).ok);
+ for(const [list,key,blocker] of [["dependencies","ownerType","dependency_recovery"],["dependencies","recoveryVerified","dependency_recovery"],["renewals","organizationManaged","renewals"],["renewals","expires","renewals"]]){
+  const proof=c[list][0], inherited=Object.assign(Object.create({[key]:proof[key]}),proof);
+  delete inherited[key];
+  const inheritedSubject={...c,[list]:[inherited]};
+  check("inherited "+list+" "+key+" refused",evaluateExit(inheritedSubject,20).blockers.includes(blocker));
+  let reads=0;const accessor={...proof};
+  Object.defineProperty(accessor,key,{get(){reads++;throw Error("proof getter invoked")}});
+  const subject={...c,[list]:[accessor]};
+  check("accessor "+list+" "+key+" refused",evaluateExit(subject,20).blockers.includes(blocker)&&reads===0);
+  check("handover "+list+" "+key+" refused",handoverDecision(subject,r,20).reason==="exit_gate"&&reads===0);
+  const own=Object.freeze(Object.assign(Object.create(null),proof));
+  check("frozen "+list+" "+key+" accepted",evaluateExit({...c,[list]:[own]},20).ready&&handoverDecision({...c,[list]:[own]},r,20).ok);
+ }
  return tests;
 }
 
