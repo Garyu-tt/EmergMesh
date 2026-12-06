@@ -4,7 +4,7 @@ function ledger(entries,currency){
  if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
  for(const e of entries){
- if(!e||!e.id||ids.has(e.id)||!e.category||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
+ if(!e||typeof e.id!=="string"||!e.id||ids.has(e.id)||typeof e.category!=="string"||!e.category||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  ids.add(e.id);if(e.cents===null){unknown.push(e.id);continue}
  if(!money(e.cents)||!Number.isSafeInteger(total+e.cents))return {ok:false,reason:"invalid_cost"};
  total+=e.cents;totals[e.category]=(totals[e.category]||0)+e.cents;
@@ -35,6 +35,15 @@ function runEconomyTests(){
  const e=[{id:"1",category:"compute",currency:"USD",cents:10000},{id:"2",category:"sip",currency:"USD",cents:2000}];
  const l=ledger(e,"USD");check("cost ledger includes telephony",l.knownCents===12000&&l.complete);
  check("duplicate invoice blocked",!ledger([...e,e[0]],"USD").ok);
+ for(const [index,bad] of [0,1,true,{},[],null,undefined,""].entries()){
+  check("non-string or empty invoice id refused "+index,!ledger([{...e[0],id:bad}],"USD").ok);
+  check("non-string or empty category refused "+index,!ledger([{...e[0],category:bad}],"USD").ok);
+ }
+ let coerced=0;const objectKey={toString(){coerced++;throw Error("unexpected coercion")}};
+ check("object category rejected without coercion",!ledger([{...e[0],category:objectKey}],"USD").ok&&coerced===0);
+ check("mixed-type invoice alias rejected",!ledger([e[0],{...e[1],id:1}],"USD").ok);
+ const special=ledger([{...e[0],id:"__proto__",category:"__proto__"},{...e[1],id:"constructor",category:"constructor"}],"USD");
+ check("opaque prototype-named keys preserved",special.ok&&Object.getPrototypeOf(special.totals)===null&&special.totals.__proto__===10000&&special.totals.constructor===2000);
  check("mixed currency blocked",!ledger(e,"EUR").ok);
  check("missing costs not zero",!ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD").complete);
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
