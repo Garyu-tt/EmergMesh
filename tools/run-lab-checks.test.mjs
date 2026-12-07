@@ -222,3 +222,26 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+
+test('timeout diagnostics outrank the child termination signal at every gate',()=>{
+ const cases=[
+  [{status:null,signal:'SIGKILL',error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})},'timeout'],
+  [{status:null,signal:'SIGTERM',error:Object.assign(Error('launch'),{code:'ENOENT'})},'launch'],
+  [{status:null,signal:'SIGTERM'},'signal']
+ ];
+ for(let gate=0;gate<7;gate++)for(const [failure,kind] of cases){
+  let calls=0;const reports=[],errors=[],logs=[];
+  const code=runAcceptance({runStage:()=>calls++===gate?failure:{status:0},
+   now:()=>100,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(code,1);assert.equal(calls,gate+1);
+  assert.equal(reports.length,1);assert.equal(errors.length,1);
+  assert.equal(reports[0].exitCode,1);
+  const stages=reports[0].stages;
+  assert.deepEqual(stages.map(s=>s.status),[...Array(gate).fill('pass'),'fail',...Array(6-gate).fill('not_run')]);
+  assert.equal(stages[gate].failureKind,kind);
+  assert.ok(stages.slice(gate+1).every(s=>!Object.hasOwn(s,'durationMs')&&!Object.hasOwn(s,'failureKind')));
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),now:()=>100,log:()=>{},error:()=>{}}),0);
+ }
+});
