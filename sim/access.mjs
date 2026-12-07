@@ -2,7 +2,16 @@ function createAccessState(){
 return {devices:[{id:"vm-1",tenant:"t1",kind:"workspace",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"laptop-1",tenant:"t1",kind:"corporate",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"personal-1",tenant:"t1",kind:"personal",owner:"u1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"agent-vm",tenant:"t1",kind:"agent_workspace",owner:"a1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"vm-2",tenant:"t2",kind:"workspace",owner:"u2",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]}],grants:[],sessions:[],journal:[]}}
 
 // A scope is a list of exact values, never a substring or a custom includes method.
-function scopeHas(scope,value){return Array.isArray(scope)&&Array.prototype.includes.call(scope,value)}
+function scopeHas(scope,value){
+ if(!Array.isArray(scope))return false;
+ let found=false;
+ for(let i=0;i<scope.length;i++){
+  const entry=Object.getOwnPropertyDescriptor(scope,String(i));
+  if(!entry||!Object.hasOwn(entry,"value")||typeof entry.value!=="string")return false;
+  if(entry.value===value)found=true;
+ }
+ return found;
+}
 
 function issueGrant(s,issuer,g,now){
 const d=s.devices.find(x=>x.id===g?.target);
@@ -70,6 +79,17 @@ check("valid own values used instead of caller methods",issueGrant(isolated,limi
 check("stored actions are validated deduplicated snapshot",JSON.stringify(isolated.grants[0].actions)==='["diagnose"]');
 altered[0]="repair";
 check("caller mutation cannot change stored scope",isolated.grants[0].actions[0]==="diagnose");
+let scopeGetterCalls=0;
+const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"vm-1"}));
+const accessorScope=(value)=>{const a=[value,"other"];Object.defineProperty(a,"1",{get(){scopeGetterCalls++;return "other"}});return a};
+for(const targets of [inherited,["vm-1",,],accessorScope("vm-1"),["vm-1",null]]){
+ check("malformed own target scope refused",!issueGrant(s,{...issuer,targets},g,10));
+}
+for(const actions of [["diagnose",,"repair","screen","input"],accessorScope("diagnose"),["diagnose",null]]){
+ check("malformed own action scope refused",!issueGrant(s,{...issuer,actions},g,10));
+}
+check("invalid issuer scopes leave grants empty",s.grants.length===0);
+check("issuer scope getters never invoked",scopeGetterCalls===0);
 check("explicit scoped grant",issueGrant(s,issuer,g,10));
 check("cross tenant delegation denied",!issueGrant(s,issuer,{...g,id:"g2",target:"vm-2"},10));
 check("agent can open approved employee VM",openSession(s,agent,r,env).ok);
@@ -81,6 +101,8 @@ check("expired grant denied",!execute(s,agent,r,{...env,now:100}).ok);
 check("stale placement denied",!execute(s,agent,r,{...env,epoch:2}).ok);
 check("unverified agent denied",!execute(s,agent,r,{...env,agentIdentityVerified:false}).ok);
 for(const bad of ["vm-1-other",{includes:()=>true},42,null])check("malformed revocation target refused",!revoke(s,{...issuer,targets:bad},"g1")&&s.sessions[0].active&&!s.grants[0].revoked);
+for(const targets of [inherited,["vm-1",,],accessorScope("vm-1")])check("invalid own revocation scope preserves grant and session",!revoke(s,{...issuer,targets},"g1")&&s.sessions[0].active&&!s.grants[0].revoked);
+check("revocation scope getters never invoked",scopeGetterCalls===0);
 check("revocation closes session",revoke(s,issuer,"g1")&&!execute(s,agent,r,env).ok);
 check("corporate laptop grant",issueGrant(s,issuer,{...g,id:"g3",target:"laptop-1"},10));
 check("corporate diagnostics independent of guest VM",openSession(s,agent,{...r,session:"s3",grant:"g3",target:"laptop-1",action:"diagnose"},env).ok);
@@ -92,6 +114,15 @@ for(const bad of ["screenshot",{includes:()=>true},42,null])check("malformed con
 for(const bad of [Infinity,"50",NaN,10])check("malformed or expired consent refused",!openSession(s,agent,pr,{...env,consent:{...consent,expires:bad}}).ok);
 check("personal scoped consent",openSession(s,agent,pr,{...env,consent}).ok);
 check("malformed consent cannot continue session",!execute(s,agent,pr,{...env,consent:{...consent,actions:"screenshot"}}).ok);
+const journalBefore=s.journal.length;
+for(const actions of [["screen",,],accessorScope("screen"),["screen",false]]){
+ check("malformed consent scope cannot continue",!execute(s,agent,pr,{...env,consent:{...consent,actions}}).ok);
+ check("malformed consent scope cannot open",!openSession(s,agent,{...pr,session:"new"},{...env,consent:{...consent,session:"new",actions}}).ok);
+}
+check("denied consent leaves journal unchanged",s.journal.length===journalBefore);
+check("consent scope getters never invoked",scopeGetterCalls===0);
+const frozenActions=Object.freeze(["screen"]);
+check("frozen dense consent remains valid",execute(s,agent,pr,{...env,consent:{...consent,actions:frozenActions}}).ok);
 check("withdrawn consent blocks continued use",!execute(s,agent,pr,{...env,consent:{...consent,active:false}}).ok);
 check("own agent workspace grant",issueGrant(s,issuer,{...g,id:"g5",target:"agent-vm",actions:["input"]},10));
 check("agent workspace same session interface",openSession(s,agent,{...r,session:"s5",grant:"g5",target:"agent-vm"},env).ok);
