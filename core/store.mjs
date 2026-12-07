@@ -214,13 +214,20 @@ export class ControlStore {
   }catch{return deny('invalid')}
   let command;
   try{
-   const {id,kind,expectedRevision}=req??{};
+   // Capture own data fields without executing request accessors or proxy traps.
+   if(!req||typeof req!=='object'||isProxy(req)||Array.isArray(req))return deny('invalid');
+   const own=key=>Object.getOwnPropertyDescriptor(req,key);
+   const entries=['id','kind','expectedRevision'].map(own);
+   if(entries.some(d=>!d||!Object.hasOwn(d,'value')))return deny('invalid');
+   const [id,kind,expectedRevision]=entries.map(d=>d.value);
    if(!isDeliveryId(id)||!isDeliveryId(kind)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)return deny('invalid');
    command={id,kind,expectedRevision};
   }catch{return deny('invalid')}
   let fingerprint,argsJson;
   try{
-   argsJson=canonical(req.args);
+   const args=Object.getOwnPropertyDescriptor(req,'args');
+   if(!args||!Object.hasOwn(args,'value'))return deny('invalid_payload');
+   argsJson=canonical(args.value);
    fingerprint=createHash('sha256').update(canonical({actor:identity.id,tenant:identity.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
   }catch{return deny('invalid_payload')}
   this.#db.exec('BEGIN IMMEDIATE');
