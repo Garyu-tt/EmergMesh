@@ -8,14 +8,14 @@ return Array.isArray(values)&&typeof value==="string"&&value.length>0&&[...value
 function issueGrant(s,issuer,g,now){
 const d=s.devices.find(x=>x.id===g?.target);
 if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!scopeIncludes(issuer.targets,d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||![...g.actions].every(x=>scopeIncludes(d.capabilities,x)&&scopeIncludes(issuer.actions,x)))return false;
-s.grants.push({...g,actions:[...new Set(g.actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
+s.grants.push({...g,actions:[...new Set(g.actions)],tenant:d.tenant,epoch:d.epoch,issuedAt:now,revoked:false});return true}
 
 function authorize(s,subject,r,env){
 const deny=reason=>({ok:false,reason});
 const d=s.devices.find(x=>x.id===r?.target),g=s.grants.find(x=>x.id===r?.grant);
 if(subject?.valid!==true||!subject.id||!["human","agent"].includes(subject.kind)||!d||!g||!Number.isFinite(env?.now))return deny("invalid");
 if(subject.tenant!==d.tenant||g.tenant!==d.tenant||g.subject!==subject.id||g.target!==d.id||g.task!==r.task||!g.actions.includes(r.action)||!d.capabilities.includes(r.action))return deny("scope");
-if(g.revoked||env.now>=g.expires||env.policyFresh!==true||env.targetVerified!==true||env.epoch!==d.epoch||g.epoch!==d.epoch||d.online!==true)return deny("stale_or_unavailable");
+if(g.revoked||!Number.isFinite(g.issuedAt)||env.now<g.issuedAt||env.now>=g.expires||env.policyFresh!==true||env.targetVerified!==true||env.epoch!==d.epoch||g.epoch!==d.epoch||d.online!==true)return deny("stale_or_unavailable");
 if(subject.kind==="agent"&&env.agentIdentityVerified!==true)return deny("agent_identity");
 if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.task===r.task&&env.consent.session===r.session&&scopeIncludes(env.consent.actions,r.action)&&Number.isFinite(env.consent.expires)&&env.consent.expires>env.now))return deny("personal_consent");
 if(["screen","input"].includes(r.action)&&d.kind!=="agent_workspace"&&d.owner!==subject.id&&env.interactiveApproved!==true)return deny("interactive_approval");
@@ -127,6 +127,24 @@ const before=JSON.stringify(isolated);
 check("duplicate string session refused",openSession(isolated,agent,r,env).reason==="session_id");
 check("duplicate refusal is atomic",JSON.stringify(isolated)===before);
 check("valid session can be revoked",revoke(isolated,issuer,g.id)&&!execute(isolated,agent,r,env).ok);
+}
+{
+// Grant time is injected by the issuer boundary, never by the request.
+const temporal=createAccessState(), tg={...g,id:"time-grant",issuedAt:-999,expires:100},tr={...r,grant:tg.id,session:"time-session"};
+check("grant records authoritative issuance time",issueGrant(temporal,issuer,tg,10)&&temporal.grants[0].issuedAt===10);
+const before=JSON.stringify(temporal);
+check("grant not usable before issuance",!authorize(temporal,agent,tr,{...env,now:9}).ok);
+check("early session rejected without mutation",!openSession(temporal,agent,tr,{...env,now:9}).ok&&JSON.stringify(temporal)===before);
+check("grant usable at issuance boundary",openSession(temporal,agent,tr,env).ok);
+const opened=JSON.stringify(temporal);
+check("backdated continued use refused without mutation",!execute(temporal,agent,tr,{...env,now:9}).ok&&JSON.stringify(temporal)===opened);
+check("last instant before expiry accepted",execute(temporal,agent,tr,{...env,now:99}).ok);
+check("exact expiry refused",!execute(temporal,agent,tr,{...env,now:100}).ok);
+for(const issuedAt of [undefined,null,NaN,Infinity,-Infinity,"10"]){
+ const invalid={...temporal,grants:[{...temporal.grants[0],issuedAt}]};
+ check("missing or invalid trusted issuance refused: "+String(issuedAt),!authorize(invalid,agent,tr,env).ok);
+}
+check("revoked grant still refused",revoke(temporal,issuer,tg.id)&&!authorize(temporal,agent,tr,env).ok);
 }
 return tests}
 
