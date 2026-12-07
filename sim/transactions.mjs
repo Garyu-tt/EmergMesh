@@ -16,9 +16,10 @@ function prepare(store,req,apply){
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ const baseRevision=store.revision;
  const state=copy(store.state);let output;
  try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ return {ok:true,baseRevision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
 }
 
 function commit(store,p,fault="none"){
@@ -81,6 +82,23 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // A competing commit during a transition must not relabel a stale snapshot.
+ const race=createStore({counter:0});
+ const req=(id,revision)=>({id,tenant:"t1",actor:"operator",kind:"increment",args:{},expectedRevision:revision});
+ const increment=(state)=>{state.counter++;return {ok:true,count:state.counter}};
+ const stale=prepare(race,req("outer",0),state=>{
+  const inner=prepare(race,req("inner",0),increment);
+  if(!commit(race,inner).ok)throw Error("inner commit failed");
+  return increment(state);
+ });
+ const committedRace=copy(race);
+ check("nested competing commit advances exactly once",race.revision===1&&race.state.counter===1&&race.operations.length===1&&race.outbox.length===1);
+ check("stale outer plan is refused",commit(race,stale).reason==="revision_conflict");
+ check("stale outer plan does not overwrite competing commit",JSON.stringify(race)===JSON.stringify(committedRace));
+ const retry=prepare(race,req("outer",1),increment);
+ check("fresh retry applies once",commit(race,retry).ok&&race.revision===2&&race.state.counter===2&&race.operations.length===2&&race.outbox.length===2);
+ check("fresh retry is historically replayable",prepare(race,req("outer",0),()=>{throw Error("unexpected transition")}).replayed===true);
  return tests;
 }
 
