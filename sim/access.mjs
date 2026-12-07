@@ -6,8 +6,14 @@ function scopeHas(scope,value){return Array.isArray(scope)&&Array.prototype.incl
 
 function issueGrant(s,issuer,g,now){
 const d=s.devices.find(x=>x.id===g?.target);
-if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!scopeHas(issuer.targets,d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&scopeHas(issuer.actions,x)))return false;
-s.grants.push({...g,actions:[...new Set(g.actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
+if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!scopeHas(issuer.targets,d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id))return false;
+const actions=[];
+for(let i=0;i<g.actions.length;i++){
+ const entry=Object.getOwnPropertyDescriptor(g.actions,String(i));
+ if(!entry||!Object.hasOwn(entry,"value")||!d.capabilities.includes(entry.value)||!scopeHas(issuer.actions,entry.value))return false;
+ actions.push(entry.value);
+}
+s.grants.push({...g,actions:[...new Set(actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
 
 function authorize(s,subject,r,env){
 const deny=reason=>({ok:false,reason});
@@ -48,6 +54,22 @@ const s=createAccessState(),issuer={valid:true,tenant:"t1",canDelegate:true,targ
 for(const bad of ["vm-1-other",{includes:()=>true},42,null])check("malformed delegation target refused",!issueGrant(s,{...issuer,targets:bad},g,10));
 for(const bad of ["diagnose screen input repair extra",{includes:()=>true},42,null])check("malformed delegation actions refused",!issueGrant(s,{...issuer,actions:bad},g,10));
 check("malformed delegation creates no grants",s.grants.length===0);
+const limited={...issuer,actions:["diagnose"]};
+const denied={...g,id:"snapshot-denied",actions:["repair"]};
+denied.actions.every=()=>true;
+check("overridden every cannot approve repair",!issueGrant(s,limited,denied,10));
+let accessorCalls=0;
+const accessor=["diagnose"];Object.defineProperty(accessor,"0",{get(){accessorCalls++;return "diagnose"}});
+for(const actions of [Array(1),["diagnose",,"diagnose"],accessor])check("non-dense or accessor grant refused",!issueGrant(s,limited,{...denied,actions},10));
+check("invalid action getter never invoked",accessorCalls===0);
+check("malformed actions create no grants",s.grants.length===0);
+const isolated=createAccessState(),altered=["diagnose","diagnose"];
+altered[Symbol.iterator]=function*(){yield "repair"};
+altered.every=()=>false;
+check("valid own values used instead of caller methods",issueGrant(isolated,limited,{...g,actions:altered},10));
+check("stored actions are validated deduplicated snapshot",JSON.stringify(isolated.grants[0].actions)==='["diagnose"]');
+altered[0]="repair";
+check("caller mutation cannot change stored scope",isolated.grants[0].actions[0]==="diagnose");
 check("explicit scoped grant",issueGrant(s,issuer,g,10));
 check("cross tenant delegation denied",!issueGrant(s,issuer,{...g,id:"g2",target:"vm-2"},10));
 check("agent can open approved employee VM",openSession(s,agent,r,env).ok);
