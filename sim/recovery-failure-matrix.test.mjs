@@ -213,3 +213,33 @@ test('domain and gateway process outages keep equal identifiers independent',()=
  assert.deepEqual(get(domain,'blocked'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'blocked'});
  assert.deepEqual(f,before);
 });
+
+test('two gateway process outages are opt-in and preserve independent domain identities',()=>{
+ const f=gatewayFixture(),before=structuredClone(f);
+ const oldOptions={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true};
+ const baseline=rehearseRecoveryAccess(f,oldOptions);
+ const options={...oldOptions,includeGatewayPairFailures:true};
+ const rows=rehearseRecoveryAccess(f,options),pairs=rows.slice(baseline.length);
+ assert.deepEqual(rows.slice(0,baseline.length),baseline);
+ assert.equal(pairs.length,6);
+ assert.deepEqual(pairs.find(x=>x.failedGateways.join(',')==='g2,h1'),{failed:['core','vault'],operator:[],agent:['g3'],failedGateways:['g2','h1']});
+ for(const pair of pairs){
+  const [a,b]=pair.failedGateways.map(id=>baseline.find(x=>x.failedGateway===id&&x.failed.length===2));
+  for(const role of ['operator','agent'])assert.deepEqual(pair[role],a[role].filter(id=>b[role].includes(id)));
+ }
+ assert.deepEqual(f,before);
+ f.gateways.reverse();f.domains.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,options),rows);
+ assert.deepEqual(rehearseRecoveryAccess(f,{...options,includeGatewayPairFailures:false}),baseline);
+});
+test('gateway pairs are unique, bounded and boolean-controlled',()=>{
+ const f=gatewayFixture(),opts={includeGatewayPairFailures:true};
+ for(const n of [0,1,32]){
+  f.gateways=Array.from({length:n},(_,i)=>({id:'g'+i,host:'h1',operator:true,agent:false,dependencies:['h1']}));
+  const baseline=rehearseRecoveryAccess(f),pairs=rehearseRecoveryAccess(f,opts).slice(baseline.length);
+  assert.equal(pairs.length,n*(n-1)/2||0);
+  assert.equal(new Set(pairs.map(x=>x.failedGateways.join(','))).size,pairs.length);
+  assert.ok(pairs.every(x=>x.operator.length===n-2&&x.agent.length===0&&x.failedGateways.every(id=>!x.operator.includes(id))));
+ }
+ for(const value of [0,null,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeGatewayPairFailures:value}),/invalid_fixture/);
+});
