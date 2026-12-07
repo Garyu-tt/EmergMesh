@@ -73,6 +73,20 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // Authoritative evidence resolves only when BOTH health predicates are exact true.
+ // All other combinations must take the risk-specific failure path, never retire as success.
+ const flags=[true,false,undefined,null,0,1,"true",{},[]];
+ for(const risk of ["diagnostic","reversible","disruptive"])for(const healthy of flags)for(const symptomCleared of flags){
+  const q=createIncidentState(),iid=ingest(q,e);
+  check("health matrix setup",propose(q,iid,{...p,risk})&&admit(q,p.id,{...env,approved:true}).ok);
+  const success=healthy===true&&symptomCleared===true;
+  const expected=success?"verified":risk==="diagnostic"?"failed":"rollback_required";
+  const incidentState=success?"resolved":risk==="diagnostic"?"retry":"rollback_required";
+  check("health matrix outcome",outcome(q,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy,symptomCleared})&&q.plans[0].state===expected&&q.incidents[0].state===incidentState&&q.incidents[0].attempts===1);
+  check("health matrix audit",q.audit.length===2&&JSON.stringify(q.audit[1])===JSON.stringify({event:expected,plan:p.id,incident:iid,time:21}));
+  const before=JSON.stringify(q);
+  check("health matrix duplicate refusal",!outcome(q,p.id,{now:22,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&JSON.stringify(q)===before);
+ }
  return tests;
 }
 
