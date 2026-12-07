@@ -233,7 +233,8 @@ test('Git probe removes partially initialized repositories on init failure',{ski
  for(const [body,reason] of [
   ['process.exitCode=19','sha256-init-exit-19'],
   ['process.kill(process.pid,"SIGTERM")','sha256-init-signal-SIGTERM'],
-  ['process.stdout.write("x".repeat(131072))','sha256-init-ENOBUFS']
+  ['process.stdout.write("x".repeat(131072))','sha256-init-ENOBUFS'],
+  ['process.on("SIGTERM",()=>{});setTimeout(()=>{},8000);','sha256-init-ETIMEDOUT']
  ]){
   writeFileSync(calls,'');
   writeFileSync(join(bin,'git'),`#!${process.execPath}
