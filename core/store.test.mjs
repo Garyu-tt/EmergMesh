@@ -89,18 +89,21 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
- test('nested accessor values never run during initialization or transition serialization',t=>{
+ test('nested non-JSON records and accessors are refused during trusted serialization',t=>{
   const path=fixture(t);let reads=0;
   const getter=()=>{reads++;throw Error('unexpected_getter')};
   const record=Object.defineProperty({},'value',{enumerable:true,get:getter});
   const array=Object.defineProperty([0],'0',{enumerable:true,get:getter});
+  const symbolRecord={value:0,[Symbol('metadata')]:1};
+  const hiddenRecord=Object.defineProperty({value:0},'metadata',{value:1});
+  const invalid=[record,array,symbolRecord,hiddenRecord];
   let malformed=null,target='state';
   const initial={nested:[{value:0}]};
   const opts={authorize:()=>true,transition:state=>{
    state.nested=[{value:target==='state'&&malformed?malformed:1}];
    return {ok:true,nested:[{value:target==='result'&&malformed?malformed:1}]};
   }};
-  for(const value of [record,array]){
+  for(const value of invalid){
    assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
    const db=new DatabaseSync(path);try{
     assert.deepEqual(meta(db),[0,0]);
@@ -114,7 +117,7 @@ if(process.argv[2]==='race-child'){
     const tables=['control_state','operations','outbox','delivery_receipts'];
     const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
     const before=rows();
-    for(target of ['state','result'])for(malformed of [record,array]){
+    for(target of ['state','result'])for(malformed of invalid){
      assert.throws(()=>s.execute(actor,command),/invalid_json/);
      assert.deepEqual(rows(),before);
      assert.deepEqual(s.snapshot(),{revision:0,state:initial});
