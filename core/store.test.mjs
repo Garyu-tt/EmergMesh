@@ -1245,6 +1245,58 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending()[0].id,ids[winner]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
+ test('canonical cycles refuse initial state and requests without rejecting shared JSON',t=>{
+  const path=fixture(t);
+  const object={};object.self=object;
+  const array=[];array.push(array);
+  const mixed={};mixed.child=[mixed];
+  const mutual={};const partner={mutual};mutual.partner=partner;
+  for(const cycle of [object,array,mixed,mutual]){
+   assert.throws(()=>new ControlStore(path,{...handlers,initial:cycle}),{message:'invalid_json'});
+  }
+  const s=use(t,path);
+  for(const cycle of [object,array,mixed,mutual]){
+   assert.equal(s.execute(actor,{...req(),args:{...req().args,extra:cycle}}).reason,'invalid_payload');
+   assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  }
+  const shared={value:1};
+  const command={...req(),args:{...req().args,left:shared,right:shared}};
+  assert.equal(s.execute(actor,command).ok,true);
+  assert.equal(s.execute(actor,{...command,args:{...command.args,left:{value:1},right:{value:1}}}).replayed,true);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+ });
+ for(const target of ['state','result'])test('cyclic transition '+target+' rolls back and allows retry',t=>{
+  const path=fixture(t);
+  let value;
+  const opts={initial:{values:[]},authorize:()=>true,transition:state=>{
+   state.values=target==='state'?value:[1];
+   return {ok:true,values:target==='result'?value:[1]};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const command={id:'cycle',kind:'cycle',expectedRevision:0,args:{}};
+  const object={};object.self=object;
+  const array=[];array.push(array);
+  const mixed={};mixed.child=[mixed];
+  const mutual={};const partner={mutual};mutual.partner=partner;
+  for(const cycle of [object,array,mixed,mutual]){
+   value=cycle;
+   assert.throws(()=>s.execute(actor,command),{message:'invalid_json'});
+   assert.deepEqual(s.snapshot(),{revision:0,state:{values:[]}});
+   assert.deepEqual(s.pending(),[]);
+   for(const table of ['operations','outbox'])
+    assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
+  }
+  const shared={x:1};value=[shared,shared];
+  const applied=s.execute(actor,command);
+  assert.equal(applied.ok,true);assert.equal(applied.revision,1);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:target==='state'?[{x:1},{x:1}]:[1]}});
+  assert.deepEqual(reopened.execute(actor,command),{...applied,replayed:true});
+  for(const table of ['operations','outbox'])
+   assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,1);
+  assert.equal(reopened.pending().length,1);
+ });
  test('independent processes replay one identical command without duplicate writes',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
   const results=await race(path,'execute',['move','move']);
