@@ -94,6 +94,25 @@ function runFaultTests(){
  check("historical replay preserves independently acknowledged entries",prepare(reopened,d1,()=>{throw Error("unexpected transition")}).replayed===true&&prepare(reopened,d2,()=>{throw Error("unexpected transition")}).replayed===true&&JSON.stringify(reopened)===JSON.stringify(beforeReplay));
  check("repeated later acknowledgement changes nothing",acknowledge(reopened,d2.id,2)&&JSON.stringify(reopened)===JSON.stringify(beforeReplay));
  check("earlier acknowledgement finishes without reordering",acknowledge(reopened,d1.id,1)&&reopened.outbox.every(e=>e.delivered)&&reopened.outbox.map(e=>e.id).join(",")==="delivery-1,delivery-2"&&reopened.revision===2&&reopened.state.counter===2&&JSON.stringify(reopened.operations)===JSON.stringify(beforeReplay.operations));
+
+ // Published and replayed results must not expose mutable journal aliases.
+ const isolated=createStore({nested:{count:0}});
+ const aliasRequest=request("result-isolation","test",{},0);
+ const aliasPlan=prepare(isolated,aliasRequest,state=>{state.nested.count++;return {ok:true,nested:{count:state.nested.count}}});
+ const first=commit(isolated,aliasPlan);
+ check("isolated result initially commits",first.ok&&first.result.nested.count===1&&isolated.revision===1);
+ const stable=copy(isolated);
+ first.result.nested.count=99;
+ aliasPlan.state.nested.count=98;
+ aliasPlan.result.nested.count=97;
+ check("committed state and result detach from plan and caller",JSON.stringify(isolated)===JSON.stringify(stable));
+ const replay1=prepare(isolated,aliasRequest,()=>{throw Error("unexpected transition")});
+ check("prepared replay returns original result",replay1.replayed&&replay1.result.nested.count===1);
+ replay1.result.nested.count=96;
+ const replay2=commit(isolated,aliasPlan);
+ check("commit replay returns original result",replay2.replayed&&replay2.result.nested.count===1);
+ replay2.result.nested.count=95;
+ check("mutating either replay cannot alter journal",JSON.stringify(isolated)===JSON.stringify(stable)&&prepare(isolated,aliasRequest,()=>{throw Error("unexpected transition")}).result.nested.count===1);
  return tests;
 }
 
