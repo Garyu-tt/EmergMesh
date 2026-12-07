@@ -113,3 +113,29 @@ test('reservation refuses inconsistent persisted claim or event after INSERT',t=
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
  assert.equal(db.prepare("SELECT count(*) AS n FROM delivery_receipts WHERE id='second'").get().n,0);
 });
+
+test('completion compares persisted claimant and replay digest without lossy TEXT reads',t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ let calls=0;
+ const check=()=>{calls++;return true};
+ const before=()=>db.prepare('SELECT hex(consumer) AS consumer,hex(receipt_digest) AS digest FROM delivery_receipts').get();
+ for(const suffix of ['char(0)',"char(0)||'suffix'"]){
+  db.exec("UPDATE delivery_receipts SET consumer='worker'||"+suffix);
+  const corrupt=before();
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected);
+  assert.equal(calls,0);
+  assert.deepEqual(before(),corrupt);
+  db.exec("UPDATE delivery_receipts SET consumer='worker'");
+  db.exec("UPDATE delivery_receipts SET receipt_digest='"+digest+"'||"+suffix);
+  const badDigest=before();
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(before(),badDigest);
+  db.prepare('UPDATE delivery_receipts SET receipt_digest=?').run(digest);
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+  calls=0;
+ }
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK');
+});
