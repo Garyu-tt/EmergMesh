@@ -909,6 +909,29 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
  });
+ for(const phase of ['before_commit','after_commit'])test('throwing '+phase+' hook preserves transaction outcome and permits retry',t=>{
+  const path=fixture(t);let transitions=0;
+  const s=new ControlStore(path,{...handlers,transition:(...args)=>{transitions++;return handlers.transition(...args)}});
+  cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows(),initial=s.snapshot(),pending=s.pending(),error=Error('hook failure'),seen=[];
+  assert.throws(()=>s.execute(actor,req(),{faultHook:p=>{seen.push(p);if(p===phase)throw error}}),e=>e===error);
+  const committed=phase==='after_commit';
+  assert.deepEqual(seen,committed?['before_commit','after_commit']:['before_commit']);
+  assert.equal(transitions,1);
+  assert.equal(s.snapshot().revision,committed?1:0);
+  if(!committed){assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),initial);assert.deepEqual(s.pending(),pending)}
+  const afterFailure=rows();
+  const retry=s.execute(actor,req());
+  assert.equal(retry.ok,true);assert.equal(retry.revision,1);assert.deepEqual(retry.result,{ok:true,epoch:2});
+  assert.equal(retry.replayed===true,committed);assert.equal(transitions,committed?1:2);
+  assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+  assert.deepEqual(rows().map(r=>r.length),[1,1,1,0]);
+  assert.equal(s.pending().length,1);
+  if(committed)assert.deepEqual(rows(),afterFailure);
+  const final=rows();assert.equal(s.execute(actor,req()).replayed,true);assert.deepEqual(rows(),final);
+ });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
