@@ -18,27 +18,29 @@ function checkCommand(command){
  return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
 }
 
-// The candidate roundtrip gate uses both Git object formats. A version string
-// alone cannot establish that a locally installed Git supports SHA-256.
+// Both Git object formats are required by the candidate roundtrip gate.
+// Probe each in a separate temporary repository; a version alone is insufficient.
 function checkGit(){
  const version=checkCommand('git');
  if(!version.ok)return version;
- try{
-  const dir=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-'));
+ for(const hash of ['sha256','sha1']){
   try{
-   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
-   const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
-   const fail=reason=>({...version,ok:false,reason});
-   const init=runCommand('git',['init','--bare','--object-format=sha256','--template=','.'],options);
-   if(init.error||init.status!==0)return fail('sha256-init-'+failureReason(init));
-   const format=runCommand('git',['rev-parse','--show-object-format'],options);
-   if(format.error||format.status!==0)return fail('sha256-format-'+failureReason(format));
-   if(format.stdout.trim()!=='sha256')return fail('sha256-format-mismatch');
-   return version;
-  }finally{rmSync(dir,{recursive:true,force:true})}
- }catch(error){
-  return {...version,ok:false,reason:'sha256-probe-'+(error.code??'failed')};
+   const dir=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-'));
+   try{
+    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+    const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
+    const fail=reason=>({...version,ok:false,reason});
+    const init=runCommand('git',['init','--bare','--object-format='+hash,'--template=','.'],options);
+    if(init.error||init.status!==0)return fail(hash+'-init-'+failureReason(init));
+    const format=runCommand('git',['rev-parse','--show-object-format'],options);
+    if(format.error||format.status!==0)return fail(hash+'-format-'+failureReason(format));
+    if(format.stdout.trim()!==hash)return fail(hash+'-format-mismatch');
+   }finally{rmSync(dir,{recursive:true,force:true})}
+  }catch(error){
+   return {...version,ok:false,reason:hash+'-probe-'+(error.code??'failed')};
+  }
  }
+ return version;
 }
 
 async function checkSQLite(){
