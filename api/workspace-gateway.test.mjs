@@ -400,7 +400,8 @@ test('closing a gateway during identity verification prevents a late write even 
 test('malformed verifier grants cannot authorize historical freeze or thaw replay after reopen',async t=>{
  const {api,grants,counts,outboxKinds,close,reopen}=setup(t);
  const T='workspace.thaw',valid=who('red','a',[G,F,T]);
- const limit={...valid,grants:[...valid.grants,...Array(253).fill(valid.grants[0])]};
+ const padding=Array.from({length:253},(_,i)=>({kind:G,workspaceId:'missing-'+i}));
+ const limit={...valid,grants:[...padding,...valid.grants]};
  const list={version:1,kind:'workspace.list'};
  assert.equal(limit.grants.length,256);
  const frozen=freeze('a','historical-freeze',7);
@@ -421,6 +422,8 @@ test('malformed verifier grants cannot authorize historical freeze or thaw repla
   {...valid,grants:[...valid.grants,Object.defineProperty({kind:G},'workspaceId',{enumerable:true,get:trap})]},
   {...valid,grants:new Proxy(valid.grants,{get:trap,getOwnPropertyDescriptor:trap})},
   {...valid,grants:[...limit.grants,valid.grants[0]]},
+  {...limit,grants:[...limit.grants.slice(0,-1),{kind:'unknown',workspaceId:'a'}]},
+  {...limit,grants:[...limit.grants.slice(0,-1),Object.defineProperty({kind:T},'workspaceId',{enumerable:true,get:trap})]},
   Object.defineProperty({...valid},'id',{enumerable:true,get:trap}),
   revoked.proxy
  ];
