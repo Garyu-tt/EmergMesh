@@ -187,3 +187,38 @@ const result=run(process.argv.slice(2));process.exitCode=result.status??1;
  assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+
+test('Git version failure cleans its isolated directory before any init',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-version-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),bin=join(root,'bin'),calls=join(root,'calls');
+ mkdirSync(scratch);mkdirSync(bin);
+ const run=fixture(t,process.versions.node);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ for(const [body,reason] of [
+  ['process.exitCode=19','exit-19'],
+  ['console.log("   ")','missing-version-output'],
+  ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM']
+ ]){
+  writeFileSync(calls,'');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}
+const assert=require('node:assert/strict');
+const {appendFileSync,writeFileSync}=require('node:fs');
+const {join}=require('node:path');
+appendFileSync(${JSON.stringify(calls)},process.argv[2]+'\\n');
+assert.equal(process.env.GIT_DIR,process.cwd());
+assert.equal(process.env.HOME,process.cwd());
+assert.equal(process.env.XDG_CONFIG_HOME,process.cwd());
+assert.equal(process.env.GIT_CONFIG_PARAMETERS,undefined);
+assert.equal(process.argv[2],'--version');
+writeFileSync(join(process.cwd(),'probe-marker'),'temporary');
+${body}
+`,{mode:0o700});
+  const checks=report(run([],{...process.env,PATH:bin,TMPDIR:scratch,GIT_CONFIG_PARAMETERS:'invalid'}),1);
+  assert.deepEqual(checks.git,{ok:false,reason});
+  assert.equal(checks.tar.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.equal(readFileSync(calls,'utf8'),'--version\n');
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
