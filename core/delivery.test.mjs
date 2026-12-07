@@ -83,3 +83,25 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
+
+for(const replayed of [false,true])test(`throwing verifier rolls back transaction (replay=${replayed})`,t=>{
+ const db=fixture(t),consumer='worker';
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ if(replayed)assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ const before=snapshot(),fault=new Error('synthetic verifier fault');
+ let calls=0;
+ assert.throws(()=>finishDelivery(db,e=>{
+  calls++;
+  assert.equal(Object.isFrozen(e),true);
+  assert.deepEqual(e,{...event,consumer,digest});
+  // Deliberately inject a SQL side effect inside the authority transaction.
+  db.prepare("UPDATE outbox SET delivered=1 WHERE id='second'").run();
+  throw fault;
+ },event,consumer,digest),err=>err===fault);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
