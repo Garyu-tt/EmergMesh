@@ -25,6 +25,12 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
  const patterns=[/\b(?:from\s*|import\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g];
  for(const pattern of patterns)for(const match of source.matchAll(pattern)){
   const spec=match[1];
+  // Raw drive-qualified and backslash-rooted Windows literals are not portable.
+  // Use relative paths or file URLs, whose resolved targets we can inspect.
+  if(/^[A-Za-z]:|^\\\\/.test(spec)){
+   violations.push(relative(root,path)+' -> '+spec);
+   continue;
+  }
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
