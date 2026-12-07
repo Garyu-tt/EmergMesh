@@ -396,3 +396,37 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('malformed final grant prevents a historical replay even after reopening',async t=>{
+ const {api,close,reopen,grants,counts,outboxKinds}=setup(t);
+ const valid=who('red','a'),read=valid.grants[0],request=freeze();
+ const changed={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:changed});
+ let reads=0;
+ const prefix=[...valid.grants,...Array(253).fill(read)];
+ const tailCases=[
+  [...prefix,,],
+  [...prefix,{kind:'invalid',workspaceId:'a'}],
+  [...prefix,Object.create(read)],
+  [...prefix,{kind:G,get workspaceId(){reads++;return 'a'}}],
+  Object.defineProperty([...prefix,read],'255',{get(){reads++;return read}}),
+  Object.defineProperty([...prefix,read],'255',{enumerable:false}),
+  [...prefix,{kind:G,workspaceId:'a'.repeat(97)}]
+ ];
+ const list={version:1,kind:'workspace.list'};
+ for(const gateway of [api,null]){
+  const current=gateway??reopen();
+  for(const tail of tailCases){
+   grants.set(ctxA,{...valid,grants:tail});
+   for(const input of [request,get(),list])assert.deepEqual(await current.handle(ctxA,input),denial);
+   assert.deepEqual(counts(),[1,1]);
+   assert.deepEqual(outboxKinds(),[F]);
+  }
+  grants.set(ctxA,{...valid,grants:[...prefix,read]});
+  assert.deepEqual(await current.handle(ctxA,request),{ok:true,replayed:true,workspace:changed});
+  assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:changed});
+  assert.deepEqual(counts(),[1,1]);
+  close(current);
+ }
+ assert.equal(reads,0);
+});
