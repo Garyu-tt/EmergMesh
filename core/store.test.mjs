@@ -96,7 +96,7 @@ if(process.argv[2]==='race-child'){
   const array=Object.defineProperty([0],'0',{enumerable:true,get:getter});
   let malformed=null,target='state';
   const initial={nested:[{value:0}]};
-  const opts={authorize:()=>true,transition:state=>{
+  const opts={authorize:()=>true,verifyReceipt:e=>e.digest===receipt,transition:state=>{
    state.nested=[{value:target==='state'&&malformed?malformed:1}];
    return {ok:true,nested:[{value:target==='result'&&malformed?malformed:1}]};
   }};
@@ -123,11 +123,33 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
    assert.equal(reads,0);malformed=null;
    assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,nested:[{value:1}]},revision:1});
+   const delivered={id:command.id,tenant:actor.tenant,kind:command.kind,revision:1};
+   assert.deepEqual(s.reserveDelivery(delivered,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(delivered,'worker',receipt),{ok:true,replayed:false});
+   const next={...command,id:'after-delivery',expectedRevision:1};
+   const dbAfter=new DatabaseSync(path,{readOnly:true});try{
+    const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>dbAfter.prepare('SELECT * FROM '+table).all());
+    const before=rows();
+    for(target of ['state','result'])for(malformed of [record,array]){
+     assert.throws(()=>s.execute(actor,next),/invalid_json/);
+     assert.deepEqual(rows(),before);
+     assert.deepEqual(s.snapshot(),{revision:1,state:{nested:[{value:1}]}});
+     assert.deepEqual(s.pending(),[]);
+     assert.deepEqual(s.finishDelivery(delivered,'worker',receipt),{ok:true,replayed:true});
+     assert.deepEqual(rows(),before);
+    }
+   }finally{dbAfter.close()}
+   assert.equal(reads,0);malformed=null;
+   assert.deepEqual(s.execute(actor,next),{ok:true,result:{ok:true,nested:[{value:1}]},revision:2});
   }finally{s.close()}
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
-  assert.deepEqual(reopened.snapshot(),{revision:1,state:{nested:[{value:1}]}});
+  assert.deepEqual(reopened.snapshot(),{revision:2,state:{nested:[{value:1}]}});
   assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,nested:[{value:1}]},revision:1});
-  assert.equal(reopened.pending().length,1);
+  assert.deepEqual(reopened.execute(actor,{...command,id:'after-delivery',expectedRevision:1}),{ok:true,replayed:true,result:{ok:true,nested:[{value:1}]},revision:2});
+  const delivered={id:command.id,tenant:actor.tenant,kind:command.kind,revision:1};
+  assert.deepEqual(reopened.reserveDelivery(delivered,'worker'),{ok:true,state:'delivered'});
+  assert.deepEqual(reopened.finishDelivery(delivered,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending().map(e=>e.id),['after-delivery']);
  });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
