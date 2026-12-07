@@ -2,15 +2,26 @@ function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters
 
 function canAdvance(p){return Number.isSafeInteger(p.revision)&&p.revision>=0&&p.revision<Number.MAX_SAFE_INTEGER}
 
-function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
+// Snapshot the four authoritative resource fields before validation and use.
+function capacitySnapshot(c){
+ if(!c||typeof c!=="object"||Array.isArray(c))return null;
+ const copy={};
+ for(const k of ["ram","cpu","disk","gpu"]){
+  const d=Object.getOwnPropertyDescriptor(c,k);
+  if(!d||!Object.hasOwn(d,"value")||!Number.isFinite(d.value)||d.value<0)return null;
+  copy[k]=d.value;
+ }
+ return copy;
+}
 
 function invite(p,id,roles,expires){if(p.quorum!==true||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
  const t=p.invites.find(i=>i.id===request.invite);
- if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
- if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
+ const capacity=capacitySnapshot(request.capacity);
+ if(!capacity||p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
+ t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -33,11 +44,13 @@ function placementStrings(values){
 }
 
 function schedule(p,w){
- if(!canAdvance(p)||p.quorum!==true||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||p.workloads.some(x=>x.id===w.id))return null;
+ if(!canAdvance(p)||p.quorum!==true||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||p.workloads.some(x=>x.id===w.id))return null;
+ const resources=capacitySnapshot(w.resources);
+ if(!resources)return null;
  const requires=placementStrings(w.requires),scope=w.allowedDomains;
  const allowedDomains=scope===undefined?undefined:placementStrings(scope);
  if(!requires||allowedDomains===null)return null;
- const candidate={...w,resources:{...w.resources},requires,allowedDomains};
+ const candidate={...w,resources,requires,allowedDomains};
  const choices=p.nodes.filter(n=>eligible(p,candidate,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
  if(!choices.length)return null;
  const id=choices[0].n.id;p.workloads.push({...candidate,node:id,epoch:1});p.revision++;return id
@@ -243,6 +256,36 @@ function runMembershipTests(){
   }
   q.quorum=true;
   check("explicit quorum restores candidate",poolHealth(q).quorum===true&&poolHealth(q).controlRedundancy==="candidate");
+ }
+
+ // Capacity evidence must be own finite data; validate the same snapshot used by placement.
+ {
+  for(const key of ["ram","cpu","disk","gpu"]){
+   for(const kind of ["missing","inherited","accessor","negative","infinite","string"]){
+    const q=createPool(),request=req(80),capacity={...request.capacity};
+    let reads=0;
+    if(kind==="missing")delete capacity[key];
+    if(kind==="inherited"){delete capacity[key];Object.setPrototypeOf(capacity,{[key]:1});}
+    if(kind==="accessor")Object.defineProperty(capacity,key,{enumerable:true,get(){reads++;return 1;}});
+    if(kind==="negative")capacity[key]=-1;
+    if(kind==="infinite")capacity[key]=Infinity;
+    if(kind==="string")capacity[key]="1";
+    invite(q,request.invite,["compute"],100);
+    const before=JSON.stringify(q);
+    check("reject node capacity "+key+" "+kind,!join(q,{...request,capacity},1)&&JSON.stringify(q)===before&&reads===0);
+    check("retry node capacity "+key+" "+kind,join(q,request,1)&&ready(q,request.id,{checksPassed:true,identity:request.identity}));
+    const placed=JSON.stringify(q);
+    check("reject workload resources "+key+" "+kind,schedule(q,{...w(80),resources:capacity})===null&&JSON.stringify(q)===placed&&reads===0);
+    check("retry workload resources "+key+" "+kind,schedule(q,w(80))===request.id);
+   }
+  }
+  const q=createPool(),request=req(80);
+  invite(q,request.invite,["compute"],100);
+  check("frozen node capacity accepted",join(q,{...request,capacity:Object.freeze({...request.capacity})},1)&&ready(q,request.id,{checksPassed:true,identity:request.identity}));
+  const resources={...w(80).resources};
+  check("workload resource snapshot stored",schedule(q,{...w(80),resources})===request.id);
+  resources.ram=999;
+  check("stored resource snapshot isolated",q.workloads[0].resources.ram===4);
  }
  return tests
 }
