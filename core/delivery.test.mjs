@@ -113,3 +113,50 @@ test('reservation refuses inconsistent persisted claim or event after INSERT',t=
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
  assert.equal(db.prepare("SELECT count(*) AS n FROM delivery_receipts WHERE id='second'").get().n,0);
 });
+
+test('ignored receipt or outbox update rolls back the entire delivery',async t=>{
+ for(const target of ['receipt_digest ON delivery_receipts','delivered ON outbox'])await t.test(target,sub=>{
+  const db=fixture(sub),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();
+  db.exec(`CREATE TRIGGER ignore_delivery BEFORE UPDATE OF ${target} WHEN NEW.id='first' BEGIN SELECT RAISE(IGNORE); END`);
+  let calls=0;
+  const check=e=>{calls++;assert.deepEqual(e,{...event,consumer:'worker',digest});return true};
+  assert.throws(()=>finishDelivery(db,check,event,'worker',digest),/outbox_receipt_invariant/);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+  assert.equal(calls,1);
+  db.exec('DROP TRIGGER ignore_delivery');
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+  assert.equal(calls,3);
+  assert.deepEqual(snapshot()[0][1],before[0][1]);
+  assert.deepEqual(snapshot()[1][1],before[1][1]);
+  assert.equal(db.isTransaction,false);
+ });
+});
+
+test('delivery rolls back SQLite trigger errors and permits retry',async t=>{
+ for(const action of ['FAIL','ABORT','ROLLBACK'])for(const phase of ['reserve','finish'])await t.test(`${phase} ${action}`,sub=>{
+  const db=fixture(sub),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  if(phase==='finish')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+  const before=snapshot();
+  const invoke=()=>phase==='reserve'?reserveDelivery(db,verify,event,'worker'):finishDelivery(db,verify,event,'worker',digest);
+  const trigger=phase==='reserve'?'AFTER INSERT ON delivery_receipts':'AFTER UPDATE OF delivered ON outbox';
+  db.exec(`CREATE TRIGGER fail_delivery ${trigger} WHEN NEW.id='first' BEGIN UPDATE outbox SET delivered=1 WHERE id='second'; SELECT RAISE(${action},'synthetic delivery fault'); END`);
+  assert.throws(invoke,/synthetic delivery fault/);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec('DROP TRIGGER fail_delivery');
+  if(phase==='reserve')assert.deepEqual(invoke(),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot().outbox,before.outbox.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{delivered:1}):row));
+  assert.deepEqual(snapshot().receipts,[Object.assign(Object.create(null),{id:'first',consumer:'worker',receipt_digest:digest}),...before.receipts.filter(row=>row.id!=='first')]);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ });
+});
