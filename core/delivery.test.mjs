@@ -205,3 +205,34 @@ test('byte-identical BLOB receipts cannot authorize finish or replay',t=>{
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('invalid persisted delivery flags refuse reservation and completion before verification',t=>{
+ const db=fixture(t);
+ const rows=()=>[
+  db.prepare('SELECT id,typeof(delivered),quote(delivered) FROM outbox ORDER BY id').all(),
+  db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()
+ ];
+ let calls=0;
+ const check=()=>{calls++;return true};
+ for(const phase of ['fresh','reserved','delivered']){
+  const valid=rows(),prior=calls,flag=phase==='delivered'?1:0;
+  for(const invalid of ['-1','2','0.5',"'bad'","X'31'",'9223372036854775807']){
+   db.exec(`UPDATE outbox SET delivered=${invalid} WHERE id='first'`);
+   const before=rows();
+   assert.deepEqual(reserveDelivery(db,check,event,'worker'),rejected,phase+': '+invalid);
+   assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected,phase+': '+invalid);
+   assert.equal(calls,prior);
+   assert.deepEqual(rows(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+   db.prepare("UPDATE outbox SET delivered=? WHERE id='first'").run(flag);
+   assert.deepEqual(rows(),valid);
+  }
+  if(phase==='fresh')assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'reserved'});
+  else if(phase==='reserved')assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+  else {
+   assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'delivered'});
+   assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+  }
+ }
+ assert.equal(calls,2);
+});
