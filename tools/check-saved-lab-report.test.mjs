@@ -111,3 +111,29 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI distinguishes initial transport BOM from BOM in JSON or exit sidecar',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-bom-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const bom=Buffer.from([0xef,0xbb,0xbf]),space=Buffer.from(' ');
+ const report=Buffer.from(JSON.stringify({...record(),diagnostic:'a\ufeffb'}));
+ const canonical=Buffer.from('0\r\n');
+ for(const [bytes,status,ok] of [
+  [report,canonical,true],
+  [Buffer.concat([bom,report]),canonical,true],
+  [Buffer.concat([bom,bom,report]),canonical,false],
+  [Buffer.concat([space,bom,report]),canonical,false],
+  [Buffer.concat([report,bom]),canonical,false],
+  [report,Buffer.concat([bom,canonical]),false],
+  [Buffer.concat([bom,report]),Buffer.concat([bom,canonical]),false],
+ ]){
+  writeFileSync(file,bytes);writeFileSync(side,status);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,ok?0:1,result.stderr);
+  if(ok)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/Saved lab report not accepted:/);}
+  assert.deepEqual(readFileSync(file),bytes);assert.deepEqual(readFileSync(side),status);
+ }
+});
