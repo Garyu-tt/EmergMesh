@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {requireWal} from './sqlite-wal.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -69,6 +70,9 @@ if(process.argv[2]==='race-child'){
   }finally{s.close();process.disconnect()}
  });
  process.send('ready');
+}else if(process.argv[2]==='wal-child'){
+ const db=new DatabaseSync(process.argv[3]);
+ try{requireWal(db)}finally{db.close()}
 }else if(process.argv[2]==='open-child'){
  const s=new ControlStore(process.argv[3],handlers);
  console.log(s.snapshot().revision);
@@ -380,6 +384,37 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(await Promise.all(Array.from({length:4},open)),['0','0','0','0']);
   const db=inspect(t,path);
   assert.deepEqual(meta(db),[0x454d4347,2]);
+  assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
+  const path=fixture(t);
+  const initial=new ControlStore(path,handlers);
+  initial.close();
+  const reader=new DatabaseSync(path);
+  try{
+   assert.equal(reader.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   reader.exec('BEGIN');
+   // A real read starts the transaction and keeps its shared lock until
+   // the child exits. Exercise the actual post-validation helper so
+   // the fixture cannot get stuck earlier at the schema transaction.
+   assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+   const mark=performance.now();
+   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'wal-child',path],{
+    encoding:'utf8',timeout:10000,windowsHide:true,
+   });
+   assert.ifError(child.error);
+   assert.equal(child.status,1,child.stderr);
+   assert.match(child.stderr,/database is locked/);
+   assert.match(child.stderr,/at requireWal\b/);
+   // Leave margin for clock/scheduler variance; catch an immediate BUSY.
+   assert.ok(performance.now()-mark>=4000,'WAL returned BUSY without its wait budget');
+   assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   reader.exec('ROLLBACK');
+  }finally{reader.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  const db=inspect(t,path);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
