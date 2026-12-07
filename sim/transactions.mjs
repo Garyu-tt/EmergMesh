@@ -16,9 +16,9 @@ function prepare(store,req,apply){
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
- const state=copy(store.state);let output;
- try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:copy(state),result:copy(output)}
+ const state=copy(store.state);let output,preparedState,preparedResult;
+ try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state);preparedState=copy(state);preparedResult=copy(output)}catch{return {ok:false,reason:"transition_failed"}}
+ return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:preparedState,result:preparedResult}
 }
 
 function commit(store,p,fault="none"){
@@ -96,6 +96,16 @@ function runFaultTests(){
   check("commit uses prepared snapshot",commit(q,plan).ok&&q.state.nested.value===2&&q.state.items.length===1&&q.state.items[0].value===3&&q.operations[0].result.nested.value===4);
   retained.nested.value=100;output.nested.value=100;
   check("committed state and receipt remain isolated",q.state.nested.value===2&&q.operations[0].result.nested.value===4);
+ }
+
+ // Copy failure must be reported during preparation, not leak a partial plan.
+ {
+  const q=createStore({value:1});let reads=0;
+  const rejected=prepare(q,request("copy-failure","test",{},0),state=>{
+   Object.defineProperty(state,"value",{enumerable:true,get(){if(++reads>1)throw Error("snapshot unavailable");return 2}});
+   return {ok:true};
+  });
+  check("snapshot failure is a rejected transition",!rejected.ok&&rejected.reason==="transition_failed"&&q.revision===0&&q.state.value===1&&q.operations.length===0&&q.outbox.length===0);
  }
  return tests;
 }
