@@ -422,7 +422,12 @@ test('malformed verifier grants cannot authorize historical freeze or thaw repla
   {...valid,grants:new Proxy(valid.grants,{get:trap,getOwnPropertyDescriptor:trap})},
   {...valid,grants:[...limit.grants,valid.grants[0]]},
   Object.defineProperty({...valid},'id',{enumerable:true,get:trap}),
-  revoked.proxy
+  revoked.proxy,
+  // Only enumerable own data fields participate in the verified identity.
+  ...['id','tenant','grants'].map(key=>Object.defineProperty({...valid},key,{enumerable:false})),
+  ...['kind','workspaceId'].map(key=>({...valid,grants:[...valid.grants,
+   Object.defineProperty({...valid.grants[0]},key,{enumerable:false})]})),
+  {...valid,grants:Object.defineProperty([...valid.grants],'1',{enumerable:false})}
  ];
  let current=api;
  for(let phase=0;phase<2;phase++){
