@@ -36,8 +36,32 @@ function canonical(v){
 }
 // JSON.parse accepts exponent overflow as +/-Infinity, which the canonical
 // writer rejects. Refuse those persisted values before accepting a database.
+// JSON.parse silently chooses the last value for a repeated property. Check
+// decoded key identity after syntax validation, without recursion or a reviver.
+// Each object owns its own key set; arrays only delimit nested scopes.
+function rejectDuplicateKeys(text){
+ const scopes=[];
+ for(let i=0;i<text.length;i++){
+  const ch=text[i];
+  if(ch==='{')scopes.push(new Set());
+  else if(ch==='[')scopes.push(null);
+  else if(ch==='}'||ch===']')scopes.pop();
+  else if(ch==='"'){
+   const start=i++;
+   while(text[i]!=='"'){if(text[i]==='\\')i++;i++}
+   let next=i+1;
+   while(next<text.length&&' \t\r\n'.includes(text[next]))next++;
+   if(text[next]===':'){
+    const keys=scopes.at(-1),key=JSON.parse(text.slice(start,i+1));
+    if(keys.has(key))throw Error('invalid_json');
+    keys.add(key);
+   }
+  }
+ }
+}
 function parseDurableJson(text){
  const decoded=JSON.parse(text);
+ rejectDuplicateKeys(text);
  // A reviver recursively visits every value and can overflow the JS call
  // stack even for finite JSON that the writer successfully serialized.
  const pending=[decoded];
