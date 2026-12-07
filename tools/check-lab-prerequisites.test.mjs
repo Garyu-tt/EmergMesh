@@ -271,6 +271,7 @@ test('Git probe removes initialized repositories after format verification',{ski
   ['process.exitCode=19','sha256-format-exit-19'],
   ['process.kill(process.pid,"SIGTERM")','sha256-format-signal-SIGTERM'],
   ['process.stdout.write("x".repeat(131072))','sha256-format-ENOBUFS'],
+  ['process.on("SIGTERM",()=>{});setTimeout(()=>{},8000);','sha256-format-ETIMEDOUT'],
   ['console.log("sha1")','sha256-format-mismatch'],
   ['console.log("sha256")',null]
  ]){
