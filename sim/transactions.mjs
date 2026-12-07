@@ -81,6 +81,19 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ // A delivery ID identifies one immutable event across all tenants.
+ const deliveryInbox=[],delivery={id:"delivery-a",tenant:"t1",revision:7,kind:"move"};
+ check("consumer initially records event",consume(deliveryInbox,delivery));
+ const expectedDelivery=copy(deliveryInbox);
+ for(const [field,value] of [["revision",8],["tenant","t2"],["kind","freeze"]]){
+  check("consumer rejects conflicting "+field,!consume(deliveryInbox,{...delivery,[field]:value}));
+  check("consumer conflict preserves inbox "+field,canonical(deliveryInbox)===canonical(expectedDelivery));
+ }
+ check("consumer accepts exact retry after conflicts",consume(deliveryInbox,{...delivery})&&canonical(deliveryInbox)===canonical(expectedDelivery));
+ const secondDelivery={...delivery,id:"delivery-b",tenant:"t2"};
+ check("consumer accepts distinct cross-tenant delivery",consume(deliveryInbox,secondDelivery)&&deliveryInbox.length===2);
+ delivery.kind="changed";secondDelivery.tenant="changed";
+ check("consumer retains original event fields",canonical(deliveryInbox)===canonical([...expectedDelivery,{id:"delivery-b",tenant:"t2",revision:7,kind:"move"}]));
  return tests;
 }
 
