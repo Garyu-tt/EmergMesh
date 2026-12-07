@@ -1013,7 +1013,11 @@ if(process.argv[2]==='race-child'){
      ['outbox','DELETE FROM outbox WHERE id=NEW.id; DELETE FROM operations WHERE id=NEW.id'],
      ...['operations','outbox'].flatMap(table=>[
       [table,'UPDATE control_state SET payload=CAST(payload AS BLOB) WHERE id=1','command_state_inconsistent'],
-      [table,'UPDATE control_state SET payload=payload||char(0) WHERE id=1','command_state_inconsistent']
+      [table,'UPDATE control_state SET payload=payload||char(0) WHERE id=1','command_state_inconsistent'],
+      [table,"UPDATE control_state SET payload='{}' WHERE id=1",'command_state_inconsistent'],
+      [table,'UPDATE control_state SET revision=revision-1 WHERE id=1','command_state_inconsistent'],
+      [table,'DELETE FROM control_state WHERE id=1','command_state_inconsistent'],
+      [table,"UPDATE control_state SET payload=payload||' ' WHERE id=1",'command_state_inconsistent']
      ])
     ]){
      db.exec('CREATE TRIGGER command_journal_fault AFTER INSERT ON '+table+' BEGIN '+sql+'; END;');
