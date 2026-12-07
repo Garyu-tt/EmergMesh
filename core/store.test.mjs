@@ -513,13 +513,15 @@ if(process.argv[2]==='race-child'){
   try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
  });
  // Reject ambiguous persisted object keys before migration or replay.
- for(const version of [1,2])for(const target of ['state','result'])
+ for(const version of [0,1,2])for(const target of ['state','result'])
  for(const [name,payload,accepted] of [
   ['root','{"ok":false,"ok":true}',false],
   ['escaped','{"ok":true,"x":{"a":1,"\\u0061":2}}',false],
   ['array','{"ok":true,"x":[{"😀":1,"\\ud83d\\ude00":2}]}',false],
   ['prototype','{"ok":true,"x":{"__proto__":1,"\\u005f_proto__":2}}',false],
   ['empty','{"ok":true,"x":{"":1,"":2}}',false],
+  ['nul','{"ok":true,"x":{"\\u0000a":1,"\\u0000\\u0061":2}}',false],
+  ['distinct-identities','{"ok":true,"x":{"a":1,"A":2,"é":3,"e\\u0301":4,"":5,"\\u0000":6}}',true],
   ['distinct','{"ok":true,"x":[{"a":1},{"a":2}],"a":{"a":3},"note":"{\\"a\\":1,\\"a\\":2}"}',true]
  ])test('v'+version+' durable '+target+' duplicate-key '+name,t=>{
   const path=fixture(t);
@@ -530,9 +532,9 @@ if(process.argv[2]==='race-child'){
   const db=new DatabaseSync(path);
   try{
    db.exec('PRAGMA journal_mode=DELETE');
-   if(version===1){
+   if(version!==2){
     legacy(db);
-    db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+    if(version===1)db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
     const args={epoch:1,fenced:true,target:'n2',workspace:'w'};
     const hash=createHash('sha256').update(JSON.stringify({actor:'admin',args,kind:'move',tenant:'t1'})).digest('hex');
     db.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
