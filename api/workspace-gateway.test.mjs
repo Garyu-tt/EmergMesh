@@ -418,8 +418,20 @@ test('exhausted active workspace refuses fresh freeze but permits authorized his
   assert.deepEqual(await current.handle(ctxA,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[active]});
   assert.deepEqual(counts(),[2,2]);
   assert.deepEqual(outboxKinds(),[F,T]);
+  // Existing request IDs bind the kind and epoch, even when no new epoch is possible.
+  for(const altered of [{...first,kind:T},{...thaw,kind:F},
+    {...first,expectedEpoch:max},{...thaw,expectedEpoch:max}])
+   assert.deepEqual(await current.handle(ctxA,altered),conflict);
+  // Independently revoke each write grant, retain the other, and restore it.
+  for(const [request,other,result,otherResult] of [[first,thaw,inactive,active],[thaw,first,active,inactive]]){
+   grants.set(ctxA,who('red','a',[G,other.kind]));
+   assert.deepEqual(await current.handle(ctxA,request),denial);
+   assert.deepEqual(await current.handle(ctxA,other),{ok:true,replayed:true,workspace:otherResult});
+   grants.set(ctxA,who('red','a',[G,F,T]));
+   assert.deepEqual(await current.handle(ctxA,request),{ok:true,replayed:true,workspace:result});
+  }
+  assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:active});
+  assert.deepEqual(counts(),[2,2]);
+  assert.deepEqual(outboxKinds(),[F,T]);
  }
- grants.set(ctxA,who('red','a',[G,T]));
- assert.deepEqual(await current.handle(ctxA,first),denial);
- assert.deepEqual(counts(),[2,2]);
 });
