@@ -16,6 +16,7 @@ function prepare(store,req,apply){
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ if(store.revision===Number.MAX_SAFE_INTEGER)return {ok:false,reason:"revision_exhausted"};
  const state=copy(store.state);let output;
  try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
  return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
@@ -26,6 +27,7 @@ function commit(store,p,fault="none"){
  const prior=store.operations.find(x=>x.id===p.id);
  if(prior)return prior.fingerprint===p.fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(p.baseRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ if(store.revision===Number.MAX_SAFE_INTEGER)return {ok:false,reason:"revision_exhausted"};
  if(fault==="before_commit")return {ok:false,reason:"crash_before_commit"};
  const revision=store.revision+1;
  const next={revision,state:copy(p.state),operations:[...store.operations,{id:p.id,fingerprint:p.fingerprint,result:copy(p.result),revision}],outbox:[...store.outbox,{id:p.id,tenant:p.tenant,kind:p.kind,revision,delivered:false}]};
@@ -81,6 +83,21 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ const exhausted=createStore({counter:0});exhausted.revision=Number.MAX_SAFE_INTEGER-1;
+ let applied=0;
+ const last=request("last-revision","test",{},exhausted.revision);
+ const increment=state=>{applied++;state.counter++;return {ok:true,counter:state.counter}};
+ const lastPlan=prepare(exhausted,last,increment);
+ check("last safe revision can be prepared",lastPlan.ok&&applied===1);
+ check("last safe revision can commit",commit(exhausted,lastPlan).revision===Number.MAX_SAFE_INTEGER);
+ const before=JSON.stringify(exhausted);
+ const next=request("overflow","test",{},exhausted.revision);
+ check("exhausted revision refuses prepare before handler",prepare(exhausted,next,increment).reason==="revision_exhausted"&&applied===1);
+ check("exhausted revision refuses commit even with a matching plan",commit(exhausted,{...lastPlan,id:next.id,baseRevision:exhausted.revision}).reason==="revision_exhausted");
+ check("historical prepare replays at exhaustion",prepare(exhausted,last,increment).replayed===true&&applied===1);
+ check("historical commit replays at exhaustion",commit(exhausted,lastPlan).replayed===true);
+ check("changed historical request still conflicts at exhaustion",prepare(exhausted,{...last,args:{other:true}},increment).reason==="id_conflict");
+ check("exhaustion leaves all simulated durable fields unchanged",JSON.stringify(exhausted)===before);
  return tests;
 }
 
