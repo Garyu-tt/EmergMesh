@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {isProxy} from 'node:util/types';
+import {isNativeError,isProxy} from 'node:util/types';
 import {resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -23,13 +23,27 @@ const stages=[
 export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
+// Extract only primitive diagnostics from a native error. Never invoke hooks.
+function snapshotStageError(value){
+ const fallback={message:'invalid stage error'};
+ if(!value||typeof value!=='object'||isProxy(value)||!isNativeError(value))return fallback;
+ const diagnostic={message:'stage launch failed'};
+ for(const key of ['code','message']){
+  const desc=Object.getOwnPropertyDescriptor(value,key);
+  if(!desc)continue;
+  if(!Object.hasOwn(desc,'value')||typeof desc.value!=='string')return fallback;
+  diagnostic[key]=desc.value;
+ }
+ return diagnostic;
+}
+
 // Snapshot only own data fields of the synchronous adapter record; never run its getters.
 function normalizeStageResult(result){
- const invalid=()=>({status:null,error:Error('invalid stage result')});
+ const invalid=()=>({status:null,error:{message:'invalid stage result'}});
  if(!result||typeof result!=='object'||isProxy(result)||Array.isArray(result))return invalid();
  const proto=Object.getPrototypeOf(result);
  if(proto!==Object.prototype&&proto!==null)return invalid();
- const snapshot={};
+ const snapshot=Object.create(null);
  for(const key of ['status','error','signal']){
   const desc=Object.getOwnPropertyDescriptor(result,key);
   if(!desc){if(key==='status')return invalid();continue;}
@@ -37,6 +51,8 @@ function normalizeStageResult(result){
   snapshot[key]=desc.value;
  }
  if(snapshot.status===null?!snapshot.error&&!snapshot.signal:!Number.isSafeInteger(snapshot.status)||snapshot.status<0)return invalid();
+ if(snapshot.signal!=null&&(typeof snapshot.signal!=='string'||!snapshot.signal))return invalid();
+ if(snapshot.error!=null)snapshot.error=snapshotStageError(snapshot.error);
  return snapshot;
 }
 
@@ -52,7 +68,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   const started=now();
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
-  catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
+  catch(cause){result={status:null,error:cause!=null?cause:Error('stage runner threw')};}
   result=normalizeStageResult(result);
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));

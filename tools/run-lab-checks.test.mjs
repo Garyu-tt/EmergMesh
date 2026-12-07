@@ -294,3 +294,25 @@ test('stage result must be an own-data record without proxy or accessor hooks',(
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
  }
 });
+
+test('nested stage diagnostics never invoke hooks and always report failure',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected diagnostic hook')};
+ const badError=()=>Object.defineProperty(Error('x'),'code',{get:touch});
+ const badMessage=()=>Object.defineProperty(Error('x'),'message',{get:touch});
+ const badProxy=()=>new Proxy(Error('x'),{get:touch,getPrototypeOf:touch,getOwnPropertyDescriptor:touch});
+ const badValue=()=>({[Symbol.toPrimitive]:touch,toString:touch});
+ const revoked=()=>{const p=Proxy.revocable(Error('x'),{});p.revoke();return p.proxy;};
+ const cases=[()=>({status:null,error:badError()}),()=>({status:null,error:badMessage()}),()=>({status:null,error:badProxy()}),()=>({status:null,error:revoked()}),()=>({status:null,error:Object.assign(Error('x'),{code:badValue()})}),()=>({status:null,error:Object.assign(Error('x'),{message:badValue()})}),()=>({status:null,signal:badValue()}),()=>({status:0,signal:false}),()=>{throw badProxy()},()=>{throw revoked()},()=>{throw badMessage()},()=>{throw badValue()}];
+ for(let index=0;index<7;index++)for(const make of cases){
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?make():{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(hooks,0);assert.equal(reports.length,1);assert.equal(errors.length,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+ }
+ for(const [make,kind] of [[()=>({status:null,error:Object.assign(Error('timed out'),{code:'ETIMEDOUT'})}),'timeout'],[()=>({status:null,signal:'SIGTERM'}),'signal'],[()=>{throw Error('launch')},'launch']]){
+  const reports=[];assert.equal(runAcceptance({runStage:make,log:()=>{},error:()=>{},report:r=>reports.push(r)}),1);assert.equal(reports[0].stages[0].failureKind,kind);
+ }
+ assert.equal(runAcceptance({runStage:()=>({status:0,signal:null,error:undefined}),log:()=>{}}),0);
+});
