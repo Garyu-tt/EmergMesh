@@ -1,8 +1,8 @@
 // R19/P0 isolated synthetic rehearsal, not an access resolver or live evidence.
 // Dependencies are supplied by a trusted fixture; no discovery or network I/O.
 // Missing/unknown dependencies fail closed; rollback: remove this lab module.
-export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailures=false,includeHostGatewayFailures=false}={}) {
- if(typeof includeGatewayFailures!=='boolean'||typeof includeHostGatewayFailures!=='boolean')throw Error('invalid_fixture');
+export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailures=false,includeHostGatewayFailures=false,includeSharedGatewayFailures=false}={}) {
+ if(typeof includeGatewayFailures!=='boolean'||typeof includeHostGatewayFailures!=='boolean'||typeof includeSharedGatewayFailures!=='boolean')throw Error('invalid_fixture');
  const kinds=new Set(['host','network','power','dns','identity','storage','core','online-vault','other']);
  const validId=x=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(x);
  if(!Array.isArray(domains)||domains.length>64||!Array.isArray(gateways)||gateways.length>32)throw Error('invalid_fixture');
@@ -43,5 +43,8 @@ export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailur
  // Optional host/process pairs: retain redundant pairs as explicit controls.
  // Three hosts x at most 32 gateway processes bounds this addition to 96 rows.
  if(includeHostGatewayFailures)for(const host of hosts)for(const g of paths)rows.push(evaluate([host],g.id));
+ // Optional non-host domain/process pairs; exclude always-unavailable online authorities.
+ // At most (64 - 3) * 32 additional rows, in existing domain and path order.
+ if(includeSharedGatewayFailures)for(const id of [...byId.keys()].sort())if(!hosts.includes(id)&&!forbidden.includes(id))for(const g of paths)rows.push(evaluate([id],g.id));
  return rows;
 }
