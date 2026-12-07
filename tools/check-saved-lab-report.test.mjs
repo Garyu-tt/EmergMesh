@@ -153,3 +153,36 @@ test('CLI scopes decoded duplicate keys to each JSON object, including diagnosti
   }
  }
 });
+
+test('CLI retains decoded key scope through deeply nested diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-deep-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const prefix=JSON.stringify(record()).slice(0,-1)+',"diagnostics":';
+ writeFileSync(side,'0\r\n');
+ for(const depth of [1,512,1800]){
+  const wrap=leaf=>'{"x":['.repeat(depth)+leaf+']}'.repeat(depth);
+  const valid=wrap('{"x":1}');
+  for(const [fragment,accepted] of [
+   [valid,true],
+   [wrap('{"x":1,"\\u0078":2}'),false],
+   [valid.slice(0,-1)+',"\\u0078":2}',false],
+   ['{"left":'+valid+',"right":{"x":2}}',true],
+  ]){
+   const source=prefix+fragment+'}';
+   assert.ok(Buffer.byteLength(source)<=16_384);
+   assert.doesNotThrow(()=>JSON.parse(source));
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,accepted?0:1,result.stderr);
+   if(accepted){
+    assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   }else{
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,/duplicate report key/);
+   }
+   assert.deepEqual(readFileSync(file),Buffer.from(source));
+   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  }
+ }
+});
