@@ -156,3 +156,38 @@ test('host-domain cross-product is bounded and excludes permanently unavailable 
  assert.ok(rows.every(x=>x.operator.length===0&&x.agent.length===0));
  for(const invalid of [1,null,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeHostDomainFailures:invalid}),/invalid_fixture/);
 });
+
+test('all eight recovery modes agree with a bounded independent scenario oracle',function(){
+ const hosts=['h1','h2','h3'],other=Array.from({length:59},(_,i)=>'d'+String(i).padStart(2,'0'));
+ const forbidden=['core','vault'];
+ const f={domains:[...hosts.map(id=>({id,kind:'host'})),...other.map(id=>({id,kind:'network'})),{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],
+  gateways:Array.from({length:32},(_,i)=>({id:'g'+String(i).padStart(2,'0'),host:hosts[i%3],operator:!!(i&1),agent:!!(i&2),
+   dependencies:[hosts[i%3],other[i],other[i+27],...(i%5===0?['core']:i%7===0?['vault']:[])]}))};
+ const before=JSON.stringify(f);
+ for(let mask=0;mask<8;mask++){
+  const options={includeGatewayFailures:!!(mask&1),includeHostGatewayFailures:!!(mask&2),includeHostDomainFailures:!!(mask&4)};
+  const rows=rehearseRecoveryAccess(f,options);
+  const expected=new Map();
+  const add=(domains,gateway)=>{
+   const failed=[...domains,...forbidden].sort();
+   const reachable=f.gateways.filter(g=>g.id!==gateway&&!g.dependencies.some(d=>failed.includes(d)));
+   const row={failed,operator:reachable.filter(g=>g.operator).map(g=>g.id).sort(),agent:reachable.filter(g=>g.agent).map(g=>g.id).sort()};
+   if(gateway!==undefined)row.failedGateway=gateway;
+   expected.set(JSON.stringify([failed,gateway??null]),row);
+  };
+  for(let bits=0;bits<8;bits++)add(hosts.filter((_,i)=>bits&(1<<i)));
+  for(const d of other)add([d]);
+  if(mask&1)for(const g of f.gateways)add([],g.id);
+  if(mask&2)for(const h of hosts)for(const g of f.gateways)add([h],g.id);
+  if(mask&4)for(const h of hosts)for(const d of other)add([h,d]);
+  assert.equal(rows.length,67+(mask&1?32:0)+(mask&2?96:0)+(mask&4?177:0));
+  assert.equal(expected.size,rows.length);
+  for(const row of rows){
+   const key=JSON.stringify([row.failed,row.failedGateway??null]);
+   assert.deepEqual(row,expected.get(key));assert.ok(expected.delete(key));
+  }
+  assert.equal(expected.size,0);
+  assert.deepEqual(rehearseRecoveryAccess({domains:[...f.domains].reverse(),gateways:[...f.gateways].reverse()},options),rows);
+  assert.equal(JSON.stringify(f),before);
+ }
+});
