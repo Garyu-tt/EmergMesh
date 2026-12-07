@@ -89,6 +89,40 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('command envelope validation precedes policy even for completed replay',t=>{
+  const path=fixture(t);
+  let policy=0,transitions=0,reads=0;
+  const command=()=>({id:'envelope',kind:'set',expectedRevision:0,args:{value:7}});
+  const s=new ControlStore(path,{initial:{value:0},authorize:()=>{policy++;return true},transition:(state,kind,args)=>{transitions++;state.value=args.value;return {ok:true}}});
+  cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const checkBad=()=>{
+   const before=s.snapshot(),pending=s.pending(),calls=[policy,transitions],stored=rows();
+   for(const key of ['id','kind','expectedRevision','args']){
+    const missing=command();delete missing[key];
+    const accessor=command();Object.defineProperty(accessor,key,{get(){reads++;return command()[key]}});
+    for(const bad of [missing,accessor]){
+     assert.deepEqual(s.execute(actor,bad),{ok:false,reason:key==='args'?'invalid_payload':'invalid'});
+     assert.deepEqual(s.snapshot(),before);assert.deepEqual(s.pending(),pending);
+     assert.deepEqual(rows(),stored);assert.deepEqual([policy,transitions],calls);assert.equal(reads,0);
+    }
+   }
+   const transparent=new Proxy(command(),{});
+   assert.deepEqual(s.execute(actor,transparent),{ok:false,reason:'invalid'});
+   assert.deepEqual(s.snapshot(),before);assert.deepEqual(s.pending(),pending);
+   assert.deepEqual(rows(),stored);assert.deepEqual([policy,transitions],calls);
+  };
+  checkBad();
+  const frozen=command();Object.defineProperty(frozen,'unrelated',{get(){reads++;throw Error('unexpected metadata read')}});
+  Object.freeze(frozen.args);Object.freeze(frozen);
+  assert.equal(s.execute(actor,frozen).revision,1);assert.deepEqual([policy,transitions],[1,1]);assert.equal(reads,0);
+  checkBad();
+  const committed=rows();
+  assert.equal(s.execute(actor,frozen).replayed,true);assert.deepEqual([policy,transitions],[2,1]);assert.equal(reads,0);
+  assert.deepEqual(s.snapshot(),{revision:1,state:{value:7}});assert.equal(s.pending().length,1);
+  assert.deepEqual(rows(),committed);
+ });
  test('command envelope refuses accessors, proxies and inherited fields without replay or mutation',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   const tables=['control_state','operations','outbox','delivery_receipts'];
