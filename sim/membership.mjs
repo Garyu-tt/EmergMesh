@@ -25,7 +25,7 @@ function join(p,request,now){
  t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(capabilityData)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
-function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
+function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||!ownProofMatches(evidence,{checksPassed:true,identity:n.identity}))return false;n.state="ready";n.fresh=true;p.revision++;return true}
 
 function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for(const k of Object.keys(a))a[k]+=w.resources[k];return a},{ram:0,cpu:0,disk:0,gpu:0})}
 
@@ -59,7 +59,7 @@ function schedule(p,w){
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
 
-// A relocation proof must contain its own data fields, never inherited
+// Lifecycle and relocation proofs must contain their own data fields, never inherited
 // confirmations or accessor-produced values.
 function ownProofMatches(proof,expected){
  if(!proof||typeof proof!=="object"||Array.isArray(proof))return false;
@@ -72,7 +72,7 @@ function ownProofMatches(proof,expected){
 
 function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.nodes.find(n=>n.id===target);if(!canAdvance(p)||p.quorum!==true||!w||!n||w.node===target||!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch>=Number.MAX_SAFE_INTEGER||!eligible(p,w,n)||!ownProofMatches(proof,{workload:id,source:w.node,epoch:w.epoch,sourceStopped:true,stateVerified:true}))return false;w.node=target;w.epoch++;p.revision++;return true}
 
-function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
+function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||!ownProofMatches(evidence,{lastCopySafe:true,identityRevoked:true}))return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
 function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);const voterIds=new Set(p.voters);const readyVoterDomains=new Set(ready.filter(n=>voterIds.has(n.id)).map(n=>n.domain));return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum===true,controlRedundancy:p.quorum===true&&readyVoterDomains.size>=3?"candidate":"not_guaranteed"}}
 
@@ -361,6 +361,36 @@ function runMembershipTests(){
  }
  check("valid retry after malformed join",join(q,valid,1)&&q.revision===1&&q.nodes.length===1&&q.invites[0].used);
 
+ }
+
+ // Readiness and retirement confirmations must be own data, just like relocation.
+ {
+  const q=createPool(),request=req(93);
+  check("lifecycle evidence fixture",invite(q,request.invite,["compute"],100)&&join(q,request,1));
+  for(const [stage,expected,act] of [
+   ["ready",{checksPassed:true,identity:request.identity},e=>ready(q,request.id,e)],
+   ["retire",{lastCopySafe:true,identityRevoked:true},e=>retire(q,request.id,e)]
+  ]){
+   if(stage==="retire")check("lifecycle drain",beginDrain(q,request.id));
+   const before=JSON.stringify(q);
+   for(const key of Object.keys(expected)){
+    for(const mode of ["missing","inherited","accessor","wrong"]){
+     let reads=0;
+     const evidence={...expected};
+     if(mode==="missing")delete evidence[key];
+     if(mode==="inherited"){delete evidence[key];Object.setPrototypeOf(evidence,{[key]:expected[key]});}
+     if(mode==="accessor")Object.defineProperty(evidence,key,{get(){reads++;return expected[key];}});
+     if(mode==="wrong")evidence[key]=typeof expected[key]==="boolean"?1:"wrong";
+     check(stage+" rejects "+mode+" "+key,!act(evidence)&&reads===0&&JSON.stringify(q)===before);
+    }
+   }
+   for(const bad of [null,undefined,false,42,Object.assign([],expected)])
+    check(stage+" rejects malformed evidence "+String(bad),!act(bad)&&JSON.stringify(q)===before);
+   const good=Object.create(null);
+   for(const [key,value] of Object.entries(expected))Object.defineProperty(good,key,{value});
+   const revision=q.revision;
+   check(stage+" accepts frozen own data",act(Object.freeze(good))&&q.revision===revision+1&&q.nodes[0].state===(stage==="ready"?"ready":"retired")&&q.nodes[0].fresh===(stage==="ready"));
+  }
  }
  return tests
 }
