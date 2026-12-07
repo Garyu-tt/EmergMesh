@@ -424,6 +424,16 @@ test('malformed verifier grants cannot authorize historical freeze or thaw repla
   Object.defineProperty({...valid},'id',{enumerable:true,get:trap}),
   revoked.proxy
  ];
+ // Hidden own data fields are not wire fields, even when their values are valid.
+ const hidden=(record,key)=>Object.defineProperty({...record},key,{enumerable:false});
+ for(const key of ['id','tenant','grants'])bad.push(hidden(valid,key));
+ for(const key of ['kind','workspaceId'])
+  bad.push({...valid,grants:[...valid.grants,hidden(valid.grants[0],key)]});
+ const indexed=[...valid.grants];
+ Object.defineProperty(indexed,'2',{enumerable:false});
+ bad.push({...valid,grants:indexed});
+ // Read-only enumerable data remains valid; it is not an accessor.
+ const frozenLimit=Object.freeze({...limit,grants:Object.freeze(limit.grants.map(g=>Object.freeze({...g})))});
  let current=api;
  for(let phase=0;phase<2;phase++){
   if(phase){close(current);current=reopen()}
@@ -434,7 +444,7 @@ test('malformed verifier grants cannot authorize historical freeze or thaw repla
    assert.deepEqual(outboxKinds(),[F,T]);
   }
   assert.equal(reads,0);
-  grants.set(ctxA,limit);
+  grants.set(ctxA,frozenLimit);
   assert.deepEqual(await current.handle(ctxA,frozen),applied(8,false,true));
   assert.deepEqual(await current.handle(ctxA,thaw),applied(9,true,true));
   assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:at(9,true)});
