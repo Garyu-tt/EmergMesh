@@ -243,3 +243,30 @@ test('gateway pairs are unique, bounded and boolean-controlled',()=>{
  }
  for(const value of [0,null,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeGatewayPairFailures:value}),/invalid_fixture/);
 });
+
+test('all outage switches compose independently without duplicate scenario identities',()=>{
+ const f={domains:[{id:'h1',kind:'host'},{id:'h2',kind:'host'},{id:'h3',kind:'host'},
+  {id:'dns',kind:'dns'},{id:'power',kind:'power'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],gateways:[
+  {id:'dns',host:'h1',operator:true,agent:false,dependencies:['h1','power']},
+  {id:'h2',host:'h2',operator:false,agent:true,dependencies:['h2','dns']},
+  {id:'both',host:'h3',operator:true,agent:true,dependencies:['h3']},
+  {id:'blocked',host:'h1',operator:true,agent:true,dependencies:['h1','core']}
+ ]};
+ const keys=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures'];
+ const baseline=rehearseRecoveryAccess(f),individual=keys.map(key=>rehearseRecoveryAccess(f,{[key]:true}).slice(baseline.length));
+ assert.deepEqual(individual.map(rows=>rows.length),[4,12,6,8,6]);
+ const before=structuredClone(f);
+ for(let mask=0;mask<32;mask++){
+  const options=Object.fromEntries(keys.map((key,i)=>[key,!!(mask&(1<<i))]));
+  const expected=baseline.concat(...individual.filter((_,i)=>mask&(1<<i)));
+  const actual=rehearseRecoveryAccess(f,options);
+  assert.deepEqual(actual,expected);
+  const ids=actual.map(row=>JSON.stringify([row.failed,row.failedGateway??null,row.failedGateways??null]));
+  assert.equal(new Set(ids).size,actual.length);
+  for(const row of actual)for(const role of ['operator','agent']){
+   const paths=f.gateways.filter(g=>g[role]&&!g.dependencies.some(d=>row.failed.includes(d))&&g.id!==row.failedGateway&&!row.failedGateways?.includes(g.id));
+   assert.deepEqual(row[role],paths.map(g=>g.id).sort());
+  }
+ }
+ assert.deepEqual(f,before);
+});
