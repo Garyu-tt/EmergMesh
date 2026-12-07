@@ -1,9 +1,12 @@
 function createAccessState(){
 return {devices:[{id:"vm-1",tenant:"t1",kind:"workspace",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"laptop-1",tenant:"t1",kind:"corporate",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"personal-1",tenant:"t1",kind:"personal",owner:"u1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"agent-vm",tenant:"t1",kind:"agent_workspace",owner:"a1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"vm-2",tenant:"t2",kind:"workspace",owner:"u2",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]}],grants:[],sessions:[],journal:[]}}
 
+// A scope is a list of exact values, never a substring or a custom includes method.
+function scopeHas(scope,value){return Array.isArray(scope)&&Array.prototype.includes.call(scope,value)}
+
 function issueGrant(s,issuer,g,now){
 const d=s.devices.find(x=>x.id===g?.target);
-if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&issuer.actions?.includes(x)))return false;
+if(!d||issuer?.valid!==true||issuer.tenant!==d.tenant||issuer.canDelegate!==true||!scopeHas(issuer.targets,d.id)||!g.id||!g.task||!g.subject||!Array.isArray(g.actions)||!g.actions.length||!Number.isFinite(now)||!Number.isFinite(g.expires)||g.expires<=now||g.expires-now>900||s.grants.some(x=>x.id===g.id)||!g.actions.every(x=>d.capabilities.includes(x)&&scopeHas(issuer.actions,x)))return false;
 s.grants.push({...g,actions:[...new Set(g.actions)],tenant:d.tenant,epoch:d.epoch,revoked:false});return true}
 
 function authorize(s,subject,r,env){
@@ -13,7 +16,7 @@ if(subject?.valid!==true||!subject.id||!["human","agent"].includes(subject.kind)
 if(subject.tenant!==d.tenant||g.tenant!==d.tenant||g.subject!==subject.id||g.target!==d.id||g.task!==r.task||!g.actions.includes(r.action)||!d.capabilities.includes(r.action))return deny("scope");
 if(g.revoked||env.now>=g.expires||env.policyFresh!==true||env.targetVerified!==true||env.epoch!==d.epoch||g.epoch!==d.epoch||!d.online)return deny("stale_or_unavailable");
 if(subject.kind==="agent"&&env.agentIdentityVerified!==true)return deny("agent_identity");
-if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.task===r.task&&env.consent.session===r.session&&env.consent.actions?.includes(r.action)&&env.consent.expires>env.now))return deny("personal_consent");
+if(d.kind==="personal"&&!(env.consent?.active===true&&env.consent.owner===d.owner&&env.consent.target===d.id&&env.consent.subject===subject.id&&env.consent.task===r.task&&env.consent.session===r.session&&scopeHas(env.consent.actions,r.action)&&Number.isFinite(env.consent.expires)&&env.consent.expires>env.now))return deny("personal_consent");
 if(["screen","input"].includes(r.action)&&d.kind!=="agent_workspace"&&d.owner!==subject.id&&env.interactiveApproved!==true)return deny("interactive_approval");
 if(r.action==="repair"&&env.changeApproved!==true)return deny("change_approval");
 if(r.action==="input"&&s.sessions.some(x=>x.target===d.id&&x.id!==r.session&&x.active&&x.input))return deny("input_busy");
@@ -33,7 +36,7 @@ if(r.action==="input"&&!x.input)return {ok:false,reason:"input_session_required"
 s.journal.push({event:"authorized_action",session:x.id,target:x.target,subject:x.subject,task:x.task,action:r.action});return a}
 
 function revoke(s,issuer,id){
-const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!issuer.targets?.includes(g.target))return false;
+const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!==g.tenant||issuer.canDelegate!==true||!scopeHas(issuer.targets,g.target))return false;
 g.revoked=true;for(const x of s.sessions)if(x.grant===id)x.active=false;return true}
 
 function validateWorkspace(w){
@@ -42,6 +45,9 @@ return ["ram","cpu","disk","gpu"].every(k=>Number.isFinite(w.minimum?.[k])&&Numb
 
 function runAccessTests(){
 const s=createAccessState(),issuer={valid:true,tenant:"t1",canDelegate:true,targets:["vm-1","laptop-1","personal-1","agent-vm"],actions:["diagnose","repair","screen","input"]},agent={valid:true,id:"a1",tenant:"t1",kind:"agent"},env={now:10,policyFresh:true,targetVerified:true,epoch:1,agentIdentityVerified:true,interactiveApproved:true,changeApproved:true},g={id:"g1",target:"vm-1",subject:"a1",task:"ticket-1",actions:["diagnose","screen","input","repair"],expires:100},r={session:"s1",grant:"g1",target:"vm-1",task:"ticket-1",action:"input"};const tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
+for(const bad of ["vm-1-other",{includes:()=>true},42,null])check("malformed delegation target refused",!issueGrant(s,{...issuer,targets:bad},g,10));
+for(const bad of ["diagnose screen input repair extra",{includes:()=>true},42,null])check("malformed delegation actions refused",!issueGrant(s,{...issuer,actions:bad},g,10));
+check("malformed delegation creates no grants",s.grants.length===0);
 check("explicit scoped grant",issueGrant(s,issuer,g,10));
 check("cross tenant delegation denied",!issueGrant(s,issuer,{...g,id:"g2",target:"vm-2"},10));
 check("agent can open approved employee VM",openSession(s,agent,r,env).ok);
@@ -52,6 +58,7 @@ check("second input session denied",!openSession(s,agent,{...r,session:"s2"},env
 check("expired grant denied",!execute(s,agent,r,{...env,now:100}).ok);
 check("stale placement denied",!execute(s,agent,r,{...env,epoch:2}).ok);
 check("unverified agent denied",!execute(s,agent,r,{...env,agentIdentityVerified:false}).ok);
+for(const bad of ["vm-1-other",{includes:()=>true},42,null])check("malformed revocation target refused",!revoke(s,{...issuer,targets:bad},"g1")&&s.sessions[0].active&&!s.grants[0].revoked);
 check("revocation closes session",revoke(s,issuer,"g1")&&!execute(s,agent,r,env).ok);
 check("corporate laptop grant",issueGrant(s,issuer,{...g,id:"g3",target:"laptop-1"},10));
 check("corporate diagnostics independent of guest VM",openSession(s,agent,{...r,session:"s3",grant:"g3",target:"laptop-1",action:"diagnose"},env).ok);
@@ -59,7 +66,10 @@ check("personal grant",issueGrant(s,issuer,{...g,id:"g4",target:"personal-1",act
 const pr={...r,session:"s4",grant:"g4",target:"personal-1",action:"screen"};
 check("personal requires explicit consent",!openSession(s,agent,pr,env).ok);
 const consent={active:true,owner:"u1",target:"personal-1",subject:"a1",task:"ticket-1",session:"s4",actions:["screen"],expires:50};
+for(const bad of ["screenshot",{includes:()=>true},42,null])check("malformed consent scope refused",!openSession(s,agent,pr,{...env,consent:{...consent,actions:bad}}).ok);
+for(const bad of [Infinity,"50",NaN,10])check("malformed or expired consent refused",!openSession(s,agent,pr,{...env,consent:{...consent,expires:bad}}).ok);
 check("personal scoped consent",openSession(s,agent,pr,{...env,consent}).ok);
+check("malformed consent cannot continue session",!execute(s,agent,pr,{...env,consent:{...consent,actions:"screenshot"}}).ok);
 check("withdrawn consent blocks continued use",!execute(s,agent,pr,{...env,consent:{...consent,active:false}}).ok);
 check("own agent workspace grant",issueGrant(s,issuer,{...g,id:"g5",target:"agent-vm",actions:["input"]},10));
 check("agent workspace same session interface",openSession(s,agent,{...r,session:"s5",grant:"g5",target:"agent-vm"},env).ok);
