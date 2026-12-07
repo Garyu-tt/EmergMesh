@@ -106,6 +106,33 @@ function runFaultTests(){
   check("canonical identity rejects changed "+name,prepare(identityStore,{...original,...changed},applyIdentity).reason==="id_conflict");
  }
  check("all canonical identity replays preserve store and transition count",JSON.stringify(identityStore)===JSON.stringify(snapshot)&&calls===2);
+
+ // Returned nested results are disposable copies, never mutable journal aliases.
+ const copies=createStore({counter:0});
+ const cr={id:"copy",tenant:"t1",actor:"operator",kind:"test",expectedRevision:0,args:{}};
+ let copyCalls=0;
+ const applyCopy=state=>{copyCalls++;state.counter++;return {ok:true,detail:{items:[state.counter]}}};
+ const cp=prepare(copies,cr,applyCopy);
+ const committed=commit(copies,cp);
+ check("nested result committed",committed.ok&&committed.result.detail.items[0]===1);
+ const originalCopy=copy(copies);
+ committed.result.detail.items.push(99);
+ check("commit response is detached from journal",JSON.stringify(copies)===JSON.stringify(originalCopy));
+ const firstReplay=prepare(copies,cr,applyCopy);
+ check("prepare replay returns original result",firstReplay.replayed&&firstReplay.result.detail.items.length===1&&firstReplay.result.detail.items[0]===1);
+ firstReplay.result.detail.items[0]=77;
+ check("prepare replay result is detached",JSON.stringify(copies)===JSON.stringify(originalCopy));
+ const planReplay=commit(copies,cp);
+ check("commit replay returns original result",planReplay.replayed&&planReplay.result.detail.items[0]===1);
+ planReplay.result.detail.items[0]=66;
+ check("commit replay result is detached",JSON.stringify(copies)===JSON.stringify(originalCopy));
+ const later=prepare(copies,{...cr,id:"later",expectedRevision:1},applyCopy);
+ check("later independent operation commits",commit(copies,later).ok&&copies.revision===2&&copies.state.counter===2);
+ const reopenedCopies=copy(copies),laterSnapshot=copy(reopenedCopies);
+ const historical=prepare(reopenedCopies,cr,applyCopy);
+ check("historical nested result survives later operation and simulated reopen",historical.replayed&&historical.result.detail.items[0]===1&&historical.result.detail.items.length===1&&copyCalls===2);
+ historical.result.detail.items.pop();
+ check("historical replay cannot mutate reopened journal or outbox",JSON.stringify(reopenedCopies)===JSON.stringify(laterSnapshot));
  return tests;
 }
 
