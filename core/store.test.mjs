@@ -101,6 +101,38 @@ if(process.argv[2]==='race-child'){
   const s=new ControlStore(path,{...opts,initial:{values:[null,[]]}});cleanup.get(t).push(s);
   assert.deepEqual(s.snapshot(),{revision:0,state:{values:[null,[]]}});
  });
+ test('request envelope refuses accessor, inherited and proxy fields before policy or replay',t=>{
+  const path=fixture(t);let policies=0,transitions=0,getters=0;
+  const opts={initial:{},authorize:()=>{policies++;return true},transition:()=>{transitions++;return {ok:true}}};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const valid={id:'envelope',kind:'move',expectedRevision:0,args:{}};
+  const refuse=store=>{
+   const before=rows(),counts=[policies,transitions];
+   for(const key of Object.keys(valid)){
+    const reason=key==='args'?'invalid_payload':'invalid';
+    const getter={...valid};
+    Object.defineProperty(getter,key,{get(){getters++;return valid[key]}});
+    const inherited=Object.assign(Object.create({[key]:valid[key]}),valid);
+    delete inherited[key];
+    assert.deepEqual(store.execute(actor,getter),{ok:false,reason});
+    assert.deepEqual(store.execute(actor,inherited),{ok:false,reason});
+   }
+   const proxy=new Proxy(valid,{get(){getters++;throw Error('unexpected get')},getOwnPropertyDescriptor(){getters++;throw Error('unexpected descriptor')}});
+   const revoked=Proxy.revocable(valid,{});revoked.revoke();
+   for(const request of [proxy,revoked.proxy,null,[],false])
+    assert.deepEqual(store.execute(actor,request),{ok:false,reason:'invalid'});
+   assert.equal(getters,0);assert.deepEqual([policies,transitions],counts);assert.deepEqual(rows(),before);
+  };
+  refuse(s);
+  assert.deepEqual(s.execute(actor,valid),{ok:true,result:{ok:true},revision:1});
+  refuse(s);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  refuse(reopened);
+  assert.deepEqual(reopened.execute(actor,valid),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual([policies,transitions],[2,1]);assert.equal(reopened.pending().length,1);
+ });
  test('sparse request cannot collide with existing replay',t=>{
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
