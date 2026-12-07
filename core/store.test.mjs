@@ -89,6 +89,32 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('prototype-named JSON fields remain own data through durable replay',t=>{
+  const path=fixture(t);let calls=0;
+  const values=JSON.parse('{"constructor":{"prototype":{"polluted":true}},"__proto__":{"marker":1},"toString":"data"}');
+  const reordered=JSON.parse('{"toString":"data","__proto__":{"marker":1},"constructor":{"prototype":{"polluted":true}}}');
+  const different=JSON.parse('{"toString":"data","__proto__":{"marker":2},"constructor":{"prototype":{"polluted":true}}}');
+  const opts={authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;state.values=args.values;return {ok:true,values:args.values};
+  }};
+  const command={id:'proto-fields',kind:'check',expectedRevision:0,args:{values}};
+  const s=new ControlStore(path,{...opts,initial:{values}});
+  try{
+   assert.deepEqual(s.snapshot(),{revision:0,state:{values}});
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const snapshot=reopened.snapshot();
+  assert.deepEqual(snapshot,{revision:1,state:{values}});
+  assert.equal(Object.getPrototypeOf(snapshot.state.values),Object.prototype);
+  assert.equal(Object.hasOwn(snapshot.state.values,'__proto__'),true);
+  assert.deepEqual(reopened.execute(actor,{...command,args:{values:reordered}}),
+   {ok:true,replayed:true,result:{ok:true,values},revision:1});
+  assert.deepEqual(reopened.execute(actor,{...command,args:{values:different}}),{ok:false,reason:'id_conflict'});
+  assert.equal(calls,1);
+  assert.equal(reopened.pending().length,1);
+  assert.equal(Object.hasOwn(Object.prototype,'polluted'),false);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
