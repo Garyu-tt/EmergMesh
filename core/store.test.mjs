@@ -140,6 +140,42 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.pending().length,1);
   assert.deepEqual([policies,transitions],[2,1]);
  });
+ test('boxed primitive arguments cannot alias plain JSON replay or invoke coercion hooks',t=>{
+  const path=fixture(t);let policies=0,transitions=0,coercions=0;
+  const opts={initial:{},authorize:()=>{policies++;return true},transition:(state,kind,args)=>{
+   transitions++;state.values=args.values;return {ok:true,values:args.values};
+  }};
+  const command={id:'boxed',kind:'numeric',expectedRevision:0,args:{values:[false,0,'x']}};
+  const boxed=[new Boolean(false),new Number(0),new String('x'),Object(1n),Object(Symbol('x'))];
+  for(const value of boxed){
+   for(const name of ['toJSON','valueOf','toString'])
+    Object.defineProperty(value,name,{get(){coercions++;throw Error('unexpected coercion')}});
+  }
+  const invalid=boxed.flatMap(value=>[value,{values:[value]},{values:[{value}]}]);
+  for(let i=0;i<3;i++){
+   const values=[...command.args.values];values[i]=boxed[i];invalid.push({values});
+  }
+  const rows=db=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const refuse=(store,db)=>{
+   const before=rows(db),counts=[policies,transitions];
+   for(const args of invalid)
+    assert.deepEqual(store.execute(actor,{...command,args}),{ok:false,reason:'invalid_payload'});
+   assert.deepEqual(rows(db),before);assert.deepEqual([policies,transitions],counts);
+   assert.equal(coercions,0);
+  };
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);refuse(s,db);
+  const result={ok:true,values:[false,0,'x']};
+  assert.deepEqual(s.execute(actor,command),{ok:true,result,revision:1});
+  refuse(s,db);const durable=rows(db);
+  cleanup.get(t).pop().close();cleanup.get(t).pop().close();
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const reader=inspect(t,path);
+  assert.deepEqual(rows(reader),durable);refuse(reopened,reader);
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result,revision:1});
+  assert.deepEqual(rows(reader),durable);assert.deepEqual([policies,transitions],[2,1]);
+ });
  test('dense nested arrays preserve canonical identity without calling custom map',t=>{
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
