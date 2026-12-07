@@ -1249,8 +1249,11 @@ if(process.argv[2]==='race-child'){
   const opts={initial:{count:0},authorize:()=>true,transition:state=>{
    state.count++;
    if(target==='valid')return {ok:true,count:state.count};
-   const cycle=shape==='object'?{}:[];
-   if(shape==='object')cycle.self=cycle;else cycle.push(cycle);
+   const cycle=shape==='array'?[]:{};
+   if(shape==='object')cycle.self=cycle;
+   else if(shape==='array')cycle.push(cycle);
+   else if(shape==='mixed')cycle.child=[cycle];
+   else cycle.partner={cycle};
    if(target==='state'){state.extra=cycle;return {ok:true,count:state.count}}
    return {ok:true,count:state.count,extra:cycle};
   }};
@@ -1258,7 +1261,7 @@ if(process.argv[2]==='race-child'){
   const s=open(),db=inspect(t,path);
   const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
   const before=rows(),command={id:'cyclic-transition',kind:'count',expectedRevision:0,args:{}};
-  for(target of ['state','result'])for(shape of ['object','array']){
+  for(target of ['state','result'])for(shape of ['object','array','mixed','mutual']){
    assert.throws(()=>s.execute(actor,command),{message:'invalid_json'});
    assert.deepEqual(s.snapshot(),{revision:0,state:{count:0}});
    assert.deepEqual(s.pending(),[]);assert.deepEqual(rows(),before);
