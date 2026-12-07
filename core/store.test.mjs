@@ -512,6 +512,43 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,handlers);
   try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
  });
+ // Ambiguous names must not be normalized by a migration or a cold open.
+ for(const version of [0,1,2])for(const target of ['state','result'])
+ for(const payload of ['{"ok":false,"ok":true}','{"ok":true,"nested":[{"x":1,"\\u0078":2}]}','{"ok":true,"nested":{"":0,"":1}}','{"ok":true,"__proto__":0,"\\u005f_proto__":1}','{"ok":true,"nested":{"😀":0,"\\ud83d\\ude00":1}}','{"ok":true,"nested":{"a\\\"b":0,"a\\u0022b":1}}'])
+  test('v'+version+' refuses repeated persisted '+target+' keys: '+payload,t=>{
+   const path=fixture(t);
+   if(version===2){
+    const s=new ControlStore(path,handlers);
+    try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+   }
+   const db=new DatabaseSync(path);
+   try{
+    db.exec('PRAGMA journal_mode=DELETE');
+    if(version!==2){
+     legacy(db);
+     if(version===1)db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+     const args={epoch:1,fenced:true,target:'n2',workspace:'w'};
+     const hash=createHash('sha256').update(JSON.stringify({actor:'admin',args,kind:'move',tenant:'t1'})).digest('hex');
+     db.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+     db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move',hash,'{"ok":true}',1);
+     db.exec("INSERT INTO outbox VALUES('move','t1','move',1,0)");
+    }
+    db.prepare(target==='state'?'UPDATE control_state SET payload=?':'UPDATE operations SET result=?').run(payload);
+   }finally{db.close()}
+   const bytes=readFileSync(path);
+   assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+   assert.deepEqual(readFileSync(path),bytes);
+  });
+ test('persisted repeated names in distinct object scopes remain valid',t=>{
+  const path=fixture(t);
+  const data={nested:[{x:1},{x:2}],x:3,text:'{["x":3]}'};
+  const opts={initial:{},authorize:()=>true,transition:state=>{state.data=data;return {ok:true,data}}};
+  const command={id:'distinct',kind:'distinct',expectedRevision:0,args:{}};
+  const s=new ControlStore(path,opts);
+  try{assert.equal(s.execute(actor,command).ok,true)}finally{s.close()}
+  const reopened=new ControlStore(path,opts);
+  try{assert.deepEqual(reopened.snapshot().state,{data});assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,data},revision:1})}finally{reopened.close()}
+ });
  // JSON exponent overflow parses without a syntax error but yields Infinity.
  for(const version of [0,1,2])for(const target of ['state','result'])for(const exponent of ['1e400','-1e400'])
   test('v'+version+' refuses non-finite persisted '+target+': '+exponent,t=>{
