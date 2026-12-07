@@ -89,6 +89,39 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('nested nonplain values refuse principal and payload replay before policy',t=>{
+  const path=fixture(t);let policies=0,transitions=0;
+  const opts={...handlers,authorize:(...a)=>{policies++;return handlers.authorize(...a)},
+   transition:(...a)=>{transitions++;return handlers.transition(...a)}};
+  const malformed=()=>[new Date(0),new Map([['x',1]]),new Set([1]),new Number(1),
+   new String('x'),new Boolean(true),new Uint8Array([1]),Object.create(null),Object.create({x:1}),/x/];
+  const command={...req(),args:{...req().args,nested:[{}]}};
+  const principal={...actor,nested:[{}]};
+  const rows=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
+   return ['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all());
+  }finally{db.close()}};
+  const refuse=s=>{
+   const before=rows(),p=policies,c=transitions;
+   for(const v of malformed()){
+    assert.deepEqual(s.execute(principal,{...command,args:{...command.args,nested:[v]}}),{ok:false,reason:'invalid_payload'});
+    assert.deepEqual(s.execute({...principal,nested:[v]},command),{ok:false,reason:'invalid'});
+   }
+   assert.equal(policies,p);assert.equal(transitions,c);assert.deepEqual(rows(),before);
+  };
+  let s=new ControlStore(path,opts);
+  try{
+   refuse(s);assert.equal(s.execute(principal,command).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   refuse(s);
+  }finally{s.close()}
+  s=new ControlStore(path,opts);try{
+   refuse(s);const before=rows();
+   assert.equal(s.execute(principal,command).replayed,true);
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.equal(transitions,1);assert.deepEqual(rows(),before);
+  }finally{s.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
