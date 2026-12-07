@@ -140,3 +140,40 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('reservation refuses inconsistent pre-existing delivery halves',t=>{
+ const db=fixture(t);
+ const rows=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ const refuse=()=>{
+  const before=rows();
+  assert.throws(()=>reserveDelivery(db,()=>{throw Error('unexpected verifier')},event,'worker'),/outbox_receipt_invariant/);
+  assert.deepEqual(rows(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ };
+ const claim=(consumer,value)=>db.prepare("INSERT INTO delivery_receipts VALUES ('first',?,?)").run(consumer,value);
+ const reset=()=>db.exec("DELETE FROM delivery_receipts; UPDATE outbox SET delivered=0 WHERE id='first'");
+ for(const flag of [-1,2,0.5,'invalid']){
+  db.prepare("UPDATE outbox SET delivered=? WHERE id='first'").run(flag);
+  refuse();reset();
+ }
+ db.exec("UPDATE outbox SET delivered=1 WHERE id='first'");refuse();
+ claim('worker',null);refuse();reset();
+ claim('worker',digest);refuse();reset();
+ for(const consumer of ['', 'x'.repeat(129), '😀'.repeat(65), 'worker\0suffix', new Uint8Array([119])]){
+  for(const completed of [false,true]){
+   claim(consumer,completed?digest:null);
+   if(completed)db.exec("UPDATE outbox SET delivered=1 WHERE id='first'");
+   refuse();reset();
+  }
+ }
+ db.exec("PRAGMA ignore_check_constraints=ON");
+ for(const value of ['a'.repeat(63),'A'.repeat(64),digest+'\0suffix',new Uint8Array(64).fill(97)]){
+  claim('worker',value);db.exec("UPDATE outbox SET delivered=1 WHERE id='first'");refuse();reset();
+ }
+ db.exec("PRAGMA ignore_check_constraints=OFF");
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'other'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(reserveDelivery(db,verify,event,'other'),{ok:true,state:'delivered'});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
