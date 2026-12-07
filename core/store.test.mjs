@@ -244,6 +244,58 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(principal,command).replayed,true);
   assert.deepEqual(reopened.finishDelivery(pending,'worker',receipt),{ok:true,replayed:true});
  });
+ test('astral delivery identities obey UTF-16 bounds before writes and after cold replay',t=>{
+  const path=fixture(t);
+  let policies=0,transitions=0,verifications=0;
+  const opts={authorize:()=>{policies++;return true},transition:()=>{transitions++;return {ok:true}},
+   verifyReceipt:()=>{verifications++;return true}};
+  const principal={id:'😀'.repeat(65),tenant:'🧰'.repeat(64)};
+  const command={id:'𐐷'.repeat(64),kind:'😀'.repeat(64),expectedRevision:0,args:{}};
+  const consumer='🚀'.repeat(64);
+  const expected={id:command.id,tenant:principal.tenant,kind:command.kind,revision:1};
+  const dbRows=db=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const rejected=[command.id+'x',command.id+'𐐷'];
+  let saved;
+  const s=new ControlStore(path,{...opts,initial:{}});
+  try{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    const before=dbRows(db);
+    for(const bad of rejected){
+     for(const [subject,request] of [[{...principal,tenant:bad},command],[principal,{...command,id:bad}],[principal,{...command,kind:bad}]])
+      assert.deepEqual(s.execute(subject,request),{ok:false,reason:'invalid'});
+     assert.deepEqual(dbRows(db),before);
+    }
+    assert.equal(policies,0);assert.equal(transitions,0);
+    assert.deepEqual(s.execute(principal,command),{ok:true,result:{ok:true},revision:1});
+    const [pending]=s.pending();assert.deepEqual({...pending},expected);
+    assert.equal(db.prepare('SELECT actor FROM operations').get().actor,principal.id);
+    const committed=dbRows(db);
+    for(const bad of rejected){
+     assert.equal(s.reserveDelivery(pending,bad).ok,false);
+     assert.equal(s.finishDelivery(pending,bad,receipt).ok,false);
+     for(const key of ['id','tenant','kind']){
+      assert.equal(s.reserveDelivery({...pending,[key]:bad},consumer).ok,false);
+      assert.equal(s.finishDelivery({...pending,[key]:bad},consumer,receipt).ok,false);
+     }
+     assert.deepEqual(dbRows(db),committed);
+    }
+    assert.equal(verifications,0);
+    assert.deepEqual(s.reserveDelivery(pending,consumer),{ok:true,state:'reserved'});
+    assert.deepEqual(s.finishDelivery(pending,consumer,receipt),{ok:true,replayed:false});
+    assert.equal(db.prepare('SELECT consumer FROM delivery_receipts').get().consumer,consumer);
+    saved=dbRows(db);
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  assert.deepEqual(dbRows(db),saved);
+  assert.deepEqual(reopened.execute(principal,command),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual(reopened.finishDelivery(expected,consumer,receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.equal(transitions,1);assert.equal(verifications,2);
+  assert.deepEqual(dbRows(db),saved);
+ });
  test('lossy SQLite identities are refused before command authorization or delivery writes',t=>{
   const path=fixture(t);let policyCalls=0,verifyCalls=0;
   const opts={initial:{},authorize:()=>{policyCalls++;return true},transition:()=>({ok:true}),verifyReceipt:()=>{verifyCalls++;return true}};
