@@ -65,6 +65,25 @@ function runExitTests(){
  check("bootstrap recovery order",recoveryOrder([{id:"vm",requires:["host","keys"]},{id:"keys",requires:[]},{id:"host",requires:[]}]).order.at(-1)==="vm");
  check("circular recovery blocked",!recoveryOrder([{id:"vault",requires:["vm"]},{id:"vm",requires:["vault"]}]).ok);
  check("missing dependency blocked",!recoveryOrder([{id:"host",requires:["keys"]}]).ok);
+ // Enumerate every directed graph on three vertices, including self edges.
+ // Independent oracle enumerates topological permutations, then checks layer order.
+ const names=["a","b","c"],perms=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+ for(let mask=0;mask<512;mask++){
+  const has=(v,d)=>Boolean(mask&(1<<(3*v+d)));
+  const valid=perms.filter(p=>p.every((v,i)=>names.every((_,d)=>!has(v,d)||p.indexOf(d)<i)));
+  let expected;
+  if(valid.length){
+   const depth=v=>Math.max(0,...names.map((_,d)=>has(v,d)?1+depth(d):0));
+   expected=names.map((_,v)=>v).sort((a,b)=>depth(a)-depth(b)||a-b).map(v=>names[v]);
+  }
+  for(const p of perms){
+   const input=p.map(v=>({id:names[v],requires:names.filter((_,d)=>has(v,d))}));
+   const before=JSON.stringify(input),result=recoveryOrder(input);
+   check("recovery graph "+mask+" / "+p.join(""),JSON.stringify(input)===before&&
+    (valid.length?result.ok===true&&JSON.stringify(result.order)===JSON.stringify(expected):
+     result.ok===false&&result.reason==="dependency_cycle"));
+  }
+ }
  return tests;
 }
 
