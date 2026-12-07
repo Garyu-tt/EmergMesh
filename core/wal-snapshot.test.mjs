@@ -143,6 +143,23 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
   } finally {later.close()}
   withDb(laterArtifact,{readOnly:true},db => assert.deepEqual(persisted(db),laterState));
+  // Reopen both histories after all previous gateway connections have closed.
+  // The same request ID with changed arguments must also refuse, not replay.
+  for (const [path, own, foreign] of [
+   [artifact,forkThaw,thaw], [laterArtifact,thaw,forkThaw],
+  ]) {
+   const before=withDb(path,{readOnly:true},db => persisted(db));
+   const cold=openWorkspaceGateway(path,{verifyPrincipal});
+   try {
+    assert.deepEqual(await cold.handle(context,own),{ok:true,replayed:true,workspace:thawed});
+    assert.deepEqual(await cold.handle(context,foreign),{ok:false,reason:'conflict'});
+    assert.deepEqual(await cold.handle(context,{...own,expectedEpoch:0}),{ok:false,reason:'conflict'});
+    assert.deepEqual(await cold.handle(context,freeze),{ok:true,replayed:true,workspace:committed});
+    assert.deepEqual(await cold.handle(context,get),{ok:true,workspace:thawed});
+   } finally {cold.close()}
+   withDb(path,{readOnly:true},db => assert.deepEqual(persisted(db),before));
+  }
+  withDb(laterArtifact,{readOnly:true},db => assert.deepEqual(persisted(db),laterState));
  } finally {
   rmSync(root,{recursive:true,force:true});
  }
