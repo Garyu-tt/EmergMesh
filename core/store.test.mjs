@@ -938,6 +938,35 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.equal(reopened.pending().length,1);
  });
+ // Replay is still subject to a fresh synchronous authorization decision.
+ for(const [label,make] of [
+  ['local resolved',()=>Promise.resolve(true)],
+  ['local rejected',()=>Promise.reject(Error('local'))],
+  ['foreign resolved',()=>runInNewContext('Promise.resolve(true)')],
+  ['foreign rejected',()=>runInNewContext("Promise.reject(new Error('foreign'))")],
+  ['shadowed rejected',()=>Object.assign(Promise.reject(Error('shadowed')),{then:null,catch:null})],
+  ['shadowed resolved',()=>Object.assign(Promise.resolve(true),{then:null,catch:null})]
+ ])for(const completed of [false,true])test('replay refuses '+label+' policy with '+(completed?'completed':'pending')+' delivery',async t=>{
+  const path=fixture(t),initial=use(t,path);
+  assert.equal(initial.execute(actor,req()).revision,1);
+  if(completed){
+   assert.deepEqual(initial.reserveDelivery(event,'consumer'),{ok:true,state:'reserved'});
+   assert.deepEqual(initial.finishDelivery(event,'consumer',receipt),{ok:true,replayed:false});
+  }
+  const db=inspect(t,path),rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows(),snapshot=initial.snapshot(),pending=initial.pending();
+  let policyCalls=0,transitionCalls=0;
+  const s=new ControlStore(path,{...handlers,authorize:()=>{policyCalls++;return make()},
+   transition:()=>{transitionCalls++;throw Error('replay must not transition')}});
+  cleanup.get(t).push(s);
+  assert.deepEqual(s.execute(actor,req()),{ok:false,reason:'authorization'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(policyCalls,1);assert.equal(transitionCalls,0);
+  assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),snapshot);assert.deepEqual(s.pending(),pending);
+  const reopened=use(t,path);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(rows(),before);
+ });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
