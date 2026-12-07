@@ -85,3 +85,32 @@ test('completion refuses inconsistent persisted receipt or event after either UP
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reservation refuses an inconsistent persisted claim or event',t=>{
+ const db=fixture(t);
+ const tables=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ const before=tables();
+ const faults=[
+  ['BEFORE','SELECT RAISE(IGNORE)'],
+  ['AFTER',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+  ['AFTER',"UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id"],
+  ['AFTER','UPDATE delivery_receipts SET consumer=CAST(consumer AS BLOB) WHERE id=NEW.id'],
+  ['AFTER',"UPDATE delivery_receipts SET receipt_digest='"+digest+"' WHERE id=NEW.id"],
+  ['AFTER','DELETE FROM delivery_receipts WHERE id=NEW.id'],
+  ['AFTER','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+  ['AFTER',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"],
+ ];
+ for(const [timing,statement] of faults){
+  db.exec('CREATE TRIGGER inconsistent_reservation '+timing+" INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN "+statement+'; END');
+  try{
+   assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/,statement);
+   assert.deepEqual(tables(),before,statement);
+  }finally{db.exec('DROP TRIGGER inconsistent_reservation')}
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
