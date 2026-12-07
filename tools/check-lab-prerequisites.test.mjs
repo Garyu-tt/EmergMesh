@@ -302,3 +302,43 @@ else if(args[0]==='init'){
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git init and format timeout kill the child and remove partial repositories',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-stage-timeout-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),bin=join(root,'bin'),calls=join(root,'calls'),term=join(root,'term');
+ mkdirSync(scratch);mkdirSync(bin);
+ const run=fixture(t,process.versions.node);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ for(const [stage,reason,order] of [
+  ['init','sha256-init-ETIMEDOUT','--version\ninit\n'],
+  ['rev-parse','sha256-format-ETIMEDOUT','--version\ninit\nrev-parse\n']
+ ]){
+  writeFileSync(calls,'');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}
+const assert=require('node:assert/strict');
+const {appendFileSync,mkdirSync,writeFileSync,existsSync}=require('node:fs');
+const {join}=require('node:path');
+const op=process.argv[2],marker=join(process.cwd(),'objects','pack','partial');
+appendFileSync(${JSON.stringify(calls)},op+'\\n');
+assert.equal(process.env.GIT_DIR,process.cwd());
+if(op==='--version')console.log('synthetic git version');
+else if(op==='init'){
+ mkdirSync(join(process.cwd(),'objects','pack'),{recursive:true});
+ writeFileSync(marker,'temporary');
+}else{
+ assert.equal(op,'rev-parse');assert.equal(existsSync(marker),true);
+}
+if(op===${JSON.stringify(stage)}){
+ process.on('SIGTERM',()=>writeFileSync(${JSON.stringify(term)},'caught'));
+ setTimeout(()=>{},8000); // safety net for an implementation with a broken timeout
+}
+`,{mode:0o700});
+  const checks=report(run([],{...process.env,PATH:bin,TMPDIR:scratch}),1);
+  assert.deepEqual(checks.git,{ok:false,version:'synthetic git version',reason});
+  assert.equal(checks.tar.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.equal(readFileSync(calls,'utf8'),order);
+  assert.equal(existsSync(term),false);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
