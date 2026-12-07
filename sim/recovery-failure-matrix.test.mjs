@@ -286,3 +286,24 @@ test('recovery options reject misspellings, inheritance and accessors instead of
  }
  assert.equal(getterCalls,0);
 });
+
+test('two host failures plus a non-host dependency outage are explicit and bounded',()=>{
+ const f={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),{id:'net',kind:'network'},{id:'dns',kind:'dns'},{id:'core',kind:'core'}],
+ gateways:[{id:'g1',host:'h1',dependencies:['h1','net'],operator:true,agent:true},{id:'g2',host:'h2',dependencies:['h2','dns'],operator:true,agent:true},{id:'g3',host:'h3',dependencies:['h3','net'],operator:true,agent:true}]};
+ const baseline=rehearseRecoveryAccess(f);
+ const rows=rehearseRecoveryAccess(f,{includeTwoHostDomainFailures:true});
+ assert.deepEqual(rows.slice(0,baseline.length),baseline);
+ const added=rows.slice(baseline.length);
+ assert.equal(added.length,6);
+ assert.equal(new Set(added.map(r=>JSON.stringify(r.failed))).size,6);
+ for(const row of added){
+  assert.equal(row.failed.length,4);
+  assert.ok(row.failed.includes('core'));
+  const surviving=f.gateways.filter(g=>g.dependencies.every(id=>!row.failed.includes(id))).map(g=>g.id);
+  assert.deepEqual(row.operator,surviving);assert.deepEqual(row.agent,surviving);
+ }
+ assert.ok(added.some(r=>r.operator.length===0));
+ assert.ok(added.some(r=>r.operator.length===1));
+ assert.deepEqual(rehearseRecoveryAccess({domains:[...f.domains].reverse(),gateways:[...f.gateways].reverse()},{includeTwoHostDomainFailures:true}),rows);
+ assert.throws(()=>rehearseRecoveryAccess(f,{includeTwoHostDomainFailures:1}),/invalid_fixture/);
+});
