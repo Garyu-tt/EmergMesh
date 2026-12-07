@@ -1,8 +1,8 @@
 // R19/P0 isolated synthetic rehearsal, not an access resolver or live evidence.
 // Dependencies are supplied by a trusted fixture; no discovery or network I/O.
 // Missing/unknown dependencies fail closed; rollback: remove this lab module.
-export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailures=false,includeHostGatewayFailures=false,includeHostDomainFailures=false,includeDomainGatewayFailures=false,includeGatewayPairFailures=false}={}) {
- if(typeof includeGatewayFailures!=='boolean'||typeof includeHostGatewayFailures!=='boolean'||typeof includeHostDomainFailures!=='boolean'||typeof includeDomainGatewayFailures!=='boolean'||typeof includeGatewayPairFailures!=='boolean')throw Error('invalid_fixture');
+export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailures=false,includeHostGatewayFailures=false,includeHostDomainFailures=false,includeDomainGatewayFailures=false,includeGatewayPairFailures=false,includeDomainPairFailures=false}={}) {
+ if(typeof includeGatewayFailures!=='boolean'||typeof includeHostGatewayFailures!=='boolean'||typeof includeHostDomainFailures!=='boolean'||typeof includeDomainGatewayFailures!=='boolean'||typeof includeGatewayPairFailures!=='boolean'||typeof includeDomainPairFailures!=='boolean')throw Error('invalid_fixture');
  const kinds=new Set(['host','network','power','dns','identity','storage','core','online-vault','other']);
  const validId=x=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(x);
  if(!Array.isArray(domains)||domains.length>64||!Array.isArray(gateways)||gateways.length>32)throw Error('invalid_fixture');
@@ -51,5 +51,7 @@ export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailur
  if(includeDomainGatewayFailures)for(const domain of otherDomains)for(const g of paths)rows.push(evaluate([domain],g.id));
  // Optional unordered process pairs, at most 32 x 31 / 2 = 496 rows.
  if(includeGatewayPairFailures)for(let i=0;i<paths.length;i++)for(let j=i+1;j<paths.length;j++)rows.push(evaluate([],undefined,[paths[i].id,paths[j].id]));
+ // Optional unordered non-host dependency pairs, at most 1830.
+ if(includeDomainPairFailures)for(let i=0;i<otherDomains.length;i++)for(let j=i+1;j<otherDomains.length;j++)rows.push(evaluate([otherDomains[i],otherDomains[j]]));
  return rows;
 }
