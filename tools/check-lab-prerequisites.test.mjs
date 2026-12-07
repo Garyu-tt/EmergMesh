@@ -222,3 +222,43 @@ ${body}
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git capability probe removes partial repository after init or format failure',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-partial-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),bin=join(root,'bin'),calls=join(root,'calls');
+ mkdirSync(scratch);mkdirSync(bin);
+ const run=fixture(t,process.versions.node);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ for(const [init,format,reason,expected] of [
+  ['process.exitCode=19','','sha256-init-exit-19','--version\ninit\n'],
+  ['process.kill(process.pid,"SIGTERM")','','sha256-init-signal-SIGTERM','--version\ninit\n'],
+  ['process.stdout.write("x".repeat(131072))','','sha256-init-ENOBUFS','--version\ninit\n'],
+  ['','process.exitCode=23','sha256-format-exit-23','--version\ninit\nrev-parse\n'],
+  ['','console.log("sha1")','sha256-format-mismatch','--version\ninit\nrev-parse\n'],
+  ['','console.log("sha256")',null,'--version\ninit\nrev-parse\n']
+ ]){
+  writeFileSync(calls,'');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}
+const assert=require('node:assert/strict');
+const {appendFileSync,mkdirSync,writeFileSync,readFileSync}=require('node:fs');
+appendFileSync(${JSON.stringify(calls)},process.argv[2]+'\\n');
+assert.equal(process.env.GIT_DIR,process.cwd());
+if(process.argv[2]==='--version')console.log('synthetic git version');
+else if(process.argv[2]==='init'){
+ mkdirSync('objects/ab',{recursive:true});
+ writeFileSync('objects/ab/partial','marker');
+ ${init}
+}else{
+ assert.equal(process.argv[2],'rev-parse');
+ assert.equal(readFileSync('objects/ab/partial','utf8'),'marker');
+ ${format}
+}
+`,{mode:0o700});
+  const checks=report(run([],{...process.env,PATH:bin,TMPDIR:scratch}),reason?1:0);
+  assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
+  assert.equal(checks.tar.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.equal(readFileSync(calls,'utf8'),expected);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
