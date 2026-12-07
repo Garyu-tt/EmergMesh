@@ -139,6 +139,29 @@ function recoveryOrder(components){
  return {ok:true,order};
 }
 
+function exhaustiveRecoveryGraphs(){
+ // Independent reference: select all currently satisfied nodes from the prior waves.
+ const ids=["z","A","aa","b"];
+ let cases=0;
+ for(let mask=0;mask<65536;mask++){
+  const graph=ids.map((id,i)=>({id,requires:ids.filter((_,j)=>mask&(1<<(4*i+j)))}));
+  const done=new Set(),order=[];
+  while(done.size<ids.length){
+   const wave=graph.filter(x=>!done.has(x.id)&&x.requires.every(d=>done.has(d))).map(x=>x.id).sort();
+   if(!wave.length)break;
+   for(const id of wave){done.add(id);order.push(id)}
+  }
+  const expected=done.size===ids.length?{ok:true,order}:{ok:false,reason:"dependency_cycle"};
+  const variants=[graph,graph.slice().reverse().map(x=>({id:x.id,requires:x.requires.slice().reverse().flatMap(d=>[d,d])}))];
+  for(const variant of variants){
+   const actual=recoveryOrder(variant);
+   if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error("recovery graph mismatch at mask "+mask);
+   cases++;
+  }
+ }
+ return cases;
+}
+
 function runExitTests(){
  const op=(id)=>({id,active:true,organizationManaged:true,recoveryVerified:true,factorDomain:"factor-"+id});
  const c={id:"core",ownerType:"organization",nativeAccessVerified:true,runbookVerified:true,exportVerified:true,restoreVerified:true,exitVerified:true,escrowVerified:true,operators:[op("a"),op("b"),op("c")],dependencies:[{ownerType:"organization",recoveryVerified:true}],renewals:[{organizationManaged:true,expires:1000}],verifiedAt:10};
@@ -317,6 +340,7 @@ function runExitTests(){
  check("cycle after an acyclic wave returns no partial order",JSON.stringify(recoveryOrder([{id:"a",requires:[]},{id:"b",requires:["a","c"]},{id:"c",requires:["b"]}]))===JSON.stringify({ok:false,reason:"dependency_cycle"}));
  const chain=Array.from({length:2048},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
  check("long recovery chain stays ordered",JSON.stringify(recoveryOrder(chain.slice().reverse()))===JSON.stringify({ok:true,order:chain.map(x=>x.id)}));
+ check("all four-node directed recovery graphs match the reference",exhaustiveRecoveryGraphs()===131072);
  return tests;
 }
 
