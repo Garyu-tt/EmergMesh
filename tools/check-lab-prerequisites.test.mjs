@@ -320,3 +320,41 @@ test('real Git preflight resolves relative temporary directories before changing
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git probe cleanup preserves scratch siblings and external symlink targets',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-link-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),bin=join(root,'bin'),outside=join(root,'outside');
+ mkdirSync(scratch);mkdirSync(bin);mkdirSync(outside);
+ const sibling=join(scratch,'keep'),sentinel=join(outside,'keep');
+ writeFileSync(sibling,'scratch sibling');writeFileSync(sentinel,'external sentinel');
+ const run=fixture(t,process.versions.node);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ for(const [phase,reason] of [['version','exit-19'],['init','sha256-init-exit-19'],['format','sha256-format-exit-19'],['success',null]]){
+  writeFileSync(join(bin,'git'),`#!${process.execPath}
+const {symlinkSync,existsSync}=require('node:fs');
+const {join}=require('node:path');
+const args=process.argv.slice(2),phase=${JSON.stringify(phase)};
+if(args[0]==='--version'){
+ symlinkSync(${JSON.stringify(outside)},join(process.cwd(),'external'),'dir');
+ if(phase==='version')process.exit(19);
+ console.log('synthetic git version');
+}else{
+ if(!existsSync(join(process.cwd(),'external','keep')))process.exit(29);
+ if(args[0]==='init'&&phase==='init')process.exit(19);
+ if(args[0]==='rev-parse'){
+  if(phase==='format')process.exit(19);
+  console.log('sha256');
+ }
+}
+`,{mode:0o700});
+  const checks=report(run([],{...process.env,PATH:bin,TMPDIR:scratch}),reason?1:0);
+  const version=phase==='version'?{}:{version:'synthetic git version'};
+  assert.deepEqual(checks.git,reason?{...version,ok:false,reason}:{...version,ok:true});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
+  assert.deepEqual(readdirSync(scratch),['keep']);
+  assert.deepEqual(readdirSync(outside),['keep']);
+  assert.equal(readFileSync(sibling,'utf8'),'scratch sibling');
+  assert.equal(readFileSync(sentinel,'utf8'),'external sentinel');
+ }
+});
