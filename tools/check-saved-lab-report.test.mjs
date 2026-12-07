@@ -153,3 +153,35 @@ test('CLI scopes decoded duplicate keys to each JSON object, including diagnosti
   }
  }
 });
+
+test('CLI refuses a report or exit-code file replaced between lstat and open',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-replacement-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'replace.cjs');
+ const valid=JSON.stringify(record());
+ writeFileSync(hook,[
+  "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+  "const target=process.env.EMERGMESH_TEST_REPLACE,original=fs.openSync;",
+  "fs.openSync=function(path,...args){",
+  " if(path===target){fs.openSync=original;syncBuiltinESMExports();fs.renameSync(path,path+'.old');fs.copyFileSync(path+'.old',path);}",
+  " return original.call(this,path,...args);",
+  "};syncBuiltinESMExports();"
+ ].join('\n'));
+ for(const [target,bytes] of [[file,valid],[side,'0\n']]){
+  writeFileSync(file,valid);writeFileSync(side,'0\n');
+  const result=spawnSync(process.execPath,['--require',hook,cli,file,side],{
+   encoding:'utf8',windowsHide:true,timeout:5000,
+   env:{...process.env,EMERGMESH_TEST_REPLACE:target}
+  });
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/evidence file changed before reading/);
+  assert.equal(readFileSync(target,'utf8'),bytes);
+  assert.equal(readFileSync(target+'.old','utf8'),bytes);
+  assert.equal(readFileSync(file,'utf8'),valid);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+ const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
