@@ -89,6 +89,42 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('canonical replay preserves special own JSON keys without prototype semantics',t=>{
+  const path=fixture(t);let transitions=0,reads=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   transitions++;state.saved=args;return {ok:true,saved:args};
+  }};
+  const entries=[['__proto__',{meshFixture:true}],['constructor',{prototype:'data'}],['toJSON','data'],['hasOwnProperty',17]];
+  const payload=order=>({nested:Object.fromEntries(order)});
+  const command={id:'special-own-keys',kind:'save',expectedRevision:0,args:payload(entries)};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,saved:command.args},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all()),before=rows();
+  for(let shift=0;shift<entries.length;shift++){
+   const order=entries.slice(shift).concat(entries.slice(0,shift)).reverse();
+   assert.deepEqual(reopened.execute(actor,{...command,args:payload(order)}),
+    {ok:true,replayed:true,result:{ok:true,saved:command.args},revision:1});
+  }
+  for(const [name] of entries){
+   const removed=payload(entries);delete removed.nested[name];
+   const changed=payload(entries);Object.defineProperty(changed.nested,name,{value:null});
+   for(const args of [removed,changed])
+    assert.deepEqual(reopened.execute(actor,{...command,args}),{ok:false,reason:'id_conflict'});
+   const bad=payload(entries);Object.defineProperty(bad.nested,name,{get(){reads++;throw Error('unexpected_getter')}});
+   assert.deepEqual(reopened.execute(actor,{...command,args:bad}),{ok:false,reason:'invalid_payload'});
+  }
+  assert.equal(reads,0);assert.equal(transitions,1);assert.deepEqual(rows(),before);
+  const snapshot=reopened.snapshot();
+  assert.deepEqual(snapshot,{revision:1,state:{saved:command.args}});
+  assert.equal(Object.getPrototypeOf(snapshot.state.saved.nested),Object.prototype);
+  assert.equal(Object.hasOwn(snapshot.state.saved.nested,'__proto__'),true);
+  assert.equal(Object.prototype.meshFixture,undefined);
+ });
  test('canonical Unicode and numeric key order survives cold replay without normalizing distinct keys',t=>{
   const path=fixture(t);let transitions=0;
   const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
