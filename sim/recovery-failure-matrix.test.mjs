@@ -213,3 +213,31 @@ test('domain and gateway process outages keep equal identifiers independent',()=
  assert.deepEqual(get(domain,'blocked'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'blocked'});
  assert.deepEqual(f,before);
 });
+
+test('all sixteen outage option combinations preserve exact ordered scenario groups',()=>{
+ const f={domains:[{id:'h3',kind:'host'},{id:'h1',kind:'host'},{id:'h2',kind:'host'},
+  {id:'power',kind:'power'},{id:'dns',kind:'dns'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],
+  gateways:[{id:'z',host:'h3',operator:false,agent:true,dependencies:['h3','power']},
+   {id:'a',host:'h1',operator:true,agent:true,dependencies:['h1','dns']},
+   {id:'b',host:'h2',operator:true,agent:false,dependencies:['h2']},
+   {id:'blocked',host:'h1',operator:true,agent:true,dependencies:['h1','core']}]};
+ const base=[[],['h1'],['h2'],['h3'],['h1','h2'],['h1','h3'],['h2','h3'],['h1','h2','h3'],['dns'],['power']];
+ const ids=['a','b','blocked','z'],hosts=['h1','h2','h3'],domains=['dns','power'];
+ const groups=[ids.map(id=>[[],id]),hosts.flatMap(h=>ids.map(id=>[[h],id])),
+  hosts.flatMap(h=>domains.map(d=>[[h,d]])),domains.flatMap(d=>ids.map(id=>[[d],id]))];
+ const keys=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures'];
+ const expected=([failed,process])=>{
+  const alive=(id,...deps)=>id!==process&&deps.every(d=>!failed.includes(d));
+  const a=alive('a','h1','dns'),b=alive('b','h2'),z=alive('z','h3','power');
+  const result={failed:['core','vault',...failed].sort(),operator:[...(a?['a']:[]),...(b?['b']:[])],agent:[...(a?['a']:[]),...(z?['z']:[])]};
+  if(process!==undefined)result.failedGateway=process;
+  return result;
+ };
+ const before=JSON.stringify(f);
+ for(let mask=0;mask<16;mask++){
+  const options=Object.fromEntries(keys.map((k,i)=>[k,Boolean(mask&(1<<i))]));
+  const scenarios=[...base.map(d=>[d]),...groups.flatMap((g,i)=>mask&(1<<i)?g:[])];
+  assert.deepEqual(rehearseRecoveryAccess(f,options),scenarios.map(expected));
+  assert.equal(JSON.stringify(f),before);
+ }
+});
