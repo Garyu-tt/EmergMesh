@@ -222,3 +222,43 @@ ${body}
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git SHA-256 init and format failures clean partially populated repositories',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-partial-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),bin=join(root,'bin'),calls=join(root,'calls');
+ mkdirSync(scratch);mkdirSync(bin);
+ const run=fixture(t,process.versions.node);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ for(const [init,format,reason,expectedCalls] of [
+  ['process.exitCode=19','','sha256-init-exit-19',['--version','init']],
+  ['process.kill(process.pid,"SIGTERM")','','sha256-init-signal-SIGTERM',['--version','init']],
+  ['', 'process.exitCode=23','sha256-format-exit-23',['--version','init','rev-parse']],
+  ['', 'console.log("sha1")','sha256-format-mismatch',['--version','init','rev-parse']],
+  ['', 'console.log("sha256")',null,['--version','init','rev-parse']]
+ ]){
+  writeFileSync(calls,'');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}
+const {appendFileSync,mkdirSync,writeFileSync,readFileSync}=require('node:fs');
+const {join}=require('node:path');
+const assert=require('node:assert/strict');
+const command=process.argv[2];
+appendFileSync(${JSON.stringify(calls)},command+'\\n');
+assert.equal(process.env.GIT_DIR,process.cwd());
+if(command==='--version')console.log('synthetic git version');
+else if(command==='init'){
+ mkdirSync('objects');writeFileSync(join('objects','marker'),'partial');
+ ${init}
+}else{
+ assert.equal(command,'rev-parse');
+ assert.equal(readFileSync(join('objects','marker'),'utf8'),'partial');
+ ${format}
+}
+`,{mode:0o700});
+  const checks=report(run([],{...process.env,PATH:bin,TMPDIR:scratch}),reason?1:0);
+  assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
+  assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
+  assert.deepEqual(readFileSync(calls,'utf8').trim().split('\n'),expectedCalls);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
