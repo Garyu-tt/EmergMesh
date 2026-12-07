@@ -101,3 +101,30 @@ test('combined rows are independently opt-in, bounded and preserve forbidden dep
  f.gateways=[];assert.deepEqual(rehearseRecoveryAccess(f,{includeHostGatewayFailures:true}),rehearseRecoveryAccess(f));
  assert.throws(()=>rehearseRecoveryAccess(f,{includeHostGatewayFailures:1}),/invalid_fixture/);
 });
+
+test('combined rehearsal refuses malformed domain and gateway identity or role metadata',()=>{
+ const options={includeGatewayFailures:true,includeHostGatewayFailures:true};
+ const refuse=(change,error)=>{
+  const f=fixture();change(f);const before=structuredClone(f);
+  assert.throws(()=>rehearseRecoveryAccess(f,options),error);
+  assert.deepEqual(f,before);
+ };
+ for(const id of ['', 'A', '1host', 'a_b', 'a\n', 'a/b', 'a'.repeat(65), 7, null]){
+  refuse(f=>{f.domains[3].id=id},/invalid_domain/);
+  refuse(f=>{f.gateways[0].id=id},/invalid_gateway/);
+ }
+ for(const kind of ['', 'HOST', 'gateway', null, 1])refuse(f=>{f.domains[3].kind=kind},/invalid_domain/);
+ for(const key of ['operator','agent'])for(const value of [0,1,'false',null,undefined]){
+  refuse(f=>{f.gateways[0][key]=value},/invalid_gateway/);
+ }
+ for(const host of ['isp','core','vault','unknown'])refuse(f=>{f.gateways[0].host=host;f.gateways[0].dependencies=[host]},/invalid_gateway/);
+ refuse(f=>{f.domains[2].kind='other'},/expected_three_hosts/);
+ refuse(f=>{f.domains.push({id:'h4',kind:'host'})},/expected_three_hosts/);
+ const f=fixture(),long='a'.repeat(64);
+ f.domains[3].id=long;for(const g of f.gateways)g.dependencies[1]=long;
+ f.gateways[0].id='b'.repeat(64);
+ const rows=rehearseRecoveryAccess(f,options);
+ assert.ok(rows[0].operator.includes(f.gateways[0].id));
+ assert.deepEqual(rows.find(x=>!Object.hasOwn(x,'failedGateway')&&x.failed.includes(long)).operator,[]);
+ assert.ok(rows.some(x=>x.failedGateway===f.gateways[0].id));
+});
