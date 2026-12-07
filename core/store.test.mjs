@@ -175,6 +175,61 @@ if(process.argv[2]==='race-child'){
   }finally{s.close()}
   const reopened=use(t,path);assert.equal(reopened.execute(actor,req()).ok,true);
  });
+ test('nested hidden record fields and symbols cannot alias a durable command',t=>{
+  const path=fixture(t);let reads=0,auth=0,calls=0,mode,malformed;
+  const variants=[
+   Object.defineProperty({value:1},'hidden',{value:2}),
+   {value:1,[Symbol('hidden')]:2},
+   Object.defineProperty({value:1},'hidden',{get(){reads++;throw Error('unexpected_get')}})
+  ];
+  const opts={initial:{},authorize:()=>{auth++;return true},verifyReceipt:()=>true,
+   transition:(state,kind)=>{calls++;if(kind==='baseline'){state.baseline=true;return {ok:true}}
+    state.values=[mode==='state'?malformed:{value:1}];
+    return {ok:true,values:[mode==='result'?malformed:{value:1}]}}};
+  for(const value of variants)
+   assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[value]}}),/invalid_json/);
+  const blank=new DatabaseSync(path);
+  try{assert.deepEqual(meta(blank),[0,0]);
+   assert.equal(blank.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{blank.close()}
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const baseline={id:'baseline',kind:'baseline',expectedRevision:0,args:{nested:[{value:1}]}};
+  const next={id:'next',kind:'next',expectedRevision:1,args:{}};
+  assert.equal(s.execute(actor,baseline).revision,1);
+  const [event]=s.pending();
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  for(const value of variants){
+   assert.deepEqual(s.execute(actor,{...baseline,args:{nested:[value]}}),{ok:false,reason:'invalid_payload'});
+   assert.deepEqual(rows(),before);
+  }
+  assert.equal(auth,1);assert.equal(calls,1);
+  for(mode of ['state','result'])for(malformed of variants){
+   assert.throws(()=>s.execute(actor,next),/invalid_json/);
+   assert.deepEqual(rows(),before);
+   assert.deepEqual(s.snapshot(),{revision:1,state:{baseline:true}});
+   assert.deepEqual(s.pending(),[]);
+  }
+  assert.equal(reads,0);assert.equal(auth,7);assert.equal(calls,7);
+  // Close every handle before reopening, rather than just opening a second connection.
+  for(const handle of cleanup.get(t).splice(0).reverse())handle.close();
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.execute(actor,baseline),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  const reopenedDb=inspect(t,path);
+  assert.deepEqual(['control_state','operations','outbox','delivery_receipts'].map(table=>
+   reopenedDb.prepare('SELECT * FROM '+table+' ORDER BY id').all()),before);
+  mode=undefined;
+  const result={ok:true,values:[{value:1}]};
+  assert.deepEqual(reopened.execute(actor,next),{ok:true,result,revision:2});
+  assert.deepEqual(reopened.execute(actor,next),{ok:true,replayed:true,result,revision:2});
+  assert.deepEqual(reopened.snapshot(),{revision:2,state:{baseline:true,values:[{value:1}]}});
+  assert.equal(reopened.pending().length,1);assert.equal(reads,0);
+ });
  test('canonical arrays reject proxies and accessor indices without invoking traps',t=>{
   const path=fixture(t);let calls=0,reads=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
