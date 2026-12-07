@@ -51,6 +51,19 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ // Availability of derived metrics depends independently on complete cost,
+ // known revenue, positive revenue (percentage) and positive desk count.
+ const values=[0,1,2,7,100,Number.MAX_SAFE_INTEGER];
+ for(const cost of values)for(const revenue of [null,...values])for(const desks of values)for(const complete of [false,true]){
+  const entries=[{id:"known",category:"compute",currency:"USD",cents:cost}];
+  if(!complete)entries.push({id:"unknown",category:"license",currency:"USD",cents:null});
+  const costs=ledger(entries,"USD"),before=JSON.stringify(costs);
+  const result=economics(costs,revenue,desks);
+  const average=complete&&desks>0?Number((BigInt(cost)+BigInt(desks)-1n)/BigInt(desks)):null;
+  const margin=complete&&revenue!==null?Number(BigInt(revenue)-BigInt(cost)):null;
+  const pct=complete&&revenue>0?Number(BigInt(revenue)-BigInt(cost))/revenue*100:null;
+  check("metric availability and exact cents "+tests.length,result.ok===true&&result.knownCostCents===cost&&result.costComplete===complete&&result.averageCostCents===average&&result.marginCents===margin&&(pct===null?result.marginPct===null:typeof result.marginPct==="number"&&Math.abs(result.marginPct-pct)<=Math.max(1,Math.abs(pct))*Number.EPSILON*2)&&JSON.stringify(costs)===before);
+ }
  return tests;
 }
 
