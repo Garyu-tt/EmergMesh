@@ -137,3 +137,29 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('requires unescaped literal dependency spelling and matches closing quotes',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const code of [
+  "import '..\\x2fsim/model.mjs';",
+  "import '../\\u0073im/model.mjs';",
+  'import("\\u002e./sim/model.mjs");',
+  "export {x} from /* comment */ '../\\u{73}im/model.mjs';",
+  "require /* comment */ ('../\\sim/model.mjs');",
+  "import '../s\\"+'\n'+"im/model.mjs';",
+  "import '../sim/model.mjs';",
+  "import './helper.test.mjs';"
+ ]){
+  f.source('core/store.mjs',code);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const code of [
+  "import './helper.mjs';",
+  "import \"./a'b.mjs\";",
+  'import \'./a"b.mjs\';',
+  "import './%68elper.mjs?x=1';"
+ ]){
+  f.source('core/store.mjs',code);
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
