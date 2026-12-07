@@ -21,11 +21,11 @@ function walk(path){
 // JavaScript permits comments between import/require tokens. Keep the tripwire
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
-const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(?:"((?:\\[\s\S]|[^"\\\r\n])*)"|'((?:\\[\s\S]|[^'\\\r\n])*)')`,'g');
+const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(?:"((?:\\(?:\r\n|[\s\S])|[^"\\\r\n])*)"|'((?:\\(?:\r\n|[\s\S])|[^'\\\r\n])*)')`,'g');
 // Decode standard string escapes without evaluating source text. This is still
 // a literal-only tripwire; computed expressions and legacy octal are not parsed.
 function decodeLiteral(raw){
- return raw.replace(/\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))/g,(all,point,unit,hex,escaped)=>{
+ return raw.replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))/g,(all,point,unit,hex,escaped)=>{
   if(point!==undefined){const n=parseInt(point,16);return n<=0x10ffff?String.fromCodePoint(n):all;}
   if(unit!==undefined||hex!==undefined)return String.fromCharCode(parseInt(unit??hex,16));
   if(/^[\r\n\u2028\u2029]/.test(escaped))return '';
