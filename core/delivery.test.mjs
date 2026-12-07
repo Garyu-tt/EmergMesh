@@ -59,3 +59,32 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('every delivery identity field must be enumerable own data through all phases',t=>{
+ const db=fixture(t),records=[];
+ let reads=0;
+ for(const k of Object.keys(event)){
+  records.push(Object.defineProperty({...event},k,{get(){reads++;return event[k]},enumerable:true}));
+  records.push(Object.defineProperty({...event},k,{enumerable:false}));
+ }
+ records.push(new Proxy({...event},{getOwnPropertyDescriptor(target,key){reads++;return Reflect.getOwnPropertyDescriptor(target,key)}}));
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const refuse=()=>{
+  const before=snapshot();
+  for(const record of records)for(const target of [noSQL,db]){
+   assert.deepEqual(reserveDelivery(target,noVerify,record,'worker'),rejected);
+   assert.deepEqual(finishDelivery(target,noVerify,record,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+  assert.equal(reads,0);
+ };
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
