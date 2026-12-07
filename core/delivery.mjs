@@ -28,9 +28,6 @@ function eventRow(db,e){
  return db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox WHERE id=? AND tenant=? AND kind=? AND revision=?')
   .get(e.id,e.tenant,e.kind,e.revision);
 }
-function claimRow(db,id){
- return db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(id);
-}
 function write(db,fn){
  db.exec('BEGIN IMMEDIATE');
  try{const result=fn();db.exec('COMMIT');return result}
@@ -43,8 +40,18 @@ export function reserveDelivery(db,verify,event,consumer){
  return write(db,()=>{
   const e=eventRow(db,snapshot);
   if(!e)return rejected();
-  if(e.delivered===1)return {ok:true,state:'delivered'};
-  if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
+  // A pre-existing claim is only a successful state when both durable halves agree.
+  const existing=db.prepare("SELECT consumer,receipt_digest,typeof(consumer)='text' AND instr(consumer,char(0))=0 AS consumer_exact,typeof(receipt_digest)='text' AND instr(receipt_digest,char(0))=0 AS digest_exact FROM delivery_receipts WHERE id=?").get(e.id);
+  if(e.delivered!==0&&e.delivered!==1)throw Error('outbox_receipt_invariant');
+  if(existing&&(!existing.consumer_exact||!isDeliveryId(existing.consumer)))throw Error('outbox_receipt_invariant');
+  if(e.delivered===1){
+   if(!existing?.digest_exact||!/^[a-f0-9]{64}$/.test(existing.receipt_digest))throw Error('outbox_receipt_invariant');
+   return {ok:true,state:'delivered'};
+  }
+  if(existing){
+   if(existing.receipt_digest!==null)throw Error('outbox_receipt_invariant');
+   return {ok:true,state:'reconcile'};
+  }
   if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
    throw Error('outbox_receipt_invariant');
   const stored=eventRow(db,snapshot);
