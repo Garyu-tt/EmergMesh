@@ -89,6 +89,40 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('non-JSON array own fields cannot alias a valid durable replay',t=>{
+  const path=fixture(t);let reads=0,policies=0;
+  const options={...handlers,authorize:(...args)=>{policies++;return handlers.authorize(...args)}};
+  const request=value=>({...req(),args:{...req().args,values:[value]}});
+  const malformed=()=>[
+   Object.assign([1],{extra:2}),
+   Object.defineProperty([1],'hidden',{value:2}),
+   Object.assign([1],{[Symbol('extra')]:2}),
+   Object.defineProperty([1],'extra',{get(){reads++;return 2}}),
+   Object.assign(Array(1),{extra:2}),
+   Object.assign([1],{'01':2})
+  ];
+  const rows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all())}
+   finally{db.close()}
+  };
+  const refuse=s=>{
+   const before=rows(),calls=policies;
+   for(const value of malformed())assert.deepEqual(s.execute(actor,request(value)),{ok:false,reason:'invalid_payload'});
+   assert.equal(reads,0);assert.equal(policies,calls);assert.deepEqual(rows(),before);
+  };
+  let s=new ControlStore(path,options);
+  try{
+   refuse(s);
+   assert.equal(s.execute(actor,request([1])).ok,true);
+   refuse(s);
+  }finally{s.close()}
+  s=new ControlStore(path,options);
+  try{
+   refuse(s);
+   assert.equal(s.execute(actor,request(Object.freeze([1]))).replayed,true);
+  }finally{s.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
@@ -101,6 +135,35 @@ if(process.argv[2]==='race-child'){
   const s=new ControlStore(path,{...opts,initial:{values:[null,[]]}});cleanup.get(t).push(s);
   assert.deepEqual(s.snapshot(),{revision:0,state:{values:[null,[]]}});
  });
+ test('command envelope refuses accessors and proxies without reading them or changing durable state',t=>{
+  const path=fixture(t);let policies=0,transitions=0,reads=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>{policies++;return true},transition:(state,kind,args)=>{transitions++;state.value=args.value;return {ok:true}}});cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const valid={id:'envelope',kind:'test',expectedRevision:0,args:{value:1}};
+  const refusalCases=[];
+  for(const field of Object.keys(valid)){
+   const reason=field==='args'?'invalid_payload':'invalid';
+   const getter={...valid};Object.defineProperty(getter,field,{get(){reads++;return valid[field]}});
+   const missing={...valid};delete missing[field];
+   refusalCases.push([getter,reason],[missing,reason]);
+  }
+  const trap=()=>{reads++;throw Error('unexpected_trap')};
+  const proxy=new Proxy(valid,{get:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap});
+  const revoked=Proxy.revocable(valid,{});revoked.revoke();
+  for(const bad of [proxy,revoked.proxy,Object.create(valid),null,[]])refusalCases.push([bad,'invalid']);
+  const refuse=()=>{
+   const before=rows(),counts=[policies,transitions];
+   for(const [bad,reason] of refusalCases)assert.deepEqual(s.execute(actor,bad),{ok:false,reason});
+   assert.deepEqual(rows(),before);assert.deepEqual([policies,transitions],counts);assert.equal(reads,0);
+  };
+  refuse();
+  assert.deepEqual(s.execute(actor,valid),{ok:true,result:{ok:true},revision:1});
+  refuse();
+  assert.deepEqual(s.execute(actor,valid),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual([policies,transitions],[2,1]);
+  assert.deepEqual(s.snapshot(),{revision:1,state:{value:1}});assert.equal(s.pending().length,1);
+ });
  test('sparse request cannot collide with existing replay',t=>{
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
@@ -112,12 +175,15 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
- test('dense nested arrays preserve canonical identity without calling custom map',t=>{
-  const path=fixture(t);let calls=0;
+ test('dense nested arrays preserve canonical identity; own custom map is refused without invocation',t=>{
+  const path=fixture(t);let calls=0,mapCalls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
   const values=[{b:2,a:1},[null,false],[]];
-  Object.defineProperty(values,'map',{value:()=>{throw Error('unexpected_map')}});
+  const decorated=values.slice();
+  Object.defineProperty(decorated,'map',{value:()=>{mapCalls++;throw Error('unexpected_map')}});
   const command={id:'array',kind:'array',expectedRevision:0,args:{values}};
+  assert.deepEqual(s.execute(actor,{...command,args:{values:decorated}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(mapCalls,0);assert.equal(calls,0);assert.equal(s.snapshot().revision,0);
   assert.equal(s.execute(actor,command).ok,true);
   assert.equal(s.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],[]]}}).replayed,true);
   assert.deepEqual(s.snapshot().state,{values:[{a:1,b:2},[null,false],[]]});assert.equal(calls,1);
@@ -1203,6 +1269,26 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending().length,1);
   assert.equal(s.pending()[0].id,ids[winner]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+ });
+ test('canonical cycles refuse initial state and requests without rejecting shared JSON',t=>{
+  const path=fixture(t);
+  const object={};object.self=object;
+  const array=[];array.push(array);
+  const mixed={};mixed.child=[mixed];
+  const mutual={};const partner={mutual};mutual.partner=partner;
+  for(const cycle of [object,array,mixed,mutual]){
+   assert.throws(()=>new ControlStore(path,{...handlers,initial:cycle}),{message:'invalid_json'});
+  }
+  const s=use(t,path);
+  for(const cycle of [object,array,mixed,mutual]){
+   assert.equal(s.execute(actor,{...req(),args:{...req().args,extra:cycle}}).reason,'invalid_payload');
+   assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  }
+  const shared={value:1};
+  const command={...req(),args:{...req().args,left:shared,right:shared}};
+  assert.equal(s.execute(actor,command).ok,true);
+  assert.equal(s.execute(actor,{...command,args:{...command.args,left:{value:1},right:{value:1}}}).replayed,true);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
  test('independent processes replay one identical command without duplicate writes',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
