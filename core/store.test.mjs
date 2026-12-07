@@ -112,7 +112,7 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
- test('nonfinite request values cannot alias a valid null command before or after replay',t=>{
+ test('nonfinite request values or principal claims cannot alias valid null before or after replay',t=>{
   const path=fixture(t);let policies=0,transitions=0;
   const opts={initial:{},verifyReceipt:()=>true,authorize:()=>{policies++;return true},transition:(state,kind,args)=>{
    transitions++;state.values=args.values;return {ok:true,values:args.values};
@@ -123,15 +123,18 @@ if(process.argv[2]==='race-child'){
    db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
   const command={id:'nonfinite',kind:'numeric',expectedRevision:0,args:{values:[null]}};
   const invalid=[NaN,Infinity,-Infinity].flatMap(value=>[value,{values:[value]},{values:[{value}]}]);
+  const principal={...actor,claims:{values:[null]}};
   const refuse=(store)=>{
    const before=rows(),counts=[policies,transitions];
    for(const args of invalid)
-    assert.deepEqual(store.execute(actor,{...command,args}),{ok:false,reason:'invalid_payload'});
+    assert.deepEqual(store.execute(principal,{...command,args}),{ok:false,reason:'invalid_payload'});
+   for(const claims of invalid)
+    assert.deepEqual(store.execute({...principal,claims},command),{ok:false,reason:'invalid'});
    assert.deepEqual(rows(),before);
    assert.deepEqual([policies,transitions],counts);
   };
   refuse(s);
-  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values:[null]},revision:1});
+  assert.deepEqual(s.execute(principal,command),{ok:true,result:{ok:true,values:[null]},revision:1});
   refuse(s);
   const [pending]=s.pending();
   assert.deepEqual(s.reserveDelivery(pending,'worker'),{ok:true,state:'reserved'});
@@ -142,7 +145,7 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   db=inspect(t,path);
   refuse(reopened);
-  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,values:[null]},revision:1});
+  assert.deepEqual(reopened.execute(principal,command),{ok:true,replayed:true,result:{ok:true,values:[null]},revision:1});
   assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:[null]}});
   assert.deepEqual(reopened.pending(),[]);
   assert.deepEqual(reopened.finishDelivery(pending,'worker',receipt),{ok:true,replayed:true});
