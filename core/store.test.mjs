@@ -122,6 +122,24 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],[]]}}).replayed,true);
   assert.deepEqual(s.snapshot().state,{values:[{a:1,b:2},[null,false],[]]});assert.equal(calls,1);
  });
+ test('dense arrays use own indices without reading iteration hooks',t=>{
+  const path=fixture(t);let hooks=0,calls=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;state.values=args.values;return {ok:true}
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'array-hooks',kind:'array',expectedRevision:0,args:{values:[[1,{a:1,b:2}]]}};
+  assert.equal(s.execute(actor,command).revision,1);
+  for(const key of [Symbol.iterator,'map','forEach','entries','values','keys'])for(const inherited of [false,true]){
+   const a=[1,{b:2,a:1}],owner=inherited?Object.create(Array.prototype):a;
+   Object.defineProperty(owner,key,{get(){hooks++;throw Error('unexpected_iteration_hook')}});
+   if(inherited)Object.setPrototypeOf(a,owner);
+   assert.deepEqual(s.execute(actor,{...command,args:{values:[a]}}),{ok:true,replayed:true,result:{ok:true},revision:1});
+  }
+  assert.equal(hooks,0);assert.equal(calls,1);
+  assert.deepEqual(s.snapshot(),{revision:1,state:{values:[[1,{a:1,b:2}]]}});
+  assert.equal(s.pending().length,1);
+ });
  for(const target of ['state','result'])test('sparse transition '+target+' rolls back durable writes',t=>{
   const path=fixture(t);let malformed=true;
   const opts={initial:{values:[]},authorize:()=>true,transition:state=>{
