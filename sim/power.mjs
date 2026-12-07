@@ -9,7 +9,7 @@ function requestPower(s,subject,r,env){
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
  const previous=s.requests.find(q=>q.id===r.id);
  if(previous)return previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
- if(!env.localAvailable||!env.policyFresh||!env.storageAvailable||env.owner!==w.owner||env.epoch!==w.epoch||!w.exclusive||env.transferPending||!env.bootGuardValid)return deny("ownership_or_health");
+ if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&["queued","reconcile_required"].includes(q.status)))return deny("busy");
  if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped"))return {ok:true,status:"already_satisfied"};
@@ -48,6 +48,28 @@ function runPowerTests(){
  check("other workspace remains available",requestPower(f,u2,r2,{...e2,now:200,currentOwnerGrant:true}).status==="queued");
  f.requests[0].status="succeeded";
  check("new request after reconciliation",requestPower(f,u,{...r,id:"next"},{...e,now:200}).status==="queued");
+ // Health evidence must be affirmative booleans, not truthy placeholders.
+ for(const key of ["localAvailable","policyFresh","storageAvailable","bootGuardValid"]){
+  for(const value of [false,0,1,"true","false",null,undefined,{},[]]){
+   const f=powerState(),before=JSON.stringify(f);
+   const result=requestPower(f,u,r,{...e,[key]:value});
+   check("strict health "+key+" "+String(value),!result.ok&&result.reason==="ownership_or_health"&&JSON.stringify(f)===before);
+  }
+ }
+ for(const value of [false,0,1,"true","false",null,undefined,{},[]]){
+  const f=powerState();f.workspaces[0].exclusive=value;const before=JSON.stringify(f);
+  const result=requestPower(f,u,r,e);
+  check("strict exclusive "+String(value),!result.ok&&result.reason==="ownership_or_health"&&JSON.stringify(f)===before);
+ }
+ for(const value of [true,0,1,"true","false",null,{},[]]){
+  const f=powerState(),before=JSON.stringify(f);
+  const result=requestPower(f,u,r,{...e,transferPending:value});
+  check("strict transfer "+String(value),!result.ok&&result.reason==="ownership_or_health"&&JSON.stringify(f)===before);
+ }
+ for(const value of [undefined,false]){
+  const f=powerState();
+  check("explicit or omitted clear transfer "+String(value),requestPower(f,u,r,{...e,transferPending:value}).status==="queued"&&f.requests.length===1);
+ }
  return tests;
 }
 
