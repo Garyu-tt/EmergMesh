@@ -100,43 +100,48 @@ test('preflight distinguishes signal, exit, empty and excessive version output o
   assert.equal(checks.node.ok,true);
   assert.equal(checks.sqlite.ok,true);
  }
- put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="rev-parse")console.log("sha256");');
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="rev-parse")console.log(require("node:path").basename(process.cwd()).startsWith("emergmesh-git-sha1-")?"sha1":"sha256");');
  const checks=report(run([],env),0);
  assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
 });
 
-test('preflight requires actual Git SHA-256 capability and cleans up isolated probes on Linux',{skip:process.platform!=='linux'},t=>{
- const root=mkdtempSync(join(tmpdir(),'emergmesh-sha256-probe-test-'));
+test('preflight requires both Git object formats and cleans up isolated probes on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const bin=join(root,'bin'),scratch=join(root,'scratch');
  mkdirSync(bin);mkdirSync(scratch);
- const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
  put('tar','console.log("synthetic tar version")');
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1'};
- for(const [init,format,reason] of [
-  ['process.exitCode=129','console.log("sha256")','sha256-init-exit-129'],
-  ['','console.log("sha1")','sha256-format-mismatch'],
-  ['','process.exitCode=3','sha256-format-exit-3'],
-  ['','console.log("sha256")',null]
+ for(const hash of ['sha256','sha1'])for(const [fault,reason] of [
+  ['init',hash+'-init-exit-129'],
+  ['wrong',hash+'-format-mismatch'],
+  ['format',hash+'-format-exit-3'],
+  ['none',null]
  ]){
-  put('git',`
-   const assert=require('node:assert/strict');
-   const args=process.argv.slice(2);
-   if(args[0]==='--version')console.log('synthetic git version');
-   else {
-    assert.equal(process.env.GIT_DIR,undefined);
-    assert.equal(process.env.GIT_DEFAULT_HASH,undefined);
-    assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
-    if(args[0]==='init'){
-     assert.deepEqual(args,['init','--bare','--object-format=sha256','--template=','.']);
-     ${init}
-    }else{
-     assert.deepEqual(args,['rev-parse','--show-object-format']);
-     ${format}
-    }
-   }
-  `);
+  put('git',[
+   "const assert=require('node:assert/strict');",
+   "const args=process.argv.slice(2);",
+   "if(args[0]==='--version')console.log('synthetic git version');",
+   "else {",
+   " const dir=require('node:path').basename(process.cwd());",
+   " const hash=dir.startsWith('emergmesh-git-sha1-')?'sha1':'sha256';",
+   " assert.ok(dir.startsWith('emergmesh-git-'+hash+'-probe-'));",
+   " const fault=hash==="+JSON.stringify(hash)+"?"+JSON.stringify(fault)+":'none';",
+   " assert.equal(process.env.GIT_DIR,undefined);",
+   " assert.equal(process.env.GIT_DEFAULT_HASH,undefined);",
+   " assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');",
+   " if(args[0]==='init'){",
+   "  assert.deepEqual(args,['init','--bare','--object-format='+hash,'--template=','.']);",
+   "  if(fault==='init')process.exitCode=129;",
+   " }else{",
+   "  assert.deepEqual(args,['rev-parse','--show-object-format']);",
+   "  if(fault==='format')process.exitCode=3;",
+   "  else console.log(fault==='wrong'?'bad':hash);",
+   " }",
+   "}"
+  ].join('\n'));
   const checks=report(run([],env),reason?1:0);
   assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
   assert.equal(checks.tar.ok,true);
