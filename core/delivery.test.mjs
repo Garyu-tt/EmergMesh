@@ -86,3 +86,21 @@ for(const completed of [false,true])test('verifier refuses non-boolean evidence 
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
 });
+
+for(const completed of [false,true])test('verifier refuses coercible primitive values without opening a claim on '+(completed?'completed':'reserved')+' receipt',t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();let reads=0;
+ const trap=()=>{reads++;throw Error('unexpected coercion')};
+ const opaque={get [Symbol.toPrimitive](){return trap()},get valueOf(){return trap()},get toString(){return trap()}};
+ const values=[-0,NaN,Infinity,-Infinity,-1,0n,1n,-1n,Symbol('true'),'1',opaque];
+ for(const value of values){
+  let calls=0;
+  assert.deepEqual(finishDelivery(db,()=>{calls++;return value},event,'worker',digest),{ok:false,reason:'unverified'});
+  assert.equal(calls,1);assert.equal(reads,0);assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+ }
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+});
