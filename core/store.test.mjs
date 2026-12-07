@@ -89,6 +89,39 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('special JSON property names retain cold replay identity without prototype changes',t=>{
+  const path=fixture(t);let transitions=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   transitions++;state.saved=args;return {ok:true,saved:args};
+  }};
+  const args=JSON.parse('{"nested":{"__proto__":{"marker":1},"constructor":2,"prototype":3,"toJSON":4,"hasOwnProperty":5}}');
+  const reordered=JSON.parse('{"nested":{"hasOwnProperty":5,"toJSON":4,"prototype":3,"constructor":2,"__proto__":{"marker":1}}}');
+  const command={id:'special-json-keys',kind:'save',expectedRevision:0,args};
+  const priorMarker=Object.getOwnPropertyDescriptor(Object.prototype,'marker');
+  const s=new ControlStore(path,opts);
+  try{assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,saved:args},revision:1})}
+  finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows();
+  assert.deepEqual(reopened.execute(actor,{...command,args:reordered}),
+   {ok:true,replayed:true,result:{ok:true,saved:args},revision:1});
+  for(const key of Object.keys(args.nested)){
+   for(const mode of ['delete','change']){
+    const changed=JSON.parse(JSON.stringify(args));
+    if(mode==='delete')delete changed.nested[key];
+    else Object.defineProperty(changed.nested,key,{value:null,enumerable:true,configurable:true,writable:true});
+    assert.deepEqual(reopened.execute(actor,{...command,args:changed}),{ok:false,reason:'id_conflict'});
+   }
+  }
+  const snap=reopened.snapshot();
+  assert.deepEqual(snap,{revision:1,state:{saved:args}});
+  assert.equal(Object.getPrototypeOf(snap.state.saved.nested),Object.prototype);
+  assert.equal(Object.hasOwn(snap.state.saved.nested,'__proto__'),true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Object.prototype,'marker'),priorMarker);
+  assert.equal(transitions,1);assert.deepEqual(rows(),before);
+ });
  test('nested array order remains part of replay identity after cold reopen',t=>{
   const path=fixture(t);let transitions=0;
   const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
