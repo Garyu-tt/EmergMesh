@@ -137,3 +137,20 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks unescaped substitution-free template arguments',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const pairs=[
+  ['../sim/model.mjs','./helper.mjs'],
+  ['../%73im/model.mjs','./%68elper.mjs'],
+  ['./helper.test.mjs?x=1','./helper.mjs?x=1'],
+  ['../sim/$model.mjs','./$helper.mjs'],
+  [pathToFileURL(join(f.root,'sim','model.mjs')).href,pathToFileURL(join(f.root,'core','helper.mjs')).href]
+ ];
+ for(const [bad,good] of pairs)for(const fn of ['import','require'])for(const gap of ['', ' /* a */ ']){
+  f.source('core/store.mjs',fn+gap+'('+gap+'`'+bad+'`);');
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',fn+gap+'('+gap+'`'+good+'`);');
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
