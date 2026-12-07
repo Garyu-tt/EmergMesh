@@ -213,3 +213,41 @@ test('domain and gateway process outages keep equal identifiers independent',()=
  assert.deepEqual(get(domain,'blocked'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'blocked'});
  assert.deepEqual(f,before);
 });
+
+test('all outage switches compose without duplicate scenario identities or access leaks',()=>{
+ const f={domains:[
+  {id:'h1',kind:'host'},{id:'h2',kind:'host'},{id:'h3',kind:'host'},
+  {id:'net',kind:'network'},{id:'dns',kind:'dns'},
+  {id:'core',kind:'core'},{id:'vault',kind:'online-vault'}
+ ],gateways:[
+  {id:'net',host:'h1',operator:true,agent:true,dependencies:['h1','dns']},
+  {id:'g2',host:'h2',operator:true,agent:false,dependencies:['h2','net']},
+  {id:'g3',host:'h3',operator:false,agent:true,dependencies:['h3']},
+  {id:'blocked',host:'h3',operator:true,agent:true,dependencies:['h3','core']}
+ ]};
+ const before=JSON.parse(JSON.stringify(f)),keys=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures'];
+ const hosts=['h1','h2','h3'],other=['dns','net'],ids=['blocked','g2','g3','net'];
+ const identity=(failed,gateway)=>JSON.stringify([[...failed].sort(),gateway??null]);
+ for(let mask=0;mask<16;mask++){
+  const opts=Object.fromEntries(keys.map((key,i)=>[key,Boolean(mask&(1<<i))]));
+  const expected=new Set();
+  const add=(failed,gateway)=>expected.add(identity(['core','vault',...failed],gateway));
+  for(let bits=0;bits<8;bits++)add(hosts.filter((_,i)=>bits&(1<<i)));
+  for(const d of other)add([d]);
+  if(mask&1)for(const g of ids)add([],g);
+  if(mask&2)for(const h of hosts)for(const g of ids)add([h],g);
+  if(mask&4)for(const h of hosts)for(const d of other)add([h,d]);
+  if(mask&8)for(const d of other)for(const g of ids)add([d],g);
+  const rows=rehearseRecoveryAccess(f,opts);
+  assert.equal(rows.length,expected.size);
+  for(const row of rows){
+   assert.ok(expected.delete(identity(row.failed,row.failedGateway)),'missing or duplicate scenario');
+   const available=f.gateways.filter(g=>g.id!==row.failedGateway&&!g.dependencies.some(d=>row.failed.includes(d)));
+   for(const role of ['operator','agent'])assert.deepEqual(row[role],available.filter(g=>g[role]).map(g=>g.id).sort());
+  }
+  assert.equal(expected.size,0);
+  const reversed={domains:[...f.domains].reverse(),gateways:[...f.gateways].reverse().map(g=>({...g,dependencies:[...g.dependencies].reverse()}))};
+  assert.deepEqual(rehearseRecoveryAccess(reversed,opts),rows);
+  assert.deepEqual(f,before);
+ }
+});
