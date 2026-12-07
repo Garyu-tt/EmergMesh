@@ -264,9 +264,10 @@ test('freeze and thaw cycles preserve old replay projections without changing cu
 test('thaw refuses epoch exhaustion without new journal or outbox entries',async t=>{
  const max=Number.MAX_SAFE_INTEGER;
  const {api,counts,grants,close,reopen,outboxKinds}=setup(t,max-1);
- grants.set(ctxA,who('red','a',[G,F,'workspace.thaw']));
+ grants.set(ctxA,{...who('red','a',[G,F,'workspace.thaw']),grants:[...who('red','a',[G,F,'workspace.thaw']).grants,...who('red','c').grants]});
+ const lastFreeze=freeze('a','last-freeze',max-1);
  const frozen={workspaceId:'a',epoch:max,active:false};
- assert.deepEqual(await api.handle(ctxA,freeze('a','last-freeze',max-1)),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,lastFreeze),{ok:true,replayed:false,workspace:frozen});
  const thaw={...freeze('a','overflow-thaw',max),kind:'workspace.thaw'};
  assert.deepEqual(await api.handle(ctxA,thaw),conflict);
  assert.deepEqual(counts(),[1,1]);
@@ -275,6 +276,23 @@ test('thaw refuses epoch exhaustion without new journal or outbox entries',async
  assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
+ // Exhaustion is per workspace: replay must remain available, and a different
+ // workspace may still advance the global revision without reactivating a.
+ assert.deepEqual(await next.handle(ctxA,lastFreeze),{ok:true,replayed:true,workspace:frozen});
+ const other=freeze('c','other-after-exhaustion',7);
+ const changed={workspaceId:'c',epoch:8,active:false};
+ assert.deepEqual(await next.handle(ctxA,other),{ok:true,replayed:false,workspace:changed});
+ assert.deepEqual(await next.handle(ctxA,thaw),conflict);
+ assert.deepEqual(counts(),[2,2]);
+ close(next);const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,lastFreeze),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,other),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(await restored.handle(ctxA,thaw),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,get('c')),{ok:true,workspace:changed});
+ assert.deepEqual(await restored.handle(ctxB,get('a')),denial);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
 });
 
 test('overlapping writes through two gateways at one epoch produce one durable winner',async t=>{
