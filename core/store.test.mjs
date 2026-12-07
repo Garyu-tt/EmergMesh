@@ -938,6 +938,28 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.equal(reopened.pending().length,1);
  });
+ // A synchronous policy exception must release the writer and preserve history.
+ for(const phase of ['fresh','pending','reserved','completed'])test('policy exception preserves '+phase+' delivery and permits retry',t=>{
+  const path=fixture(t),initial=use(t,path);
+  if(phase!=='fresh')assert.equal(initial.execute(actor,req()).revision,1);
+  if(phase==='reserved'||phase==='completed')assert.deepEqual(initial.reserveDelivery(event,'consumer'),{ok:true,state:'reserved'});
+  if(phase==='completed')assert.deepEqual(initial.finishDelivery(event,'consumer',receipt),{ok:true,replayed:false});
+  const db=inspect(t,path),rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows(),snapshot=initial.snapshot(),pending=initial.pending();
+  const error=Error('policy unavailable');let policyCalls=0,transitionCalls=0;
+  const s=new ControlStore(path,{...handlers,authorize:(subject,request,state)=>{
+   policyCalls++;subject.tenant='other';request.args.target='corrupt';state.workspaces.w.owner='corrupt';throw error;
+  },transition:()=>{transitionCalls++;throw Error('unexpected transition')}});
+  cleanup.get(t).push(s);
+  assert.throws(()=>s.execute(actor,req()),e=>e===error);
+  assert.equal(policyCalls,1);assert.equal(transitionCalls,0);
+  assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),snapshot);assert.deepEqual(s.pending(),pending);
+  // Keep the failing connection open: opening another writer must succeed.
+  const reopened=use(t,path),retry=reopened.execute(actor,req());
+  assert.equal(retry.ok,true);assert.equal(retry.revision,1);
+  if(phase==='fresh'){assert.equal(reopened.pending().length,1);assert.equal(reopened.execute(actor,req()).replayed,true)}
+  else{assert.equal(retry.replayed,true);assert.deepEqual(rows(),before)}
+ });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
