@@ -107,6 +107,20 @@ const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDiges
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
+// A grant owns a deduplicated snapshot; later caller edits are not a new grant.
+const lifetime=createAccessState(),requested=["diagnose","diagnose"],permitted=["diagnose","repair"];
+const owner={...issuer,targets:["vm-1"],actions:permitted};
+check("mutable duplicate scope accepted",issueGrant(lifetime,owner,{...g,actions:requested},10));
+check("grant snapshot deduplicated and detached",lifetime.grants[0].actions.length===1&&lifetime.grants[0].actions[0]==="diagnose"&&lifetime.grants[0].actions!==requested&&lifetime.grants[0].actions!==permitted);
+requested.splice(0,requested.length,"repair","input");permitted.push("input");
+check("caller edits cannot enlarge grant",lifetime.grants[0].actions.length===1&&lifetime.grants[0].actions[0]==="diagnose");
+const lr={...r,action:"diagnose"};
+check("original action still opens session",openSession(lifetime,agent,lr,env).ok);
+const journalCount=lifetime.journal.length;
+for(const action of ["repair","input"])check("caller edits cannot authorize a new action",!execute(lifetime,agent,{...lr,action},env).ok&&lifetime.journal.length===journalCount);
+check("original action remains authorized",execute(lifetime,agent,lr,env).ok);
+check("explicit revoke still closes snapshot grant",revoke(lifetime,owner,g.id)&&!execute(lifetime,agent,lr,env).ok);
+check("frozen dense scope accepted",issueGrant(lifetime,issuer,{...g,id:"g-frozen",actions:Object.freeze(["diagnose"])},10));
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
