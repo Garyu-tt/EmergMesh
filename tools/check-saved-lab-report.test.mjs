@@ -111,3 +111,23 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI distinguishes escaped key identity from JSON string contents and Unicode normalization',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-escaped-keys-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'), side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record()).slice(0,-1);
+ const rejected=["{\"😀\":1,\"\\ud83d\\ude00\":2}","{\"\\ud83d\\ude00\":1,\"😀\":2}","{\"a\\\"b\":1,\"a\\u0022b\":2}","{\"a\\\\b\":1,\"a\\u005cb\":2}"];
+ const accepted=["{\"😀\":1,\"😁\":2}","{\"é\":1,\"e\\u0301\":2}","{\"a\\\"b\":1,\"a\\\\b\":2}","{\"note\":\"{\\\"😀\\\":1,\\\"😀\\\":2}\",\"😀\":3}"];
+ for(const [cases,ok] of [[rejected,false],[accepted,true]])for(const diagnostic of cases){
+  const bytes=Buffer.from(base+',"diagnostic":'+diagnostic+'}');
+  writeFileSync(file,bytes);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,ok?0:1,result.stderr);
+  if(ok)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+  assert.deepEqual(readFileSync(file),bytes);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
