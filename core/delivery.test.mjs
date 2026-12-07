@@ -205,3 +205,27 @@ test('byte-identical BLOB receipts cannot authorize finish or replay',t=>{
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('completed receipt replay still requires fresh synchronous verification',async t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const tables=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ const before=tables();
+ let calls=0,thenReads=0;
+ const refusals=[()=>false,()=>1,()=>({get then(){thenReads++;throw Error('unexpected then')}}),()=>Promise.resolve(true),()=>Promise.reject(Error('unavailable'))];
+ for(const decide of refusals){
+  const checked=e=>{calls++;assert.ok(Object.isFrozen(e));assert.deepEqual(e,{...event,consumer:'worker',digest});return decide()};
+  assert.deepEqual(finishDelivery(db,checked,event,'worker',digest),{ok:false,reason:'unverified'});
+  assert.deepEqual(tables(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ assert.throws(()=>finishDelivery(db,()=>{calls++;throw Error('verifier offline')},event,'worker',digest),/verifier offline/);
+ assert.deepEqual(tables(),before);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ assert.equal(calls,6);assert.equal(thenReads,0);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'delivered'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(tables(),before);
+});
