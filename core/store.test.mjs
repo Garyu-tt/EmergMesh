@@ -114,11 +114,11 @@ if(process.argv[2]==='race-child'){
  });
  test('nonfinite request values cannot alias a valid null command before or after replay',t=>{
   const path=fixture(t);let policies=0,transitions=0;
-  const opts={initial:{},authorize:()=>{policies++;return true},transition:(state,kind,args)=>{
+  const opts={initial:{},verifyReceipt:()=>true,authorize:()=>{policies++;return true},transition:(state,kind,args)=>{
    transitions++;state.values=args.values;return {ok:true,values:args.values};
   }};
   const s=new ControlStore(path,opts);cleanup.get(t).push(s);
-  const db=inspect(t,path);
+  let db=inspect(t,path);
   const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
    db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
   const command={id:'nonfinite',kind:'numeric',expectedRevision:0,args:{values:[null]}};
@@ -133,11 +133,48 @@ if(process.argv[2]==='race-child'){
   refuse(s);
   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values:[null]},revision:1});
   refuse(s);
+  const [pending]=s.pending();
+  assert.deepEqual(s.reserveDelivery(pending,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(pending,'worker',receipt),{ok:true,replayed:false});
+  refuse(s);
+  db.close();cleanup.get(t).splice(cleanup.get(t).indexOf(db),1);
+  s.close();cleanup.get(t).splice(cleanup.get(t).indexOf(s),1);
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  db=inspect(t,path);
   refuse(reopened);
   assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,values:[null]},revision:1});
   assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:[null]}});
-  assert.equal(reopened.pending().length,1);
+  assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(reopened.finishDelivery(pending,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual([policies,transitions],[2,1]);
+ });
+ // Match each malformed numeric shape against its exact ordinary-JSON null alias.
+ for(const [name,shape] of [['root',v=>v],['nested record',v=>({values:[{value:v}]})]])
+ test('nonfinite '+name+' cannot replay the corresponding null command',t=>{
+  const path=fixture(t);let policies=0,transitions=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>{policies++;return true},
+   transition:(state,kind,args)=>{transitions++;state.args=args;return {ok:true,args}}});
+  cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const args=shape(null),command={id:'alias',kind:'numeric',expectedRevision:0,args};
+  const refuse=()=>{
+   const before=rows(),counts=[policies,transitions];
+   for(const value of [NaN,Infinity,-Infinity]){
+    const malformed=shape(value);
+    assert.equal(JSON.stringify(malformed),JSON.stringify(args));
+    assert.deepEqual(s.execute(actor,{...command,args:malformed}),{ok:false,reason:'invalid_payload'});
+    assert.deepEqual(rows(),before);
+    assert.deepEqual([policies,transitions],counts);
+   }
+  };
+  refuse();
+  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,args},revision:1});
+  refuse();
+  const committed=rows();
+  assert.deepEqual(s.execute(actor,command),{ok:true,replayed:true,result:{ok:true,args},revision:1});
+  assert.deepEqual(rows(),committed);
   assert.deepEqual([policies,transitions],[2,1]);
  });
  test('dense nested arrays preserve canonical identity without calling custom map',t=>{
