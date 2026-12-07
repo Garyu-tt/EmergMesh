@@ -860,6 +860,43 @@ if(process.argv[2]==='race-child'){
    assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');
   }finally{s.close()}
  });
+ // Top-level request getters are supported but must be read only once, even on replay.
+ for(const completed of [false,true])test('cold '+(completed?'completed':'pending')+' replay snapshots command envelope getters once',t=>{
+  const path=fixture(t),initial=new ControlStore(path,handlers);
+  try{
+   assert.equal(initial.execute(actor,req()).revision,1);
+   if(completed){
+    assert.deepEqual(initial.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+    assert.deepEqual(initial.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   }
+  }finally{initial.close()}
+  let policies=0,transitions=0;
+  const s=new ControlStore(path,{...handlers,authorize:(...args)=>{policies++;return handlers.authorize(...args)},
+   transition:()=>{transitions++;throw Error('replay must not transition')}});
+  cleanup.get(t).push(s);
+  const db=inspect(t,path),rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows(),snapshot=s.snapshot(),pending=s.pending();
+  for(const field of ['id','kind','expectedRevision','args']){
+   let reads=0;const bad=req();
+   Object.defineProperty(bad,field,{get(){reads++;throw Error('bad '+field)}});
+   assert.deepEqual(s.execute(actor,bad),{ok:false,reason:field==='args'?'invalid_payload':'invalid'});
+   assert.equal(reads,1);assert.equal(policies,0);assert.equal(transitions,0);
+   assert.deepEqual(rows(),before);
+  }
+  const original=req(),once={},reads={};
+  for(const field of Object.keys(original)){
+   reads[field]=0;Object.defineProperty(once,field,{enumerable:true,get(){
+    if(++reads[field]!==1)throw Error('repeated '+field);
+    return original[field];
+   }});
+  }
+  assert.equal(s.execute(actor,once).replayed,true);
+  assert.deepEqual(reads,{id:1,kind:1,expectedRevision:1,args:1});
+  assert.equal(policies,1);assert.equal(transitions,0);
+  assert.deepEqual(s.snapshot(),snapshot);assert.deepEqual(s.pending(),pending);
+  if(completed)assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(),before);
+ });
  test('policy cannot change the command used for the transition and journal',t=>{
   const path=fixture(t),original=req();
   const s=new ControlStore(path,{...handlers,authorize:(subject,request,state)=>{
