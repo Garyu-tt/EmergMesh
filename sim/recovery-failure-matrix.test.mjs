@@ -156,3 +156,35 @@ test('host-domain cross-product is bounded and excludes permanently unavailable 
  assert.ok(rows.every(x=>x.operator.length===0&&x.agent.length===0));
  for(const invalid of [1,null,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeHostDomainFailures:invalid}),/invalid_fixture/);
 });
+
+
+test('two gateway processes can fail independently of their host and shared domains',()=>{
+ const f=gatewayFixture(),before=structuredClone(f);
+ const priorOptions={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true};
+ const old=rehearseRecoveryAccess(f,priorOptions),options={...priorOptions,includeGatewayPairFailures:true};
+ const rows=rehearseRecoveryAccess(f,options),pairs=rows.slice(old.length);
+ assert.deepEqual(rows.slice(0,old.length),old);
+ assert.deepEqual(pairs.map(x=>x.failedGateways),[['blocked','g2'],['blocked','g3'],['blocked','h1'],['g2','g3'],['g2','h1'],['g3','h1']]);
+ const get=(a,b)=>pairs.find(x=>x.failedGateways.join(',')===[a,b].join(','));
+ assert.deepEqual(get('g2','h1'),{failed:['core','vault'],operator:[],agent:['g3'],failedGateways:['g2','h1']});
+ assert.deepEqual(get('g3','h1'),{failed:['core','vault'],operator:['g2'],agent:[],failedGateways:['g3','h1']});
+ for(const pair of pairs){
+  const [a,b]=pair.failedGateways.map(id=>old.find(x=>x.failedGateway===id&&x.failed.length===2));
+  for(const role of ['operator','agent'])assert.deepEqual(pair[role],a[role].filter(id=>b[role].includes(id)));
+ }
+ assert.deepEqual(f,before);f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,options),rows);
+ assert.deepEqual(rehearseRecoveryAccess(f,{...priorOptions,includeGatewayPairFailures:false}),old);
+});
+test('gateway pair count is bounded and pairs have unique, sorted identities',()=>{
+ const f=gatewayFixture();f.gateways=Array.from({length:32},(_,i)=>({id:'g'+i,host:'h1',operator:true,agent:false,dependencies:['h1']}));
+ const options={includeGatewayPairFailures:true},old=rehearseRecoveryAccess(f),pairs=rehearseRecoveryAccess(f,options).slice(old.length);
+ assert.equal(pairs.length,496);assert.equal(new Set(pairs.map(x=>x.failedGateways.join(','))).size,496);
+ for(const pair of pairs){
+  assert.ok(pair.failedGateways[0]<pair.failedGateways[1]);
+  assert.equal(pair.operator.length,30);assert.deepEqual(pair.agent,[]);
+  assert.ok(pair.failedGateways.every(id=>!pair.operator.includes(id)));
+ }
+ for(const count of [1,0]){f.gateways.length=count;assert.deepEqual(rehearseRecoveryAccess(f,options),rehearseRecoveryAccess(f));}
+ for(const invalid of [1,null,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeGatewayPairFailures:invalid}),/invalid_fixture/);
+});
