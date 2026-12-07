@@ -85,3 +85,26 @@ test('completion refuses inconsistent persisted receipt or event after either UP
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+// Check exact identity and storage class after the final write, including
+// changes to the receipt by an outbox trigger rather than its own UPDATE.
+for(const [name,statement] of [
+ ['event kind',"UPDATE outbox SET kind='MOVE' WHERE id=NEW.id"],
+ ['event revision','UPDATE outbox SET revision=3 WHERE id=NEW.id'],
+ ['event tenant blob','UPDATE outbox SET tenant=CAST(tenant AS BLOB) WHERE id=NEW.id'],
+ ['consumer blob','UPDATE delivery_receipts SET consumer=CAST(consumer AS BLOB) WHERE id=NEW.id'],
+ ['digest blob','UPDATE delivery_receipts SET receipt_digest=CAST(receipt_digest AS BLOB) WHERE id=NEW.id'],
+ ['receipt deletion','DELETE FROM delivery_receipts WHERE id=NEW.id']
+])test('final delivery write refuses '+name,t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=rows();
+ db.exec("CREATE TRIGGER inconsistent AFTER UPDATE ON outbox WHEN NEW.id='first' BEGIN "+statement+'; END');
+ assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/);
+ assert.deepEqual(rows(),before);
+ db.exec('DROP TRIGGER inconsistent');
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
