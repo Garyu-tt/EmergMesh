@@ -224,3 +224,38 @@ test('process pairs are unique, bounded, independently opt-in and validate the o
  }
  for(const value of [1,'true',null,{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeGatewayPairFailures:value}),/invalid_fixture/);
 });
+
+test('all five outage switches preserve independent domain and process role semantics',()=>{
+ const hosts=['h1','h2','h3'],other=['dns','power'],permanent=['core','vault'];
+ const domains=[...hosts.map(id=>({id,kind:'host'})),{id:'dns',kind:'dns'},{id:'power',kind:'power'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}];
+ const gateways=[
+  {id:'dns',host:'h1',dependencies:['h1','power'],operator:true,agent:false},
+  {id:'h1',host:'h2',dependencies:['h2','dns'],operator:false,agent:true},
+  {id:'core',host:'h3',dependencies:['h3'],operator:true,agent:true},
+  {id:'g4',host:'h1',dependencies:['h1','vault'],operator:true,agent:true},
+  {id:'g5',host:'h2',dependencies:['h2'],operator:false,agent:false}
+ ];
+ const switches=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures'];
+ for(const n of [0,1,3,5]){
+  const f={domains,gateways:gateways.slice(0,n)},ids=f.gateways.map(g=>g.id).sort();
+  const before=structuredClone(f);
+  for(let mask=0;mask<32;mask++){
+   const options=Object.fromEntries(switches.map((key,i)=>[key,!!(mask&(1<<i))]));
+   const expected=[];
+   const add=(d,p=[],pair=false)=>{
+    const failed=[...permanent,...d].sort();
+    const roles=Object.fromEntries(['operator','agent'].map(role=>[role,f.gateways.filter(g=>g[role]&&!p.includes(g.id)&&!g.dependencies.some(dep=>failed.includes(dep))).map(g=>g.id).sort()]));
+    expected.push({failed,...roles,...(pair?{failedGateways:p}:p.length?{failedGateway:p[0]}:{})});
+   };
+   for(const d of [[],['h1'],['h2'],['h3'],['h1','h2'],['h1','h3'],['h2','h3'],hosts,['dns'],['power']])add(d);
+   if(mask&1)for(const id of ids)add([],[id]);
+   if(mask&2)for(const host of hosts)for(const id of ids)add([host],[id]);
+   if(mask&4)for(const host of hosts)for(const domain of other)add([host,domain]);
+   if(mask&8)for(const domain of other)for(const id of ids)add([domain],[id]);
+   if(mask&16)for(const a of ids)for(const b of ids)if(a<b)add([],[a,b],true);
+   assert.deepEqual(rehearseRecoveryAccess(f,options),expected);
+   assert.deepEqual(rehearseRecoveryAccess({domains:[...domains].reverse(),gateways:[...f.gateways].reverse()},options),expected);
+   assert.deepEqual(f,before);
+  }
+ }
+});
