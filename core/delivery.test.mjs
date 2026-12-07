@@ -90,3 +90,31 @@ test('each delivery identity field must be an own enumerable data property in ev
  refuse();
  assert.deepEqual(finishDelivery(db,verify,good,'worker',digest),{ok:true,replayed:true});
 });
+
+test('delivery rejects transparent, hostile and revoked proxies in every receipt phase',t=>{
+ const db=fixture(t);let traps=0;
+ const handler=new Proxy({}, {get(){traps++;throw Error('proxy trap lookup')}});
+ const bad=[];
+ for(const proto of [null,Object.prototype]){
+  const target=Object.freeze(Object.assign(Object.create(proto),event));
+  bad.push(new Proxy(target,{}),new Proxy(target,handler),new Proxy(new Proxy(target,handler),{}));
+  const revoked=Proxy.revocable(target,handler);revoked.revoke();bad.push(revoked.proxy);
+ }
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const refuse=()=>{
+  const before=snapshot();
+  for(const input of bad)for(const target of [noSQL,db]){
+   assert.deepEqual(reserveDelivery(target,noVerify,input,'worker'),rejected);
+   assert.deepEqual(finishDelivery(target,noVerify,input,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);assert.equal(traps,0);
+ };
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+});
