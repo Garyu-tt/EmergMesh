@@ -9,7 +9,7 @@ function requestPower(s,subject,r,env){
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
  const previous=s.requests.find(q=>q.id===r.id);
  if(previous)return previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
- if(!env.localAvailable||!env.policyFresh||!env.storageAvailable||env.owner!==w.owner||env.epoch!==w.epoch||!w.exclusive||env.transferPending||!env.bootGuardValid)return deny("ownership_or_health");
+ if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&q.status==="queued"))return deny("busy");
  if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped"))return {ok:true,status:"already_satisfied"};
@@ -36,6 +36,25 @@ function runPowerTests(){
  const u2={...u,id:"u2",tenant:"t2"},r2={id:"c",workspace:"w2",action:"restart"},e2={...e,owner:"n2"};
  check("movable restart requires grant",!requestPower(s,u2,r2,e2).ok);
  check("movable restart with grant",requestPower(s,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+ // Authority and health evidence must be explicit booleans, not truthy placeholders.
+ for(const field of ["localAvailable","policyFresh","storageAvailable","bootGuardValid"]){
+  for(const bad of [false,undefined,null,0,1,"false","true",[],{}]){
+   const fresh=powerState(),before=JSON.stringify(fresh);
+   const denied=requestPower(fresh,u,r,{...e,[field]:bad});
+   check("invalid "+field+" "+String(bad),!denied.ok&&denied.reason==="ownership_or_health"&&JSON.stringify(fresh)===before);
+  }
+ }
+ for(const bad of [false,undefined,null,0,1,"false","true",[],{}]){
+  const fresh=powerState();fresh.workspaces[0].exclusive=bad;const before=JSON.stringify(fresh);
+  const denied=requestPower(fresh,u,r,e);
+  check("invalid exclusive "+String(bad),!denied.ok&&denied.reason==="ownership_or_health"&&JSON.stringify(fresh)===before);
+ }
+ for(const bad of [true,null,0,1,"false","true",[],{}]){
+  const fresh=powerState(),before=JSON.stringify(fresh);
+  const denied=requestPower(fresh,u,r,{...e,transferPending:bad});
+  check("invalid transferPending "+String(bad),!denied.ok&&denied.reason==="ownership_or_health"&&JSON.stringify(fresh)===before);
+ }
+ check("explicit no transfer permits restart",requestPower(powerState(),u,r,{...e,transferPending:false}).status==="queued");
  return tests;
 }
 
