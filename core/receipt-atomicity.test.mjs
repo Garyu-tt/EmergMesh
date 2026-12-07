@@ -26,6 +26,8 @@ function rows(db){
 }
 for(const [name,fault,expected] of [
  ['aborted update',"RAISE(ABORT,'injected_second_write_failure')",/injected_second_write_failure/],
+ ['transaction rolled back by SQLite',"RAISE(ROLLBACK,'injected_transaction_rollback')",/injected_transaction_rollback/],
+ ['failed update',"RAISE(FAIL,'injected_second_write_fail')",/injected_second_write_fail/],
  ['ignored update','RAISE(IGNORE)',/outbox_receipt_invariant/]
 ])test('receipt and delivery flag remain atomic after '+name,()=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-atomicity-'));
