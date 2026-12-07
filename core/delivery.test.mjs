@@ -140,3 +140,30 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('refused verification rolls back synchronous writes in pending and completed delivery',async t=>{
+ for(const completed of [false,true])await t.test(completed?'completed':'pending',sub=>{
+  const db=fixture(sub);
+  const second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const rows=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+  const before=rows();let calls=0;
+  const mutate=()=>{calls++;db.exec("UPDATE outbox SET delivered=1 WHERE id='second'; UPDATE delivery_receipts SET consumer='mutated' WHERE id='second'")};
+  for(const value of [false,1,{},null,undefined]){
+   assert.deepEqual(finishDelivery(db,()=>{mutate();return value},event,'worker',digest),{ok:false,reason:'unverified'});
+   assert.deepEqual(rows(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  if(completed){
+   assert.deepEqual(finishDelivery(db,()=>{mutate();return true},event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+   assert.deepEqual(rows(),before);
+  }
+  assert.equal(calls,completed?6:5);
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+  assert.equal(db.prepare("SELECT consumer FROM delivery_receipts WHERE id='second'").get().consumer,'other');
+ });
+});
