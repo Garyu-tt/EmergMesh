@@ -346,3 +346,26 @@ test('Git preflight retains caller-relative PATH lookup after changing cwd',{ski
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git preflight preserves mixed PATH precedence and empty entries',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-mixed-path-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const first=join(root,'first bin'),last=join(root,'last bin'),scratch=join(root,'scratch'),tools=join(root,'tools');
+ for(const dir of [first,last,scratch,tools])mkdirSync(dir);
+ const script=join(tools,'check-lab-prerequisites.mjs'),trace=join(root,'trace');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ const find=command=>{const r=spawnSync('sh',['-c','command -v '+command],{encoding:'utf8'});assert.equal(r.status,0);const p=r.stdout.trim();assert.ok(p.startsWith('/'));return p;};
+ const git=find('git');symlinkSync(find('tar'),join(last,'tar'));
+ for(const [dir,label] of [[first,'first'],[root,'cwd'],[last,'last']]){
+  writeFileSync(join(dir,'git'),`#!${process.execPath}\nconst {appendFileSync}=require('node:fs');\nconst {spawnSync}=require('node:child_process');\nappendFileSync(${JSON.stringify(trace)},${JSON.stringify(label+':')}+process.argv[2]+'\\n');\nconst r=spawnSync(${JSON.stringify(git)},process.argv.slice(2),{stdio:'inherit'});process.exit(r.status??1);\n`,{mode:0o700});
+ }
+ for(const [path,label] of [['missing:first bin::'+last,'first'],['missing::first bin:'+last,'cwd'],['missing:'+last+'::first bin','last'],['missing:'+last,'last']]){
+  writeFileSync(trace,'');
+  const result=spawnSync(process.execPath,[script],{cwd:root,env:{...process.env,PATH:path,TMPDIR:scratch},encoding:'utf8',timeout:30_000});
+  assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,0,result.stdout+result.stderr);
+  const checks=JSON.parse(result.stdout).checks;assert.equal(checks.git.ok,true);assert.equal(checks.tar.ok,true);
+  assert.equal(readFileSync(trace,'utf8'),['--version','init','rev-parse'].map(arg=>label+':'+arg+'\n').join(''));
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
