@@ -137,3 +137,18 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks composed commented and URL-encoded dependency edges',t=>{
+ const f=fixture(t);f.dir('core');f.dir('SiM');f.source('SiM/model.mjs');f.source('core/helper.mjs');f.source('core/helper.TEST.mjs');
+ const cases=[
+  ["import /* gap */ '../%53iM/model.mjs?x=1#v';", "import /* gap */ './%68elper.mjs?x=1#v';"],
+  ["export {x} from // gap\r\n './helper%2eTEST.mjs#v';", "export {x} from // gap\r\n './%68elper.mjs#v';"],
+  ["import /*a*/ ( // b\u2029 '../%53iM/model.mjs');", "import /*a*/ ( // b\u2029 './%68elper.mjs');"],
+  ["import /* gap */ '"+pathToFileURL(join(f.root,'SiM','model.mjs')).href+"?x=1';", "import /* gap */ '"+pathToFileURL(join(f.root,'core','helper.mjs')).href+"?x=1';"],
+  ["require /* gap */ ( /* inner */ './helper.TEST.mjs');", "require /* gap */ ( /* inner */ './helper.mjs');"]
+ ];
+ for(const [bad,good] of cases){
+  f.source('core/store.mjs',bad);rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',good);const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
