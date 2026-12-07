@@ -61,3 +61,42 @@ for(const [name,fault,expected] of [
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// Test-only SQLite fault injection. A reported reservation must have an exact,
+// uncompleted claimant row, or the transaction must roll back before retry.
+for(const [name,trigger] of [
+ ['ignored insert','BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(IGNORE); END'],
+ ['deleted claim','AFTER INSERT ON delivery_receipts BEGIN DELETE FROM delivery_receipts WHERE id=NEW.id; END'],
+ ['different claimant',"AFTER INSERT ON delivery_receipts BEGIN UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id; END"],
+ ['NUL suffix','AFTER INSERT ON delivery_receipts BEGIN UPDATE delivery_receipts SET consumer=NEW.consumer||char(0) WHERE id=NEW.id; END'],
+ ['BLOB claimant','AFTER INSERT ON delivery_receipts BEGIN UPDATE delivery_receipts SET consumer=CAST(NEW.consumer AS BLOB) WHERE id=NEW.id; END'],
+ ['premature digest',"AFTER INSERT ON delivery_receipts BEGIN UPDATE delivery_receipts SET receipt_digest='" + 'a'.repeat(64) + "' WHERE id=NEW.id; END"]
+])test('reservation rollback and cold retry: '+name,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-reservation-'));
+ const path=join(dir,'fixture.sqlite');
+ const event={id:'synthetic-event',tenant:'t1',kind:'freeze',revision:1};
+ const other={id:'other-event',tenant:'t2',kind:'freeze',revision:2};
+ const consumer='worker-🧪',digest='a'.repeat(64),verify=()=>true;
+ let db;
+ const state=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ try{
+  db=new DatabaseSync(path);
+  db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox (id TEXT NOT NULL PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  const insert=db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)');
+  for(const e of [event,other])insert.run(e.id,e.tenant,e.kind,e.revision);
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,other,'other-worker',digest),{ok:true,replayed:false});
+  const before=state();
+  db.exec('CREATE TEMP TRIGGER bad_claim '+trigger);
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),/outbox_receipt_invariant/);
+  assert.deepEqual(state(),before);
+  db.close();db=undefined;
+  db=new DatabaseSync(path);db.exec('PRAGMA foreign_keys=ON');
+  assert.deepEqual(state(),before);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,other,'other-worker',digest),{ok:true,replayed:true});
+ }finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+});
