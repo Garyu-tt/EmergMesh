@@ -521,6 +521,12 @@ if(process.argv[2]==='race-child'){
   ['prototype','{"ok":true,"x":{"__proto__":1,"\\u005f_proto__":2}}',false],
   ['empty','{"ok":true,"x":{"":1,"":2}}',false],
   ['nul','{"ok":true,"x":{"\\u0000a":1,"\\u0000\\u0061":2}}',false],
+  ['deep-duplicate','{"ok":true,"x":'+ '{"nested":'.repeat(5000)+'{"a":1,"\\u0061":2}'+'}'.repeat(5000)+'}',false],
+  ['deep-distinct','{"ok":true,"x":'+'{"a":'.repeat(128)+'{"a":1}'+'}'.repeat(128)+'}',true],
+  ['quote-alias','{"ok":true,"x":{"a\\"b":1,"a\\u0022b":2}}',false],
+  ['backslash-alias','{"ok":true,"x":{"a\\\\b":1,"a\\u005cb":2}}',false],
+  ['long-alias','{"ok":true,"x":{"'+'a'.repeat(65536)+'b":1,"'+'a'.repeat(65536)+'\\u0062":2}}',false],
+  ['long-distinct','{"ok":true,"x":{"'+'a'.repeat(65536)+'b":1,"'+'a'.repeat(65536)+'c":2}}',true],
   ['distinct-identities','{"ok":true,"x":{"a":1,"A":2,"é":3,"e\\u0301":4,"":5,"\\u0000":6}}',true],
   ['distinct','{"ok":true,"x":[{"a":1},{"a":2}],"a":{"a":3},"note":"{\\"a\\":1,\\"a\\":2}"}',true]
  ])test('v'+version+' durable '+target+' duplicate-key '+name,t=>{
