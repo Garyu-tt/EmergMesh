@@ -81,6 +81,23 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ // Competing plans with the same request ID must not commit two effects.
+ const concurrent=createStore({counter:0});
+ const command=(args,tenant="t1")=>({id:"shared",tenant,actor:"operator",kind:"increment",args,expectedRevision:0});
+ const increment=(state,args)=>({ok:true,counter:state.counter+=args.delta});
+ const winner=prepare(concurrent,command({delta:1}),increment);
+ const same=prepare(concurrent,command({delta:1}),increment);
+ const different=prepare(concurrent,command({delta:2}),increment);
+ const otherTenant=prepare(concurrent,command({delta:1},"t2"),increment);
+ check("all competing plans prepare before commit", [winner,same,different,otherTenant].every(p=>p.ok&&!p.replayed));
+ check("winner response lost after commit",commit(concurrent,winner,"after_commit").reason==="response_lost");
+ const durable=copy(concurrent);
+ const before=copy(durable);
+ check("same prepared request replays after recovery",commit(durable,same).replayed===true);
+ check("different prepared payload with same ID conflicts",commit(durable,different).reason==="id_conflict");
+ check("different prepared tenant with same ID conflicts",commit(durable,otherTenant).reason==="id_conflict");
+ check("losing plans preserve exact durable state",JSON.stringify(durable)===JSON.stringify(before)&&durable.revision===1&&durable.state.counter===1&&durable.operations.length===1&&durable.outbox.length===1);
+ check("winner historical result remains available",prepare(durable,command({delta:1}),()=>{throw Error("replayed transition")}).result.counter===1);
  return tests;
 }
 
