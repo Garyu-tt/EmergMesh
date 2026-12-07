@@ -408,7 +408,7 @@ test('freeze and thaw reject non-safe epochs before the verifier even after reop
  const reject=async (current,expectedCounts)=>{
   const before=verifications;
   for(const kind of [F,T])for(const expectedEpoch of bad){
-   assert.deepEqual(await current.handle(ctxA,{...freeze('a','epoch-boundary',expectedEpoch),kind}),invalid);
+   assert.deepEqual(await current.handle(ctxA,{...freeze('a','epoch-boundary'),kind,expectedEpoch}),invalid);
   }
   assert.equal(verifications,before);
   assert.deepEqual(counts(),expectedCounts);
