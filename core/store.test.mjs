@@ -119,6 +119,37 @@ if(process.argv[2]==='race-child'){
   assert.equal(Object.hasOwn(recovered,'__proto__'),true);
   assert.equal({}.polluted,undefined);
  });
+ for(const target of ['state','result'])test('prototype-like key with accessor in transition '+target+' rolls back',t=>{
+  const path=fixture(t);let reads=0,calls=0,malformed=true;
+  const opts={initial:{},authorize:()=>true,transition:state=>{
+   calls++;
+   const payload=JSON.parse('{"__proto__":{"ordinary":1},"constructor":"data"}');
+   if(malformed)Object.defineProperty(payload,'__proto__',{enumerable:true,get(){reads++;return {ordinary:1}}});
+   state.payload=target==='state'?payload:{};
+   return {ok:true,payload:target==='result'?payload:{}};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows(),command={id:'special-rollback',kind:'special',expectedRevision:0,args:{}};
+  assert.throws(()=>s.execute(actor,command),/invalid_json/);
+  assert.equal(reads,0);
+  assert.deepEqual(rows(),before);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{}});
+  malformed=false;
+  const success=s.execute(actor,command);
+  assert.equal(success.ok,true);assert.equal(success.revision,1);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const after=rows();
+  assert.deepEqual(reopened.execute(actor,command),{...success,replayed:true});
+  assert.deepEqual(rows(),after);
+  assert.equal(calls,2);assert.equal(reads,0);
+  const recovered=target==='state'?reopened.snapshot().state.payload:success.result.payload;
+  assert.equal(Object.getPrototypeOf(recovered),Object.prototype);
+  assert.equal(Object.hasOwn(recovered,'__proto__'),true);
+  assert.deepEqual(recovered.__proto__,{ordinary:1});
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
