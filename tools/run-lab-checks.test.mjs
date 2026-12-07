@@ -222,3 +222,26 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('stage argument and report mutations cannot corrupt a subsequent acceptance run',()=>{
+ const baseline=[],quiet={log:()=>{},error:()=>{}};
+ assert.equal(runAcceptance({...quiet,runStage:(args,timeout)=>{baseline.push([[...args],timeout]);return {status:0}}}),0);
+ for(let failed=0;failed<baseline.length;failed++){
+  let calls=0,prior;
+  assert.equal(runAcceptance({...quiet,runStage:(args,timeout)=>{
+   assert.deepEqual([args,timeout],baseline[calls]);
+   args.splice(0,args.length,'not-a-gate.mjs');
+   return {status:calls++===failed?7:0};
+  },report:r=>{prior=r}}),7);
+  assert.equal(calls,failed+1);
+  assert.equal(prior.exitCode,7);
+  assert.equal(prior.stages[failed].status,'fail');
+  prior.stages[0].name='corrupted';prior.stages.length=0;
+  const retry=[];let report;
+  assert.equal(runAcceptance({...quiet,runStage:(args,timeout)=>{retry.push([args,timeout]);return {status:0}},report:r=>{report=r}}),0);
+  assert.deepEqual(retry,baseline);
+  assert.equal(report.exitCode,0);
+  assert.deepEqual(report.stages.map(s=>s.status),baseline.map(()=> 'pass'));
+  assert.equal(report.stages[0].name,'architecture');
+ }
+});
