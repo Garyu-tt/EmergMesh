@@ -909,6 +909,33 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
  });
+ // A successful replay must not cache a prior authorization decision.
+ for(const completed of [false,true])test('fresh strict policy governs '+(completed?'completed':'pending')+' command replay',t=>{
+  const path=fixture(t);let decision=true,calls=0,reads=0,transitions=0;
+  const s=new ControlStore(path,{...handlers,authorize:(...args)=>{
+   calls++;if(decision instanceof Error)throw decision;
+   return decision===true?handlers.authorize(...args):decision;
+  },transition:(...args)=>{transitions++;return handlers.transition(...args)}});
+  cleanup.get(t).push(s);
+  assert.equal(s.execute(actor,req()).revision,1);
+  if(completed){
+   assert.deepEqual(s.reserveDelivery(event,'consumer'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'consumer',receipt),{ok:true,replayed:false});
+  }
+  const db=inspect(t,path),rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows(),snapshot=s.snapshot(),pending=s.pending();
+  const unchanged=()=>{assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),snapshot);assert.deepEqual(s.pending(),pending);assert.equal(transitions,1)};
+  assert.equal(s.execute(actor,req()).replayed,true);
+  for(const value of [false,0,1,'true',null,undefined,{},new Boolean(true),{get then(){reads++;throw Error('then read')}}]){
+   decision=value;
+   assert.deepEqual(s.execute(actor,req()),{ok:false,reason:'authorization'});
+   unchanged();
+  }
+  decision=Error('policy failure');
+  assert.throws(()=>s.execute(actor,req()),/policy failure/);unchanged();
+  decision=true;assert.equal(s.execute(actor,req()).replayed,true);
+  assert.equal(calls,13);assert.equal(reads,0);unchanged();
+ });
  for(const completed of [false,true])test('current durable policy state revokes '+(completed?'completed':'pending')+' replay after reopen',t=>{
   const path=fixture(t),seen=[];let transitions=0;
   const policy={...handlers,authorize:(subject,command,state)=>{
