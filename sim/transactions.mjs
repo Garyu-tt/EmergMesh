@@ -41,7 +41,7 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
+ if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<=0)return false;
  const old=inbox.find(x=>x.id===event.id);
  if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
  inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
@@ -81,6 +81,26 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // Consumer accepts only complete typed identities with a committed revision.
+ const validEvent={id:"event",tenant:"tenant",kind:"move",revision:1};
+ const strictInbox=[];
+ for(const [field,values] of [
+  ["id",[undefined,null,"",1,{},true]],["tenant",[undefined,null,"",1,{},true]],
+  ["kind",[undefined,null,"",1,{},true]],["revision",[undefined,null,0,-1,1.5,Infinity,"1",Number.MAX_SAFE_INTEGER+1]]
+ ]){
+  for(const value of values){
+   const malformed={...validEvent,[field]:value};
+   check("malformed event "+field+" rejected before insert",!consume(strictInbox,malformed)&&strictInbox.length===0);
+  }
+ }
+ check("complete event accepted",consume(strictInbox,validEvent)&&strictInbox.length===1);
+ const snapshot=copy(strictInbox);
+ for(const changed of [{tenant:"other"},{kind:"other"},{revision:2},{kind:undefined},{revision:0}]){
+  check("conflicting or malformed replay rejected",!consume(strictInbox,{...validEvent,...changed})&&JSON.stringify(strictInbox)===JSON.stringify(snapshot));
+ }
+ check("complete event replays without mutation",consume(strictInbox,{...validEvent})&&JSON.stringify(strictInbox)===JSON.stringify(snapshot));
+ check("largest safe revision accepted",consume(strictInbox,{...validEvent,id:"last",revision:Number.MAX_SAFE_INTEGER})&&strictInbox.length===2);
  return tests;
 }
 
