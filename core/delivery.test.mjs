@@ -140,3 +140,42 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('delivery matches all persisted event TEXT identities before reserving or verifying',t=>{
+ const db=fixture(t);
+ const raw=()=>[
+  db.prepare('SELECT hex(id) AS id,hex(tenant) AS tenant,hex(kind) AS kind,typeof(id) AS id_type,typeof(tenant) AS tenant_type,typeof(kind) AS kind_type,revision,delivered FROM outbox ORDER BY revision').all(),
+  db.prepare('SELECT hex(id) AS id,hex(consumer) AS consumer,hex(receipt_digest) AS digest FROM delivery_receipts ORDER BY id').all()
+ ];
+ let calls=0;
+ const check=()=>{calls++;return true};
+ for(const phase of ['unclaimed','pending','completed']){
+  if(phase==='pending')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  if(phase==='completed')assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+  const original=raw(),expectedCalls=calls;
+  for(const field of ['id','tenant','kind']){
+   // Keep the receipt FK intact: for claimed rows exercise tenant/kind in place,
+   // and test malformed id against a separate unclaimed event in each phase.
+   const target=field==='id'&&phase!=='unclaimed'?{id:'second',tenant:'t2',kind:'move',revision:2}:event;
+   const value=target[field];
+   const variants=[
+    ['?||char(0)||\'suffix\'',value],
+    ["CAST(CAST(? AS BLOB)||X'FF' AS TEXT)",value+'\uFFFD'],
+    ['CAST(? AS BLOB)',value]
+   ];
+   for(const [expression,alias] of variants){
+    db.prepare('UPDATE outbox SET '+field+'='+expression+' WHERE revision=?').run(value,target.revision);
+    const before=raw(),request={...target,[field]:alias};
+    assert.deepEqual(reserveDelivery(db,check,request,'worker'),rejected,phase+' '+field+' '+expression);
+    assert.deepEqual(finishDelivery(db,check,request,'worker',digest),rejected,phase+' '+field+' '+expression);
+    assert.equal(calls,expectedCalls);
+    assert.deepEqual(raw(),before);
+    db.prepare('UPDATE outbox SET '+field+'=? WHERE revision=?').run(value,target.revision);
+    assert.deepEqual(raw(),original);
+   }
+  }
+ }
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,2);
+ assert.deepEqual(reserveDelivery(db,verify,{id:'second',tenant:'t2',kind:'move',revision:2},'other'),{ok:true,state:'reserved'});
+});
