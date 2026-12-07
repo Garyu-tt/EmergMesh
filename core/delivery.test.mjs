@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
@@ -58,4 +59,36 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.deepEqual(finishDelivery(db,check,row,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
+
+test('foreign and shadowed promises cannot acknowledge or replay delivery',async t=>{
+ const db=fixture(t),consumer='worker';
+ const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ let reads=0;
+ const shadow=promise=>Object.defineProperties(promise,{
+  then:{get(){reads++;throw Error('unexpected then getter')}},
+  catch:{get(){reads++;throw Error('unexpected catch getter')}}
+ });
+ const makers=[
+  ()=>runInNewContext('Promise.resolve(true)'),
+  ()=>runInNewContext("Promise.reject(Error('foreign rejection'))"),
+  ()=>shadow(Promise.resolve(true)),
+  ()=>shadow(Promise.reject(Error('shadowed rejection'))),
+  ()=>shadow(runInNewContext('Promise.resolve(true)')),
+  ()=>shadow(runInNewContext("Promise.reject(Error('foreign shadowed rejection'))"))
+ ];
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=rows();
+  for(const make of makers){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,()=>{calls++;return make()},event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.deepEqual(rows(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(reads,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
 });
