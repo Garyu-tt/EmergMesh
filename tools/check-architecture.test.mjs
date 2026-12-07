@@ -137,3 +137,16 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('literal dependency comment gaps support every JavaScript line terminator',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const end of ['\n','\r\n','\r','\u2028','\u2029']){
+  const gap='/***/ // comment'+end+' /* a**b */ ';
+  for(const make of [s=>`import${gap}'${s}';`,s=>`export {ok} from${gap}'${s}';`,s=>`import${gap}(${gap}'${s}');`,s=>`require${gap}(${gap}'${s}');`]){
+   f.source('core/store.mjs',make('../sim/model.mjs'));
+   rejected(f.run(),/Forbidden production dependencies/);
+   f.source('core/store.mjs',make('./helper.mjs'));
+   const result=f.run();assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
