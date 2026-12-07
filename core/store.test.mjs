@@ -521,6 +521,16 @@ if(process.argv[2]==='race-child'){
   ['prototype','{"ok":true,"x":{"__proto__":1,"\\u005f_proto__":2}}',false],
   ['empty','{"ok":true,"x":{"":1,"":2}}',false],
   ['distinct','{"ok":true,"x":[{"a":1},{"a":2}],"a":{"a":3},"note":"{\\"a\\":1,\\"a\\":2}"}',true]
+
+  ,...['"','\\','\u0000','\n','}',':','\ud800','é','e\u0301'].flatMap((key,index)=>{
+   const literal=JSON.stringify(key),escaped='"'+Array.from({length:key.length},(_,i)=>'\\u'+key.charCodeAt(i).toString(16).padStart(4,'0')).join('')+'"';
+   const noise=JSON.stringify('} { "k": 1, "k": 2 \\');
+   return [
+    ['alias-'+index,'{"ok":true,"x":{'+literal+' : '+noise+', '+escaped+'\r\n:\t2}}',false],
+    ['scopes-'+index,'{"ok":true,"x":[{'+literal+':'+noise+'},{'+escaped+':2}]}',true]
+   ];
+  }),
+  ['normalization','{"ok":true,"x":{"é":1,"e\\u0301":2}}',true]
  ])test('v'+version+' durable '+target+' duplicate-key '+name,t=>{
   const path=fixture(t);
   if(version===2){
