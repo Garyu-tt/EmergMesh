@@ -396,3 +396,30 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('exhausted active workspace refuses fresh freeze but permits authorized historical replay',async t=>{
+ const max=Number.MAX_SAFE_INTEGER,T='workspace.thaw';
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t,max-2);
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ const first=freeze('a','penultimate-freeze',max-2);
+ const thaw={...freeze('a','last-thaw',max-1),kind:T};
+ const overflow=freeze('a','overflow-freeze',max);
+ const inactive={workspaceId:'a',epoch:max-1,active:false};
+ const active={workspaceId:'a',epoch:max,active:true};
+ assert.deepEqual(await api.handle(ctxA,first),{ok:true,replayed:false,workspace:inactive});
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:active});
+ let current=api;
+ for(let phase=0;phase<2;phase++){
+  if(phase){close(current);current=reopen()}
+  assert.deepEqual(await current.handle(ctxA,overflow),conflict);
+  assert.deepEqual(await current.handle(ctxA,first),{ok:true,replayed:true,workspace:inactive});
+  assert.deepEqual(await current.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+  assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:active});
+  assert.deepEqual(await current.handle(ctxA,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[active]});
+  assert.deepEqual(counts(),[2,2]);
+  assert.deepEqual(outboxKinds(),[F,T]);
+ }
+ grants.set(ctxA,who('red','a',[G,T]));
+ assert.deepEqual(await current.handle(ctxA,first),denial);
+ assert.deepEqual(counts(),[2,2]);
+});
