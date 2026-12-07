@@ -85,3 +85,32 @@ test('completion refuses inconsistent persisted receipt or event after either UP
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reservation checks exact persisted claim and event before commit',t=>{
+ const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ const rows=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ const before=rows();
+ const faults=[
+  ['BEFORE',"UPDATE outbox SET delivered=1 WHERE id=NEW.id; SELECT RAISE(IGNORE)"],
+  ['AFTER',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['AFTER',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+  ['AFTER',"UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id"],
+  ['AFTER',"UPDATE delivery_receipts SET receipt_digest='"+digest+"' WHERE id=NEW.id"],
+  ['AFTER',"UPDATE outbox SET delivered=1 WHERE id=NEW.id"],
+  ['AFTER',"UPDATE outbox SET tenant='wrong' WHERE id=NEW.id"],
+ ];
+ for(const [when,mutation] of faults){
+  db.exec('CREATE TRIGGER bad_claim '+when+" INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN "+mutation+'; END');
+  assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/,mutation);
+  assert.deepEqual(rows(),before,mutation);
+  db.exec('DROP TRIGGER bad_claim');
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ assert.equal(db.prepare("SELECT consumer FROM delivery_receipts WHERE id='second'").get().consumer,'other');
+});
