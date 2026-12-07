@@ -15,14 +15,14 @@ const ctxA=Object.freeze({}),ctxB=Object.freeze({}),viewer=Object.freeze({});
 function who(tenant,workspaceId,kind=[G,F]){
  return {id:'operator',tenant,grants:kind.map(kind=>({kind,workspaceId}))};
 }
-function setup(t,initialEpoch=7){
+function setup(t,initialEpoch=7,verifyPrincipalTimeoutMs){
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-'));const path=join(dir,'db');
  const grants=new Map([[ctxA,who('red','a')],[ctxB,who('blue','b')],[viewer,who('red','a',[G])]]);
  const cfg={initial:{workspaces:{
   a:{tenant:'red',active:true,epoch:initialEpoch,owner:'host-a',secretRef:'fixture-only'},
   b:{tenant:'blue',active:true,epoch:7,owner:'host-b'},
   c:{tenant:'red',active:true,epoch:7}
- }},verifyPrincipal:async c=>grants.get(c)};
+ }},verifyPrincipal:async c=>grants.get(c),verifyPrincipalTimeoutMs};
  const instances=new Set();
  const reopen=()=>{const api=openWorkspaceGateway(path,cfg);instances.add(api);return api};
  const close=api=>{instances.delete(api);api.close()};
@@ -395,4 +395,31 @@ test('closing a gateway during identity verification prevents a late write even 
  const final=reopen();
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
+});
+
+test('verifier deadline is bounded, fails closed and cannot resume a late write', {timeout:5000},async t=>{
+ for(const value of [0,-1,1.5,NaN,Infinity,60001,'25',null,true]){
+  assert.throws(()=>openWorkspaceGateway(':memory:',{verifyPrincipal:()=>null,verifyPrincipalTimeoutMs:value}),/invalid_verifier_timeout/);
+ }
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t,7,25);
+ const principal=who('red','a'),request=freeze('a','deadline-retry');
+ for(const late of ['resolve','reject']){
+  let release,fail;
+  grants.set(ctxA,new Promise((resolve,reject)=>{release=resolve;fail=reject}));
+  assert.deepEqual(await api.handle(ctxA,request),denial);
+  assert.deepEqual(counts(),[0,0]);
+  if(late==='resolve')release(principal);else fail(Error('late verifier rejection'));
+  await new Promise(resolve=>setImmediate(resolve));
+  grants.set(ctxA,principal);
+  assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+  assert.deepEqual(counts(),[0,0]);
+ }
+ // An independent request with the same ID succeeds once after verification recovers.
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
 });
