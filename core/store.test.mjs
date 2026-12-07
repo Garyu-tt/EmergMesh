@@ -948,7 +948,7 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
- test('aborted or ignored state update preserves delivered history and permits cold retry',t=>{
+ test('aborted, ignored or failed state update preserves delivered history and permits cold retry',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
   let before;
@@ -961,8 +961,15 @@ if(process.argv[2]==='race-child'){
    const db=new DatabaseSync(path);
    try{
     before=rows(db);
-    for(const [action,reason] of [["RAISE(ABORT,'injected state update failure')",/injected state update failure/],['RAISE(IGNORE)',/revision_conflict/]]){
-     db.exec(`CREATE TRIGGER command_state_fault BEFORE UPDATE ON control_state BEGIN
+    for(const [timing,action,reason] of [
+     ['BEFORE',"RAISE(ABORT,'injected state update failure')",/injected state update failure/],
+     ['BEFORE','RAISE(IGNORE)',/revision_conflict/],
+     ['BEFORE',"RAISE(FAIL,'injected state update failure')",/injected state update failure/],
+     ['AFTER',"RAISE(FAIL,'injected state update failure')",/injected state update failure/]
+    ]){
+     // Unlike ABORT, AFTER FAIL leaves the changed row in the open transaction
+     // until the store explicitly rolls it back.
+     db.exec(`CREATE TRIGGER command_state_fault ${timing} UPDATE ON control_state BEGIN
       SELECT CASE WHEN OLD.revision<>1 OR NEW.revision<>2
        OR (SELECT count(*) FROM operations)<>1
        OR (SELECT count(*) FROM delivery_receipts WHERE receipt_digest IS NOT NULL)<>1
@@ -974,6 +981,8 @@ if(process.argv[2]==='race-child'){
       assert.equal(s.snapshot().revision,1);
       assert.equal(s.snapshot().state.workspaces.w.active,true);
       assert.deepEqual(s.pending(),[]);
+      // A distinct connection must be able to acquire the released writer lock.
+      db.exec('BEGIN IMMEDIATE; ROLLBACK');
      }finally{db.exec('DROP TRIGGER command_state_fault')}
     }
    }finally{db.close()}
