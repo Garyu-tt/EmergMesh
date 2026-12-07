@@ -96,9 +96,10 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
  const report=record();
  const empty=JSON.stringify({...report,diagnostic:''});
  for(const bom of [Buffer.alloc(0),Buffer.from([0xef,0xbb,0xbf])])
- for(const unit of ['x','é','😀'])for(const length of [16_383,16_384,16_385]){
+ for(const unit of ['x','é','😀','"','\\','\n','\u0000','\ud800'])for(const length of [16_383,16_384,16_385]){
   const budget=length-bom.length-Buffer.byteLength(empty);
-  const width=Buffer.byteLength(unit);
+  // JSON escapes may occupy more bytes than the decoded character.
+  const width=Buffer.byteLength(JSON.stringify(unit))-2;
   const diagnostic=unit.repeat(Math.floor(budget/width))+'x'.repeat(budget%width);
   const bytes=Buffer.concat([bom,Buffer.from(JSON.stringify({...report,diagnostic}))]);
   assert.equal(bytes.length,length);
