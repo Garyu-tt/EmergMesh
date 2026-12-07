@@ -270,3 +270,34 @@ test('all outage switches compose independently without duplicate scenario ident
  }
  assert.deepEqual(f,before);
 });
+
+test('maximum simultaneous outage families retain every exact scenario and role path',()=>{
+ const hosts=['h1','h2','h3'];
+ const options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true,includeGatewayPairFailures:true};
+ for(const authorities of [[],['core','vault']]){
+  const other=Array.from({length:61-authorities.length},(_,i)=>'d'+String(i).padStart(2,'0'));
+  const domains=[...hosts.map(id=>({id,kind:'host'})),...other.map(id=>({id,kind:'network'})),...authorities.map(id=>({id,kind:id==='core'?'core':'online-vault'}))];
+  const gateways=Array.from({length:32},(_,i)=>{
+   const host=hosts[i%3];return {id:other[i],host,operator:i%2===0,agent:i%3!==0,dependencies:[host,other[(i+1)%other.length],...(authorities.length&&i%5===0?[authorities[i%2]]:[])]};
+  });
+  const f={domains,gateways},before=structuredClone(f),expected=new Map();
+  const key=(failed,one,two)=>JSON.stringify([failed,one??null,two??null]);
+  const add=(failures,one,two)=>{
+   const failed=[...authorities,...failures].sort(),id=key(failed,one,two);
+   assert.ok(!expected.has(id));
+   const alive=gateways.filter(g=>!g.dependencies.some(d=>failed.includes(d))&&g.id!==one&&!two?.includes(g.id));
+   expected.set(id,{failed,operator:alive.filter(g=>g.operator).map(g=>g.id).sort(),agent:alive.filter(g=>g.agent).map(g=>g.id).sort(),...(one!==undefined?{failedGateway:one}:{}),...(two?{failedGateways:two}:{})});
+  };
+  for(let mask=0;mask<8;mask++)add(hosts.filter((_,i)=>mask&(1<<i)));
+  for(const d of other)add([d]);
+  for(const g of gateways){add([],g.id);for(const h of hosts)add([h],g.id);for(const d of other)add([d],g.id);}
+  for(const h of hosts)for(const d of other)add([h,d]);
+  for(let i=0;i<gateways.length;i++)for(let j=i+1;j<gateways.length;j++)add([],undefined,[gateways[i].id,gateways[j].id].sort());
+  const rows=rehearseRecoveryAccess(f,options);
+  assert.equal(rows.length,authorities.length?2756:2828);
+  assert.equal(rows.length,expected.size);
+  for(const row of rows){const id=key(row.failed,row.failedGateway,row.failedGateways);assert.ok(expected.has(id));assert.deepEqual(row,expected.get(id));expected.delete(id);}
+  assert.equal(expected.size,0);assert.deepEqual(f,before);
+  assert.deepEqual(rehearseRecoveryAccess({domains:[...domains].reverse(),gateways:[...gateways].reverse()},options),rows);
+ }
+});
