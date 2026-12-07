@@ -86,3 +86,23 @@ for(const completed of [false,true])test('verifier refuses non-boolean evidence 
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
 });
+
+// A throwing trusted verifier must roll back and propagate the original failure.
+for(const completed of [false,true])test('verifier exception rolls back '+(completed?'completed':'reserved')+' receipt',t=>{
+ const db=fixture(t),other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+ if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();
+ for(const error of [Error('synthetic verifier failure'),null,undefined,0,'synthetic refusal',Symbol('failure'),Object.freeze({failure:true})]){
+  let called=0,caught=false;
+  try{finishDelivery(db,e=>{called++;assert.deepEqual(e,{...event,consumer:'worker',digest});throw error},event,'worker',digest)}
+  catch(actual){caught=true;assert.equal(actual,error)}
+  assert.equal(caught,true);assert.equal(called,1);assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+ assert.deepEqual(finishDelivery(db,verify,other,'other-worker','b'.repeat(64)),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+});
