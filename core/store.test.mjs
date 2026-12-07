@@ -89,6 +89,34 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('nested array order remains part of replay identity after cold reopen',t=>{
+  const path=fixture(t);let transitions=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   transitions++;state.values=args.values;return {ok:true,values:args.values};
+  }};
+  const items=[{b:2,a:1},[null,false],0,'0'];
+  const permutations=a=>a.length===0?[[]]:a.flatMap((x,i)=>permutations(a.filter((_,j)=>i!==j)).map(p=>[x,...p]));
+  const command={id:'array-order',kind:'save',expectedRevision:0,args:{values:items}};
+  const s=new ControlStore(path,opts);
+  try{assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values:items},revision:1})}
+  finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows();let conflicts=0;
+  for(const values of permutations(items)){
+   if(values.every((x,i)=>x===items[i]))continue;
+   assert.deepEqual(reopened.execute(actor,{...command,args:{values}}),{ok:false,reason:'id_conflict'});
+   conflicts++;
+  }
+  assert.equal(conflicts,23);
+  assert.deepEqual(reopened.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],0,'0']}}),
+   {ok:true,replayed:true,result:{ok:true,values:items},revision:1});
+  assert.deepEqual(reopened.execute(actor,{...command,args:{values:[items[0],[false,null],0,'0']}}),
+   {ok:false,reason:'id_conflict'});
+  assert.equal(transitions,1);assert.deepEqual(rows(),before);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:items}});
+ });
  test('canonical Unicode and numeric key order survives cold replay without normalizing distinct keys',t=>{
   const path=fixture(t);let transitions=0;
   const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
