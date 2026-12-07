@@ -213,3 +213,27 @@ test('domain and gateway process outages keep equal identifiers independent',()=
  assert.deepEqual(get(domain,'blocked'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'blocked'});
  assert.deepEqual(f,before);
 });
+
+test('all online authorities remain unavailable without reserving their gateway names',()=>{
+ const authorities=['core-a','core-b','vault-a','vault-b'];
+ const f={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),...authorities.map(id=>({id,kind:id.startsWith('core')?'core':'online-vault'})),{id:'dns',kind:'dns'},{id:'power',kind:'power'}],gateways:[
+  {id:'core-a',host:'h1',operator:true,agent:false,dependencies:['h1','dns']},
+  {id:'vault-a',host:'h2',operator:false,agent:true,dependencies:['h2','power']},
+  ...authorities.map((id,i)=>({id:'blocked-'+i,host:'h3',operator:true,agent:true,dependencies:['h3',id]}))
+ ]};
+ const before=structuredClone(f);
+ for(let mask=0;mask<16;mask++){
+  const options={includeGatewayFailures:!!(mask&1),includeHostGatewayFailures:!!(mask&2),includeHostDomainFailures:!!(mask&4),includeDomainGatewayFailures:!!(mask&8)};
+  const rows=rehearseRecoveryAccess(f,options);
+  assert.equal(rows.length,10+(mask&1?6:0)+(mask&2?18:0)+(mask&4?6:0)+(mask&8?12:0));
+  assert.equal(new Set(rows.map(x=>JSON.stringify([x.failed,x.failedGateway]))).size,rows.length);
+  for(const r of rows){
+   assert.ok(authorities.every(id=>r.failed.includes(id)));
+   assert.deepEqual(r.operator,r.failed.includes('h1')||r.failed.includes('dns')||r.failedGateway==='core-a'?[]:['core-a']);
+   assert.deepEqual(r.agent,r.failed.includes('h2')||r.failed.includes('power')||r.failedGateway==='vault-a'?[]:['vault-a']);
+  }
+  const reversed={domains:[...f.domains].reverse(),gateways:[...f.gateways].reverse()};
+  assert.deepEqual(rehearseRecoveryAccess(reversed,options),rows);
+  assert.deepEqual(f,before);
+ }
+});
