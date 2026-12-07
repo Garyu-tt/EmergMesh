@@ -28,6 +28,11 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
  for(const match of source.matchAll(dependencyPattern)){
   const spec=match[1];
+  // Raw Windows drive and backslash-rooted literals are host-dependent.
+  // Require relative specifiers or file URLs instead, even on POSIX.
+  if(/^[A-Za-z]:|^\\/.test(spec)){
+   violations.push(relative(root,path)+' -> '+spec);continue;
+  }
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
@@ -37,7 +42,7 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
    const parts=target.split(sep);
    // On Windows, a target on another drive can remain absolute after relative().
-   return isAbsolute(target)||parts[0]==='..'||parts.some(p=>forbidden.has(p.toLowerCase()))||/\.(test|spec)\.[cm]?[jt]sx?$/i.test(target);
+   return isAbsolute(target)||parts[0]==='..'||parts.some(p=>forbidden.has(p.toLowerCase()))||/\.(test|spec)\.[cm]?[jt]sx?$/i.test(target)||(/^require\b/.test(match[0])&&/\.(test|spec)$/i.test(target));
   }))violations.push(relative(root,path)+' -> '+spec);
  }
 }
