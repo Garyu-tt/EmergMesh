@@ -113,6 +113,9 @@ if(process.argv[2]==='race-child'){
   let s=new ControlStore(path,options);
   try{
    assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   assert.deepEqual(s.pending(),[]);
    const before=rows();
    const next={...req('next',1),args:{...req().args,epoch:2,target:'n3'}};
    for(const location of ['state','result'])for(const factory of factories){
@@ -125,10 +128,15 @@ if(process.argv[2]==='race-child'){
   s=new ControlStore(path,options);
   try{
    assert.equal(s.execute(actor,req()).replayed,true);
+   const beforeReplay=rows();
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(rows(),beforeReplay);
+   assert.deepEqual(s.pending(),[]);
    const next={...req('next',1),args:{...req().args,epoch:2,target:'n3'}};
    assert.equal(s.execute(actor,next).ok,true);
    assert.equal(s.execute(actor,next).replayed,true);
    assert.equal(s.snapshot().revision,2);
+   assert.deepEqual(s.pending(),[{id:'next',tenant:'t1',kind:'move',revision:2}]);
   }finally{s.close()}
  });
  test('non-JSON array own fields cannot alias a valid durable replay',t=>{
