@@ -396,3 +396,49 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('malformed verifier grants cannot authorize historical freeze or thaw replay after reopen',async t=>{
+ const {api,grants,counts,outboxKinds,close,reopen}=setup(t);
+ const T='workspace.thaw',valid=who('red','a',[G,F,T]);
+ const frozen=freeze('a','historical-freeze',7);
+ const thaw={...freeze('a','historical-thaw',8),kind:T};
+ const fresh=freeze('a','fresh-freeze',9);
+ const at=(epoch,active)=>({workspaceId:'a',epoch,active});
+ const applied=(epoch,active,replayed=false)=>({ok:true,replayed,workspace:at(epoch,active)});
+ grants.set(ctxA,valid);
+ assert.deepEqual(await api.handle(ctxA,frozen),applied(8,false));
+ assert.deepEqual(await api.handle(ctxA,thaw),applied(9,true));
+ assert.deepEqual(counts(),[2,2]);
+ let reads=0;
+ const trap=()=>{reads++;throw Error('unexpected trap')};
+ const revoked=Proxy.revocable(valid,{});revoked.revoke();
+ const bad=[
+  {...valid,grants:[...valid.grants,{kind:'unknown',workspaceId:'a'}]},
+  {...valid,grants:[...valid.grants,,]},
+  {...valid,grants:[...valid.grants,Object.defineProperty({kind:G},'workspaceId',{enumerable:true,get:trap})]},
+  {...valid,grants:new Proxy(valid.grants,{get:trap,getOwnPropertyDescriptor:trap})},
+  {...valid,grants:[...valid.grants,...Array(254).fill(valid.grants[0])]},
+  Object.defineProperty({...valid},'id',{enumerable:true,get:trap}),
+  revoked.proxy
+ ];
+ let current=api;
+ for(let phase=0;phase<2;phase++){
+  if(phase){close(current);current=reopen()}
+  for(const principal of bad){
+   grants.set(ctxA,principal);
+   for(const req of [frozen,thaw,fresh,get()])assert.deepEqual(await current.handle(ctxA,req),denial);
+   assert.deepEqual(counts(),[2,2]);
+   assert.deepEqual(outboxKinds(),[F,T]);
+  }
+  assert.equal(reads,0);
+  grants.set(ctxA,valid);
+  assert.deepEqual(await current.handle(ctxA,frozen),applied(8,false,true));
+  assert.deepEqual(await current.handle(ctxA,thaw),applied(9,true,true));
+  assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:at(9,true)});
+  assert.deepEqual(counts(),[2,2]);
+ }
+ assert.deepEqual(await current.handle(ctxA,fresh),applied(10,false));
+ assert.deepEqual(await current.handle(ctxA,fresh),applied(10,false,true));
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+});
