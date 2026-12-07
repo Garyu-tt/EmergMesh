@@ -89,6 +89,32 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('all replay identity fields remain binding independently after cold reopen',t=>{
+  const path=fixture(t);let transitions=0,authorizations=0;
+  const opts={initial:{},authorize:()=>{authorizations++;return true},transition:(state,kind,args)=>{
+   transitions++;state.last=args;return {ok:true,args};
+  }};
+  const command={id:'identity-fields',kind:'save',expectedRevision:0,args:{value:1}};
+  const expected={ok:true,result:{ok:true,args:command.args},revision:1};
+  const s=new ControlStore(path,opts);
+  try{assert.deepEqual(s.execute(actor,command),expected)}finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  // Even permissive policy cannot make another principal, kind or payload
+  // replay this operation. Revision alone is not part of replay identity.
+  for(const revision of [0,1,Number.MAX_SAFE_INTEGER]){
+   for(let mask=0;mask<16;mask++){
+    const subject={...actor,id:mask&1?'other':actor.id,tenant:mask&2?'t2':actor.tenant};
+    const request={...command,expectedRevision:revision,kind:mask&4?'other':command.kind,args:{value:mask&8?2:1}};
+    assert.deepEqual(reopened.execute(subject,request),mask?{ok:false,reason:'id_conflict'}:{...expected,replayed:true});
+   }
+  }
+  assert.equal(authorizations,49);assert.equal(transitions,1);
+  assert.deepEqual(rows(),before);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{last:command.args}});
+ });
  test('JSON value types remain distinct across cold replay',t=>{
   const path=fixture(t);let transitions=0;
   const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
