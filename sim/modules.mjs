@@ -14,7 +14,7 @@ function planInstall(s,m,policy,e){
  if(prior.length&&m.version<=prior[0].version)return deny("version_not_forward");
  const providers=new Set(s.modules.filter(x=>x.state==="active"&&x.id!==m.id).flatMap(x=>x.provides));
  if(!m.requires.every(x=>providers.has(x)))return deny("missing_dependency");
- if(prior.length&&(!e.backupVerified||!e.rollbackVerified))return deny("recovery_gate");
+ if(prior.length&&(e.backupVerified!==true||e.rollbackVerified!==true))return deny("recovery_gate");
  const replacedCapabilities=prior.flatMap(x=>x.provides).filter(x=>!m.provides.includes(x)&&!providers.has(x));
  if(s.modules.some(x=>x.id!==m.id&&x.state==="active"&&x.requires.some(c=>replacedCapabilities.includes(c))))return deny("dependent_capability");
  return {ok:true};
@@ -69,6 +69,12 @@ function runModuleTests(){
  check("removal blocked by dependency",!remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("update cannot drop needed capability",!stage(s,{...m,version:2,provides:["other"]},p,e).ok);
  check("update requires rollback proof",!stage(s,{...m,version:2},p,{...e,rollbackVerified:false}).ok);
+ for(const field of ["backupVerified","rollbackVerified"]){
+  for(const value of [false,undefined,null,1,"true",{},[],new Boolean(true)]){
+   const before=JSON.stringify(s);
+   check(field+" refuses non-true proof without mutation ("+String(value)+")",stage(s,{...m,version:2},p,{...e,[field]:value}).reason==="recovery_gate"&&JSON.stringify(s)===before);
+  }
+ }
  check("upgrade staged",stage(s,{...m,version:2},p,e).ok);
  check("in-flight operation blocks activation",!activate(s,"compute",2,{...a,activeOperationsSafe:false}));
  check("verified upgrade",activate(s,"compute",2,a));
