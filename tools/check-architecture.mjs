@@ -21,13 +21,14 @@ function walk(path){
 // JavaScript permits comments between import/require tokens. Keep the tripwire
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
-const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})['"]([^'"]+)['"]`,'g');
+// Also scan unescaped, substitution-free template arguments to import()/require().
+const dependencyPattern=new RegExp(String.raw`\b(?:(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})['"]([^'"]+)['"]|(?:import|require)${gap}\(${gap}\x60((?:[^\x60\\$]|\$(?!\{))+)\x60)`,'g');
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
  for(const match of source.matchAll(dependencyPattern)){
-  const spec=match[1];
+  const spec=match[1]??match[2];
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
