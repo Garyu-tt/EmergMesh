@@ -213,3 +213,43 @@ test('domain and gateway process outages keep equal identifiers independent',()=
  assert.deepEqual(get(domain,'blocked'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'blocked'});
  assert.deepEqual(f,before);
 });
+
+test('two non-host dependency failures reveal combined loss and preserve existing rows',()=>{
+ const f=gatewayFixture();
+ f.domains.push({id:'power',kind:'power'},{id:'dns',kind:'dns'},{id:'isp',kind:'network'});
+ f.gateways.find(g=>g.id==='h1').dependencies.push('power');
+ f.gateways.find(g=>g.id==='g2').dependencies.push('dns');
+ f.gateways.find(g=>g.id==='g3').dependencies.push('isp');
+ const before=structuredClone(f);
+ const baseOpts={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true};
+ const old=rehearseRecoveryAccess(f,baseOpts),opts={...baseOpts,includeDomainPairFailures:true};
+ const rows=rehearseRecoveryAccess(f,opts),pairs=rows.slice(old.length);
+ assert.deepEqual(rows.slice(0,old.length),old);
+ assert.equal(pairs.length,3);
+ assert.deepEqual(pairs.map(r=>r.failed),[['core','dns','isp','vault'],['core','dns','power','vault'],['core','isp','power','vault']]);
+ assert.deepEqual(pairs[1],{failed:['core','dns','power','vault'],operator:[],agent:['g3']});
+ const single=id=>old.find(r=>r.failed.length===3&&!Object.hasOwn(r,'failedGateway')&&r.failed.includes(id));
+ for(const pair of pairs){
+  const [a,b]=pair.failed.filter(id=>id!=='core'&&id!=='vault').map(single);
+  for(const role of ['operator','agent'])assert.deepEqual(pair[role],a[role].filter(id=>b[role].includes(id)));
+  assert.ok(!Object.hasOwn(pair,'failedGateway'));
+ }
+ assert.deepEqual(f,before);
+ f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,opts),rows);
+ assert.deepEqual(rehearseRecoveryAccess(f,{...opts,includeDomainPairFailures:false}),old);
+});
+test('two-domain combinations are unique and bounded, and the flag is strict',()=>{
+ const f={domains:['h1','h2','h3'].map(id=>({id,kind:'host'})),gateways:[]};
+ const opts={includeDomainPairFailures:true};
+ for(let i=0;i<61;i++)f.domains.push({id:'d'+i,kind:'network'});
+ const old=rehearseRecoveryAccess(f),pairs=rehearseRecoveryAccess(f,opts).slice(old.length);
+ assert.equal(pairs.length,1830);
+ assert.equal(new Set(pairs.map(r=>r.failed.join(','))).size,1830);
+ assert.ok(pairs.every(r=>r.failed.length===2&&r.operator.length===0&&r.agent.length===0));
+ for(const invalid of [1,null,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainPairFailures:invalid}),/invalid_fixture/);
+ for(const n of [3,4]){
+  const small={...f,domains:f.domains.slice(0,n)};
+  assert.deepEqual(rehearseRecoveryAccess(small,opts),rehearseRecoveryAccess(small));
+ }
+});
