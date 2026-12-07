@@ -224,3 +224,62 @@ test('process pairs are unique, bounded, independently opt-in and validate the o
  }
  for(const value of [1,'true',null,{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeGatewayPairFailures:value}),/invalid_fixture/);
 });
+
+test('domain and gateway process outages keep equal identifiers independent',()=>{
+ const f={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),{id:'dns',kind:'dns'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],gateways:[
+  {id:'dns',host:'h1',operator:true,agent:false,dependencies:['h1']},
+  {id:'dependent',host:'h2',operator:false,agent:true,dependencies:['h2','dns']},
+  {id:'independent',host:'h3',operator:false,agent:true,dependencies:['h3']},
+  {id:'blocked',host:'h3',operator:true,agent:true,dependencies:['h3','vault']}
+ ]};
+ const opts={includeGatewayFailures:true,includeDomainGatewayFailures:true};
+ const before=structuredClone(f),rows=rehearseRecoveryAccess(f,opts);
+ const get=(failed,failedGateway)=>{const found=rows.filter(x=>JSON.stringify(x.failed)===JSON.stringify(failed)&&x.failedGateway===failedGateway);assert.equal(found.length,1);return found[0]};
+ const authorities=['core','vault'],domain=['core','dns','vault'];
+ assert.deepEqual(get(domain,undefined),{failed:domain,operator:['dns'],agent:['independent']});
+ assert.deepEqual(get(authorities,'dns'),{failed:authorities,operator:[],agent:['dependent','independent'],failedGateway:'dns'});
+ assert.deepEqual(get(domain,'dns'),{failed:domain,operator:[],agent:['independent'],failedGateway:'dns'});
+ assert.deepEqual(get(domain,'dependent'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'dependent'});
+ assert.deepEqual(get(domain,'independent'),{failed:domain,operator:['dns'],agent:[],failedGateway:'independent'});
+ assert.deepEqual(get(domain,'blocked'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'blocked'});
+ assert.deepEqual(f,before);
+});
+
+test('distinct dependency pairs are opt-in, bounded and intersect independent access',()=>{
+ const f=fixture();
+ f.domains.push({id:'power',kind:'power'},{id:'dns',kind:'dns'});
+ f.gateways[0].dependencies=['h1','dns'];
+ f.gateways[1].dependencies=['h2','power'];
+ f.gateways[2].dependencies=['h3','isp'];
+ const before=structuredClone(f),base=rehearseRecoveryAccess(f),opts={includeDomainPairFailures:true};
+ const rows=rehearseRecoveryAccess(f,opts),pairs=rows.slice(base.length);
+ assert.deepEqual(rows.slice(0,base.length),base);
+ assert.equal(pairs.length,3);
+ for(const [i,a] of ['dns','isp','power'].entries())for(const b of ['dns','isp','power'].slice(i+1)){
+  const pair=row(pairs,a,b);assert.ok(pair);
+  for(const role of ['operator','agent'])assert.deepEqual(pair[role],row(base,a)[role].filter(id=>row(base,b)[role].includes(id)));
+ }
+ assert.deepEqual(f,before);f.domains.reverse();f.gateways.reverse();assert.deepEqual(rehearseRecoveryAccess(f,opts),rows);
+ const large={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),...Array.from({length:61},(_,i)=>({id:'d'+i,kind:'network'}))],gateways:[]};
+ const extra=rehearseRecoveryAccess(large,opts).slice(rehearseRecoveryAccess(large).length);
+ assert.equal(extra.length,1830);assert.equal(new Set(extra.map(r=>r.failed.join(','))).size,1830);
+ for(const value of [1,null,'true'])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainPairFailures:value}),/invalid_fixture/);
+});
+
+test('combined pair switches preserve separate namespaces and all prior rows',()=>{
+ const f=gatewayFixture();
+ f.domains.push({id:'g2',kind:'network'},{id:'dns',kind:'dns'});
+ f.gateways.find(g=>g.id==='g3').dependencies.push('g2');
+ f.gateways.find(g=>g.id==='h1').dependencies.push('dns');
+ const prior={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true};
+ const base=rehearseRecoveryAccess(f,prior);
+ const process=rehearseRecoveryAccess(f,{...prior,includeGatewayPairFailures:true});
+ const domain=rehearseRecoveryAccess(f,{...prior,includeDomainPairFailures:true});
+ const both={...prior,includeGatewayPairFailures:true,includeDomainPairFailures:true};
+ const rows=rehearseRecoveryAccess(f,both);
+ assert.deepEqual(rows,[...process,...domain.slice(base.length)]);
+ assert.deepEqual(rows.slice(-1)[0],{failed:['core','dns','g2','vault'],operator:['g2'],agent:[]});
+ const before=structuredClone(f);f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,both),rows);
+ f.domains.reverse();f.gateways.reverse();assert.deepEqual(f,before);
+});
