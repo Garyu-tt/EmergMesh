@@ -21,13 +21,32 @@ function walk(path){
 // JavaScript permits comments between import/require tokens. Keep the tripwire
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
-const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})['"]([^'"]+)['"]`,'g');
+const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(['"])((?:\\(?:\r\n|[\s\S])|(?!\1)[^\\\r\n])*)\1`,'g');
+// Decode ordinary ECMAScript string escapes without evaluating source text.
+// Legacy octal and malformed escapes are outside this literal policy: fail closed.
+function decodeSpecifier(raw){
+ return raw.replace(/\\(?:u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])/g,(escape,offset)=>{
+  const value=escape.slice(1);
+  if(/^[\r\n\u2028\u2029]/.test(value))return '';
+  if(value[0]==='u'||value[0]==='x'){
+   if(value.length===1)throw Error('malformed dependency escape');
+   const digits=value[1]==='{'?value.slice(2,-1):value.slice(1);
+   const cp=Number.parseInt(digits,16);
+   if(cp>0x10ffff)throw Error('invalid dependency code point');
+   return String.fromCodePoint(cp);
+  }
+  if(/^[1-9]$/.test(value)||(value==='0'&&/[0-9]/.test(raw[offset+escape.length]??'')))throw Error('legacy dependency escape');
+  const controls={b:'\b',f:'\f',n:'\n',r:'\r',t:'\t',v:'\v','0':'\0'};
+  return Object.hasOwn(controls,value)?controls[value]:value;
+ });
+}
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
  for(const match of source.matchAll(dependencyPattern)){
-  const spec=match[1];
+  let spec;
+  try{spec=decodeSpecifier(match[2]);}catch{violations.push(relative(root,path)+' -> invalid literal escape');continue;}
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
