@@ -32,7 +32,9 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
  for(const [index,[name,args]] of stages.entries()){
   log('Checking '+name);
   const started=now();
-  const result=runStage([...args],results[index].timeoutMs);
+  let result;
+  try {result=runStage([...args],results[index].timeoutMs)}
+  catch {result={status:null,error:Error('stage runner threw')}}
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
