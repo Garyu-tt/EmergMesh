@@ -193,3 +193,23 @@ test('dependency and process cross-product is bounded and validates the switch',
  assert.ok(pairs.every(x=>x.operator.length===31&&x.agent.length===0&&!x.operator.includes(x.failedGateway)));
  for(const value of [1,'true',null,{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainGatewayFailures:value}),/invalid_fixture/);
 });
+
+test('domain and gateway process outages keep equal identifiers independent',()=>{
+ const f={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),{id:'dns',kind:'dns'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],gateways:[
+  {id:'dns',host:'h1',operator:true,agent:false,dependencies:['h1']},
+  {id:'dependent',host:'h2',operator:false,agent:true,dependencies:['h2','dns']},
+  {id:'independent',host:'h3',operator:false,agent:true,dependencies:['h3']},
+  {id:'blocked',host:'h3',operator:true,agent:true,dependencies:['h3','vault']}
+ ]};
+ const opts={includeGatewayFailures:true,includeDomainGatewayFailures:true};
+ const before=structuredClone(f),rows=rehearseRecoveryAccess(f,opts);
+ const get=(failed,failedGateway)=>{const found=rows.filter(x=>JSON.stringify(x.failed)===JSON.stringify(failed)&&x.failedGateway===failedGateway);assert.equal(found.length,1);return found[0]};
+ const authorities=['core','vault'],domain=['core','dns','vault'];
+ assert.deepEqual(get(domain,undefined),{failed:domain,operator:['dns'],agent:['independent']});
+ assert.deepEqual(get(authorities,'dns'),{failed:authorities,operator:[],agent:['dependent','independent'],failedGateway:'dns'});
+ assert.deepEqual(get(domain,'dns'),{failed:domain,operator:[],agent:['independent'],failedGateway:'dns'});
+ assert.deepEqual(get(domain,'dependent'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'dependent'});
+ assert.deepEqual(get(domain,'independent'),{failed:domain,operator:['dns'],agent:[],failedGateway:'independent'});
+ assert.deepEqual(get(domain,'blocked'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'blocked'});
+ assert.deepEqual(f,before);
+});
