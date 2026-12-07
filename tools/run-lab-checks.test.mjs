@@ -222,3 +222,16 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('out-of-range gate statuses cannot alias a successful process exit',()=>{
+ const statuses=[1,7,255,256,257,512,2147483647,4294967295,-1,NaN,Infinity,0.5,'256',null];
+ for(let index=0;index<7;index++)for(const status of statuses){
+  let calls=0;const reports=[];
+  const expected=Number.isInteger(status)&&status>0&&status<=255?status:1;
+  const code=runAcceptance({runStage:()=>({status:calls++===index?status:0}),log:()=>{},error:()=>{},report:r=>reports.push(r)});
+  assert.equal(code,expected);assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,expected);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
