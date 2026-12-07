@@ -14,14 +14,14 @@ function capacitySnapshot(c){
  return copy;
 }
 
-function invite(p,id,roles,expires){if(p.quorum!==true||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
+function invite(p,id,roles,expires){if(p.quorum!==true||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Number.isFinite(expires))return false;const snapshot=placementStrings(roles);if(!snapshot)return false;p.invites.push({id,roles:[...new Set(snapshot)],expires,used:false});return true}
 
 function join(p,request,now){
  const t=p.invites.find(i=>i.id===request.invite);
- if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
- const capacity=capacitySnapshot(request.capacity);
- if(!capacity||p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain)return false;
+ const capacity=capacitySnapshot(request.capacity),capabilities=placementStrings(request.capabilities);
+ if(!capacity||!capabilities||p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
+ t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -286,6 +286,34 @@ function runMembershipTests(){
   check("workload resource snapshot stored",schedule(q,{...w(80),resources})===request.id);
   resources.ram=999;
   check("stored resource snapshot isolated",q.workloads[0].resources.ram===4);
+ }
+
+ // Admission uses indexed evidence, never caller-controlled iteration.
+ {
+  const q=createPool(),request=req(90);
+  let calls=0;
+  const badGetter=[];Object.defineProperty(badGetter,"0",{get(){calls++;return "compute"}});
+  const inherited=new Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"compute"}));
+  for(const value of [badGetter,inherited,new Array(1),[null],[""]]){
+   const before=JSON.stringify(q);
+   check("invalid invite roles refused",!invite(q,request.invite,value,100)&&JSON.stringify(q)===before&&calls===0);
+  }
+  const roles=["compute","compute"];roles[Symbol.iterator]=function*(){calls++;yield "gpu";};
+  roles.every=()=>{calls++;return false;};
+  check("role snapshot ignores overridden methods",invite(q,request.invite,roles,100)&&q.invites[0].roles.join(",")==="compute"&&calls===0);
+  roles[0]="gpu";
+  for(const value of [badGetter,inherited,new Array(1),[null],[""]]){
+   const before=JSON.stringify(q);
+   check("invalid capability evidence refused",!join(q,{...request,capabilities:value},1)&&JSON.stringify(q)===before&&calls===0);
+  }
+  const capabilities=["kvm","kvm"];capabilities.every=()=>{calls++;return false;};
+  capabilities[Symbol.iterator]=function*(){calls++;yield "cuda";};
+  check("capability snapshot ignores overridden methods",join(q,{...request,capabilities},1)&&q.nodes[0].capabilities.join(",")==="kvm"&&calls===0);
+  capabilities[0]="cuda";
+  check("admitted node retains own roles and capabilities",ready(q,request.id,{checksPassed:true,identity:request.identity})&&q.nodes[0].roles.join(",")==="compute"&&q.nodes[0].capabilities.join(",")==="kvm");
+  const before=JSON.stringify(q);
+  check("caller iterator cannot grant GPU role or capability",schedule(q,{...w(90),role:"gpu"})===null&&schedule(q,{...w(90),requires:["cuda"]})===null&&JSON.stringify(q)===before);
+  check("valid own evidence still permits scheduling",schedule(q,w(90))===request.id);
  }
  return tests
 }
