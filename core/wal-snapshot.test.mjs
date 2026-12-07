@@ -6,14 +6,15 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {openWorkspaceGateway} from '../api/workspace-gateway.mjs';
 
-test('WAL snapshots retain distinct committed generations and exclude an open write', async () => {
+for(const unicode of [false,true]) test(`WAL snapshots retain distinct committed generations and exclude an open write (${unicode?'Unicode':'ASCII'} paths)`, async () => {
  const parent = realpathSync(tmpdir());
  const root = realpathSync(mkdtempSync(join(parent,'emergmesh-wal-snapshot-')));
  assert.equal(dirname(root),parent);
- const primary = join(root,'primary');
- const source = join(primary,'control.sqlite');
- const artifact = join(root,'snapshot.sqlite');
- const laterArtifact = join(root,'later-snapshot.sqlite');
+ const suffix=unicode?'-\u0434\u0430\u043d\u043d\u044b\u0435-\u8cc7\u6599-\u{1f4be}':'';
+ const primary = join(root,`primary${suffix}`);
+ const source = join(primary,`control${suffix}.sqlite`);
+ const artifact = join(root,`snapshot${suffix}.sqlite`);
+ const laterArtifact = join(root,`later-snapshot${suffix}.sqlite`);
  const context = Symbol('offline operator');
  const workspaceId = 'lab-workspace';
  const get = {version:1,kind:'workspace.get',workspaceId};
@@ -71,7 +72,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    });
   } finally {gateway.close()}
 
-  renameSync(primary,join(root,'source-offline'));
+  renameSync(primary,join(root,`source-offline${suffix}`));
   assert.equal(existsSync(source),false);
   assert.equal(existsSync(artifact+'-wal'),false);
   assert.equal(existsSync(laterArtifact+'-wal'),false);
