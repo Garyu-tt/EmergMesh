@@ -81,6 +81,17 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // A conflicting duplicate must never replace an earlier accepted inbox event.
+ const multiInbox=[], a={id:"inbox-a",tenant:"t1",revision:1,kind:"move"}, b={id:"inbox-b",tenant:"t1",revision:2,kind:"freeze"};
+ check("consumer accepts distinct events out of order",consume(multiInbox,b)&&consume(multiInbox,a)&&multiInbox.map(e=>e.id).join(",")==="inbox-b,inbox-a");
+ const restoredInbox=copy(multiInbox), inboxSnapshot=JSON.stringify(restoredInbox);
+ for(const event of [a,b]){
+  for(const [key,value] of [["tenant","t2"],["revision",99],["kind","other"]]){
+   check("consumer refuses "+event.id+" conflict in "+key,!consume(restoredInbox,{...event,[key]:value})&&JSON.stringify(restoredInbox)===inboxSnapshot);
+  }
+  check("consumer replays "+event.id+" without changing inbox",consume(restoredInbox,copy(event))&&JSON.stringify(restoredInbox)===inboxSnapshot);
+ }
  return tests;
 }
 
