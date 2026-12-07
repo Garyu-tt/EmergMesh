@@ -59,3 +59,32 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('delivery text identities round-trip at the UTF-16 boundary in every phase',t=>{
+ const db=fixture(t),id='\u{1f680}'.repeat(64),tenant='\u00e9'.repeat(128),kind='\u{1f642}'.repeat(64),consumer='\u{1f680}'.repeat(64);
+ db.prepare('UPDATE outbox SET id=?,tenant=?,kind=? WHERE id=?').run(id,tenant,kind,'first');
+ const good={id,tenant,kind,revision:1};
+ const invalid=[null,undefined,1,true,Object('x'),'','x\0','\ud800','\udc00','x'.repeat(129),'\u{1f680}'.repeat(65)];
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const refuse=()=>{
+  const before=snapshot();
+  for(const key of ['id','tenant','kind','consumer'])for(const value of invalid)for(const target of [noSQL,db]){
+   const input=key==='consumer'?good:{...good,[key]:value};
+   const worker=key==='consumer'?value:consumer;
+   assert.deepEqual(reserveDelivery(target,noVerify,input,worker),rejected);
+   assert.deepEqual(finishDelivery(target,noVerify,input,worker,digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+ };
+ let calls=0;
+ const check=e=>{calls++;assert.deepEqual(e,{...good,consumer,digest});return true};
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,good,consumer),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(finishDelivery(db,check,good,consumer,digest),{ok:true,replayed:false});
+ refuse();
+ assert.deepEqual(finishDelivery(db,check,good,consumer,digest),{ok:true,replayed:true});
+ assert.equal(calls,2);
+});
