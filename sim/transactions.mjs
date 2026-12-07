@@ -18,7 +18,7 @@ function prepare(store,req,apply){
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const state=copy(store.state);let output;
  try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:copy(state),result:copy(output)}
 }
 
 function commit(store,p,fault="none"){
@@ -81,6 +81,22 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // Prepared state must not alias transition-retained references.
+ {
+  const q=createStore({nested:{value:1},items:[]});
+  let retained,output;
+  const plan=prepare(q,request("retained","test",{},0),(state)=>{
+   retained=state;state.nested.value=2;state.items.push({value:3});
+   output={ok:true,nested:{value:4}};return output;
+  });
+  check("prepare succeeds",plan.ok);
+  retained.nested.value=90;retained.items[0].value=91;retained.items.push(92);output.nested.value=93;
+  check("prepared snapshot isolated from transition",plan.state.nested.value===2&&plan.state.items.length===1&&plan.state.items[0].value===3&&plan.result.nested.value===4);
+  check("commit uses prepared snapshot",commit(q,plan).ok&&q.state.nested.value===2&&q.state.items.length===1&&q.state.items[0].value===3&&q.operations[0].result.nested.value===4);
+  retained.nested.value=100;output.nested.value=100;
+  check("committed state and receipt remain isolated",q.state.nested.value===2&&q.operations[0].result.nested.value===4);
+ }
  return tests;
 }
 
