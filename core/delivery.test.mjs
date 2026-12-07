@@ -205,3 +205,32 @@ test('byte-identical BLOB receipts cannot authorize finish or replay',t=>{
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('byte-identical BLOB substitutions during writes roll back both delivery tables',t=>{
+ const db=fixture(t);
+ const rows=()=>[
+  db.prepare('SELECT hex(id),typeof(id),hex(tenant),typeof(tenant),hex(kind),typeof(kind),revision,delivered FROM outbox ORDER BY revision').all(),
+  db.prepare('SELECT hex(id),typeof(id),hex(consumer),typeof(consumer),hex(receipt_digest),typeof(receipt_digest) FROM delivery_receipts ORDER BY id').all()
+ ];
+ for(const phase of ['reserve','finish']){
+  const before=rows();
+  const faults=[
+   ['delivery_receipts','consumer'],['outbox','tenant'],['outbox','kind']
+  ];
+  if(phase==='finish')faults.push(['delivery_receipts','receipt_digest']);
+  const triggerSites=phase==='reserve'?['INSERT ON delivery_receipts']:['UPDATE ON delivery_receipts','UPDATE ON outbox'];
+  for(const site of triggerSites)for(const [table,field] of faults){
+   db.exec(`CREATE TRIGGER corrupt AFTER ${site} WHEN NEW.id='first' BEGIN UPDATE ${table} SET ${field}=CAST(${field} AS BLOB) WHERE id=NEW.id; END`);
+   assert.throws(()=>phase==='reserve'?reserveDelivery(db,verify,event,'worker'):finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/,site+': '+field);
+   assert.deepEqual(rows(),before);
+   db.exec('DROP TRIGGER corrupt; BEGIN IMMEDIATE; ROLLBACK');
+  }
+  if(phase==='reserve')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  else assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ }
+ const delivered=rows();
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(rows(),delivered);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ assert.equal(db.prepare("SELECT count(*) AS n FROM delivery_receipts WHERE id='second'").get().n,0);
+});
