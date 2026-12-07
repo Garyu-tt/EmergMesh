@@ -1,3 +1,4 @@
+import {types} from 'node:util';
 function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters:[],quorum:true}}
 
 function canAdvance(p){return Number.isSafeInteger(p.revision)&&p.revision>=0&&p.revision<Number.MAX_SAFE_INTEGER}
@@ -22,7 +23,7 @@ function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&
 // Copy indexed own data before checking placement; caller array methods and
 // iterators cannot change the constraints used for eligibility or migration.
 function placementStrings(values){
- if(!Array.isArray(values))return null;
+ if(types.isProxy(values)||!Array.isArray(values))return null;
  const copy=[];
  for(let i=0;i<values.length;i++){
   const field=Object.getOwnPropertyDescriptor(values,String(i));
@@ -211,6 +212,21 @@ function runMembershipTests(){
   check("own indexed scope used for initial placement",schedule(q,{...w(80),requires:Object.freeze(["kvm"]),allowedDomains:valid})==="node-80");
   const item=q.workloads[0],placed=JSON.stringify(q);
   check("own indexed scope retained on migration",item.allowedDomains.join(",")==="domain-80"&&!move(q,item.id,"node-81",{workload:item.id,source:item.node,epoch:item.epoch,sourceStopped:true,stateVerified:true})&&JSON.stringify(q)===placed);
+ }
+ // Proxy constraints cannot forge placement or execute reflection traps.
+ {
+  const q=createPool();
+  check("proxy constraint fixture",invite(q,"ticket-90",["compute"],100)&&join(q,req(90),1)&&ready(q,"node-90",{checksPassed:true,identity:"key-90"}));
+  for(const key of ["requires","allowedDomains"])for(const kind of ["transparent","trapping","revoked"]){
+   let calls=0;
+   const trap=()=>{calls++;throw Error("unexpected proxy trap")};
+   const value=[key==="requires"?"kvm":"domain-90"];
+   const revoked=Proxy.revocable(value,{});revoked.revoke();
+   const constraint=kind==="transparent"?new Proxy(value,{}):kind==="trapping"?new Proxy(value,{get:trap,getOwnPropertyDescriptor:trap}):revoked.proxy;
+   const before=JSON.stringify(q);
+   check("proxy constraint denied "+key+"/"+kind,schedule(q,{...w(90),[key]:constraint})===null&&calls===0&&JSON.stringify(q)===before);
+  }
+  check("ordinary constraints work after proxy denial",schedule(q,{...w(90),requires:Object.freeze(["kvm"]),allowedDomains:Object.freeze(["domain-90"])})==="node-90");
  }
  return tests
 }
