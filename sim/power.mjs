@@ -2,7 +2,7 @@ function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],o
 
 function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
- if(subject?.valid!==true||!subject.id||!Array.isArray(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||!Number.isFinite(env?.now))return deny("invalid_request");
+ if(subject?.valid!==true||!subject.id||!Array.isArray(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
  const w=s.workspaces.find(w=>w.id===r.workspace);
  if(!w||subject.tenant!==w.tenant||!w.assigned.includes(subject.id)||!subject.capabilities.includes("workspace.power."+r.action))return deny("not_authorized");
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
@@ -12,9 +12,13 @@ function requestPower(s,subject,r,env){
  if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&["queued","reconcile_required"].includes(q.status)))return deny("busy");
- if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped"))return {ok:true,status:"already_satisfied"};
+ if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped")){
+  // Remember successful no-ops: a retry must not become a new power action.
+  s.requests.push({id:r.id,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"already_satisfied"});
+  return {ok:true,status:"already_satisfied"};
+ }
  if((r.action==="restart"||r.action==="force_restart")&&w.status!=="running")return deny("not_running");
- if(s.requests.some(q=>q.workspace===w.id&&env.now-q.time<60))return deny("cooldown");
+ if(s.requests.some(q=>q.workspace===w.id&&q.status!=="already_satisfied"&&env.now-q.time<60))return deny("cooldown");
  s.requests.push({id:r.id,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"queued"});return {ok:true,status:"queued"};
 }
 
@@ -107,6 +111,35 @@ function runPowerTests(){
   check("cross-tenant original target denied "+status,!denied.ok&&denied.reason==="not_authorized"&&JSON.stringify(state)===before);
   check("original receipt preserved "+status,requestPower(state,u,r,e).status===status&&JSON.stringify(state)===before);
   check("independent request admitted "+status,requestPower(state,other,{...r,id:"other",workspace:"w2"},otherEnv).status==="queued"&&state.requests.length===2);
+ }
+ const fresh=powerState(),start={id:"noop-start",workspace:"w1",action:"start"};
+ check("successful no-op has durable simulator receipt",requestPower(fresh,u,start,e).status==="already_satisfied"&&fresh.requests.length===1&&fresh.requests[0].status==="already_satisfied");
+ check("no-op retry returns original receipt",requestPower(fresh,u,start,e).replayed===true&&fresh.requests.length===1);
+ check("no-op ID cannot be reused for another action",requestPower(fresh,u,{...start,action:"shutdown"},e).reason==="request_conflict");
+ check("no-op does not consume cooldown",requestPower(fresh,u,{...start,id:"stop",action:"shutdown"},e).status==="queued");
+ fresh.requests[1].status="succeeded";fresh.workspaces[0].status="stopped";
+ const retry=requestPower(fresh,u,start,{...e,now:200});
+ check("delayed no-op retry never starts stopped workspace",retry.replayed===true&&retry.status==="already_satisfied"&&fresh.requests.length===2);
+ const stopped={id:"noop-stop",workspace:"w1",action:"shutdown"};
+ check("stopped shutdown no-op is recorded",requestPower(fresh,u,stopped,{...e,now:200}).status==="already_satisfied");
+ fresh.workspaces[0].status="running";
+ check("delayed shutdown retry never stops running workspace",requestPower(fresh,u,stopped,{...e,now:300}).replayed===true&&fresh.requests.length===3);
+ // Action identifiers are data, not coercible values. Refusal must not execute
+ // caller-provided coercion or leave a queued request.
+ for(const action of [null,undefined,7,true,["restart"],Symbol("restart"),{toString(){throw Error("unexpected coercion")}}]){
+  const fresh=powerState(),before=JSON.stringify(fresh);
+  const rejected=requestPower(fresh,u,{...r,action},e);
+  check("non-string power action refused atomically",!rejected.ok&&rejected.reason==="invalid_request"&&JSON.stringify(fresh)===before);
+  check("valid retry after invalid action",requestPower(fresh,u,r,e).status==="queued");
+ }
+ // A no-op receipt is bound to its original ownership generation, too.
+ for(const change of [{epoch:2},{owner:"n3"},{owner:"n3",epoch:2}]){
+  const state=powerState(),start={id:"noop",workspace:"w1",action:"start"};
+  check("initial no-op",requestPower(state,u,start,e).status==="already_satisfied");
+  Object.assign(state.workspaces[0],change);
+  const before=JSON.stringify(state);
+  check("old no-op generation refused",requestPower(state,u,start,{...e,...change,now:200}).reason==="request_conflict"&&JSON.stringify(state)===before);
+  check("fresh shutdown not throttled by no-op",requestPower(state,u,{...start,id:"shutdown",action:"shutdown"},{...e,...change,now:101}).status==="queued");
  }
  return tests;
 }
