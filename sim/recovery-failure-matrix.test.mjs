@@ -128,3 +128,31 @@ test('combined rehearsal refuses malformed domain and gateway identity or role m
  assert.deepEqual(rows.find(x=>!Object.hasOwn(x,'failedGateway')&&x.failed.includes(long)).operator,[]);
  assert.ok(rows.some(x=>x.failedGateway===f.gateways[0].id));
 });
+
+test('host and dependency outages remove independent paths without changing legacy rows',()=>{
+ const f=fixture();f.domains.push({id:'power',kind:'power'});
+ f.gateways[1].dependencies=['h2','power'];f.gateways[2].dependencies=['h3'];
+ const before=structuredClone(f),oldOptions={includeGatewayFailures:true,includeHostGatewayFailures:true};
+ const old=rehearseRecoveryAccess(f,oldOptions),options={...oldOptions,includeHostDomainFailures:true};
+ const rows=rehearseRecoveryAccess(f,options),combined=rows.slice(old.length);
+ assert.deepEqual(rows.slice(0,old.length),old);assert.equal(combined.length,6);
+ const find=(list,...failed)=>list.find(x=>!Object.hasOwn(x,'failedGateway')&&x.failed.join(',')===['core','vault',...failed].sort().join(','));
+ assert.deepEqual(find(combined,'h2','isp'),{failed:['core','h2','isp','vault'],operator:[],agent:['g3']});
+ assert.deepEqual(find(combined,'h3','power'),{failed:['core','h3','power','vault'],operator:['g1'],agent:['g1']});
+ for(const host of ['h1','h2','h3'])for(const domain of ['isp','power']){
+  const a=find(old,host),b=find(old,domain),pair=find(combined,host,domain);
+  for(const role of ['operator','agent'])assert.deepEqual(pair[role],a[role].filter(id=>b[role].includes(id)));
+ }
+ assert.deepEqual(f,before);f.domains.reverse();f.gateways.reverse();assert.deepEqual(rehearseRecoveryAccess(f,options),rows);
+ assert.deepEqual(rehearseRecoveryAccess(f,{...oldOptions,includeHostDomainFailures:false}),old);
+});
+test('host-domain cross-product is bounded and excludes permanently unavailable authorities',()=>{
+ const f=fixture();f.domains=f.domains.filter(d=>d.kind==='host');f.gateways=[];
+ const options={includeHostDomainFailures:true};
+ assert.deepEqual(rehearseRecoveryAccess(f,options),rehearseRecoveryAccess(f));
+ for(let i=0;i<61;i++)f.domains.push({id:'d'+i,kind:'network'});
+ const old=rehearseRecoveryAccess(f),rows=rehearseRecoveryAccess(f,options);
+ assert.equal(rows.length-old.length,183);assert.equal(new Set(rows.map(x=>x.failed.join(','))).size,rows.length);
+ assert.ok(rows.every(x=>x.operator.length===0&&x.agent.length===0));
+ for(const invalid of [1,null,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeHostDomainFailures:invalid}),/invalid_fixture/);
+});
