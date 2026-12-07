@@ -53,6 +53,7 @@ function evaluateExit(component,now){
  const blockers=[];
  const check=(condition,code)=>{if(!condition)blockers.push(code)};
  if(!component||!Number.isFinite(now))return {ready:false,blockers:["invalid_input"]};
+ check(named(component.id),"component_identity");
  check(component.ownerType==="organization","organization_ownership");
  check(component.nativeAccessVerified===true,"native_access");
  check(component.runbookVerified===true,"runbook");
@@ -126,6 +127,13 @@ function runExitTests(){
  const r={authorized:true,successorVerified:true,rotationPlanVerified:true,target:"core",outgoing:"a",successor:"b"};
  const tests=[],check=(name,v)=>{if(!v)throw Error(name);tests.push(name)};
  check("independent organizational recovery",evaluateExit(c,20).ready);
+ const {id: omittedId,...withoutId}=c;
+ for(const subject of [withoutId,Object.assign(Object.create({id:"core"}),withoutId),...[undefined,null,0,false,{},[],""," \t"].map(id=>({...c,id}))]){
+  const result=evaluateExit(subject,20);
+  check("unnamed component readiness refused",!result.ready&&result.blockers.includes("component_identity"));
+  check("unnamed component handover blocked at readiness",handoverDecision(subject,r,20).reason==="exit_gate");
+ }
+
  check("personal ownership blocks readiness",!evaluateExit({...c,ownerType:"personal"},20).ready);
  check("native access required",!evaluateExit({...c,nativeAccessVerified:false},20).ready);
  check("export alone not restore",!evaluateExit({...c,restoreVerified:false},20).ready);
