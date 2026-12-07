@@ -129,7 +129,7 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,nested:[{value:1}]},revision:1});
   assert.equal(reopened.pending().length,1);
  });
- test('nested request and principal accessors cannot change completed delivery history',t=>{
+ test('nested request and principal accessors preserve every delivery phase across cold reopen',t=>{
   const path=fixture(t);let reads=0,policyCalls=0,transitionCalls=0;
   const getter=()=>{reads++;return 1};
   const record=Object.defineProperty({},'value',{enumerable:true,get:getter});
@@ -163,10 +163,20 @@ if(process.argv[2]==='race-child'){
   try{
    refuse(s);
    assert.deepEqual(s.execute(principal,command),{ok:true,result:{ok:true,epoch:2},revision:1});
-   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
-   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
    refuse(s);
   }finally{s.close()}
+  const pendingStore=new ControlStore(path,opts);
+  try{
+   refuse(pendingStore);
+   assert.deepEqual(pendingStore.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   refuse(pendingStore);
+  }finally{pendingStore.close()}
+  const reservedStore=new ControlStore(path,opts);
+  try{
+   refuse(reservedStore);
+   assert.deepEqual(reservedStore.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   refuse(reservedStore);
+  }finally{reservedStore.close()}
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   refuse(reopened);
   const db=new DatabaseSync(path,{readOnly:true});try{
