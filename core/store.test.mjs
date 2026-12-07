@@ -948,6 +948,18 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
+ // Build malformed TEXT bytes using the database's encoding. The payload is
+ // the known canonical state after freezing the moved Unicode workspace.
+ function malformedStatePayload(encoding){
+  const payload='{"workspaces":{"w":{"active":false,"epoch":2,"owner":"n2-\uFEFF\uFFFD\u{1F600}\\u0000","tenant":"t1"}}}';
+  const raw=Buffer.from(payload,encoding==='UTF-8'?'utf8':'utf16le');
+  if(encoding==='UTF-16be')raw.swap16();
+  const needle=Buffer.from(encoding==='UTF-8'?'efbfbd':encoding==='UTF-16le'?'fdff':'fffd','hex');
+  const offset=raw.indexOf(needle);assert.ok(offset>=0);
+  const invalid=Buffer.from(encoding==='UTF-8'?'ff':encoding==='UTF-16le'?'00d8':'d800','hex');
+  const bytes=Buffer.concat([raw.subarray(0,offset),invalid,raw.subarray(offset+needle.length)]);
+  return "UPDATE control_state SET payload=CAST(x'"+bytes.toString('hex')+"' AS TEXT) WHERE id=1";
+ }
  // Simulate a successful UPDATE whose final persisted state was altered.
  for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])
  for(const [name,mutation] of [
@@ -956,7 +968,10 @@ if(process.argv[2]==='race-child'){
   ['deleted', 'DELETE FROM control_state WHERE id=1'],
   ['nul suffix', "UPDATE control_state SET payload=NEW.payload||char(0) WHERE id=1"],
   ['blob storage', 'UPDATE control_state SET payload=CAST(NEW.payload AS BLOB) WHERE id=1'],
-  ['noncanonical whitespace', "UPDATE control_state SET payload=NEW.payload||' ' WHERE id=1"]
+  ['noncanonical whitespace', "UPDATE control_state SET payload=NEW.payload||' ' WHERE id=1"],
+  ['malformed encoded text',malformedStatePayload(encoding)],
+  ['fractional revision','UPDATE control_state SET revision=NEW.revision+0.5 WHERE id=1'],
+  ['text revision',"UPDATE control_state SET revision='2x' WHERE id=1"]
  ])test('command refuses inconsistent state update: '+encoding+' '+name,t=>{
   const path=fixture(t);
   if(encoding!=='UTF-8')seedEncoded(path,encoding);
