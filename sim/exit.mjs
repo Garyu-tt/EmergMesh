@@ -337,6 +337,34 @@ function runExitTests(){
  check("indexed cycle after valid layer",recoveryOrder([{id:"root",requires:[]},{id:"x",requires:["root","y"]},{id:"y",requires:["x"]}]).reason==="dependency_cycle");
  const chain=Array.from({length:4096},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
  check("indexed long reverse chain",JSON.stringify(recoveryOrder(chain.slice().reverse()))===JSON.stringify({ok:true,order:chain.map(c=>c.id)}));
+ // Independent longest-path oracle for DAG layers, with opaque identifiers.
+ const opaqueIds=["__proto__","constructor","é","e\u0301","😀","02","2","Z","a","toString"];
+ for(let seed=0;seed<256;seed++){
+  let state=seed+1;
+  const depth=new Map(),graph=[];
+  for(const id of opaqueIds){
+   const requires=[];
+   for(const parent of graph){
+    state=(Math.imul(state,1664525)+1013904223)>>>0;
+    if((state>>>28)<5){requires.push(parent.id);if(state&1)requires.push(parent.id);}
+   }
+   depth.set(id,requires.length?1+Math.max(...requires.map(d=>depth.get(d))):0);
+   graph.push(Object.freeze({id,requires:Object.freeze(requires)}));
+  }
+  const expected=opaqueIds.slice().sort((a,b)=>depth.get(a)-depth.get(b)||(a<b?-1:a>b?1:0));
+  for(const order of [graph.slice().reverse(),graph.slice(seed%graph.length).concat(graph.slice(0,seed%graph.length))]){
+   Object.freeze(order);
+   const before=JSON.stringify(order);
+   check("opaque DAG layers "+seed,JSON.stringify(recoveryOrder(order))===JSON.stringify({ok:true,order:expected})&&JSON.stringify(order)===before);
+  }
+ }
+ // Error precedence is independent of input order; no partial success is returned.
+ const cyclic=[{id:"a",requires:["b"]},{id:"b",requires:["a"]}];
+ for(const [extra,reason] of [[{id:"a",requires:["missing"]},"duplicate"],[{id:"c",requires:["missing"]},"missing_dependency"],[{id:"",requires:[]},"invalid"]]){
+  for(const graph of [[...cyclic,extra],[extra,...cyclic]]){
+   check("graph error precedence "+reason,JSON.stringify(recoveryOrder(graph))===JSON.stringify({ok:false,reason}));
+  }
+ }
  return tests;
 }
 
