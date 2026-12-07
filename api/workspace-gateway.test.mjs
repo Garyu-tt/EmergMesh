@@ -400,6 +400,9 @@ test('closing a gateway during identity verification prevents a late write even 
 test('malformed verifier grants cannot authorize historical freeze or thaw replay after reopen',async t=>{
  const {api,grants,counts,outboxKinds,close,reopen}=setup(t);
  const T='workspace.thaw',valid=who('red','a',[G,F,T]);
+ const limit={...valid,grants:[...valid.grants,...Array(253).fill(valid.grants[0])]};
+ const list={version:1,kind:'workspace.list'};
+ assert.equal(limit.grants.length,256);
  const frozen=freeze('a','historical-freeze',7);
  const thaw={...freeze('a','historical-thaw',8),kind:T};
  const fresh=freeze('a','fresh-freeze',9);
@@ -417,7 +420,7 @@ test('malformed verifier grants cannot authorize historical freeze or thaw repla
   {...valid,grants:[...valid.grants,,]},
   {...valid,grants:[...valid.grants,Object.defineProperty({kind:G},'workspaceId',{enumerable:true,get:trap})]},
   {...valid,grants:new Proxy(valid.grants,{get:trap,getOwnPropertyDescriptor:trap})},
-  {...valid,grants:[...valid.grants,...Array(254).fill(valid.grants[0])]},
+  {...valid,grants:[...limit.grants,valid.grants[0]]},
   Object.defineProperty({...valid},'id',{enumerable:true,get:trap}),
   revoked.proxy
  ];
@@ -426,15 +429,16 @@ test('malformed verifier grants cannot authorize historical freeze or thaw repla
   if(phase){close(current);current=reopen()}
   for(const principal of bad){
    grants.set(ctxA,principal);
-   for(const req of [frozen,thaw,fresh,get()])assert.deepEqual(await current.handle(ctxA,req),denial);
+   for(const req of [frozen,thaw,fresh,get(),list])assert.deepEqual(await current.handle(ctxA,req),denial);
    assert.deepEqual(counts(),[2,2]);
    assert.deepEqual(outboxKinds(),[F,T]);
   }
   assert.equal(reads,0);
-  grants.set(ctxA,valid);
+  grants.set(ctxA,limit);
   assert.deepEqual(await current.handle(ctxA,frozen),applied(8,false,true));
   assert.deepEqual(await current.handle(ctxA,thaw),applied(9,true,true));
   assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:at(9,true)});
+  assert.deepEqual(await current.handle(ctxA,list),{ok:true,workspaces:[at(9,true)]});
   assert.deepEqual(counts(),[2,2]);
  }
  assert.deepEqual(await current.handle(ctxA,fresh),applied(10,false));
