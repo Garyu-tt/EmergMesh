@@ -1,10 +1,12 @@
+import {types} from 'node:util';
+
 // R19/P0 isolated synthetic rehearsal, not an access resolver or live evidence.
 // Dependencies are supplied by a trusted fixture; no discovery or network I/O.
 // Missing/unknown dependencies fail closed; rollback: remove this lab module.
 export function rehearseRecoveryAccess({domains,gateways}, options={}) {
  // Options are a trusted fixture record, but a misspelled option must not silently
- // omit a requested failure scenario. Do not accept inherited or accessor flags.
- if(!options||typeof options!=='object'||(Object.getPrototypeOf(options)!==Object.prototype&&Object.getPrototypeOf(options)!==null))throw Error('invalid_fixture');
+ // omit a requested failure scenario. Do not accept inherited or accessor flags, or inspect proxy traps.
+ if(!options||typeof options!=='object'||types.isProxy(options)||(Object.getPrototypeOf(options)!==Object.prototype&&Object.getPrototypeOf(options)!==null))throw Error('invalid_fixture');
  const allowed=new Set(['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures']);
  const flags=Object.create(null);
  for(const key of Reflect.ownKeys(options)){
