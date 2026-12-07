@@ -909,6 +909,35 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
  });
+ // Foreign-realm promises and shadowed instance methods are still asynchronous.
+ for(const [label,make] of [
+  ['foreign resolved',()=>runInNewContext('Promise.resolve({ok:true})')],
+  ['foreign rejected',()=>runInNewContext("Promise.reject(new Error('foreign'))")],
+  ['shadowed rejected',()=>Object.assign(Promise.reject(Error('shadowed')),{then:null,catch:null})],
+  ['shadowed resolved',()=>Object.assign(Promise.resolve({ok:true}),{then:null,catch:null,ok:true})]
+ ])for(const phase of ['policy','transition'])test(phase+' refuses '+label+' without durable writes',async t=>{
+  const path=fixture(t);let transitionCalls=0;
+  const opts={...handlers,authorize:phase==='policy'?make:handlers.authorize,
+   transition:(state,kind,args)=>{
+    transitionCalls++;
+    if(phase==='transition'){state.workspaces.w.owner='corrupt';return make()}
+    return handlers.transition(state,kind,args);
+   }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows();
+  assert.deepEqual(s.execute(actor,req()),{ok:false,reason:phase==='policy'?'authorization':'transition_rejected'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(transitionCalls,phase==='policy'?0:1);
+  assert.deepEqual(rows(),before);
+  assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(s.pending(),[]);
+  const reopened=use(t,path);
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.pending().length,1);
+ });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
