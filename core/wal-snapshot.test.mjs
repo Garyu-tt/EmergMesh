@@ -22,7 +22,12 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
  const thawed = {workspaceId,epoch:2,active:true};
  const journal = db => ['operations','outbox'].map(table =>
   db.prepare('SELECT id,kind,revision FROM '+table+' ORDER BY revision').all());
- let laterJournal, firstImage;
+ const schemaEnvelope = db => ({
+  applicationId:db.prepare('PRAGMA application_id').get().application_id,
+  userVersion:db.prepare('PRAGMA user_version').get().user_version,
+  objects:db.prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name').all(),
+ });
+ let laterJournal, firstImage, expectedEnvelope;
  const verifyPrincipal = c => c === context ? {
   id:'lab-operator',tenant:'lab',
   grants:['workspace.get','workspace.freeze','workspace.thaw'].map(kind => ({kind,workspaceId})),
@@ -41,6 +46,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    withDb(source,{},db => db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get());
    assert.deepEqual(await gateway.handle(context,freeze),{ok:true,replayed:false,workspace:committed});
    assert.ok(statSync(source+'-wal').size > 32,'expected committed WAL frames');
+   withDb(source,{readOnly:true},db => {expectedEnvelope=schemaEnvelope(db)});
 
    // This write is only a synthetic marker in a private fixture. It is never endorsed
    // by the gateway and is never committed. Snapshot only from a different connection.
@@ -56,6 +62,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
      withDb(source,{readOnly:true},reader => {
       reader.exec('PRAGMA busy_timeout=1000');
       assert.equal(revision(reader),1);
+      assert.deepEqual(schemaEnvelope(reader),expectedEnvelope);
       reader.prepare('VACUUM INTO ?').run(artifact);
      });
      assert.equal(revision(writer),2,'backup must finish before writer rolls back');
@@ -64,6 +71,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    firstImage=readFileSync(artifact);
    assert.deepEqual(await gateway.handle(context,thaw),{ok:true,replayed:false,workspace:thawed});
    withDb(source,{readOnly:true},reader => {
+    assert.deepEqual(schemaEnvelope(reader),expectedEnvelope);
     laterJournal=journal(reader);
     assert.deepEqual(laterJournal.map(rows => rows.map(({kind,revision}) => [kind,revision])),
      Array.from({length:2},() => [['workspace.freeze',1],['workspace.thaw',2]]));
@@ -78,6 +86,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
   assert.deepEqual(readFileSync(artifact),firstImage,'later commit and snapshot cannot change the first image');
   withDb(artifact,{readOnly:true},db => {
    assert.equal(revision(db),1);
+   assert.deepEqual(schemaEnvelope(db),expectedEnvelope);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
    for (const table of ['operations','outbox']) {
@@ -93,6 +102,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
   } finally {restored.close()}
   withDb(laterArtifact,{readOnly:true},db => {
    assert.equal(revision(db),2);
+   assert.deepEqual(schemaEnvelope(db),expectedEnvelope);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
    assert.deepEqual(journal(db),laterJournal);
