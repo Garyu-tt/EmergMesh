@@ -279,16 +279,22 @@ if(process.argv[2]==='race-child'){
   const before=rows();
   const trap={get(){traps++;throw Error('unexpected_get')},
    getPrototypeOf(){traps++;throw Error('unexpected_prototype')},
-   ownKeys(){traps++;throw Error('unexpected_keys')}};
+   ownKeys(){traps++;throw Error('unexpected_keys')},
+   getOwnPropertyDescriptor(){traps++;throw Error('unexpected_descriptor')},
+   has(){traps++;throw Error('unexpected_has')}};
   const revoked=Proxy.revocable([],{});revoked.revoke();
-  const invalid=[new Proxy({},trap),new Proxy([1],trap),revoked.proxy];
-  for(target of ['state','result'])for(malformed of invalid){
-   assert.throws(()=>s.execute(actor,command),/invalid_json/);
-   assert.deepEqual(rows(),before);
-   assert.deepEqual(s.snapshot(),{revision:1,state:{committed:true}});
-   assert.deepEqual(s.pending(),[]);
-  }
-  assert.equal(traps,0);
+  const revokedObject=Proxy.revocable({},{});revokedObject.revoke();
+  const invalid=[new Proxy({},trap),new Proxy([1],trap),revoked.proxy,revokedObject.proxy];
+  const refuseProxies=store=>{
+   for(target of ['state','result'])for(malformed of invalid){
+    assert.throws(()=>store.execute(actor,command),/invalid_json/);
+    assert.deepEqual(rows(),before);
+    assert.deepEqual(store.snapshot(),{revision:1,state:{committed:true}});
+    assert.deepEqual(store.pending(),[]);
+   }
+   assert.equal(traps,0);
+  };
+  refuseProxies(s);
   // Close the reader and writer before recovery; no live SQLite connection may
   // supply state or keep the WAL open. Reopening must not require initial data.
   db.close();assert.equal(cleanup.get(t).pop(),db);
@@ -299,6 +305,9 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:1,state:{committed:true}});
   assert.deepEqual(reopened.pending(),[]);
   assert.deepEqual(reopened.execute(actor,baseline),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(),before);
+  refuseProxies(reopened);
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(rows(),before);
   target=undefined;
