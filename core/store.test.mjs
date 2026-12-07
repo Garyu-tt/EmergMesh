@@ -89,6 +89,40 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('non-JSON array own fields cannot alias a valid durable replay',t=>{
+  const path=fixture(t);let reads=0,policies=0;
+  const options={...handlers,authorize:(...args)=>{policies++;return handlers.authorize(...args)}};
+  const request=value=>({...req(),args:{...req().args,values:[value]}});
+  const malformed=()=>[
+   Object.assign([1],{extra:2}),
+   Object.defineProperty([1],'hidden',{value:2}),
+   Object.assign([1],{[Symbol('extra')]:2}),
+   Object.defineProperty([1],'extra',{get(){reads++;return 2}}),
+   Object.assign(Array(1),{extra:2}),
+   Object.assign([1],{'01':2})
+  ];
+  const rows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all())}
+   finally{db.close()}
+  };
+  const refuse=s=>{
+   const before=rows(),calls=policies;
+   for(const value of malformed())assert.deepEqual(s.execute(actor,request(value)),{ok:false,reason:'invalid_payload'});
+   assert.equal(reads,0);assert.equal(policies,calls);assert.deepEqual(rows(),before);
+  };
+  let s=new ControlStore(path,options);
+  try{
+   refuse(s);
+   assert.equal(s.execute(actor,request([1])).ok,true);
+   refuse(s);
+  }finally{s.close()}
+  s=new ControlStore(path,options);
+  try{
+   refuse(s);
+   assert.equal(s.execute(actor,request(Object.freeze([1]))).replayed,true);
+  }finally{s.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
