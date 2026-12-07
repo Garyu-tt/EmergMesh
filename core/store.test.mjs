@@ -967,6 +967,40 @@ if(process.argv[2]==='race-child'){
     assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
    }finally{reopened.close()}
  });
+ // Rollback of a later command must retain the exact completed receipt and history.
+ for(const table of ['operations','outbox'])for(const action of ['IGNORE',"ABORT,'injected insert failure'"])test('later '+table+' insert '+action+' preserves completed history',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  const rows=db=>['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+  let before;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path);
+   try{
+    before=rows(db);
+    db.exec(`CREATE TRIGGER command_insert_fault BEFORE INSERT ON ${table} WHEN NEW.id='freeze' BEGIN SELECT RAISE(${action}); END`);
+    try{
+     const reason=action==='IGNORE'?(table==='operations'?/operation_insert_failed/:/outbox_insert_failed/):/injected insert failure/;
+     assert.throws(()=>s.execute(actor,next),reason);
+     assert.deepEqual(rows(db),before);
+     assert.equal(s.snapshot().revision,1);
+     assert.equal(s.snapshot().state.workspaces.w.active,true);
+     assert.deepEqual(s.pending(),[]);
+    }finally{db.exec('DROP TRIGGER command_insert_fault')}
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),before);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(reopened.execute(actor,next).revision,2);
+  assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.equal(reopened.snapshot().state.workspaces.w.active,false);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+  assert.deepEqual(rows(db).map(list=>list.length),[1,2,2,1]);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
