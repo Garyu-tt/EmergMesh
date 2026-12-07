@@ -222,3 +222,42 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('CLI report records a real child signal and permits a fresh successful run', {skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh signal '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'console.log("fixture stdout");\n');
+ }
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const run=()=>spawnSync(process.execPath,[runner,'--report'],{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true});
+ const gate=join(root,'sim','test.mjs');
+ for(const signal of ['SIGTERM','SIGKILL']){
+  writeFileSync(gate,'process.kill(process.pid,'+JSON.stringify(signal)+');\n');
+  const refused=run();assert.ifError(refused.error);assert.equal(refused.signal,null);
+  assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout.trim().split(/\r?\n/).length,1);
+  const report=JSON.parse(refused.stdout);
+  assert.equal(report.exitCode,1);
+  assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','fail',...Array(4).fill('not_run')]);
+  assert.equal(report.stages[2].failureKind,'signal');
+  assert.ok(Number.isSafeInteger(report.stages[2].durationMs));
+  assert.ok(report.stages.slice(3).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.ok(refused.stderr.includes('FAILED: simulation ('+signal+')'));
+  assert.doesNotMatch(refused.stderr,/Checking storage and gateway|PASS: all/);
+  writeFileSync(gate,'console.log("fixture stdout");\n');
+  const retry=run();assert.ifError(retry.error);assert.equal(retry.signal,null);
+  assert.equal(retry.status,0,retry.stderr);
+  const fresh=JSON.parse(retry.stdout);
+  assert.equal(fresh.exitCode,0);
+  assert.deepEqual(fresh.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.ok(fresh.stages.every(s=>!Object.hasOwn(s,'failureKind')));
+ }
+});
