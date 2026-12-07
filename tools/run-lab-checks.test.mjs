@@ -259,3 +259,24 @@ test('a non-record stage result reports launch failure and permits a fresh retry
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
  }
 });
+
+
+test('stage failures always return a portable nonzero exit code',()=>{
+ for(let at=0;at<7;at++)for(const [status,expected] of [[1,1],[23,23],[255,255],[256,1],[512,1],[2**32,1],[-1,1],[null,1],[1.5,1]]){
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>({status:calls++===at?status:0}),log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),expected);
+  assert.equal(calls,at+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,expected);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(at).fill('pass'),'fail',...Array(6-at).fill('not_run')]);
+  assert.equal(reports[0].stages[at].failureKind,'exit');
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('exit '+status+')'));
+ }
+});
+
+test('oversized stage status cannot wrap a failing Node process to success',()=>{
+ const url=new URL('./run-lab-checks.mjs',import.meta.url).href;
+ for(const status of [256,512,2**32]){
+  const script='import {runAcceptance} from '+JSON.stringify(url)+'; process.exitCode=runAcceptance({runStage:()=>({status:'+status+'}),log:()=>{},error:()=>{},report:r=>console.log(JSON.stringify(r))});';
+  const child=spawnSync(process.execPath,['--input-type=module','-e',script],{encoding:'utf8',timeout:5000,windowsHide:true});
+  assert.ifError(child.error);assert.equal(child.status,1,child.stderr);assert.equal(JSON.parse(child.stdout).exitCode,1);
+ }
+});
