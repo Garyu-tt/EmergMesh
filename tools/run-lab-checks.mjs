@@ -35,6 +35,11 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
+  // Reject malformed synchronous adapter results before interpreting exit status.
+  if(!result||typeof result!=='object'||!Object.hasOwn(result,'status')||
+     (result.status===null?!result.error&&!result.signal:!Number.isSafeInteger(result.status)||result.status<0)){
+   result={status:null,error:Error('invalid stage result')};
+  }
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
