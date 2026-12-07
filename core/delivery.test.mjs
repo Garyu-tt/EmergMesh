@@ -59,3 +59,29 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+// A genuine Promise is never synchronous receipt evidence, even across realms
+// or with an own then accessor. Observe rejections without invoking that accessor.
+for(const completed of [false,true])test('cross-realm and shadowed Promise refusal on '+(completed?'completed':'reserved')+' receipt',async t=>{
+ const {runInNewContext}=await import('node:vm');
+ const db=fixture(t),consumer='worker';
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ if(completed)assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();let reads=0,calls=0;
+ const factories=[
+  ()=>Promise.resolve(true),()=>Promise.reject(Error('synthetic rejection')),
+  ()=>runInNewContext('Promise.resolve(true)'),()=>runInNewContext('Promise.reject(Error("synthetic foreign rejection"))'),
+ ];
+ for(const make of factories)for(const shadow of [false,true]){
+  const p=make();
+  if(shadow)Object.defineProperty(p,'then',{get(){reads++;throw Error('unexpected then access')}});
+  assert.deepEqual(finishDelivery(db,e=>{calls++;assert.deepEqual(e,{...event,consumer,digest});return p},event,consumer,digest),{ok:false,reason:'unverified'});
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(reads,0);assert.equal(calls,8);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:completed});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+});
