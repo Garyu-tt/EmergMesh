@@ -146,12 +146,15 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
- test('dense nested arrays preserve canonical identity without calling custom map',t=>{
-  const path=fixture(t);let calls=0;
+ test('dense nested arrays preserve canonical identity; own custom map is refused without invocation',t=>{
+  const path=fixture(t);let calls=0,mapCalls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
   const values=[{b:2,a:1},[null,false],[]];
-  Object.defineProperty(values,'map',{value:()=>{throw Error('unexpected_map')}});
+  const decorated=values.slice();
+  Object.defineProperty(decorated,'map',{value:()=>{mapCalls++;throw Error('unexpected_map')}});
   const command={id:'array',kind:'array',expectedRevision:0,args:{values}};
+  assert.deepEqual(s.execute(actor,{...command,args:{values:decorated}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(mapCalls,0);assert.equal(calls,0);assert.equal(s.snapshot().revision,0);
   assert.equal(s.execute(actor,command).ok,true);
   assert.equal(s.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],[]]}}).replayed,true);
   assert.deepEqual(s.snapshot().state,{values:[{a:1,b:2},[null,false],[]]});assert.equal(calls,1);
