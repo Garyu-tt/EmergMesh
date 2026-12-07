@@ -45,6 +45,7 @@ function rollback(s,id,e){
 
 function remove(s,id,e){
  const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m||e?.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
+ if(s.modules.some(x=>x.id===id&&x.state==="staged"))return false;
  const rest=s.modules.filter(x=>x.id!==id&&x.state==="active"),caps=new Set(rest.flatMap(x=>x.provides));if(rest.some(x=>x.requires.some(c=>!caps.has(c))))return false;
  m.state="retired";s.journal.push({event:"retired",id,version:m.version});return true;
 }
@@ -83,6 +84,13 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ const pending=createRegistry(),exit={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ check("pending-removal initial active",stage(pending,m,p,e).ok&&activate(pending,m.id,1,a));
+ check("pending-removal upgrade staged",stage(pending,{...m,version:2},p,e).ok);
+ const beforeRemoval=JSON.stringify(pending);
+ check("pending upgrade blocks retirement without changes",!remove(pending,m.id,exit)&&JSON.stringify(pending)===beforeRemoval);
+ check("pending-removal activation settles",activate(pending,m.id,2,a));
+ check("settled upgrade permits retirement",remove(pending,m.id,exit)&&pending.modules.every(x=>x.state!=="active"&&x.state!=="staged"));
  return tests;
 }
 
