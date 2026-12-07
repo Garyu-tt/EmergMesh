@@ -165,3 +165,25 @@ test('completed receipt replay still requires fresh synchronous verification',as
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.deepEqual(tables(),before);
 });
+
+test('completed replay refuses cross-realm native promises without invoking their overridden then',async t=>{
+ const {runInNewContext}=await import('node:vm');
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const tables=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ const before=tables();
+ let reads=0,calls=0;
+ for(const expression of ['Promise.resolve(true)','Promise.reject(Error("offline"))']){
+  const foreign=runInNewContext(expression);
+  assert.equal(foreign instanceof Promise,false);
+  Object.defineProperty(foreign,'then',{get(){reads++;throw Error('unexpected then')}});
+  assert.deepEqual(finishDelivery(db,()=>{calls++;return foreign},event,'worker',digest),{ok:false,reason:'unverified'});
+  assert.deepEqual(tables(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(reads,0);assert.equal(calls,2);
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(tables(),before);
+});
