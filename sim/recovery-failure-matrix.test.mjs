@@ -286,3 +286,17 @@ test('recovery options reject misspellings, inheritance and accessors instead of
  }
  assert.equal(getterCalls,0);
 });
+
+test('recovery options reject transparent, trapping and revoked proxies without inspection',()=>{
+ const f=fixture();
+ let traps=0;
+ const trap=()=>{traps++;throw Error('unexpected trap');};
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ for(const options of [new Proxy({includeGatewayFailures:true},{}),
+  new Proxy({}, {getPrototypeOf:trap,ownKeys:trap,getOwnPropertyDescriptor:trap,get:trap}),revoked.proxy]){
+  assert.throws(()=>rehearseRecoveryAccess(f,options),/^Error: invalid_fixture$/);
+ }
+ assert.equal(traps,0);
+ const plain={includeGatewayFailures:true};
+ assert.deepEqual(rehearseRecoveryAccess(f,plain),rehearseRecoveryAccess(f,Object.assign(Object.create(null),plain)));
+});
