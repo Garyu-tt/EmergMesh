@@ -163,3 +163,22 @@ test('requires unescaped literal dependency spelling and matches closing quotes'
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('composes escaped literal checks with drive paths and extensionless require',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/model.mjs');
+ for(const code of [
+  "require /* comment */ ('./helper.TEST');",
+  'require("./helper.spec")',
+  "require // a\n( './helper.test' );",
+  "import 'C:/outside/mod.mjs';",
+  'require("Z:outside.mjs")',
+  "require('../\\u0073im/model.mjs')",
+  "import '../%73im/model.mjs';"
+ ]){
+  f.source('core/store.mjs',code);rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const code of ["require('./helper.testing');","import './helper.test';",
+  "require /* comment */ ('./helper.mjs');","import './helper.mjs';","require('node:fs');"]){
+  f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
