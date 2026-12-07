@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 function fixture(t,pin){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-'));
@@ -317,6 +318,39 @@ test('real Git preflight resolves relative temporary directories before changing
   assert.ifError(result.error);assert.equal(result.signal,null);
   const checks=report(result,0);
   assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
+
+test('isolated Git probe preserves POSIX caller PATH lookup',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-relative-path-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const script=fileURLToPath(new URL('./check-lab-prerequisites.mjs',import.meta.url));
+ // Keep the existing fixture's pinned runtime independent of a developer checkout.
+ const tools=join(root,'tools');
+ mkdirSync(tools);
+ const copied=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(script,copied);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ const gitBody=`#!${process.execPath}\nconst a=process.argv[2];if(a==='--version')console.log('synthetic selected git');else if(a==='rev-parse')console.log('sha256');else if(a!=='init')process.exitCode=9;\n`;
+ const tarBody=`#!${process.execPath}\nconsole.log('synthetic tar');\n`;
+ for(const dir of [root,bin]){
+  writeFileSync(join(dir,'git'),gitBody,{mode:0o700});
+  writeFileSync(join(dir,'tar'),tarBody,{mode:0o700});
+ }
+ const nested=join(root,'nested'),deep=join(nested,'deep'),nestedBin=join(nested,'bin');
+ mkdirSync(nested);mkdirSync(deep);mkdirSync(nestedBin);
+ symlinkSync(deep,join(root,'link'));
+ writeFileSync(join(nestedBin,'git'),gitBody.replace('synthetic selected git','synthetic nested git'),{mode:0o700});
+ writeFileSync(join(nestedBin,'tar'),tarBody,{mode:0o700});
+ for(const path of ['bin','',':/nonexistent-emergmesh-path','/nonexistent-emergmesh-path:bin',bin,'link/../bin']){
+  const run=spawnSync(process.execPath,[copied],{cwd:root,env:{...process.env,PATH:path,TMPDIR:scratch},encoding:'utf8',timeout:30_000});
+  const checks=report(run,0);
+  const expected=spawnSync('git',['--version'],{cwd:root,env:{...process.env,PATH:path},encoding:'utf8'});
+  assert.equal(expected.status,0);
+  assert.deepEqual(checks.git,{ok:true,version:expected.stdout.trim()});
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
