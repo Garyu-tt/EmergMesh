@@ -433,3 +433,36 @@ test('a delayed thaw does not activate a workspace after a different thaw and re
  assert.deepEqual(counts(),[4,4]);
  assert.deepEqual(outboxKinds(),[F,T,F,T]);
 });
+
+test('a rejected delayed write verifier leaves only the independent committed write',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ const request=freeze('a','delayed-rejected-write',7);
+ const independent=freeze('b','independent-write',7);
+ const actor=who('red','a');
+ const unchanged={workspaceId:'a',epoch:7,active:true};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ let rejectIdentity;
+ grants.set(ctxA,new Promise((resolve,reject)=>{rejectIdentity=reject}));
+ const pending=api.handle(ctxA,request);
+ try{
+  assert.deepEqual(await second.handle(ctxB,independent),
+   {ok:true,replayed:false,workspace:{workspaceId:'b',epoch:8,active:false}});
+  assert.deepEqual(counts(),[1,1]);
+ }finally{rejectIdentity(Error('identity verifier unavailable'))}
+ assert.deepEqual(await pending,denial);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ grants.set(ctxA,actor);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:unchanged});
+ close(second);close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:unchanged});
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ close(restored);
+ const final=reopen();
+ assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await final.handle(ctxA,get('b')),denial);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+});
