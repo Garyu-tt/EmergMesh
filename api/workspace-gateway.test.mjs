@@ -396,3 +396,36 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('freeze and thaw reject non-safe epochs before the verifier even after reopen',async t=>{
+ const {api,grants,counts,outboxKinds,close,reopen}=setup(t,0);
+ const T='workspace.thaw',max=Number.MAX_SAFE_INTEGER;
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ let verifications=0;
+ const lookup=grants.get.bind(grants);
+ grants.get=context=>{verifications++;return lookup(context)};
+ const bad=[-1,-0.5,0.5,NaN,Infinity,-Infinity,max+1,'0',null,undefined,true,0n,{},[],new Number(0),Symbol('epoch')];
+ const reject=async (current,expectedCounts)=>{
+  const before=verifications;
+  for(const kind of [F,T])for(const expectedEpoch of bad){
+   assert.deepEqual(await current.handle(ctxA,{...freeze('a','epoch-boundary',expectedEpoch),kind}),invalid);
+  }
+  assert.equal(verifications,before);
+  assert.deepEqual(counts(),expectedCounts);
+ };
+ await reject(api,[0,0]);
+ const first=freeze('a','zero-freeze',0),second={...freeze('a','one-thaw',1),kind:T};
+ const frozen={workspaceId:'a',epoch:1,active:false},active={workspaceId:'a',epoch:2,active:true};
+ assert.deepEqual(await api.handle(ctxA,first),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,second),{ok:true,replayed:false,workspace:active});
+ close(api);const restored=reopen();
+ await reject(restored,[2,2]);
+ assert.deepEqual(await restored.handle(ctxA,first),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,second),{ok:true,replayed:true,workspace:active});
+ const before=verifications;
+ assert.deepEqual(await restored.handle(ctxA,freeze('a','max-epoch',max)),conflict);
+ assert.equal(verifications,before+1);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+});
