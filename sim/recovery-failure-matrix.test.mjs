@@ -269,3 +269,28 @@ test('dependency pairs are bounded, unique, independently opt-in and strictly bo
  }
  for(const value of [1,'true',null,{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainPairFailures:value}),/invalid_fixture/);
 });
+
+
+test('all six rehearsal switches compose without namespace collisions or hidden dependencies',()=>{
+ const f={domains:[{id:'h1',kind:'host'},{id:'h2',kind:'host'},{id:'h3',kind:'host'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'},{id:'dns',kind:'dns'},{id:'net',kind:'network'}],gateways:[
+  {id:'dns',host:'h1',dependencies:['h1','net'],operator:true,agent:false},
+  {id:'net',host:'h2',dependencies:['h2','dns'],operator:false,agent:true},
+  {id:'h1',host:'h3',dependencies:['h3'],operator:true,agent:true},
+  {id:'vault',host:'h3',dependencies:['h3','vault'],operator:true,agent:true}
+ ]};
+ const names=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures'];
+ const H=['h1','h2','h3'],D=['dns','net'],G=['dns','h1','net','vault'];
+ const row=(domains,processes=[],pair=false)=>{
+  const failed=['core','vault',...domains].sort();
+  const live=f.gateways.filter(g=>!processes.includes(g.id)&&!g.dependencies.some(d=>failed.includes(d)));
+  return {failed,operator:live.filter(g=>g.operator).map(g=>g.id).sort(),agent:live.filter(g=>g.agent).map(g=>g.id).sort(),...(pair?{failedGateways:processes}:processes.length?{failedGateway:processes[0]}:{})};
+ };
+ const baseline=[row([]),...H.map(h=>row([h])),row(['h1','h2']),row(['h1','h3']),row(['h2','h3']),row(H),...D.map(d=>row([d]))];
+ const blocks=[G.map(g=>row([],[g])),H.flatMap(h=>G.map(g=>row([h],[g]))),H.flatMap(h=>D.map(d=>row([h,d]))),D.flatMap(d=>G.map(g=>row([d],[g]))),G.flatMap((g,i)=>G.slice(i+1).map(k=>row([],[g,k],true))),[row(D)]];
+ const before=JSON.parse(JSON.stringify(f));
+ for(let mask=0;mask<64;mask++){
+  const opts=Object.fromEntries(names.map((name,i)=>[name,Boolean(mask&(1<<i))]));
+  assert.deepEqual(rehearseRecoveryAccess(f,opts),[...baseline,...blocks.flatMap((block,i)=>mask&(1<<i)?block:[])]);
+  assert.deepEqual(f,before);
+ }
+});
