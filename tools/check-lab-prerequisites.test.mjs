@@ -145,3 +145,20 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('real Git SHA-256 probe ignores caller repository and config overrides on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-git-env-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),
+  GIT_WORK_TREE:join(root,'caller-tree'),GIT_OBJECT_DIRECTORY:join(root,'caller-objects'),
+  GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'init.defaultObjectFormat',GIT_CONFIG_VALUE_0:'invalid-format',
+  GIT_DEFAULT_HASH:'invalid-format'};
+ const baseline=report(run(),0);
+ const checks=report(run([],env),0);
+ assert.deepEqual(checks.git,baseline.git);
+ assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ for(const key of ['GIT_DIR','GIT_WORK_TREE','GIT_OBJECT_DIRECTORY'])assert.equal(existsSync(env[key]),false);
+});
