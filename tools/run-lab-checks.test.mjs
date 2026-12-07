@@ -222,3 +222,29 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('stage argument mutation cannot leak into nested or later acceptance runs',()=>{
+ const baseline=[];
+ assert.equal(runAcceptance({runStage:(args,timeout)=>{baseline.push({args:[...args],timeout});return {status:0}},log:()=>{}}),0);
+ assert.equal(baseline.length,7);
+ for(let at=0;at<baseline.length;at++){
+  const seen=[],nested=[],later=[];
+  let outerReport,innerReport;
+  assert.equal(runAcceptance({log:()=>{},report:r=>{outerReport=r},runStage:(args,timeout)=>{
+   const index=seen.length;
+   seen.push({args:[...args],timeout});
+   if(index===at){
+    args.splice(0,args.length,'synthetic mutation');
+    assert.equal(runAcceptance({log:()=>{},report:r=>{innerReport=r},runStage:(inner,budget)=>{
+     nested.push({args:[...inner],timeout:budget});inner.length=0;return {status:0};
+    }}),0);
+   }
+   return {status:0};
+  }}),0);
+  assert.equal(runAcceptance({log:()=>{},runStage:(args,timeout)=>{later.push({args:[...args],timeout});return {status:0}}}),0);
+  assert.deepEqual(seen,baseline);assert.deepEqual(nested,baseline);assert.deepEqual(later,baseline);
+  assert.notEqual(outerReport.stages,innerReport.stages);
+  assert.deepEqual(outerReport.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.deepEqual(innerReport.stages.map(s=>s.status),Array(7).fill('pass'));
+ }
+});
