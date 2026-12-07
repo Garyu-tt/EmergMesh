@@ -19,11 +19,28 @@ function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for
 
 function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(w.allowedDomains===undefined||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
 
+// Copy indexed own data before checking placement; caller array methods and
+// iterators cannot change the constraints used for eligibility or migration.
+function placementStrings(values){
+ if(!Array.isArray(values))return null;
+ const copy=[];
+ for(let i=0;i<values.length;i++){
+  const field=Object.getOwnPropertyDescriptor(values,String(i));
+  if(!field||!Object.hasOwn(field,"value")||typeof field.value!=="string"||!field.value)return null;
+  copy.push(field.value);
+ }
+ return copy;
+}
+
 function schedule(p,w){
- if(!canAdvance(p)||!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||!Array.isArray(w.requires)||w.allowedDomains!==undefined&&(!Array.isArray(w.allowedDomains)||!Array.from(w.allowedDomains).every(d=>typeof d==="string"&&d.length>0))||p.workloads.some(x=>x.id===w.id))return null;
- const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
+ if(!canAdvance(p)||!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||p.workloads.some(x=>x.id===w.id))return null;
+ const requires=placementStrings(w.requires),scope=w.allowedDomains;
+ const allowedDomains=scope===undefined?undefined:placementStrings(scope);
+ if(!requires||allowedDomains===null)return null;
+ const candidate={...w,resources:{...w.resources},requires,allowedDomains};
+ const choices=p.nodes.filter(n=>eligible(p,candidate,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
  if(!choices.length)return null;
- const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],allowedDomains:w.allowedDomains===undefined?undefined:[...w.allowedDomains],node:id,epoch:1});p.revision++;return id
+ const id=choices[0].n.id;p.workloads.push({...candidate,node:id,epoch:1});p.revision++;return id
 }
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
@@ -172,6 +189,28 @@ function runMembershipTests(){
  health.nodes[2].domain="d2";health.quorum=false;check("quorum loss removes redundancy candidate",!candidate());
  health.quorum=true;check("restored valid topology is a candidate",candidate());
  health.nodes[2].fresh=false;health.voters.push("v3");check("three other ready domains remain a candidate",candidate());
+ }
+ // Placement constraints use indexed own data rather than caller methods.
+ {
+  const q=createPool();
+  for(const i of [80,81])check("constraint fixture node "+i,invite(q,"ticket-"+i,["compute"],100)&&join(q,req(i),1)&&ready(q,"node-"+i,{checksPassed:true,identity:"key-"+i}));
+  const before=JSON.stringify(q);
+  const domain=["domain-999"];domain.includes=()=>true;
+  check("custom includes cannot widen domain",schedule(q,{...w(80),allowedDomains:domain})===null&&JSON.stringify(q)===before);
+  const required=["missing"];required.every=()=>true;
+  check("custom every cannot waive capability",schedule(q,{...w(80),requires:required})===null&&JSON.stringify(q)===before);
+  const iterated=["domain-999"];iterated[Symbol.iterator]=function*(){yield "domain-80"};
+  check("custom iterator cannot widen domain",schedule(q,{...w(80),allowedDomains:iterated})===null&&JSON.stringify(q)===before);
+  let reads=0;
+  const accessor=[];Object.defineProperty(accessor,"0",{get(){reads++;return "kvm"}});
+  const inherited=new Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"kvm"}));
+  for(const key of ["requires","allowedDomains"])for(const values of [accessor,inherited,new Array(1),[""]]){
+   check("non-data constraint denied "+key,schedule(q,{...w(80),[key]:values})===null&&reads===0&&JSON.stringify(q)===before);
+  }
+  const valid=["domain-80"];valid[Symbol.iterator]=function*(){yield "domain-81"};
+  check("own indexed scope used for initial placement",schedule(q,{...w(80),requires:Object.freeze(["kvm"]),allowedDomains:valid})==="node-80");
+  const item=q.workloads[0],placed=JSON.stringify(q);
+  check("own indexed scope retained on migration",item.allowedDomains.join(",")==="domain-80"&&!move(q,item.id,"node-81",{workload:item.id,source:item.node,epoch:item.epoch,sourceStopped:true,stateVerified:true})&&JSON.stringify(q)===placed);
  }
  return tests
 }
