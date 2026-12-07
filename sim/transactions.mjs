@@ -78,6 +78,26 @@ function runFaultTests(){
  check("conflicting duplicate event rejected",!consume(inbox,{...event,tenant:"t2"}));
  check("wrong revision ack blocked",!acknowledge(recovered,event.id,99));
  check("ack idempotent",acknowledge(recovered,event.id,event.revision)&&acknowledge(recovered,event.id,event.revision)&&recovered.outbox[0].delivered);
+ // A lost response can be retried after external delivery has already been
+ // acknowledged. Neither replay path may redeliver or expose mutable results.
+ const delivered=createStore({counter:0});
+ const req=request("delivered-replay","increment",{amount:1},0);
+ const increment=(state,args)=>{state.counter+=args.amount;return {ok:true,details:{counter:state.counter}}};
+ const planned=prepare(delivered,req,increment);
+ check("delivery replay initial commit",commit(delivered,planned,"after_commit").reason==="response_lost");
+ check("delivery replay acknowledgement",acknowledge(delivered,req.id,1));
+ const saved=JSON.stringify(delivered);
+ let calls=0;
+ const replayed=prepare(delivered,req,()=>{calls++;throw Error("replay must not apply")});
+ check("delivered prepare replay returns result",replayed.ok&&replayed.replayed&&replayed.result.details.counter===1&&calls===0);
+ replayed.result.details.counter=99;
+ const repeated=commit(delivered,planned);
+ check("delivered commit replay returns independent result",repeated.ok&&repeated.replayed&&repeated.result.details.counter===1);
+ repeated.result.details.counter=100;
+ check("delivered replay leaves durable state unchanged",JSON.stringify(delivered)===saved&&delivered.outbox.length===1&&delivered.outbox[0].delivered===true);
+ const again=prepare(delivered,req,increment);
+ check("delivered replay remains stable",again.replayed&&again.result.details.counter===1&&delivered.revision===1);
+ check("changed delivered request conflicts",prepare(delivered,{...req,args:{amount:2}},increment).reason==="id_conflict"&&JSON.stringify(delivered)===saved);
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
