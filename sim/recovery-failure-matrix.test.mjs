@@ -193,3 +193,32 @@ test('dependency and process cross-product is bounded and validates the switch',
  assert.ok(pairs.every(x=>x.operator.length===31&&x.agent.length===0&&!x.operator.includes(x.failedGateway)));
  for(const value of [1,'true',null,{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainGatewayFailures:value}),/invalid_fixture/);
 });
+
+test('N-2 plus process loss preserves the baseline and intersects surviving paths',()=>{
+ const f={domains:[{id:'h1',kind:'host'},{id:'h2',kind:'host'},{id:'h3',kind:'host'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],gateways:[
+  {id:'g1',host:'h1',dependencies:['h1'],operator:true,agent:true},
+  {id:'g2',host:'h2',dependencies:['h2'],operator:true,agent:false},
+  {id:'g3',host:'h3',dependencies:['h3'],operator:false,agent:true},
+  {id:'g4',host:'h3',dependencies:['h3','core'],operator:true,agent:true}
+ ]};
+ const before=JSON.parse(JSON.stringify(f));
+ const opts={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true};
+ const old=rehearseRecoveryAccess(f,opts),rows=rehearseRecoveryAccess(f,{...opts,includeTwoHostGatewayFailures:true}),extra=rows.slice(old.length);
+ assert.deepEqual(rows.slice(0,old.length),old);
+ assert.equal(extra.length,12);
+ for(const row of extra){
+  const a=old.find(x=>!Object.hasOwn(x,'failedGateway')&&JSON.stringify(x.failed)===JSON.stringify(row.failed));
+  const b=old.find(x=>x.failedGateway===row.failedGateway&&x.failed.length===2);
+  assert.ok(a&&b);
+  for(const role of ['operator','agent'])assert.deepEqual(row[role],a[role].filter(x=>b[role].includes(x)));
+ }
+ assert.deepEqual(extra.find(x=>x.failed.includes('h1')&&x.failed.includes('h2')&&x.failedGateway==='g3'),{failed:['core','h1','h2','vault'],operator:[],agent:[],failedGateway:'g3'});
+ assert.deepEqual(f,before);
+ f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,{...opts,includeTwoHostGatewayFailures:true}),rows);
+ for(const value of [0,null,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeTwoHostGatewayFailures:value}),/invalid_fixture/);
+ f.gateways=Array.from({length:32},(_,i)=>({id:'g'+i,host:'h1',dependencies:['h1'],operator:true,agent:true}));
+ const maximum=rehearseRecoveryAccess(f,{includeTwoHostGatewayFailures:true}).slice(rehearseRecoveryAccess(f).length);
+ assert.equal(maximum.length,96);
+ assert.equal(new Set(maximum.map(x=>JSON.stringify([x.failed,x.failedGateway]))).size,96);
+});
