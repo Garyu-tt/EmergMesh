@@ -949,15 +949,23 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
  // Simulate a successful UPDATE whose final persisted state was altered.
- for(const [name,mutation] of [
+ for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])for(const [name,mutation] of [
   ['payload', "UPDATE control_state SET payload='{}' WHERE id=1"],
   ['revision', 'UPDATE control_state SET revision=OLD.revision WHERE id=1'],
   ['deleted', 'DELETE FROM control_state WHERE id=1'],
   ['nul suffix', "UPDATE control_state SET payload=NEW.payload||char(0) WHERE id=1"],
   ['blob storage', 'UPDATE control_state SET payload=CAST(NEW.payload AS BLOB) WHERE id=1'],
-  ['noncanonical whitespace', "UPDATE control_state SET payload=NEW.payload||' ' WHERE id=1"]
- ])test('command refuses inconsistent state update: '+name,t=>{
-  const path=fixture(t),s=new ControlStore(path,handlers);
+  ['noncanonical whitespace', "UPDATE control_state SET payload=NEW.payload||' ' WHERE id=1"],
+  ['case change', "UPDATE control_state SET payload=replace(NEW.payload,'n2','N2') WHERE id=1"]
+ ])test('command refuses inconsistent state update: '+encoding+' '+name,t=>{
+  const path=fixture(t);
+  // Persist the requested encoding without leaving application schema objects.
+  const seed=new DatabaseSync(path);
+  try{
+   seed.exec(`PRAGMA encoding='${encoding}'; CREATE TABLE encoding_seed(id); DROP TABLE encoding_seed;`);
+   assert.equal(seed.prepare('PRAGMA encoding').get().encoding,encoding);
+  }finally{seed.close()}
+  const s=new ControlStore(path,handlers);
   const tables=['control_state','operations','outbox','delivery_receipts'];
   const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
   const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
