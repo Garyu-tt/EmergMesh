@@ -513,12 +513,15 @@ if(process.argv[2]==='race-child'){
   try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
  });
  // Reject ambiguous persisted object keys before migration or replay.
- for(const version of [1,2])for(const target of ['state','result'])
+ for(const version of [0,1,2])for(const target of ['state','result'])
  for(const [name,payload,accepted] of [
   ['root','{"ok":false,"ok":true}',false],
   ['escaped','{"ok":true,"x":{"a":1,"\\u0061":2}}',false],
   ['array','{"ok":true,"x":[{"😀":1,"\\ud83d\\ude00":2}]}',false],
   ['prototype','{"ok":true,"x":{"__proto__":1,"\\u005f_proto__":2}}',false],
+  ['escaped-nul','{"ok":true,"x":{"\\u0000":1,"\\u0000":2}}',false],
+  ['lone-surrogate','{"ok":true,"x":{"\\ud800":1,"\\uD800":2}}',false],
+  ['distinct-normalization','{"ok":true,"x":{"é":1,"e\\u0301":2}}',true],
   ['empty','{"ok":true,"x":{"":1,"":2}}',false],
   ['distinct','{"ok":true,"x":[{"a":1},{"a":2}],"a":{"a":3},"note":"{\\"a\\":1,\\"a\\":2}"}',true]
  ])test('v'+version+' durable '+target+' duplicate-key '+name,t=>{
@@ -530,9 +533,9 @@ if(process.argv[2]==='race-child'){
   const db=new DatabaseSync(path);
   try{
    db.exec('PRAGMA journal_mode=DELETE');
-   if(version===1){
+   if(version!==2){
     legacy(db);
-    db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+    if(version===1)db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
     const args={epoch:1,fenced:true,target:'n2',workspace:'w'};
     const hash=createHash('sha256').update(JSON.stringify({actor:'admin',args,kind:'move',tenant:'t1'})).digest('hex');
     db.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
@@ -550,8 +553,12 @@ if(process.argv[2]==='race-child'){
   }
   const reopened=new ControlStore(path,{...handlers,authorize:()=>true});
   try{
-   const actual=target==='state'?reopened.snapshot().state:reopened.execute(actor,req()).result;
-   assert.deepEqual(actual,JSON.parse(payload));
+   if(target==='state')assert.deepEqual(reopened.snapshot().state,JSON.parse(payload));
+   else{
+    const replay=reopened.execute(actor,req());
+    assert.equal(replay.replayed,true);
+    assert.deepEqual(replay.result,JSON.parse(payload));
+   }
   }finally{reopened.close()}
  });
  // JSON exponent overflow parses without a syntax error but yields Infinity.
