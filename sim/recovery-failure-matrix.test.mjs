@@ -286,3 +286,29 @@ test('recovery options reject misspellings, inheritance and accessors instead of
  }
  assert.equal(getterCalls,0);
 });
+
+test('two host outages plus one gateway process are bounded and deterministic',()=>{
+ const domains=['h1','h2','h3'].map(id=>({id,kind:'host'})).concat([{id:'core',kind:'core'},{id:'vault',kind:'online-vault'},{id:'isp',kind:'network'}]);
+ const fixture={domains,gateways:[]};
+ for(const n of [0,1,3,32]){
+  fixture.gateways=Array.from({length:n},(_,i)=>({id:i===0?'h1':'g'+String(i).padStart(2,'0'),host:'h'+(i%3+1),dependencies:['h'+(i%3+1),...(i%4===0?['core']:i%5===0?['isp']:[])],operator:i%2===0,agent:i%3!==0}));
+  const before=JSON.parse(JSON.stringify(fixture)),base=rehearseRecoveryAccess(fixture,{includeGatewayFailures:true,includeDomainPairFailures:true});
+  const opts={includeGatewayFailures:true,includeDomainPairFailures:true,includeTwoHostGatewayFailures:true};
+  const rows=rehearseRecoveryAccess(fixture,opts),extra=rows.slice(base.length);
+  assert.deepEqual(rows.slice(0,base.length),base);
+  assert.equal(extra.length,3*n);
+  assert.equal(new Set(extra.map(x=>JSON.stringify([x.failed,x.failedGateway]))).size,3*n);
+  for(const row of extra){
+   assert.equal(row.failed.filter(id=>id.startsWith('h')).length,2);
+   assert.ok(row.failed.includes('core')&&row.failed.includes('vault'));
+   assert.ok(fixture.gateways.some(g=>g.id===row.failedGateway));
+   const reachable=fixture.gateways.filter(g=>g.id!==row.failedGateway&&g.dependencies.every(id=>!row.failed.includes(id)));
+   assert.deepEqual(row.operator,reachable.filter(g=>g.operator).map(g=>g.id).sort());
+   assert.deepEqual(row.agent,reachable.filter(g=>g.agent).map(g=>g.id).sort());
+  }
+  assert.deepEqual(fixture,before);
+  assert.deepEqual(rehearseRecoveryAccess({domains:[...domains].reverse(),gateways:[...fixture.gateways].reverse()},opts),rows);
+  assert.deepEqual(rehearseRecoveryAccess(fixture,{...opts,includeTwoHostGatewayFailures:false}),base);
+ }
+ for(const invalid of [1,'true',null,undefined,{}])assert.throws(()=>rehearseRecoveryAccess(fixture,{includeTwoHostGatewayFailures:invalid}),/invalid_fixture/);
+});
