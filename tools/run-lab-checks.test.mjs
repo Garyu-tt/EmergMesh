@@ -259,3 +259,18 @@ test('a non-record stage result reports launch failure and permits a fresh retry
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
  }
 });
+
+test('out-of-range stage exit codes cannot become a successful shell status',()=>{
+ for(let index=0;index<7;index++)for(const [status,wanted] of [[1,1],[7,7],[255,255],[256,1],[512,1],[65536,1],[2147483648,1],[4294967295,1],[-1,1],[1.5,1]]){
+  let calls=0;const reports=[],errors=[];
+  const actual=runAcceptance({runStage:()=>({status:calls++===index?status:0}),log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(actual,wanted);
+  assert.equal(calls,index+1);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,wanted);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'exit');
+  assert.equal(errors.length,1);
+  assert.ok(errors[0].endsWith('(exit '+status+')'));
+ }
+});
