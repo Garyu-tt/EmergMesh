@@ -69,3 +69,35 @@ test('one process loss is narrower than a shared dependency failure',()=>{
   failed:['core','vault'],operator:['g2'],agent:['g3'],failedGateway:'g1'
  });
 });
+
+test('host plus gateway process failure exposes remaining-path loss',()=>{
+ const f=fixture(),single=rehearseRecoveryAccess(f,{includeGatewayFailures:true});
+ const rows=rehearseRecoveryAccess(f,{includeGatewayFailures:true,includeHostGatewayFailures:true});
+ assert.deepEqual(rows.slice(0,single.length),single);
+ const combined=rows.slice(single.length);
+ assert.equal(combined.length,9);
+ const get=(host,gateway)=>combined.find(x=>x.failed.includes(host)&&x.failedGateway===gateway);
+ assert.deepEqual(get('h1','g2'),{failed:['core','h1','vault'],operator:[],agent:['g3'],failedGateway:'g2'});
+ assert.deepEqual(get('h1','g3'),{failed:['core','h1','vault'],operator:['g2'],agent:[],failedGateway:'g3'});
+ assert.deepEqual(get('h1','g1'),{failed:['core','h1','vault'],operator:['g2'],agent:['g3'],failedGateway:'g1'});
+ for(const host of ['h1','h2','h3'])for(const g of f.gateways){
+  const only=row(single,host),pair=get(host,g.id);
+  assert.deepEqual(pair.operator,only.operator.filter(id=>id!==g.id));
+  assert.deepEqual(pair.agent,only.agent.filter(id=>id!==g.id));
+ }
+ f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,{includeGatewayFailures:true,includeHostGatewayFailures:true}),rows);
+});
+test('combined rows are independently opt-in, bounded and preserve forbidden dependencies',()=>{
+ const f=gatewayFixture(),baseline=rehearseRecoveryAccess(f);
+ const rows=rehearseRecoveryAccess(f,{includeHostGatewayFailures:true});
+ assert.deepEqual(rows.slice(0,baseline.length),baseline);
+ assert.equal(rows.length,baseline.length+12);
+ assert.ok(rows.every(x=>!x.operator.includes('blocked')&&!x.agent.includes('blocked')));
+ const sameId=rows.find(x=>x.failed.includes('h1')&&x.failedGateway==='h1');
+ assert.deepEqual(sameId,{failed:['core','h1','vault'],operator:[],agent:['g3'],failedGateway:'h1'});
+ f.gateways=Array.from({length:32},(_,i)=>({id:'g'+i,host:'h1',operator:true,agent:false,dependencies:['h1']}));
+ assert.equal(rehearseRecoveryAccess(f,{includeHostGatewayFailures:true}).length,baseline.length+96);
+ f.gateways=[];assert.deepEqual(rehearseRecoveryAccess(f,{includeHostGatewayFailures:true}),rehearseRecoveryAccess(f));
+ assert.throws(()=>rehearseRecoveryAccess(f,{includeHostGatewayFailures:1}),/invalid_fixture/);
+});
