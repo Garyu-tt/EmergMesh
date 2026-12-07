@@ -101,3 +101,29 @@ test('combined rows are independently opt-in, bounded and preserve forbidden dep
  f.gateways=[];assert.deepEqual(rehearseRecoveryAccess(f,{includeHostGatewayFailures:true}),rehearseRecoveryAccess(f));
  assert.throws(()=>rehearseRecoveryAccess(f,{includeHostGatewayFailures:1}),/invalid_fixture/);
 });
+
+test('combined host/process scenarios match an independent bitmask oracle',()=>{
+ const ids=['h1','h2','h3','net','core','vault'];
+ const domains=ids.map((id,i)=>({id,kind:['host','host','host','network','core','online-vault'][i]}));
+ const options={includeGatewayFailures:true,includeHostGatewayFailures:true};
+ const domainMasks=[0,1,2,4,3,5,6,7,8];
+ for(let host=0;host<3;host++)for(let mask=0;mask<64;mask++){
+  if(!(mask&(1<<host)))continue;
+  for(let role=0;role<4;role++)for(const id of ['h2','net']){
+   const g={id,host:ids[host],operator:!!(role&1),agent:!!(role&2),dependencies:ids.filter((_,i)=>mask&(1<<i))};
+   const fixture={domains,gateways:[g,{id:'g0',host:'h3',operator:true,agent:true,dependencies:['h3']}]};
+   const scenarios=[...domainMasks.map(m=>[m,undefined]),...[0,1,2,4].flatMap(m=>[[m,'g0'],[m,id]])];
+   const expected=scenarios.map(([m,process])=>{
+    const unavailable=m|48;
+    const alive=!(unavailable&mask)&&process!==id;
+    const other=!(unavailable&4)&&process!=='g0';
+    const row={failed:ids.filter((_,i)=>unavailable&(1<<i)).sort(),
+     operator:[...(other?['g0']:[]),...(alive&&(role&1)?[id]:[])],
+     agent:[...(other?['g0']:[]),...(alive&&(role&2)?[id]:[])]};
+    if(process!==undefined)row.failedGateway=process;
+    return row;
+   });
+   assert.deepEqual(rehearseRecoveryAccess(fixture,options),expected);
+  }
+ }
+});
