@@ -1,5 +1,6 @@
 import {closeSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {types} from 'node:util';
 import {pathToFileURL} from 'node:url';
 
 // This is the supported v1 lab profile, not a discovery function for candidate code.
@@ -10,7 +11,7 @@ const stages=[
 const maxBytes=16_384;
 
 function ownData(value,key){
- if(value===null||typeof value!=='object')return undefined;
+ if(value===null||typeof value!=='object'||types.isProxy(value))return undefined;
  const descriptor=Object.getOwnPropertyDescriptor(value,key);
  return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
 }
@@ -21,7 +22,7 @@ export function checkReport(report,expectedNode) {
  if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
  if (ownData(report,'exitCode')!==0) throw Error('report exit code is not zero');
  const evidence=ownData(report,'stages');
- if (!Array.isArray(evidence) || evidence.length!==stages.length)
+ if (types.isProxy(evidence) || !Array.isArray(evidence) || ownData(evidence,'length')!==stages.length)
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
   const stage=ownData(evidence,index);
