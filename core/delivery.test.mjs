@@ -113,3 +113,35 @@ test('reservation refuses inconsistent persisted claim or event after INSERT',t=
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
  assert.equal(db.prepare("SELECT count(*) AS n FROM delivery_receipts WHERE id='second'").get().n,0);
 });
+
+test('runtime completion compares stored claimant and digest without NUL truncation',t=>{
+ for(const delivered of [false,true]){
+  const db=fixture(t);
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  if(delivered)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const state=()=>[
+   db.prepare('SELECT hex(consumer) AS consumer,hex(receipt_digest) AS digest,typeof(consumer) AS ct,typeof(receipt_digest) AS dt FROM delivery_receipts ORDER BY id').all(),
+   db.prepare('SELECT * FROM outbox ORDER BY id').all()
+  ];
+  for(const bad of ['worker\0suffix',Buffer.from('worker')]){
+   db.prepare("UPDATE delivery_receipts SET consumer=? WHERE id='first'").run(bad);
+   const before=state();let calls=0;
+   assert.deepEqual(finishDelivery(db,()=>{calls++;return true},event,'worker',digest),rejected);
+   assert.equal(calls,0);assert.deepEqual(state(),before);
+  }
+  db.prepare("UPDATE delivery_receipts SET consumer='worker' WHERE id='first'").run();
+  if(delivered){
+   db.exec('PRAGMA ignore_check_constraints=ON');
+   try{
+    for(const bad of [digest+'\0suffix',Buffer.from(digest)]){
+     db.prepare("UPDATE delivery_receipts SET receipt_digest=? WHERE id='first'").run(bad);
+     const before=state();
+     assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:false,reason:'receipt_conflict'});
+     assert.deepEqual(state(),before);
+    }
+    db.prepare("UPDATE delivery_receipts SET receipt_digest=? WHERE id='first'").run(digest);
+   }finally{db.exec('PRAGMA ignore_check_constraints=OFF')}
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:delivered});
+ }
+});
