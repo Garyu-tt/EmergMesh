@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync,writeSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,writeSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
@@ -92,17 +92,25 @@ if(process.argv[2]==='race-child'){
  test('nonfinite initial state is refused before schema creation or stamping',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
+  new DatabaseSync(path).close();
+  const before=readFileSync(path);
   for(const value of [NaN,Infinity,-Infinity])for(const initial of [value,{n:value},{nested:[{n:value}]}]){
    assert.throws(()=>new ControlStore(path,{...opts,initial}),/invalid_json/);
    const db=new DatabaseSync(path);try{
     assert.deepEqual(meta(db),[0,0]);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
    }finally{db.close()}
+   assert.deepEqual(readFileSync(path),before);
+   for(const suffix of ['-wal','-shm','-journal'])assert.equal(existsSync(path+suffix),false);
   }
-  const initial={n:Number.MAX_VALUE,small:Number.MIN_VALUE};
+  const initial={n:Number.MAX_VALUE,small:Number.MIN_VALUE,negative:-Number.MAX_VALUE,negativeSmall:-Number.MIN_VALUE};
   const s=new ControlStore(path,{...opts,initial});cleanup.get(t).push(s);
   assert.deepEqual(s.snapshot(),{revision:0,state:initial});
   assert.deepEqual(s.pending(),[]);
+  const db=new DatabaseSync(path);try{
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  }finally{db.close()}
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.deepEqual(reopened.snapshot(),{revision:0,state:initial});
  });
