@@ -222,3 +222,13 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('gate subprocess preserves literal argument boundaries',()=>{
+ const values=['','two words','[brackets]','a&b','a|b','<input','>output','%PATH%','$HOME','$(not-a-command)','a"b',"a'b",'trailing\\','é雪','--report'];
+ const script='process.stdout.write(JSON.stringify(process.argv.slice(1)))';
+ const result=spawnGate(['-e',script,'--',...values],'pipe',5000);
+ assert.ifError(result.error);assert.equal(result.signal,null);
+ assert.equal(result.status,0,String(result.stderr));
+ assert.deepEqual(JSON.parse(String(result.stdout)),values);
+ assert.equal(String(result.stderr),'');
+});
