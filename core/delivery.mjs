@@ -45,7 +45,11 @@ export function reserveDelivery(db,verify,event,consumer){
   if(!e)return rejected();
   if(e.delivered===1)return {ok:true,state:'delivered'};
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
-  db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer);
+  if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
+   throw Error('outbox_receipt_invariant');
+  const pending=eventRow(db,snapshot);
+  const receipt=db.prepare('SELECT 1 AS ok FROM delivery_receipts WHERE id=? AND consumer=? AND receipt_digest IS NULL').get(e.id,consumer);
+  if(pending?.delivered!==0||!receipt)throw Error('outbox_receipt_invariant');
   return {ok:true,state:'reserved'};
  });
 }
