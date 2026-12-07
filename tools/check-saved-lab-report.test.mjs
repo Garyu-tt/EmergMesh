@@ -95,11 +95,12 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
  writeFileSync(side,'0\r\n');
  const report=record();
  const empty=JSON.stringify({...report,diagnostic:''});
+ for(const bom of [Buffer.alloc(0),Buffer.from([0xef,0xbb,0xbf])])
  for(const unit of ['x','é','😀'])for(const length of [16_383,16_384,16_385]){
-  const budget=length-Buffer.byteLength(empty);
+  const budget=length-bom.length-Buffer.byteLength(empty);
   const width=Buffer.byteLength(unit);
   const diagnostic=unit.repeat(Math.floor(budget/width))+'x'.repeat(budget%width);
-  const bytes=Buffer.from(JSON.stringify({...report,diagnostic}));
+  const bytes=Buffer.concat([bom,Buffer.from(JSON.stringify({...report,diagnostic}))]);
   assert.equal(bytes.length,length);
   writeFileSync(file,bytes);
   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
