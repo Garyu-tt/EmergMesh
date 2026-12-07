@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -81,5 +84,47 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(thenReads,0);
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+});
+
+test('WAL readers see only complete committed delivery generations',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'delivery-wal-'));
+ const path=join(dir,'delivery.db');
+ let writer,reader;
+ try{
+  writer=new DatabaseSync(path);
+  assert.equal(writer.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  writer.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  assert.deepEqual(reserveDelivery(writer,verify,event,'worker'),{ok:true,state:'reserved'});
+  reader=new DatabaseSync(path,{readOnly:true});
+  const snapshot=db=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+  const pending=snapshot(reader);
+  reader.exec('BEGIN');
+  assert.deepEqual(snapshot(reader),pending);
+  let observations=0;
+  // Runs after the receipt UPDATE, immediately before the outbox UPDATE.
+  writer.function('observe_pending',()=>{
+   assert.deepEqual(snapshot(reader),pending);
+   const fresh=new DatabaseSync(path,{readOnly:true});
+   try{assert.deepEqual(snapshot(fresh),pending)}finally{fresh.close()}
+   observations++;return 0;
+  });
+  writer.exec('CREATE TRIGGER observe_delivery BEFORE UPDATE ON outbox BEGIN SELECT observe_pending(); END');
+  assert.deepEqual(finishDelivery(writer,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.equal(observations,1);
+  const completed=snapshot(writer);
+  assert.equal(completed.outbox[0].delivered,1);
+  assert.equal(completed.receipts[0].receipt_digest,digest);
+  assert.deepEqual(completed.outbox[1],pending.outbox[1]);
+  assert.deepEqual(snapshot(reader),pending);
+  reader.exec('COMMIT');
+  assert.deepEqual(snapshot(reader),completed);
+  assert.deepEqual(finishDelivery(writer,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(reader),completed);
+  assert.equal(observations,1);
+ }finally{
+  reader?.close();writer?.close();rmSync(dir,{recursive:true,force:true});
  }
 });
