@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {join,resolve,delimiter,isAbsolute} from 'node:path';
 
 function runCommand(command,args,options={}){
  return spawnSync(command,args,{
@@ -26,6 +26,9 @@ function checkGit(){
   const dir=mkdtempSync(resolve(tmpdir(),'emergmesh-git-probe-'));
   try{
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
+   // Preserve caller-relative POSIX executable lookup after changing cwd.
+   // Prefix without normalizing: symlink/.. must retain filesystem semantics.
+   if(process.platform!=='win32'&&env.PATH!==undefined)env.PATH=env.PATH.split(delimiter).map(entry=>isAbsolute(entry)?entry:process.cwd()+'/'+entry).join(delimiter);
    const options={cwd:dir,env:{...env,GIT_DIR:dir,HOME:dir,XDG_CONFIG_HOME:dir,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
    // Even git --version may parse the caller's Git configuration.
    version=checkCommand('git',options);
