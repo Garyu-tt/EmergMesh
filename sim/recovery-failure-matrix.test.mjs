@@ -101,3 +101,34 @@ test('combined rows are independently opt-in, bounded and preserve forbidden dep
  f.gateways=[];assert.deepEqual(rehearseRecoveryAccess(f,{includeHostGatewayFailures:true}),rehearseRecoveryAccess(f));
  assert.throws(()=>rehearseRecoveryAccess(f,{includeHostGatewayFailures:1}),/invalid_fixture/);
 });
+
+test('non-host domain and process failures are independent, bounded and opt-in',()=>{
+ const f=fixture();
+ f.domains.push({id:'dns',kind:'dns'},{id:'power',kind:'power'});
+ f.gateways[0].dependencies=['h1','isp'];f.gateways[1].dependencies=['h2','dns'];f.gateways[2].dependencies=['h3','power'];
+ f.gateways.push({id:'dns',host:'h3',operator:true,agent:true,dependencies:['h3','vault']});
+ const baseline=rehearseRecoveryAccess(f,{includeGatewayFailures:true,includeHostGatewayFailures:true});
+ const rows=rehearseRecoveryAccess(f,{includeGatewayFailures:true,includeHostGatewayFailures:true,includeSharedGatewayFailures:true});
+ assert.deepEqual(rows.slice(0,baseline.length),baseline);
+ const suffix=rows.slice(baseline.length);
+ const expected=[];
+ for(const id of ['dns','isp','power'])for(const process of ['dns','g1','g2','g3']){
+  const failed=['core',id,'vault'].sort();
+  const alive=f.gateways.filter(g=>g.id!==process&&!g.dependencies.some(d=>failed.includes(d))).sort((a,b)=>a.id<b.id?-1:1);
+  expected.push({failed,operator:alive.filter(g=>g.operator).map(g=>g.id),agent:alive.filter(g=>g.agent).map(g=>g.id),failedGateway:process});
+ }
+ assert.deepEqual(suffix,expected);
+ const independent=rehearseRecoveryAccess(f,{includeSharedGatewayFailures:true});
+ assert.deepEqual(independent.slice(rehearseRecoveryAccess(f).length),expected);
+ const before=JSON.stringify(f);
+ rehearseRecoveryAccess(f,{includeSharedGatewayFailures:true});
+ assert.equal(JSON.stringify(f),before);
+ f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,{includeSharedGatewayFailures:true}),independent);
+ assert.throws(()=>rehearseRecoveryAccess(f,{includeSharedGatewayFailures:1}),/invalid_fixture/);
+ f.gateways=[];assert.deepEqual(rehearseRecoveryAccess(f,{includeSharedGatewayFailures:true}),rehearseRecoveryAccess(f));
+ const maximum={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),...Array.from({length:61},(_,i)=>({id:'d'+i,kind:'network'}))],gateways:Array.from({length:32},(_,i)=>({id:'g'+i,host:'h1',operator:true,agent:false,dependencies:['h1','d0']}))};
+ const maxRows=rehearseRecoveryAccess(maximum,{includeSharedGatewayFailures:true});
+ assert.equal(maxRows.length,rehearseRecoveryAccess(maximum).length+61*32);
+ assert.ok(maxRows.filter(r=>r.failed.includes('d0')).every(r=>r.operator.length===0));
+});
