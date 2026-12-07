@@ -222,3 +222,44 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+
+test('real report CLI fails at every stage from an unrelated working directory',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh staged failure '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const outside=mkdtempSync(join(tmpdir(),'emergmesh external caller '));
+ t.after(()=>rmSync(outside,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ assert.equal(gates.length,7);
+ const firstFiles=gates.map(args=>args.find(arg=>arg.endsWith('.mjs')));
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'console.log("fixture ran");\n');
+ }
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ for(let at=0;at<gates.length;at++){
+  const target=join(root,firstFiles[at]);
+  writeFileSync(target,'console.error("fixture failure"); process.exitCode=7;\n');
+  const result=spawnSync(process.execPath,[runner,'--report'],{cwd:outside,env,encoding:'utf8',timeout:30000,windowsHide:true});
+  writeFileSync(target,'console.log("fixture ran");\n');
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  const exitCode=gates[at][0]==='--test'?1:7;
+  assert.equal(result.status,exitCode,result.stderr);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.exitCode,exitCode);
+  assert.deepEqual(report.stages.map(s=>s.name),names);
+  assert.deepEqual(report.stages.map(s=>s.status),names.map((_,i)=>i<at?'pass':i===at?'fail':'not_run'));
+  assert.equal(report.stages[at].failureKind,'exit');
+  assert.ok(report.stages.slice(at+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.match(result.stderr,/fixture failure/);
+  assert.ok(result.stderr.includes('FAILED: '+names[at]+' (exit '+exitCode+')'));
+  assert.ok(!result.stderr.includes('PASS: all'));
+  for(const name of names.slice(at+1))assert.ok(!result.stderr.includes('Checking '+name));
+ }
+});
