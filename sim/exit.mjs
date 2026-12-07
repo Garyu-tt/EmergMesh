@@ -356,6 +356,21 @@ function runExitTests(){
  check("opaque dependency identities",same(recoveryOrder(specialGraph),{ok:true,order:["__proto__","constructor","toString"]}));
  check("missing dependency precedes cycle",same(recoveryOrder([{id:"a",requires:["a"]},{id:"b",requires:["absent"]}]),{ok:false,reason:"missing_dependency"}));
  check("duplicate identity precedes missing dependency",same(recoveryOrder([{id:"a",requires:[]},{id:"a",requires:["absent"]}]),{ok:false,reason:"duplicate"}));
+ // Exhaustive four-node directed graphs, including self edges.
+ // A separate wave-scanning reference pins the original ordering contract.
+ const names=["z","a","aa","m"];
+ for(let mask=0;mask<65536;mask++){
+  const graph=names.map((id,i)=>({id,requires:names.filter((_,j)=>mask&(1<<(i*4+j)))}));
+  const pending=new Set(names),done=new Set(),order=[];
+  while(pending.size){
+   const wave=[...pending].filter(id=>graph.find(x=>x.id===id).requires.every(d=>done.has(d))).sort();
+   if(!wave.length)break;
+   for(const id of wave){pending.delete(id);done.add(id);order.push(id);}
+  }
+  const expected=pending.size?{ok:false,reason:"dependency_cycle"}:{ok:true,order};
+  const input=Object.freeze(graph.slice().reverse().map(x=>Object.freeze({id:x.id,requires:Object.freeze(x.requires.slice().reverse())})));
+  check("exhaustive recovery graph "+mask,JSON.stringify(recoveryOrder(input))===JSON.stringify(expected));
+ }
  return tests;
 }
 
