@@ -912,6 +912,44 @@ if(process.argv[2]==='race-child'){
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
+ // Lost reply is not a grant: a retry still requires current authorization.
+ for(const phase of ['before_commit','after_commit'])test('commit observer failure and policy revocation '+phase,t=>{
+ const path=fixture(t),failure=Error('lost reply'),committed=phase==='after_commit';
+ let allowed=true,policies=0,transitions=0;
+ const opts={initial:{count:0},authorize:()=>{policies++;return allowed},transition:state=>{
+  transitions++;state.count++;return {ok:true,count:state.count};
+ }};
+ const command={id:'lost-reply',kind:'increment',expectedRevision:0,args:{}};
+ const rows=()=>{
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{return ['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all())}finally{db.close()}
+ };
+ const s=new ControlStore(path,opts);let before,after;
+ try{
+  before=rows();
+  assert.throws(()=>s.execute(actor,command,{faultHook:p=>{if(p===phase)throw failure}}),e=>e===failure);
+  after=rows();
+  if(!committed)assert.deepEqual(after,before);
+  assert.equal(s.snapshot().revision,Number(committed));
+  assert.equal(s.pending().length,Number(committed));
+ }finally{s.close()}
+ allowed=false;
+ const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+ assert.deepEqual(rows(),after);
+ const unexpectedHook=()=>{throw Error('unexpected commit hook')};
+ assert.deepEqual(reopened.execute(actor,command,{faultHook:unexpectedHook}),{ok:false,reason:'authorization'});
+ assert.deepEqual(rows(),after);assert.deepEqual([policies,transitions],[2,1]);
+ allowed=true;
+ const reply=reopened.execute(actor,command);
+ assert.deepEqual(reply,committed?{ok:true,replayed:true,result:{ok:true,count:1},revision:1}:{ok:true,result:{ok:true,count:1},revision:1});
+ const final=rows();
+ if(committed)assert.deepEqual(final,after);
+ assert.deepEqual(final.map(table=>table.length),[1,1,1,0]);
+ assert.deepEqual(reopened.snapshot(),{revision:1,state:{count:1}});
+ assert.deepEqual(reopened.execute(actor,command,{faultHook:unexpectedHook}),{ok:true,replayed:true,result:{ok:true,count:1},revision:1});
+ assert.deepEqual(rows(),final);assert.deepEqual([policies,transitions],[4,committed?1:2]);
+ });
  test('exception rolls back all records',t=>{
   const s=use(t,fixture(t));assert.throws(()=>s.execute(actor,{...req(),kind:'fault'}),/injected/);assert.equal(s.snapshot().state.workspaces.w.owner,'n1');assert.equal(s.snapshot().revision,0);assert.equal(s.pending().length,0);
  });
