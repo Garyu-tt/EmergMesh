@@ -4,16 +4,16 @@ function canAdvance(p){return Number.isSafeInteger(p.revision)&&p.revision>=0&&p
 
 function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
 
-function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
+function invite(p,id,roles,expires){if(p.quorum!==true||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
  const t=p.invites.find(i=>i.id===request.invite);
- if(!canAdvance(p)||!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
+ if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
  t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
-function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||!p.quorum||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
+function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
 
 function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for(const k of Object.keys(a))a[k]+=w.resources[k];return a},{ram:0,cpu:0,disk:0,gpu:0})}
 
@@ -33,7 +33,7 @@ function placementStrings(values){
 }
 
 function schedule(p,w){
- if(!canAdvance(p)||!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||p.workloads.some(x=>x.id===w.id))return null;
+ if(!canAdvance(p)||p.quorum!==true||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||p.workloads.some(x=>x.id===w.id))return null;
  const requires=placementStrings(w.requires),scope=w.allowedDomains;
  const allowedDomains=scope===undefined?undefined:placementStrings(scope);
  if(!requires||allowedDomains===null)return null;
@@ -43,13 +43,13 @@ function schedule(p,w){
  const id=choices[0].n.id;p.workloads.push({...candidate,node:id,epoch:1});p.revision++;return id
 }
 
-function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
+function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
 
-function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.nodes.find(n=>n.id===target);if(!canAdvance(p)||!p.quorum||!w||!n||w.node===target||!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch>=Number.MAX_SAFE_INTEGER||!eligible(p,w,n)||proof?.workload!==id||proof?.source!==w.node||proof?.epoch!==w.epoch||proof?.sourceStopped!==true||proof?.stateVerified!==true)return false;w.node=target;w.epoch++;p.revision++;return true}
+function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.nodes.find(n=>n.id===target);if(!canAdvance(p)||p.quorum!==true||!w||!n||w.node===target||!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch>=Number.MAX_SAFE_INTEGER||!eligible(p,w,n)||proof?.workload!==id||proof?.source!==w.node||proof?.epoch!==w.epoch||proof?.sourceStopped!==true||proof?.stateVerified!==true)return false;w.node=target;w.epoch++;p.revision++;return true}
 
-function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||!p.quorum||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
+function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
-function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);const voterIds=new Set(p.voters);const readyVoterDomains=new Set(ready.filter(n=>voterIds.has(n.id)).map(n=>n.domain));return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum,controlRedundancy:p.quorum&&readyVoterDomains.size>=3?"candidate":"not_guaranteed"}}
+function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);const voterIds=new Set(p.voters);const readyVoterDomains=new Set(ready.filter(n=>voterIds.has(n.id)).map(n=>n.domain));return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum===true,controlRedundancy:p.quorum===true&&readyVoterDomains.size>=3?"candidate":"not_guaranteed"}}
 
 function runMembershipTests(){
  const p=createPool(), tests=[];const check=(n,ok)=>{if(!ok)throw Error(n);tests.push(n)};
@@ -211,6 +211,38 @@ function runMembershipTests(){
   check("own indexed scope used for initial placement",schedule(q,{...w(80),requires:Object.freeze(["kvm"]),allowedDomains:valid})==="node-80");
   const item=q.workloads[0],placed=JSON.stringify(q);
   check("own indexed scope retained on migration",item.allowedDomains.join(",")==="domain-80"&&!move(q,item.id,"node-81",{workload:item.id,source:item.node,epoch:item.epoch,sourceStopped:true,stateVerified:true})&&JSON.stringify(q)===placed);
+ }
+
+ // Quorum is explicit evidence, not a truthy value. All writes must fail
+ // atomically when it is malformed, and retry when true is restored.
+ {
+  const actions=[
+   [q=>q,q=>invite(q,"ticket-100",["compute"],100)],
+   [q=>{invite(q,"ticket-100",["compute"],100);return q},q=>join(q,req(100),1)],
+   [q=>{invite(q,"ticket-100",["compute"],100);join(q,req(100),1);return q},q=>ready(q,"node-100",{checksPassed:true,identity:"key-100"})],
+   [q=>q,q=>schedule(q,w(100))],
+   [q=>q,q=>beginDrain(q,"node-1")],
+   [q=>q,q=>move(q,"work-0","node-6",{workload:"work-0",source:"node-1",epoch:2,sourceStopped:true,stateVerified:true})],
+   [q=>{beginDrain(q,"node-8");return q},q=>retire(q,"node-8",{lastCopySafe:true,identityRevoked:true})]
+  ];
+  for(const [i,[prepare,act]] of actions.entries()){
+   for(const value of [false,undefined,null,0,1,"true","false",{},[]]){
+    const q=prepare(JSON.parse(JSON.stringify(p)));q.quorum=value;
+    const before=JSON.stringify(q);
+    check("explicit quorum required "+i+" "+String(value),!act(q)&&JSON.stringify(q)===before&&Object.is(q.quorum,value));
+    q.quorum=true;
+    check("write retries after explicit quorum "+i+" "+String(value),!!act(q));
+   }
+  }
+  const q=createPool();
+  q.nodes=[0,1,2].map(i=>({id:"v"+i,domain:"d"+i,state:"ready",fresh:true}));
+  q.voters=["v0","v1","v2"];
+  for(const value of [false,undefined,null,0,1,"true","false",{},[]]){
+   q.quorum=value;
+   check("malformed quorum cannot claim redundancy "+String(value),poolHealth(q).quorum===false&&poolHealth(q).controlRedundancy==="not_guaranteed");
+  }
+  q.quorum=true;
+  check("explicit quorum restores candidate",poolHealth(q).quorum===true&&poolHealth(q).controlRedundancy==="candidate");
  }
  return tests
 }
