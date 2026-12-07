@@ -1,4 +1,4 @@
-import {closeSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -24,10 +24,13 @@ export function checkReport(report,expectedNode) {
 }
 
 function readText(path,limit,ignoreBOM=false) {
- const stat=lstatSync(path);
- if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- const fd=openSync(path,'r');
+ const stat=lstatSync(path,{bigint:true});
+ if (!stat.isFile() || stat.size>BigInt(limit)) throw Error('expected a regular evidence file within '+limit+' bytes');
+ const fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
  try {
+  // Validate the opened object, not just the path inspected before open.
+  const opened=fstatSync(fd,{bigint:true});
+  if(!opened.isFile()||opened.size>BigInt(limit)||opened.dev!==stat.dev||opened.ino!==stat.ino)throw Error('evidence file changed before reading');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
