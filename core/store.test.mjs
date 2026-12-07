@@ -112,6 +112,45 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ test('command envelopes refuse accessors, missing own fields and proxies before execution or replay',t=>{
+  const path=fixture(t);let policies=0,transitions=0,reads=0,traps=0;
+  const opts={initial:{},authorize:()=>{policies++;return true},
+   transition:(state,kind,args)=>{transitions++;state.value=args.x;return {ok:true}}};
+  let s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const command={id:'own-command',kind:'move',expectedRevision:0,args:{x:1}};
+  const invalid=[];
+  for(const key of Object.keys(command)){
+   const reason=key==='args'?'invalid_payload':'invalid';
+   const accessor={...command};Object.defineProperty(accessor,key,{enumerable:true,get(){reads++;return command[key]}});
+   const hidden={...command};Object.defineProperty(hidden,key,{enumerable:false});
+   const missing={...command};delete missing[key];
+   invalid.push([accessor,reason],[hidden,reason],[missing,reason]);
+  }
+  const proxy=new Proxy(command,{get(){traps++;throw Error('get')},getOwnPropertyDescriptor(){traps++;throw Error('descriptor')},getPrototypeOf(){traps++;throw Error('proto')}});
+  const revoked=Proxy.revocable(command,{});revoked.revoke();
+  invalid.push([Object.create(command),'invalid'],[proxy,'invalid'],[revoked.proxy,'invalid'],[null,'invalid']);
+  const rows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all())}
+   finally{db.close()}
+  };
+  const refuse=()=>{
+   const before=rows(),counts=[policies,transitions];
+   for(const [input,reason] of invalid)assert.deepEqual(s.execute(actor,input),{ok:false,reason});
+   assert.deepEqual(rows(),before);assert.deepEqual([policies,transitions],counts);
+   assert.equal(reads,0);assert.equal(traps,0);
+  };
+  refuse();
+  assert.deepEqual(s.execute(actor,Object.freeze({...command})),{ok:true,result:{ok:true},revision:1});
+  refuse();
+  s.close();cleanup.get(t).pop();
+  s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  refuse();
+  assert.deepEqual(s.execute(actor,Object.assign(Object.create(null),command)),
+   {ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual(s.snapshot(),{revision:1,state:{value:1}});
+  assert.equal(s.pending().length,1);assert.deepEqual([policies,transitions],[2,1]);
+ });
  test('dense nested arrays preserve canonical identity without calling custom map',t=>{
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
