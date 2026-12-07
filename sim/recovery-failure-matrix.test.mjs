@@ -101,3 +101,33 @@ test('combined rows are independently opt-in, bounded and preserve forbidden dep
  f.gateways=[];assert.deepEqual(rehearseRecoveryAccess(f,{includeHostGatewayFailures:true}),rehearseRecoveryAccess(f));
  assert.throws(()=>rehearseRecoveryAccess(f,{includeHostGatewayFailures:1}),/invalid_fixture/);
 });
+
+test('host plus non-host domain failure is independent, ordered and fail-closed',()=>{
+ const f=fixture();f.domains.push({id:'power',kind:'power'});
+ f.gateways[0].dependencies=['h1','power'];f.gateways[1].dependencies=['h2','isp'];
+ f.gateways[2].dependencies=['h3','isp'];
+ const options={includeHostDomainFailures:true},baseline=rehearseRecoveryAccess(f);
+ const rows=rehearseRecoveryAccess(f,options),pairs=rows.slice(baseline.length);
+ assert.deepEqual(rows.slice(0,baseline.length),baseline);assert.equal(pairs.length,6);
+ assert.deepEqual(row(pairs,'h1','isp'),{failed:['core','h1','isp','vault'],operator:[],agent:[]});
+ for(const host of ['h1','h2','h3'])for(const domain of ['isp','power']){
+  const pair=row(pairs,host,domain),a=row(baseline,host),b=row(baseline,domain);
+  assert.deepEqual(pair.operator,a.operator.filter(id=>b.operator.includes(id)));
+  assert.deepEqual(pair.agent,a.agent.filter(id=>b.agent.includes(id)));
+ }
+ f.gateways[0].dependencies.push('core');
+ assert.ok(rehearseRecoveryAccess(f,options).every(x=>!x.operator.includes('g1')&&!x.agent.includes('g1')));
+ f.domains.reverse();f.gateways.reverse();
+ const reversed=rehearseRecoveryAccess(f,options);f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,options),reversed);
+ assert.throws(()=>rehearseRecoveryAccess(f,{includeHostDomainFailures:1}),/invalid_fixture/);
+});
+test('host/domain pair expansion is bounded and no shared domains means no extra rows',()=>{
+ const f=gatewayFixture(),options={includeHostDomainFailures:true};
+ assert.deepEqual(rehearseRecoveryAccess(f,options),rehearseRecoveryAccess(f));
+ f.domains=f.domains.filter(d=>d.kind!=='core'&&d.kind!=='online-vault');
+ f.gateways=f.gateways.filter(g=>g.id!=='blocked');
+ for(let i=0;i<61;i++)f.domains.push({id:'d'+i,kind:'other'});
+ const baseline=rehearseRecoveryAccess(f);
+ assert.equal(rehearseRecoveryAccess(f,options).length,baseline.length+183);
+});
