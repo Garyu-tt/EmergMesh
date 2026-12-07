@@ -21,13 +21,23 @@ function walk(path){
 // JavaScript permits comments between import/require tokens. Keep the tripwire
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
-const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})['"]([^'"]+)['"]`,'g');
+const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(?:"((?:\\[\s\S]|[^"\\\r\n])*)"|'((?:\\[\s\S]|[^'\\\r\n])*)')`,'g');
+// Decode standard string escapes without evaluating source text. This is still
+// a literal-only tripwire; computed expressions and legacy octal are not parsed.
+function decodeLiteral(raw){
+ return raw.replace(/\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))/g,(all,point,unit,hex,escaped)=>{
+  if(point!==undefined){const n=parseInt(point,16);return n<=0x10ffff?String.fromCodePoint(n):all;}
+  if(unit!==undefined||hex!==undefined)return String.fromCharCode(parseInt(unit??hex,16));
+  if(/^[\r\n\u2028\u2029]/.test(escaped))return '';
+  return ({b:'\b',f:'\f',n:'\n',r:'\r',t:'\t',v:'\v','0':'\0'})[escaped]??escaped;
+ });
+}
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
  for(const match of source.matchAll(dependencyPattern)){
-  const spec=match[1];
+  const spec=decodeLiteral(match[1]??match[2]);
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
