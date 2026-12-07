@@ -6,6 +6,20 @@ const GET='workspace.get', FREEZE='workspace.freeze', THAW='workspace.thaw', LIS
 const isWrite=kind=>kind===FREEZE||kind===THAW;
 const writeKeys=['expectedEpoch','kind','requestId','version','workspaceId'];
 const MAX_GRANTS=256;
+const DEFAULT_VERIFY_TIMEOUT_MS=30_000,MAX_VERIFY_TIMEOUT_MS=60_000;
+function checkVerifierTimeout(ms){
+ if(!Number.isSafeInteger(ms)||ms<1||ms>MAX_VERIFY_TIMEOUT_MS)throw RangeError('invalid_verifier_timeout');
+}
+// Bound waiting for an asynchronous trusted verifier. A timed-out verifier
+// is not cancelled; its late fulfillment/rejection is observed but cannot
+// resume the request. Synchronous blocking code cannot be preempted here.
+async function verifyWithin(verifyPrincipal,context,timeoutMs){
+ let timer;
+ const deadline=new Promise(resolve=>{timer=setTimeout(()=>resolve(undefined),timeoutMs)});
+ try{return await Promise.race([verifyPrincipal(context),deadline])}
+ finally{clearTimeout(timer)}
+}
+
 const publicKeys={
  [LIST]:['kind','version'],
  [GET]:['kind','version','workspaceId'],
@@ -87,8 +101,9 @@ function operationId(p,req){
 
 // A trusted host provides the identity verifier. This module does not open an
 // HTTP listener, define credential validity, or run queued operations.
-export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
+export function openWorkspaceGateway(path,{initial,verifyPrincipal,verifyPrincipalTimeoutMs=DEFAULT_VERIFY_TIMEOUT_MS}={}){
  if(typeof verifyPrincipal!=='function')throw TypeError('trusted_principal_verifier_required');
+ checkVerifierTimeout(verifyPrincipalTimeoutMs);
  const store=new ControlStore(path,{initial,
   authorize:(p,r,state)=>isWrite(r.kind)&&allowed(p,r.kind,r.args.workspaceId,state),
   transition:trustedTransition});
@@ -99,7 +114,7 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
    if(!request)return invalid();
    let principal;
    try{
-    principal=boundedPrincipal(await verifyPrincipal(context));
+    principal=boundedPrincipal(await verifyWithin(verifyPrincipal,context,verifyPrincipalTimeoutMs));
     if(!principal)return denied();
    }catch{return denied()}
    const {kind,workspaceId,expectedEpoch}=request;
