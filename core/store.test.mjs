@@ -123,6 +123,32 @@ if(process.argv[2]==='race-child'){
    assert.equal(s.execute(actor,request(Object.freeze([1]))).replayed,true);
   }finally{s.close()}
  });
+ test('decorated initial arrays refuse schema stamping before a frozen-array retry',t=>{
+  const path=fixture(t);let reads=0;
+  const opts={authorize:()=>true,transition:()=>({ok:true})};
+  const malformed=()=>[
+   Object.assign([1],{extra:2}),
+   Object.defineProperty([1],'hidden',{value:2}),
+   Object.assign([1],{[Symbol('extra')]:2}),
+   Object.defineProperty([1],'extra',{get(){reads++;return 2}}),
+   Object.assign(Array(1),{extra:2}),
+   Object.assign([1],{'01':2})
+  ];
+  for(const nested of [false,true])for(const value of malformed()){
+   assert.throws(()=>new ControlStore(path,{...opts,initial:nested?{values:[value]}:value}),/invalid_json/);
+   const db=new DatabaseSync(path);try{
+    assert.deepEqual(meta(db),[0,0]);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   }finally{db.close()}
+  }
+  assert.equal(reads,0);
+  const initial={values:Object.freeze([1,Object.freeze([null])])};
+  const s=new ControlStore(path,{...opts,initial});
+  try{assert.deepEqual(s.snapshot(),{revision:0,state:initial})}finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:initial});
+  assert.deepEqual(reopened.pending(),[]);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
