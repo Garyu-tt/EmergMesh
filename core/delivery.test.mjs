@@ -83,3 +83,27 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
+
+
+test('receipt conflict is disclosed only after fresh verification and never changes the stored receipt',t=>{
+ const db=fixture(t),consumer='worker',otherDigest='b'.repeat(64);
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,second,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const snapshot=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ const before=snapshot();
+ for(const candidate of [digest,otherDigest])for(const allowed of [false,true]){
+  let calls=0;
+  const check=e=>{calls++;assert.ok(Object.isFrozen(e));assert.deepEqual(e,{...event,consumer,digest:candidate});return allowed};
+  const expected=!allowed?{ok:false,reason:'unverified'}:candidate===digest?{ok:true,replayed:true}:{ok:false,reason:'receipt_conflict'};
+  assert.deepEqual(finishDelivery(db,check,event,consumer,candidate),expected);
+  assert.equal(calls,1);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ assert.deepEqual(finishDelivery(db,verify,second,consumer,otherDigest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='first'").get().receipt_digest,digest);
+ assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='second'").get().receipt_digest,otherDigest);
+});
