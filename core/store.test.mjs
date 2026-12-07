@@ -976,6 +976,23 @@ if(process.argv[2]==='race-child'){
       assert.deepEqual(s.pending(),[]);
      }finally{db.exec('DROP TRIGGER command_state_fault')}
     }
+    // FAIL preserves prior effects of this statement until the outer transaction
+    // rolls back. Mutate each earlier durable table after the state UPDATE.
+    db.exec(`CREATE TRIGGER command_state_fault AFTER UPDATE ON control_state BEGIN
+      SELECT CASE WHEN OLD.revision<>1 OR NEW.revision<>2
+       OR (SELECT revision FROM control_state WHERE id=1)<>2
+       THEN RAISE(ABORT,'unexpected state update boundary') END;
+      UPDATE operations SET result='{"ok":true,"mutated":true}' WHERE id='move';
+      UPDATE outbox SET delivered=0 WHERE id='move';
+      UPDATE delivery_receipts SET receipt_digest='${'b'.repeat(64)}' WHERE id='move';
+      SELECT RAISE(FAIL,'injected after state update'); END;`);
+    try{
+     assert.throws(()=>s.execute(actor,next),/injected after state update/);
+     assert.deepEqual(rows(db),before);
+     assert.equal(s.snapshot().revision,1);
+     assert.equal(s.snapshot().state.workspaces.w.active,true);
+     assert.deepEqual(s.pending(),[]);
+    }finally{db.exec('DROP TRIGGER command_state_fault')}
    }finally{db.close()}
   }finally{s.close()}
   const reopened=use(t,path),db=inspect(t,path);
