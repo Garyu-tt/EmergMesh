@@ -21,13 +21,15 @@ function walk(path){
 // JavaScript permits comments between import/require tokens. Keep the tripwire
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
-const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(?:"((?:\\[\s\S]|[^"\\\r\n\u2028\u2029])*)"|'((?:\\[\s\S]|[^'\\\r\n\u2028\u2029])*)')`,'g');
+// Match a complete quoted literal or a substitution-free template call argument.
+// Recognize CRLF continuations as a unit so the escape refusal also covers them.
+const dependencyPattern=new RegExp(String.raw`\b(?:(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(?:"((?:\\(?:\r\n|[\s\S])|[^"\\\r\n\u2028\u2029])*)"|'((?:\\(?:\r\n|[\s\S])|[^'\\\r\n\u2028\u2029])*)')|(?:import|require)${gap}\(${gap}\x60((?:\\(?:\r\n|[\s\S])|[^\x60\\$]|\$(?!\{))*)\x60)`,'g');
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
  for(const match of source.matchAll(dependencyPattern)){
-  const spec=match[1]??match[2];
+  const spec=match[1]??match[2]??match[3];
   // Require unescaped spelling at literal dependency edges. Otherwise JS can
   // decode a different path than this text-only tripwire inspects.
   if(spec.includes('\\')){violations.push(relative(root,path)+' -> escaped dependency literal: '+spec);continue;}
