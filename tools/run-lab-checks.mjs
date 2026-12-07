@@ -40,7 +40,8 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    results[index].failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
    const detail=result.error?.message??result.signal??('exit '+result.status);
    error('FAILED: '+name+' ('+detail+')');
-   return finish(Number.isInteger(result.status)&&result.status>0?result.status:1);
+   // Keep nonzero failures nonzero even when the host truncates process exit codes.
+   return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
   }
   results[index].status='pass';
  }
