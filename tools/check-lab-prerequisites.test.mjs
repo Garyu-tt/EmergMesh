@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -144,4 +144,34 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
  }
+});
+
+test('preflight reports invalid Git probe scratch paths and allows retry on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-broken-scratch-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),missing=join(root,'missing'),blocked=join(root,'blocked');
+ mkdirSync(bin);mkdirSync(scratch);writeFileSync(blocked,'preserve this file');
+ const marker=join(root,'git-commands');
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ put('git',`const {appendFileSync}=require('node:fs');
+  const command=process.argv[2];
+  appendFileSync(${JSON.stringify(marker)},command+'\\n');
+  if(command==='--version')console.log('synthetic git version');
+  else if(command==='rev-parse')console.log('sha256');
+  else if(command!=='init')process.exitCode=3;`);
+ const run=fixture(t,process.versions.node);
+ for(const [path,reason] of [[missing,'ENOENT'],[blocked,'ENOTDIR']]){
+  writeFileSync(marker,'');
+  const checks=report(run([],{...process.env,PATH:bin,TMPDIR:path}),1);
+  assert.deepEqual(checks.git,{ok:false,version:'synthetic git version',reason:'sha256-probe-'+reason});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
+  assert.equal(readFileSync(marker,'utf8'),'--version\n');
+  assert.equal(existsSync(missing),false);assert.equal(readFileSync(blocked,'utf8'),'preserve this file');
+ }
+ writeFileSync(marker,'');
+ const checks=report(run([],{...process.env,PATH:bin,TMPDIR:scratch}),0);
+ assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
+ assert.equal(readFileSync(marker,'utf8'),'--version\ninit\nrev-parse\n');
+ assert.deepEqual(readdirSync(scratch),[]);
 });
