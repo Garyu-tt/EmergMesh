@@ -222,3 +222,23 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('a thrown stage runner failure records one failed gate and leaves the rest unrun',()=>{
+ for(let index=0;index<7;index++)for(const thrown of [Error('synthetic launch failure'),null,'synthetic failure']){
+  let calls=0,ticks=0;
+  const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({
+   runStage:()=>{if(calls++===index)throw thrown;return {status:0}},
+   log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r),now:()=>++ticks
+  }),1);
+  assert.equal(calls,index+1);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),Array.from({length:7},(_,j)=>j<index?'pass':j===index?'fail':'not_run'));
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.equal(reports[0].stages[index].durationMs,1);
+  assert.equal(errors.length,1);
+  assert.match(errors[0],/stage runner threw/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+});
