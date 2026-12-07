@@ -59,3 +59,26 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('throwing delivery verifier rolls back pending and completed receipt transactions',t=>{
+ const db=fixture(t),consumer='worker',failure=Error('synthetic verifier failure');
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  let calls=0;
+  assert.throws(()=>finishDelivery(db,e=>{
+   calls++;
+   assert.deepEqual(e,{...event,consumer,digest});
+   assert.equal(Object.isFrozen(e),true);
+   // Synthetic transactional write proves rollback, not just error propagation.
+   assert.equal(db.prepare("UPDATE outbox SET delivered=1 WHERE id='second'").run().changes,1);
+   throw failure;
+  },event,consumer,digest),e=>e===failure);
+  assert.equal(calls,1);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
