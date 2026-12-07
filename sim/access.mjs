@@ -99,6 +99,22 @@ const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDiges
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
+
+ // Input exclusion is per device, not per tenant, subject or global session table.
+ for(const first of ["vm-1","laptop-1","agent-vm"])for(const second of ["vm-1","laptop-1","agent-vm"]){
+  if(first===second)continue;
+  const pair=createAccessState();
+  const a={...g,id:"pair-a",target:first,actions:["input"]},b={...g,id:"pair-b",target:second,actions:["input"]};
+  const ar={...r,grant:a.id,target:first,session:"pair-a"},br={...r,grant:b.id,target:second,session:"pair-b"};
+  check("distinct targets receive independent grants",issueGrant(pair,issuer,a,10)&&issueGrant(pair,issuer,b,10));
+  check("distinct targets can both hold input",openSession(pair,agent,ar,env).ok&&openSession(pair,agent,br,env).ok);
+  check("both input sessions execute",execute(pair,agent,ar,env).ok&&execute(pair,agent,br,env).ok);
+  const otherBefore=JSON.stringify([pair.grants[1],pair.sessions[1]]);
+  check("revoking one target does not change the other",revoke(pair,issuer,a.id)&&JSON.stringify([pair.grants[1],pair.sessions[1]])===otherBefore);
+  const before=JSON.stringify(pair);
+  check("revoked target cannot execute or append audit",!execute(pair,agent,ar,env).ok&&JSON.stringify(pair)===before);
+  check("other target continues input",execute(pair,agent,br,env).ok&&pair.sessions.filter(x=>x.active&&x.input).length===1);
+ }
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
