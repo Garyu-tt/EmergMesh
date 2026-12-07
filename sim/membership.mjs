@@ -14,14 +14,14 @@ function capacitySnapshot(c){
  return copy;
 }
 
-function invite(p,id,roles,expires){if(p.quorum!==true||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
+function invite(p,id,roles,expires){if(p.quorum!==true||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Number.isFinite(expires))return false;const roleData=placementStrings(roles);if(!roleData)return false;p.invites.push({id,roles:[...new Set(roleData)],expires,used:false});return true}
 
 function join(p,request,now){
  const t=p.invites.find(i=>i.id===request.invite);
- if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
- const capacity=capacitySnapshot(request.capacity);
- if(!capacity||p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain)return false;
+ const capacity=capacitySnapshot(request.capacity),capabilityData=placementStrings(request.capabilities);
+ if(!capacity||!capabilityData||p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
+ t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(capabilityData)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -286,6 +286,36 @@ function runMembershipTests(){
   check("workload resource snapshot stored",schedule(q,{...w(80),resources})===request.id);
   resources.ram=999;
   check("stored resource snapshot isolated",q.workloads[0].resources.ram===4);
+ }
+
+ // Admission role and capability arrays must use the same validated own data.
+ {
+  for(const field of ["roles","capabilities"]){
+   for(const kind of ["hole","inherited","accessor","nonstring","empty","iterator","every"]){
+    const q=createPool(),request=req(90),valid=field==="roles"?"compute":"kvm";
+    let reads=0,values=[valid];
+    if(kind==="hole")values=new Array(1);
+    if(kind==="inherited"){values=new Array(1);Object.setPrototypeOf(values,Object.assign(Object.create(Array.prototype),{0:valid}));}
+    if(kind==="accessor")Object.defineProperty(values,"0",{get(){reads++;return valid;}});
+    if(kind==="nonstring")values=[42];
+    if(kind==="empty")values=[""];
+    if(kind==="iterator")values[Symbol.iterator]=function*(){yield "unapproved";};
+    if(kind==="every"){values=[42];values.every=()=>true;}
+    const isRoles=field==="roles";
+    if(!isRoles)invite(q,request.invite,["compute"],100);
+    const before=JSON.stringify(q);
+    const result=isRoles?invite(q,request.invite,values,100):join(q,{...request,capabilities:values},1);
+    const accepted=kind==="iterator";
+    check("admission own data "+field+" "+kind,result===accepted&&reads===0&&(accepted?
+      (isRoles?q.invites[0].roles:q.nodes[0].capabilities).join(",")===valid:JSON.stringify(q)===before));
+    if(!accepted)check("admission retry "+field+" "+kind,isRoles?invite(q,request.invite,[valid],100):join(q,request,1));
+   }
+  }
+  const q=createPool(),request=req(91),roles=["compute","compute"],caps=["kvm","kvm"];
+  check("admission deduplicates role data",invite(q,request.invite,Object.freeze(roles),100)&&q.invites[0].roles.join(",")==="compute");
+  check("admission deduplicates capability data",join(q,{...request,capabilities:caps},1)&&q.nodes[0].capabilities.join(",")==="kvm");
+  caps[0]="unapproved";
+  check("admission capability snapshot isolated",q.nodes[0].capabilities.join(",")==="kvm"&&ready(q,request.id,{checksPassed:true,identity:request.identity})&&schedule(q,w(91))===request.id);
  }
  return tests
 }
