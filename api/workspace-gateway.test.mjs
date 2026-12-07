@@ -396,3 +396,35 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('replay namespaces distinguish ambiguous actor and request ID boundaries',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const T='workspace.thaw',history=[];
+ let epoch=7;
+ for(const sep of ['.','-','_']){
+  const left={...who('red','a',[G,F,T]),id:'operator'+sep+'left'};
+  const right={...who('red','a',[G,F,T]),id:'operator'};
+  const first=freeze('a','right',epoch);
+  const second={...freeze('a','left'+sep+'right',epoch+1),kind:T};
+  // A delimiter-joined identity would alias these otherwise distinct tuples.
+  assert.equal([left.tenant,left.id,first.requestId].join(sep),
+    [right.tenant,right.id,second.requestId].join(sep));
+  grants.set(ctxA,left);grants.set(viewer,right);
+  const frozen={workspaceId:'a',epoch:epoch+1,active:false};
+  const active={workspaceId:'a',epoch:epoch+2,active:true};
+  assert.deepEqual(await api.handle(ctxA,first),{ok:true,replayed:false,workspace:frozen});
+  assert.deepEqual(await api.handle(viewer,second),{ok:true,replayed:false,workspace:active});
+  history.push({left,right,first,second,frozen,active});
+  epoch+=2;
+  assert.deepEqual(counts(),[history.length*2,history.length*2]);
+ }
+ close(api);const restored=reopen();
+ for(const {left,right,first,second,frozen,active} of history){
+  grants.set(ctxA,left);grants.set(viewer,right);
+  assert.deepEqual(await restored.handle(ctxA,first),{ok:true,replayed:true,workspace:frozen});
+  assert.deepEqual(await restored.handle(viewer,second),{ok:true,replayed:true,workspace:active});
+ }
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch,active:true}});
+ assert.deepEqual(counts(),[6,6]);
+ assert.deepEqual(outboxKinds(),[F,T,F,T,F,T]);
+});
