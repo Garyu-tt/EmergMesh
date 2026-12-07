@@ -36,6 +36,21 @@ function runAutonomyTests(){
  s.storageAvailable=true;s.policyFresh=false;check("expired policy blocks restart",!localAction(s,{...r,operationId:"op10"}).ok);
  s.policyFresh=true;s.globalAvailable=true;check("movable VM needs live grant",!localAction(s,{...r,operationId:"op11",vm:"vm2",epoch:2}).ok);
  check("movable VM restarts with live grant",localAction(s,{...r,operationId:"op12",vm:"vm2",epoch:2,currentOwnerGrant:true}).ok);
+ // Inspection and local stop remain available with unavailable start guards;
+ // neither operation may transfer ownership.
+ for(let mask=0;mask<128;mask++)for(const mode of ["pinned","movable"])for(const action of ["inspect","stop"]){
+  const state=localState(),w=state.workspaces[mode==="pinned"?0:1];
+  state.globalAvailable=!!(mask&1);state.policyFresh=!!(mask&2);
+  state.storageAvailable=!!(mask&4);state.bootGuardValid=!!(mask&8);
+  w.transferPending=!!(mask&16);w.exclusiveLocalStorage=!!(mask&32);
+  const req={operationId:"local",vm:w.id,epoch:w.epoch,authorized:true,action,currentOwnerGrant:!!(mask&64)};
+  const expected=JSON.parse(JSON.stringify(state));
+  const target=expected.workspaces[mode==="pinned"?0:1];
+  if(action==="stop")target.running=false;
+  expected.journal.push({id:req.operationId,vm:w.id,epoch:w.epoch,action});
+  check("local "+mode+" "+action+" guards "+mask,localAction(state,req).ok&&JSON.stringify(state)===JSON.stringify(expected));
+  check("local replay "+mode+" "+action+" guards "+mask,localAction(state,req).replayed===true&&JSON.stringify(state)===JSON.stringify(expected));
+ }
  return tests;
 }
 
