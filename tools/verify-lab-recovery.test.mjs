@@ -115,3 +115,44 @@ syncBuiltinESMExports();
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
 });
+
+test('walkthrough refuses unexpected durable delivery receipts',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-walkthrough-receipt-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'receipt-fault.mjs');
+ // Corrupt only the final independent journal read, not gateway execution.
+ writeFileSync(preload,`
+import {DatabaseSync} from 'node:sqlite';
+const prepare=DatabaseSync.prototype.prepare;
+DatabaseSync.prototype.prepare=function(sql){
+ const stmt=prepare.call(this,sql);
+ if(sql==='SELECT count(*) AS n FROM delivery_receipts'){
+  const get=stmt.get.bind(stmt);
+  stmt.get=function(...args){const row=get(...args);return {...row,n:row.n+1};};
+ }
+ return stmt;
+};
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const entry=fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url));
+ const run=(args=[])=>{
+  const result=spawnSync(process.execPath,[...args,entry],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.deepEqual(readdirSync(root),['receipt-fault.mjs']);
+  return result;
+ };
+ const normal=run();
+ assert.equal(normal.status,0,normal.stderr);
+ assert.equal(JSON.parse(normal.stdout).journal.receipts,0);
+ const fault=run(['--import',pathToFileURL(preload).href]);
+ assert.notEqual(fault.status,0);
+ assert.match(fault.stderr,/AssertionError/);
+ assert.equal(fault.stdout,'','unexpected receipt must suppress success evidence');
+ const recovery=run();
+ assert.equal(recovery.status,0,recovery.stderr);
+ assert.equal(JSON.parse(recovery.stdout).journal.receipts,0);
+});
