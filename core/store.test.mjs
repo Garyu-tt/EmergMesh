@@ -949,6 +949,43 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
+ // A failed append must preserve prior completed delivery, not just empty tables.
+ for(const table of ['operations','outbox'])for(const mode of ['ABORT','IGNORE'])test('command '+table+' '+mode+' preserves delivered history',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const next={id:'freeze',kind:'freeze',expectedRevision:1,args:{workspace:'w',epoch:2}};
+  const rows=db=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  let before;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path);
+   try{
+    before=rows(db);
+    db.exec(`CREATE TRIGGER command_sql_fault BEFORE INSERT ON ${table} BEGIN
+     UPDATE delivery_receipts SET consumer='wrong' WHERE id='move';
+     SELECT ${mode==='ABORT'?"RAISE(ABORT,'injected')":"RAISE(IGNORE)"};
+    END;`);
+    assert.throws(()=>s.execute(actor,next),mode==='ABORT'?/injected/:
+     table==='operations'?/operation_insert_invariant/:/outbox_insert_invariant/);
+    assert.deepEqual(rows(db),before);
+    assert.equal(s.snapshot().revision,1);
+    assert.deepEqual(s.pending(),[]);
+    db.exec('BEGIN IMMEDIATE; ROLLBACK');
+    db.exec('DROP TRIGGER command_sql_fault');
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),before);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(db),before);
+  assert.equal(reopened.execute(actor,next).revision,2);
+  assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+  assert.deepEqual(rows(db)[3],before[3]);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
