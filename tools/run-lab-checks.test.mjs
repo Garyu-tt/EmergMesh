@@ -222,3 +222,34 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('nested diagnostic runs cannot contaminate the active acceptance report',()=>{
+ const baseline=[];
+ assert.equal(runAcceptance({runStage:(args,timeout)=>{baseline.push({args:[...args],timeout});return {status:0}},log:()=>{}}),0);
+ assert.equal(baseline.length,7);
+ for(let outerAt=0;outerAt<7;outerAt++)for(let innerAt=0;innerAt<7;innerAt++){
+  let outerCalls=0,innerCalls=0,outerTick=0,innerTick=0,outerReport,innerReport;
+  assert.equal(runAcceptance({log:()=>{},error:()=>{},now:()=>outerTick++,report:r=>{outerReport=r},runStage:(args,timeout)=>{
+   const current=outerCalls++;
+   assert.deepEqual({args,timeout},baseline[current]);
+   if(current===outerAt){
+    args.splice(0,args.length,'outer mutation');
+    assert.equal(runAcceptance({log:()=>{},error:()=>{},now:()=>innerTick++,report:r=>{innerReport=r},runStage:(nestedArgs,nestedTimeout)=>{
+     assert.deepEqual({args:nestedArgs,timeout:nestedTimeout},baseline[innerCalls]);
+     nestedArgs.splice(0,nestedArgs.length,'inner mutation');
+     return {status:innerCalls++===innerAt?19:0};
+    }}),19);
+    assert.equal(innerCalls,innerAt+1);
+   }
+   return {status:0};
+  }}),0);
+  assert.equal(outerCalls,7);
+  assert.equal(outerReport.exitCode,0);
+  assert.equal(innerReport.exitCode,19);
+  assert.deepEqual(outerReport.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.deepEqual(innerReport.stages.map(s=>s.status),Array.from({length:7},(_,i)=>i<innerAt?'pass':i===innerAt?'fail':'not_run'));
+  assert.ok(outerReport.stages.every(s=>s.durationMs===1&&!Object.hasOwn(s,'failureKind')));
+  assert.equal(innerReport.stages[innerAt].failureKind,'exit');
+  assert.notEqual(outerReport.stages,innerReport.stages);
+ }
+});
