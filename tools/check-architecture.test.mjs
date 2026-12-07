@@ -182,3 +182,33 @@ test('composes escaped literal checks with drive paths and extensionless require
   f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('composes template literal edges and CRLF continuations with existing policy',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('core/helper.test.js');f.source('sim/model.mjs');
+ const forbidden=[
+  "import(`../sim/model.mjs`);",
+  "require /* comment */ (`./helper.test`);",
+  "require(`C:/outside/mod.mjs`);",
+  "import(`../%73im/model.mjs`);",
+  "import(`./helper.test.mjs?x=1`);",
+  "import(`../\\u0073im/model.mjs`);",
+  "import '../s\\\r\nim/model.mjs';",
+  "import(\"../s\\\r\nim/model.mjs\");",
+  "require(`../s\\\r\nim/model.mjs`);",
+  "import '../sim/model.mjs';",
+  "require(\"./helper.spec\");",
+  "import(`../sim/$name.mjs`);"
+ ];
+ const allowed=[
+  "import(`./helper.mjs`);",
+  "require /* comment */ (`./helper`);",
+  "import(`node:fs`);",
+  "import(`./%68elper.mjs?x=1`);",
+  "require(`./helper.testing`);",
+  "import(`./$helper.mjs`);",
+  "import(`./${name}.mjs`);",
+  "import './helper.mjs';"
+ ];
+ for(const code of forbidden){f.source('core/store.mjs',code);rejected(f.run(),/Forbidden production dependencies/);}
+ for(const code of allowed){f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);}
+});
