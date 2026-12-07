@@ -446,3 +446,40 @@ test('malformed verifier grants cannot authorize historical freeze or thaw repla
  assert.deepEqual(counts(),[3,3]);
  assert.deepEqual(outboxKinds(),[F,T,F]);
 });
+
+test('verifier grant array hooks cannot replace indexed permissions on replay',async t=>{
+ const {api,grants,counts,outboxKinds,close,reopen}=setup(t);
+ const T='workspace.thaw',list={version:1,kind:'workspace.list'};
+ const frozen=freeze('a','hook-freeze',7),thaw={...freeze('a','hook-thaw',8),kind:T};
+ const at=(epoch,active)=>({workspaceId:'a',epoch,active});
+ const ok=(epoch,active,replayed=false)=>({ok:true,replayed,workspace:at(epoch,active)});
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ assert.deepEqual(await api.handle(ctxA,frozen),ok(8,false));
+ assert.deepEqual(await api.handle(ctxA,thaw),ok(9,true));
+ let calls=0,current=api;
+ for(let phase=0;phase<2;phase++){
+  if(phase){close(current);current=reopen()}
+  for(const hook of [Symbol.iterator,'some','filter','map']){
+   const decorated=target=>{
+    const principal=who('red',target,[G,F,T]);
+    Object.defineProperty(principal.grants,hook,{get(){calls++;throw Error('grant hook invoked')}});
+    return principal;
+   };
+   grants.set(ctxA,decorated('c'));
+   for(const req of [frozen,thaw,get(),freeze('a','fresh-hook',9)])assert.deepEqual(await current.handle(ctxA,req),denial);
+   assert.deepEqual(await current.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'c',epoch:7,active:true}]});
+   grants.set(ctxA,decorated('a'));
+   assert.deepEqual(await current.handle(ctxA,frozen),ok(8,false,true));
+   assert.deepEqual(await current.handle(ctxA,thaw),ok(9,true,true));
+   assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:at(9,true)});
+   assert.deepEqual(await current.handle(ctxA,list),{ok:true,workspaces:[at(9,true)]});
+   assert.equal(calls,0);
+   assert.deepEqual(counts(),[2,2]);assert.deepEqual(outboxKinds(),[F,T]);
+  }
+ }
+ const fresh=freeze('a','fresh-hook',9);
+ assert.deepEqual(await current.handle(ctxA,fresh),ok(10,false));
+ assert.deepEqual(await current.handle(ctxA,fresh),ok(10,false,true));
+ assert.deepEqual(counts(),[3,3]);assert.deepEqual(outboxKinds(),[F,T,F]);
+ assert.equal(calls,0);
+});
