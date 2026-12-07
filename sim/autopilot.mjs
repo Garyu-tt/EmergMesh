@@ -88,6 +88,23 @@ function runAutopilotTests(){
   check("unknown rollback fences target "+restored,admit(q,"second-plan",env).reason==="target_busy"&&JSON.stringify(q)===before);
   check("late success cannot rewrite unknown rollback "+restored,!rollbackResult(q,p.id,{now:23,authoritative:true,epoch:1,restored:true})&&JSON.stringify(q)===before);
  }
+ // Completing a repair in another authority scope must not clear an unknown fence.
+ for(const scope of [{tenant:"t2",target:"vm1"},{tenant:"t1",target:"vm2"}]){
+  const q=createIncidentState(),first=ingest(q,e);
+  check("interleaved rollback setup",propose(q,first,p)&&admit(q,p.id,env).ok);
+  check("interleaved failed repair",outcome(q,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false}));
+  check("interleaved failed rollback",rollbackResult(q,p.id,{now:22,authoritative:true,epoch:1,restored:false}));
+  const blocked=ingest(q,{...e,id:"blocked",kind:"network",now:23});
+  check("fenced follow-up proposed",propose(q,blocked,{...p,id:"blocked-plan"}));
+  const before=JSON.stringify(q);
+  check("original target remains fenced",admit(q,"blocked-plan",{...env,now:24}).reason==="target_busy"&&JSON.stringify(q)===before);
+  const other=ingest(q,{...e,...scope,id:"other-event",now:25});
+  check("independent repair proposed",propose(q,other,{...p,...scope,id:"other-plan"}));
+  check("independent repair admitted",admit(q,"other-plan",{...env,...scope,now:26}).ok);
+  check("independent repair verified",outcome(q,"other-plan",{now:27,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&q.incidents.find(x=>x.id===other).state==="resolved");
+  const after=JSON.stringify(q);
+  check("unknown fence survives independent success",admit(q,"blocked-plan",{...env,now:28}).reason==="target_busy"&&JSON.stringify(q)===after&&q.plans[0].state==="unknown"&&q.incidents[0].state==="escalated");
+ }
  return tests;
 }
 
