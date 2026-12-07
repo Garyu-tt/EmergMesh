@@ -91,6 +91,10 @@ if(process.argv[2]==='race-child'){
 }else{
  test('nested initial proxies refuse schema creation and permit cold retry',t=>{
   const path=fixture(t);let traps=0,calls=0;
+  // Start with a real empty rollback-journal database, not an absent file.
+  const bootstrap=new DatabaseSync(path);try{
+   assert.equal(bootstrap.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+  }finally{bootstrap.close()}
   const trap={get(){traps++;throw Error('unexpected_get')},
    getPrototypeOf(){traps++;throw Error('unexpected_prototype')},
    ownKeys(){traps++;throw Error('unexpected_keys')},
@@ -101,8 +105,13 @@ if(process.argv[2]==='race-child'){
   for(const value of [new Proxy({},trap),new Proxy([1],trap),revoked.proxy]){
    assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
    const db=new DatabaseSync(path);try{
-    assert.deepEqual(meta(db),[0,0]);
-    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+    db.exec('PRAGMA busy_timeout=0');
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+    // An independent connection must acquire the writer lock immediately.
+    db.exec('BEGIN IMMEDIATE');try{
+     assert.deepEqual(meta(db),[0,0]);
+     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+    }finally{db.exec('ROLLBACK')}
    }finally{db.close()}
   }
   assert.equal(traps,0);assert.equal(calls,0);
@@ -111,7 +120,10 @@ if(process.argv[2]==='race-child'){
   const expectedEvent={id:command.id,tenant:actor.tenant,kind:command.kind,revision:1};
   const durableRows=()=>{
    const db=new DatabaseSync(path,{readOnly:true});
-   try{return ['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());}
+   try{
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    return ['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+   }
    finally{db.close()}
   };
   let committed;
