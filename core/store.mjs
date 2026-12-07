@@ -61,6 +61,12 @@ function successfulResultJson(result){
  if(ok.value!==true)return null;
  return canonical(result);
 }
+// Read the untrusted command envelope without invoking accessors or proxies.
+function ownRequestField(req,key){
+ const field=Object.getOwnPropertyDescriptor(req,key);
+ if(!field||!field.enumerable||!Object.hasOwn(field,'value'))throw Error('invalid_request_field');
+ return field.value;
+}
 const TABLES = new Map([
  ['control_state', `CREATE TABLE control_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>=0), payload TEXT NOT NULL)`],
  ['operations', `CREATE TABLE operations (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE)`],
@@ -214,13 +220,16 @@ export class ControlStore {
   }catch{return deny('invalid')}
   let command;
   try{
-   const {id,kind,expectedRevision}=req??{};
+   if(!req||typeof req!=='object'||isProxy(req))return deny('invalid');
+   const proto=Object.getPrototypeOf(req);
+   if(proto!==Object.prototype&&proto!==null)return deny('invalid');
+   const id=ownRequestField(req,'id'),kind=ownRequestField(req,'kind'),expectedRevision=ownRequestField(req,'expectedRevision');
    if(!isDeliveryId(id)||!isDeliveryId(kind)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)return deny('invalid');
    command={id,kind,expectedRevision};
   }catch{return deny('invalid')}
   let fingerprint,argsJson;
   try{
-   argsJson=canonical(req.args);
+   argsJson=canonical(ownRequestField(req,'args'));
    fingerprint=createHash('sha256').update(canonical({actor:identity.id,tenant:identity.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
   }catch{return deny('invalid_payload')}
   this.#db.exec('BEGIN IMMEDIATE');
