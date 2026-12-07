@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
@@ -257,5 +258,20 @@ test('a non-record stage result reports launch failure and permits a fresh retry
   assert.equal(errors.length,1);assert.match(errors[0],/invalid stage result/);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
   const retry=[];assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>retry.push(r)}),0);
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
+ }
+});
+
+test('foreign native stage errors preserve launch and timeout evidence',()=>{
+ for(let index=0;index<7;index++)for(const [cause,kind,detail] of [
+  [runInNewContext("Object.assign(new Error('foreign elapsed'),{code:'ETIMEDOUT'})"),'timeout','foreign elapsed'],
+  [runInNewContext("new TypeError('foreign launch')"),'launch','foreign launch'],
+  [runInNewContext("({code:'ETIMEDOUT',message:'not an Error'})"),'launch','stage runner threw']
+ ]){
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>{if(calls++===index)throw cause;return {status:0}},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);assert.equal(errors.length,1);assert.ok(errors[0].includes(detail));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
