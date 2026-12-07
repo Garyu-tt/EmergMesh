@@ -41,7 +41,8 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
+ // Simulated wire events require nonempty string identity and a committed revision.
+ if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<1)return false;
  const old=inbox.find(x=>x.id===event.id);
  if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
  inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
@@ -76,6 +77,17 @@ function runFaultTests(){
  check("outbox survives restart",event.id==="move1"&&!event.delivered);
  check("consumer handles repeated delivery",consume(inbox,event)&&consume(inbox,event)&&inbox.length===1);
  check("conflicting duplicate event rejected",!consume(inbox,{...event,tenant:"t2"}));
+ const invalidEvents=[null,{},...["id","tenant","kind"].flatMap(key=>["",null,0,1,true,{},[]].map(value=>({...event,[key]:value}))),...[-1,0,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,"1"].map(revision=>({...event,revision}))];
+ const isolated=[];
+ for(const [i,invalid] of invalidEvents.entries()){
+  check("malformed first delivery "+i,!consume(isolated,invalid)&&isolated.length===0);
+  const before=JSON.stringify(inbox);
+  check("malformed repeat delivery "+i,!consume(inbox,invalid)&&JSON.stringify(inbox)===before);
+ }
+ check("consumer refuses changed kind",!consume(inbox,{...event,kind:"freeze"})&&inbox.length===1);
+ check("consumer refuses changed revision",!consume(inbox,{...event,revision:2})&&inbox.length===1);
+ check("consumer accepts valid retry after refusals",consume(isolated,event)&&consume(isolated,event)&&isolated.length===1);
+ check("consumer accepts largest safe committed revision",consume(isolated,{...event,id:"last",revision:Number.MAX_SAFE_INTEGER})&&isolated.length===2);
  check("wrong revision ack blocked",!acknowledge(recovered,event.id,99));
  check("ack idempotent",acknowledge(recovered,event.id,event.revision)&&acknowledge(recovered,event.id,event.revision)&&recovered.outbox[0].delivered);
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
