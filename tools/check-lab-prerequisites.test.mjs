@@ -145,3 +145,25 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight bounds stderr independently during all subprocess phases on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-probe-stderr-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const phase of ['--version','init','rev-parse','tar',null]){
+  const noisy='process.stderr.write("x".repeat(131072));';
+  put('git','const phase=process.argv[2];if(phase==='+JSON.stringify(phase)+'){'+noisy+'}if(phase==="--version")console.log("synthetic git");if(phase==="rev-parse")console.log("sha256");');
+  put('tar',(phase==='tar'?noisy:'')+'console.log("synthetic tar");');
+  const checks=report(run([],env),phase===null?0:1);
+  const reason=phase==='--version'?'ENOBUFS':phase==='init'?'sha256-init-ENOBUFS':phase==='rev-parse'?'sha256-format-ENOBUFS':null;
+  assert.deepEqual(checks.git,phase==='--version'?{ok:false,reason}:reason?{ok:false,version:'synthetic git',reason}:{ok:true,version:'synthetic git'});
+  assert.deepEqual(checks.tar,phase==='tar'?{ok:false,reason:'ENOBUFS'}:{ok:true,version:'synthetic tar'});
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
