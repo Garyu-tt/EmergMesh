@@ -117,3 +117,35 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI distinguishes escaped keys, strings and nested object scopes',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-scopes-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const base=JSON.stringify(record());
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const samples=[
+  [String.raw`[{"status":"pass"},{"st\u0061tus":"pass"}]`,true],
+  [String.raw`{"status":{"status":"pass"},"note":"} { \"status\": \"fail\""}`,true],
+  [String.raw`{"__proto__":{},"constructor":{},"note":"\\"}`,true],
+  [String.raw`[{"status":"fail","st\u0061tus":"pass"}]`,false],
+  [String.raw`{"nested":[{"a":0,"\u0061":1}]}`,false],
+  [String.raw`{"__proto__":{},"\u005f_proto__":{}}`,false],
+  [String.raw`{"😀":0,"\ud83d\ude00":1}`,false],
+  [String.raw`{"a\"b":0,"a\u0022b":1}`,false],
+  [String.raw`{"a":{"same":0},"same":0,"\u0073ame":1}`,false],
+ ];
+ for(const [diagnostics,pass] of samples){
+  const source=base.slice(0,-1)+',"diagnostics":'+diagnostics+'}\n';
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=invoke();
+  assert.equal(result.status,pass?0:1,diagnostics+' '+result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/duplicate report key/);
+  }
+  assert.equal(readFileSync(file,'utf8'),source);
+ }
+});
