@@ -119,6 +119,44 @@ if(process.argv[2]==='race-child'){
   assert.equal(Object.hasOwn(recovered,'__proto__'),true);
   assert.equal({}.polluted,undefined);
  });
+ test('toJSON is data or refused without invocation across cold replay',t=>{
+  const path=fixture(t);
+  let calls=0,policies=0,hooks=0;
+  const opts={initial:{},authorize:()=>{policies++;return true},transition:(state,kind,args)=>{
+   calls++;state.payload=args;return {ok:true,payload:args};
+  }};
+  const payload={nested:{toJSON:'data',value:1}};
+  const command={id:'to-json',kind:'special',expectedRevision:0,args:payload};
+  const result={ok:true,payload};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(actor,command),{ok:true,result,revision:1});
+   assert.deepEqual(s.snapshot(),{revision:1,state:{payload}});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  const malformed=[
+   {nested:{value:1,toJSON(){hooks++;return payload.nested}}},
+   {nested:{value:1,get toJSON(){hooks++;return 'data'}}}
+  ];
+  for(const args of malformed){
+   assert.deepEqual(reopened.execute(actor,{...command,args}),{ok:false,reason:'invalid_payload'});
+   assert.deepEqual(rows(),before);
+  }
+  assert.equal(hooks,0);
+  assert.equal(policies,1);
+  assert.deepEqual(reopened.execute(actor,{...command,args:{nested:{value:1,toJSON:'data'}}}),
+   {ok:true,replayed:true,result,revision:1});
+  assert.deepEqual(reopened.execute(actor,{...command,args:{nested:{value:1,toJSON:'other'}}}),
+   {ok:false,reason:'id_conflict'});
+  assert.deepEqual(rows(),before);
+  assert.equal(calls,1);
+  assert.equal(policies,3);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{payload}});
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
