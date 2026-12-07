@@ -119,6 +119,44 @@ if(process.argv[2]==='race-child'){
   assert.equal(Object.hasOwn(recovered,'__proto__'),true);
   assert.equal({}.polluted,undefined);
  });
+ test('nested JSON prototype-like keys preserve completed delivery and replay',t=>{
+  const path=fixture(t);
+  let calls=0;
+  const opts={initial:{},authorize:()=>true,verifyReceipt:()=>true,transition:(state,kind,args)=>{
+   calls++;state.payload=args;return {ok:true,payload:args};
+  }};
+  const payload={nested:[JSON.parse('{"__proto__":{"polluted":true},"constructor":{"prototype":1},"toString":"value"}')]};
+  const reordered={nested:[JSON.parse('{"toString":"value","constructor":{"prototype":1},"__proto__":{"polluted":true}}')]};
+  const changed={nested:[JSON.parse('{"toString":"value","constructor":{"prototype":1},"__proto__":{"polluted":false}}')]};
+  const command={id:'special',kind:'special',expectedRevision:0,args:payload};
+  const result={ok:true,payload};
+  let delivered;
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(actor,command),{ok:true,result,revision:1});
+   assert.deepEqual(s.snapshot(),{revision:1,state:{payload}});
+   [delivered]=s.pending();
+   assert.deepEqual(s.reserveDelivery(delivered,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(delivered,'worker',receipt),{ok:true,replayed:false});
+   assert.deepEqual(s.pending(),[]);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  assert.deepEqual(reopened.execute(actor,{...command,args:reordered}),{ok:true,replayed:true,result,revision:1});
+  assert.deepEqual(reopened.execute(actor,{...command,args:changed}),{ok:false,reason:'id_conflict'});
+  assert.deepEqual(reopened.finishDelivery(delivered,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(rows(),before);
+  assert.equal(calls,1);
+  const recovered=reopened.snapshot().state.payload.nested[0];
+  assert.deepEqual(recovered,payload.nested[0]);
+  assert.equal(Object.getPrototypeOf(recovered),Object.prototype);
+  assert.equal(Object.hasOwn(recovered,'__proto__'),true);
+  assert.equal({}.polluted,undefined);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
