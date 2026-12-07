@@ -2,14 +2,18 @@ import {isProxy} from "node:util/types";
 
 function money(v){return Number.isSafeInteger(v)&&v>=0}
 
+function ownData(o,k){const d=Object.getOwnPropertyDescriptor(o,k);return d&&Object.hasOwn(d,"value")?d.value:undefined}
 function ledger(entries,currency){
- if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
+ if(isProxy(entries)||!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
- for(const e of entries){
- if(!e||typeof e.id!=="string"||!e.id.trim()||ids.has(e.id)||typeof e.category!=="string"||!e.category.trim()||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
- ids.add(e.id);if(e.cents===null){unknown.push(e.id);continue}
- if(!money(e.cents)||!Number.isSafeInteger(total+e.cents))return {ok:false,reason:"invalid_cost"};
- total+=e.cents;totals[e.category]=(totals[e.category]||0)+e.cents;
+ for(let i=0;i<entries.length;i++){
+  const e=ownData(entries,String(i));
+  if(!e||typeof e!=="object"||isProxy(e)||Array.isArray(e))return {ok:false,reason:"invalid_or_duplicate"};
+  const id=ownData(e,"id"),category=ownData(e,"category"),entryCurrency=ownData(e,"currency"),cents=ownData(e,"cents");
+  if(typeof id!=="string"||!id.trim()||ids.has(id)||typeof category!=="string"||!category.trim()||entryCurrency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
+  ids.add(id);if(cents===null){unknown.push(id);continue}
+  if(!money(cents)||!Number.isSafeInteger(total+cents))return {ok:false,reason:"invalid_cost"};
+  total+=cents;totals[category]=(totals[category]||0)+cents;
  }
  return {ok:true,currency,knownCents:total,complete:unknown.length===0,unknown,totals};
 }
@@ -148,6 +152,26 @@ function runEconomyTests(){
  check("scope never invokes caller behavior",scopeReads===0);
  const exact=Object.freeze(["foreign","t1"]);
  check("frozen exact membership remains eligible",recommendPlacement(w,[n,{...b,tenants:exact}],p).node==="b");
+ // Ledger inputs must be inert own data; reject malformed records without partial totals.
+ const valid={id:"invoice",category:"compute",currency:"USD",cents:17};
+ const earlier={...valid,id:"earlier",cents:3};
+ let reads=0;
+ const verify=(entries)=>{const r=ledger(entries,"USD");check("own ledger data refusal "+tests.length,!r.ok&&!Object.hasOwn(r,"knownCents")&&!Object.hasOwn(r,"totals"))};
+ for(const field of ["id","category","currency","cents"]){
+  const accessor={...valid};Object.defineProperty(accessor,field,{get(){reads++;return valid[field]}});
+  const inherited=Object.create(valid);for(const key of Object.keys(valid))if(key!==field)inherited[key]=valid[key];
+  for(const malformed of [accessor,inherited])for(const prefix of [[],[earlier]])verify([...prefix,malformed]);
+ }
+ const indexGetter=[earlier,valid];Object.defineProperty(indexGetter,"1",{get(){reads++;return valid}});
+ const proxyRecord=new Proxy(valid,{get(){reads++;throw Error("trap")},getOwnPropertyDescriptor(){reads++;throw Error("trap")}});
+ const proxyList=new Proxy([valid],{get(){reads++;throw Error("trap")}});
+ const revokedRecord=Proxy.revocable(valid,{});revokedRecord.revoke();
+ const inheritedIndex=[earlier,,];Object.setPrototypeOf(inheritedIndex,Object.assign(Object.create(Array.prototype),{1:valid}));
+ for(const malformed of [indexGetter,[earlier,proxyRecord],proxyList,[earlier,revokedRecord.proxy],inheritedIndex,[earlier,,]])verify(malformed);
+ check("ledger never invokes caller behavior",reads===0);
+ const frozen=Object.freeze(Object.assign(Object.create(null),valid));
+ const positive=ledger(Object.freeze([earlier,frozen,{...valid,id:"unknown",cents:null}]),"USD");
+ check("frozen own data preserves known and unknown costs",positive.ok&&!positive.complete&&positive.knownCents===20&&positive.totals.compute===20&&positive.unknown[0]==="unknown");
  return tests;
 }
 
