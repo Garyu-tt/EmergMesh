@@ -89,6 +89,26 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('unsupported initial JSON types leave an unstamped database and permit cold retry',t=>{
+  const path=fixture(t),opts={authorize:()=>true,transition:()=>({ok:true})};
+  let calls=0;
+  const callable=()=>{calls++;throw Error('unexpected_call')};
+  for(const value of [undefined,1n,Symbol('bad'),callable])
+   for(const initial of [value,{value},[value],{nested:[{value}]}]){
+    assert.throws(()=>new ControlStore(path,{...opts,initial}),initial===undefined?/initial_state_required/:/invalid_json/);
+    const db=new DatabaseSync(path);try{
+     assert.deepEqual(meta(db),[0,0]);
+     assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+    }finally{db.close()}
+   }
+  assert.equal(calls,0);
+  const initial={nested:[{value:null},false,0,'']};
+  const s=new ControlStore(path,{...opts,initial});
+  try{assert.deepEqual(s.snapshot(),{revision:0,state:initial});assert.deepEqual(s.pending(),[])}finally{s.close()}
+  const reopened=new ControlStore(path,opts);
+  try{assert.deepEqual(reopened.snapshot(),{revision:0,state:initial});assert.deepEqual(reopened.pending(),[])}finally{reopened.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
