@@ -49,3 +49,24 @@ test('a file occupying an optional production root is rejected',t=>{
 test('empty production tree remains rejected',t=>{
  const f=fixture(t);f.dir('core');rejected(f.run(),/No production source scanned/);
 });
+
+for (const rootName of ['core','domain','adapters','api','ui']) {
+ test(`dangling nested link in ${rootName} is refused`, t => {
+  const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-extra-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'tools'));mkdirSync(join(root,rootName));
+  const script=join(root,'tools','check-architecture.mjs');
+  copyFileSync(new URL('./check-architecture.mjs',import.meta.url),script);
+  writeFileSync(join(root,rootName,'valid.mjs'),'export const ok=true;');
+  const target=join(root,'target');mkdirSync(target);
+  // A test-looking name must not cause the link to be ignored.
+  symlinkSync(target,join(root,rootName,'ignored.test.mjs'),process.platform==='win32'?'junction':'dir');
+  rmSync(target,{recursive:true});
+  const run=()=>spawnSync(process.execPath,[script],{encoding:'utf8',timeout:10000});
+  const failed=run();assert.ifError(failed.error);assert.equal(failed.status,1,failed.stdout+failed.stderr);
+  assert.match(failed.stderr,/symlink in production tree/);
+  rmSync(join(root,rootName,'ignored.test.mjs'),{recursive:true});
+  const passed=run();assert.ifError(passed.error);assert.equal(passed.status,0,passed.stderr);
+  assert.match(passed.stdout,/1 production source files checked/);
+ });
+}
