@@ -16,13 +16,20 @@ function capacitySnapshot(c){
 
 function invite(p,id,roles,expires){if(p.quorum!==true||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Number.isFinite(expires))return false;const roleData=placementStrings(roles);if(!roleData)return false;p.invites.push({id,roles:[...new Set(roleData)],expires,used:false});return true}
 
+// Admission uses a single own-data envelope; never execute request accessors.
 function join(p,request,now){
  if(!request||typeof request!=="object"||Array.isArray(request))return false;
- const t=p.invites.find(i=>i.id===request.invite);
- if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain)return false;
- const capacity=capacitySnapshot(request.capacity),capabilityData=placementStrings(request.capabilities);
- if(!capacity||!capabilityData||p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(capabilityData)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ const data={};
+ for(const key of ["invite","identityVerified","compatible","id","identity","domain","capacity","capabilities"]){
+  const field=Object.getOwnPropertyDescriptor(request,key);
+  if(!field||!Object.hasOwn(field,"value"))return false;
+  data[key]=field.value;
+ }
+ const t=p.invites.find(i=>i.id===data.invite);
+ if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||data.identityVerified!==true||data.compatible!==true||typeof data.id!=="string"||!data.id||typeof data.identity!=="string"||!data.identity||typeof data.domain!=="string"||!data.domain)return false;
+ const capacity=capacitySnapshot(data.capacity),capabilityData=placementStrings(data.capabilities);
+ if(!capacity||!capabilityData||p.nodes.some(n=>n.id===data.id||n.identity===data.identity))return false;
+ t.used=true;p.nodes.push({id:data.id,identity:data.identity,domain:data.domain,capacity,capabilities:[...new Set(capabilityData)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||!ownProofMatches(evidence,{checksPassed:true,identity:n.identity}))return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -390,6 +397,21 @@ function runMembershipTests(){
    for(const [key,value] of Object.entries(expected))Object.defineProperty(good,key,{value});
    const revision=q.revision;
    check(stage+" accepts frozen own data",act(Object.freeze(good))&&q.revision===revision+1&&q.nodes[0].state===(stage==="ready"?"ready":"retired")&&q.nodes[0].fresh===(stage==="ready"));
+  }
+ }
+ // Refuse inherited and accessor-backed admission envelope fields before consuming a ticket.
+ {
+  for(const key of ["invite","identityVerified","compatible","id","identity","domain","capacity","capabilities"]){
+   for(const kind of ["missing","inherited","accessor","throwing"]){
+    const q=createPool(),valid=req(120),bad={...valid};let reads=0;
+    delete bad[key];
+    if(kind==="inherited")Object.setPrototypeOf(bad,{[key]:valid[key]});
+    if(kind==="accessor"||kind==="throwing")Object.defineProperty(bad,key,{get(){reads++;if(kind==="throwing")throw Error("unexpected getter");return valid[key];}});
+    invite(q,valid.invite,["compute"],100);
+    const before=JSON.stringify(q);
+    check("own admission envelope "+key+" "+kind,!join(q,bad,1)&&reads===0&&JSON.stringify(q)===before);
+    check("admission retry "+key+" "+kind,join(q,Object.freeze(Object.assign(Object.create(null),valid)),1)&&q.invites[0].used&&q.nodes.length===1&&q.revision===1);
+   }
   }
  }
  return tests
