@@ -22,7 +22,12 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
  const thawed = {workspaceId,epoch:2,active:true};
  const journal = db => ['operations','outbox'].map(table =>
   db.prepare('SELECT id,kind,revision FROM '+table+' ORDER BY revision').all());
- let laterJournal, firstImage;
+ const metadata = db => ({
+  applicationId:db.prepare('PRAGMA application_id').get().application_id,
+  userVersion:db.prepare('PRAGMA user_version').get().user_version,
+  schema:db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name").all()
+ });
+ let laterJournal, firstImage, sourceMetadata;
  const verifyPrincipal = c => c === context ? {
   id:'lab-operator',tenant:'lab',
   grants:['workspace.get','workspace.freeze','workspace.thaw'].map(kind => ({kind,workspaceId})),
@@ -56,6 +61,11 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
      withDb(source,{readOnly:true},reader => {
       reader.exec('PRAGMA busy_timeout=1000');
       assert.equal(revision(reader),1);
+      sourceMetadata=metadata(reader);
+      assert.equal(sourceMetadata.applicationId,0x454d4347);
+      assert.equal(sourceMetadata.userVersion,2);
+      assert.deepEqual(sourceMetadata.schema.filter(row=>row.type==='table').map(row=>row.name),
+       ['control_state','delivery_receipts','operations','outbox']);
       reader.prepare('VACUUM INTO ?').run(artifact);
      });
      assert.equal(revision(writer),2,'backup must finish before writer rolls back');
@@ -64,6 +74,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    firstImage=readFileSync(artifact);
    assert.deepEqual(await gateway.handle(context,thaw),{ok:true,replayed:false,workspace:thawed});
    withDb(source,{readOnly:true},reader => {
+    assert.deepEqual(metadata(reader),sourceMetadata);
     laterJournal=journal(reader);
     assert.deepEqual(laterJournal.map(rows => rows.map(({kind,revision}) => [kind,revision])),
      Array.from({length:2},() => [['workspace.freeze',1],['workspace.thaw',2]]));
@@ -78,6 +89,7 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
   assert.deepEqual(readFileSync(artifact),firstImage,'later commit and snapshot cannot change the first image');
   withDb(artifact,{readOnly:true},db => {
    assert.equal(revision(db),1);
+   assert.deepEqual(metadata(db),sourceMetadata);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
    for (const table of ['operations','outbox']) {
@@ -91,8 +103,10 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.deepEqual(await restored.handle(context,get),{ok:true,workspace:committed});
    assert.deepEqual(await restored.handle(context,freeze),{ok:true,replayed:true,workspace:committed});
   } finally {restored.close()}
+  withDb(artifact,{readOnly:true},db => assert.deepEqual(metadata(db),sourceMetadata));
   withDb(laterArtifact,{readOnly:true},db => {
    assert.equal(revision(db),2);
+   assert.deepEqual(metadata(db),sourceMetadata);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
    assert.deepEqual(journal(db),laterJournal);
@@ -104,7 +118,10 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.deepEqual(await later.handle(context,thaw),{ok:true,replayed:true,workspace:thawed});
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
   } finally {later.close()}
-  withDb(laterArtifact,{readOnly:true},db => assert.deepEqual(journal(db),laterJournal));
+  withDb(laterArtifact,{readOnly:true},db => {
+   assert.deepEqual(journal(db),laterJournal);
+   assert.deepEqual(metadata(db),sourceMetadata);
+  });
  } finally {
   rmSync(root,{recursive:true,force:true});
  }
