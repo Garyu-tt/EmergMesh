@@ -89,6 +89,51 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('nested setter-only and hidden accessors preserve completed delivery on transition refusal',t=>{
+  const path=fixture(t);let calls=0,malformed=null,target='state';
+  const setter=()=>{calls++;throw Error('unexpected_setter')};
+  const variants=[
+   Object.defineProperty({},'value',{enumerable:true,set:setter}),
+   Object.defineProperty([0],'0',{enumerable:true,set:setter}),
+   Object.defineProperty({},'hidden',{get(){calls++;throw Error('unexpected_getter')}})
+  ];
+  const initial={nested:[{value:0}]};
+  const opts={initial,authorize:()=>true,verifyReceipt:()=>true,transition:state=>{
+   state.nested=[{value:target==='state'&&malformed?malformed:1}];
+   return {ok:true,nested:[{value:target==='result'&&malformed?malformed:1}]};
+  }};
+  const first={id:'first',kind:'check',expectedRevision:0,args:{}};
+  const second={...first,id:'second',expectedRevision:1};
+  const delivery={id:'first',kind:'check',tenant:actor.tenant,revision:1};
+  const result={ok:true,nested:[{value:1}]};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(actor,first),{ok:true,result,revision:1});
+   assert.deepEqual(s.reserveDelivery(delivery,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(delivery,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY 1').all());
+    const before=rows();
+    for(target of ['state','result'])for(malformed of variants){
+     assert.throws(()=>s.execute(actor,second),/invalid_json/);
+     assert.deepEqual(rows(),before);
+     assert.deepEqual(s.snapshot(),{revision:1,state:{nested:[{value:1}]}});
+     assert.deepEqual(s.pending(),[]);
+     assert.deepEqual(s.execute(actor,first),{ok:true,replayed:true,result,revision:1});
+     assert.deepEqual(s.finishDelivery(delivery,'worker',receipt),{ok:true,replayed:true});
+     assert.deepEqual(rows(),before);
+    }
+   }finally{db.close()}
+   assert.equal(calls,0);
+  }finally{s.close()}
+  malformed=null;
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.execute(actor,first),{ok:true,replayed:true,result,revision:1});
+  assert.deepEqual(reopened.finishDelivery(delivery,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.execute(actor,second),{ok:true,result,revision:2});
+  assert.deepEqual(reopened.pending().map(row=>({...row})),[{id:'second',kind:'check',tenant:actor.tenant,revision:2}]);
+ });
  test('nested accessor values never run during initialization or transition serialization',t=>{
   const path=fixture(t);let reads=0;
   const getter=()=>{reads++;throw Error('unexpected_getter')};
