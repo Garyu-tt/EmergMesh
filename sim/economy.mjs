@@ -1,3 +1,5 @@
+import {isProxy} from "node:util/types";
+
 function money(v){return Number.isSafeInteger(v)&&v>=0}
 
 function ledger(entries,currency){
@@ -18,6 +20,18 @@ function economics(costs,revenue,activeDesks){
  return {ok:true,knownCostCents:costs.knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(costs.knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-costs.knownCents:null,marginPct:complete&&revenue>0?100*(revenue-costs.knownCents)/revenue:null};
 }
 
+// Treat scope as a dense array of own string data, not an executable membership method.
+function hasTenant(scope,tenant){
+ if(isProxy(scope)||!Array.isArray(scope))return false;
+ let matched=false;
+ for(let i=0;i<scope.length;i++){
+  const entry=Object.getOwnPropertyDescriptor(scope,String(i));
+  if(!entry||!Object.hasOwn(entry,"value")||typeof entry.value!=="string"||!entry.value)return false;
+  if(entry.value===tenant)matched=true;
+ }
+ return matched;
+}
+
 function recommendPlacement(work,candidates,policy){
  if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
  const keys=["ram","cpu","disk","gpu"];
@@ -29,7 +43,7 @@ function recommendPlacement(work,candidates,policy){
   if(typeof n.id!=="string"||!n.id||seen.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
   seen.add(n.id);
  }
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&Array.isArray(n.tenants)&&n.tenants.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&hasTenant(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
@@ -119,6 +133,21 @@ function runEconomyTests(){
   const rejected=ledger([{id:"bad",category:"compute",currency:"USD",cents:bad}],"USD");
   check("invalid cents fail closed "+tests.length,!rejected.ok&&rejected.reason==="invalid_cost");
  }
+ let scopeReads=0;
+ const spoof=["foreign"];spoof.includes=()=>{scopeReads++;return true};
+ const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"t1"}));
+ const accessor=["t1"];Object.defineProperty(accessor,"0",{get(){scopeReads++;return "t1"}});
+ const revoked=Proxy.revocable(["t1"],{});revoked.revoke();
+ const proxy=new Proxy(["t1"],{get(){scopeReads++;throw Error("unexpected scope read")}});
+ const malformed=[spoof,inherited,accessor,revoked.proxy,proxy,["t1",null],["t1",7],["t1",,"foreign"]];
+ for(let i=0;i<malformed.length;i++){
+  const candidate={...b,tenants:malformed[i]};
+  check("malformed own tenant scope excluded "+i,recommendPlacement(w,[n,candidate],p).node==="a");
+  check("malformed scope cannot preserve session "+i,recommendPlacement({...w,running:true,current:"b"},[n,candidate],p).node==="a");
+ }
+ check("scope never invokes caller behavior",scopeReads===0);
+ const exact=Object.freeze(["foreign","t1"]);
+ check("frozen exact membership remains eligible",recommendPlacement(w,[n,{...b,tenants:exact}],p).node==="b");
  return tests;
 }
 
