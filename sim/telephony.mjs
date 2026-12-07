@@ -84,6 +84,29 @@ function runSipTests(){
   check("revoked account hides invalid query",health(sample,a.id,NaN)==="disabled_or_missing");
   check("revoked health read does not mutate",JSON.stringify(sample)===revoked);
  }
+ // Exact expiry boundaries, caller-supplied age limits and monotonic replacement.
+ for(const registration of statuses)for(const [i,media] of audio.entries())for(const [j,microphone] of mic.entries()){
+  const sample=createSip(),event={...o,registration,media,microphone};
+  const want=registration==="registered"?expected[i][j]:registration;
+  check("expiry boundary setup",addAccount(sample,a,auth)&&observe(sample,event));
+  const before=JSON.stringify(sample);
+  check("default inclusive age",health(sample,a.id,event.time+90)===want);
+  check("default fractional expiry",health(sample,a.id,event.time+90.5)==="unknown");
+  check("zero age exact",health(sample,a.id,event.time,0)===want);
+  check("zero age expired",health(sample,a.id,event.time+0.5,0)==="unknown");
+  check("custom age inclusive",health(sample,a.id,event.time+2.5,2.5)===want);
+  check("custom age expired",health(sample,a.id,event.time+3,2.5)==="unknown");
+  for(const invalid of [-1,NaN,Infinity,-Infinity,"90",null]){
+   check("invalid age denied",health(sample,a.id,event.time,invalid)==="unknown");
+  }
+  check("age reads preserve state",JSON.stringify(sample)===before);
+  check("replacement accepted",observe(sample,{...event,time:event.time+1}));
+  const replaced=JSON.stringify(sample);
+  check("out of order observation rejected",!observe(sample,event));
+  check("equal time observation rejected",!observe(sample,{...event,time:event.time+1,registration:"unknown"}));
+  check("rejected replacement preserves state",JSON.stringify(sample)===replaced);
+  check("replacement restarts expiry",health(sample,a.id,event.time+91)===want);
+ }
  return tests
 }
 
