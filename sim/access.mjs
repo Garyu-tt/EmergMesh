@@ -91,6 +91,23 @@ const consent={active:true,owner:"u1",target:"personal-1",subject:"a1",task:"tic
 for(const bad of ["screenshot",{includes:()=>true},42,null])check("malformed consent scope refused",!openSession(s,agent,pr,{...env,consent:{...consent,actions:bad}}).ok);
 for(const bad of [Infinity,"50",NaN,10])check("malformed or expired consent refused",!openSession(s,agent,pr,{...env,consent:{...consent,expires:bad}}).ok);
 check("personal scoped consent",openSession(s,agent,pr,{...env,consent}).ok);
+ // Each live personal-consent binding must be checked again on execution.
+ for(const patch of [
+  {active:false},{active:1},{owner:"u2"},{target:"laptop-1"},
+  {subject:"a2"},{task:"other"},{session:"other"},
+  {actions:[]},{actions:["diagnose"]},{actions:"screen"},
+  {expires:10},{expires:9},{expires:Infinity},{expires:NaN},{expires:"50"}
+ ]){
+  const before=JSON.stringify(s);
+  const refused=execute(s,agent,pr,{...env,consent:{...consent,...patch}});
+  check("personal consent continuation denies altered "+Object.keys(patch)[0],!refused.ok&&refused.reason==="personal_consent");
+  check("refusal preserves all simulator state",JSON.stringify(s)===before);
+  const journalSize=s.journal.length;
+  check("correct consent permits retry",execute(s,agent,pr,{...env,consent}).ok);
+  check("retry appends exactly one scoped action",s.journal.length===journalSize+1&&
+   JSON.stringify(s.journal.at(-1))===JSON.stringify({event:"authorized_action",session:pr.session,target:pr.target,subject:agent.id,task:pr.task,action:pr.action}));
+ }
+
 check("malformed consent cannot continue session",!execute(s,agent,pr,{...env,consent:{...consent,actions:"screenshot"}}).ok);
 check("withdrawn consent blocks continued use",!execute(s,agent,pr,{...env,consent:{...consent,active:false}}).ok);
 check("own agent workspace grant",issueGrant(s,issuer,{...g,id:"g5",target:"agent-vm",actions:["input"]},10));
