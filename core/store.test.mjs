@@ -1224,6 +1224,50 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,{...command,args:{...command.args,left:{value:1},right:{value:1}}}).replayed,true);
   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ // A cycle introduced by the trusted transition must roll back without
+ // disturbing a previous, externally completed delivery.
+ for(const location of ['state','result'])for(const shape of ['object','array','mixed','mutual'])
+ test('cyclic transition '+location+' '+shape+' preserves completed delivery',t=>{
+  const path=fixture(t),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const cycle=()=>{
+   const object={},array=[];
+   if(shape==='object'){object.self=object;return object}
+   if(shape==='array'){array.push(array);return array}
+   if(shape==='mixed'){object.child=[object];return object}
+   const partner={object};object.partner=partner;return object;
+  };
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  const s=new ControlStore(path,{...handlers,transition:(state,kind,args,subject)=>{
+   const result=handlers.transition(state,kind,args,subject);
+   if(kind==='freeze'&&result.ok)(location==='state'?state:result).extra=cycle();
+   return result;
+  }});
+  let before;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    before=rows(db);
+    assert.throws(()=>s.execute(actor,next),{message:'invalid_json'});
+    assert.deepEqual(rows(db),before);
+    assert.equal(s.snapshot().revision,1);
+    assert.equal(s.snapshot().state.workspaces.w.active,true);
+    assert.deepEqual(s.pending(),[]);
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),before);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(reopened.execute(actor,next).revision,2);
+  assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.equal(reopened.snapshot().state.workspaces.w.active,false);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+  assert.deepEqual(rows(db)[3],before[3]);
+ });
  test('independent processes replay one identical command without duplicate writes',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
   const results=await race(path,'execute',['move','move']);
