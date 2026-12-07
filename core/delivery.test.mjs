@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {runInNewContext} from 'node:vm';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -85,4 +86,22 @@ for(const completed of [false,true])test('verifier refuses non-boolean evidence 
  assert.equal(reads,0);assert.equal(calls,results.length);
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+});
+
+// Real promises must be refused even across realms or with instance methods shadowed.
+for(const completed of [false,true])test('foreign and shadowed async receipt results: '+(completed?'completed':'reserved'),async t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();let reads=0;
+ const shadow=p=>Object.defineProperties(p,{then:{get(){reads++;throw Error('instance then')}},catch:{get(){reads++;throw Error('instance catch')}}});
+ for(const make of [()=>runInNewContext('Promise.resolve(true)'),()=>runInNewContext("Promise.reject(new Error('foreign'))"),()=>shadow(Promise.resolve(true)),()=>shadow(Promise.reject(Error('shadowed')))]){
+  assert.deepEqual(finishDelivery(db,make,event,'worker',digest),{ok:false,reason:'unverified'});
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(reads,0);
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
 });
