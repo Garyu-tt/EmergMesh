@@ -25,7 +25,7 @@ function join(p,request,now){
  t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(capabilityData)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
-function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
+function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||!ownProofMatches(evidence,{checksPassed:true,identity:n.identity}))return false;n.state="ready";n.fresh=true;p.revision++;return true}
 
 function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for(const k of Object.keys(a))a[k]+=w.resources[k];return a},{ram:0,cpu:0,disk:0,gpu:0})}
 
@@ -59,7 +59,7 @@ function schedule(p,w){
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
 
-// A relocation proof must contain its own data fields, never inherited
+// A lifecycle proof must contain its own data fields, never inherited
 // confirmations or accessor-produced values.
 function ownProofMatches(proof,expected){
  if(!proof||typeof proof!=="object"||Array.isArray(proof))return false;
@@ -72,7 +72,7 @@ function ownProofMatches(proof,expected){
 
 function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.nodes.find(n=>n.id===target);if(!canAdvance(p)||p.quorum!==true||!w||!n||w.node===target||!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch>=Number.MAX_SAFE_INTEGER||!eligible(p,w,n)||!ownProofMatches(proof,{workload:id,source:w.node,epoch:w.epoch,sourceStopped:true,stateVerified:true}))return false;w.node=target;w.epoch++;p.revision++;return true}
 
-function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
+function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||!ownProofMatches(evidence,{lastCopySafe:true,identityRevoked:true}))return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
 function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);const voterIds=new Set(p.voters);const readyVoterDomains=new Set(ready.filter(n=>voterIds.has(n.id)).map(n=>n.domain));return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum===true,controlRedundancy:p.quorum===true&&readyVoterDomains.size>=3?"candidate":"not_guaranteed"}}
 
@@ -361,6 +361,30 @@ function runMembershipTests(){
  }
  check("valid retry after malformed join",join(q,valid,1)&&q.revision===1&&q.nodes.length===1&&q.invites[0].used);
 
+ }
+ // Lifecycle evidence is authoritative only when supplied as own data.
+ {
+  for(const mode of ["ready","retire"]){
+   const q=createPool(),request=req(93);
+   check(mode+" fixture joins",invite(q,request.invite,["compute"],100)&&join(q,request,1));
+   if(mode==="retire")check("retire fixture drains",ready(q,request.id,{checksPassed:true,identity:request.identity})&&beginDrain(q,request.id));
+   const expected=mode==="ready"?{checksPassed:true,identity:request.identity}:{lastCopySafe:true,identityRevoked:true};
+   const act=e=>mode==="ready"?ready(q,request.id,e):retire(q,request.id,e);
+   const before=JSON.stringify(q);
+   for(const key of Object.keys(expected)){
+    const inherited=Object.assign(Object.create({[key]:expected[key]}),expected);delete inherited[key];
+    let reads=0;
+    const accessor={...expected};Object.defineProperty(accessor,key,{get(){reads++;return expected[key]}});
+    const missing={...expected};delete missing[key];
+    for(const [label,value] of [["inherited",inherited],["accessor",accessor],["missing",missing]]){
+     check(mode+" rejects "+label+" "+key,!act(value)&&JSON.stringify(q)===before&&reads===0);
+    }
+   }
+   const valid=Object.freeze(Object.assign(Object.create(null),expected)),rev=q.revision;
+   check(mode+" accepts frozen own data",act(valid)&&q.revision===rev+1&&q.nodes[0].state===(mode==="ready"?"ready":"retired")&&q.nodes[0].fresh===(mode==="ready"));
+   const after=JSON.stringify(q);
+   check(mode+" cannot repeat transition",!act(valid)&&JSON.stringify(q)===after);
+  }
  }
  return tests
 }
