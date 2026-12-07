@@ -89,6 +89,35 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('canonical Unicode and numeric key order survives cold replay without normalizing distinct keys',t=>{
+  const path=fixture(t);let transitions=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   transitions++;state.saved=args;return {ok:true,saved:args};
+  }};
+  const keys=['10','2','A','a','\u00e9','e\u0301','\u0000','\u{1f600}'];
+  const payload=order=>({nested:[Object.fromEntries(order.map(key=>[key,key]))]});
+  const command={id:'unicode-key-order',kind:'save',expectedRevision:0,args:payload(keys)};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,saved:command.args},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows();
+  for(let shift=0;shift<keys.length;shift++){
+   const order=keys.slice(shift).concat(keys.slice(0,shift)).reverse();
+   assert.deepEqual(reopened.execute(actor,{...command,args:payload(order)}),
+    {ok:true,replayed:true,result:{ok:true,saved:command.args},revision:1});
+  }
+  const changed=payload(keys);delete changed.nested[0]['e\u0301'];
+  assert.deepEqual(reopened.execute(actor,{...command,args:changed}),{ok:false,reason:'id_conflict'});
+  const changedValue=payload(keys);changedValue.nested[0]['\u00e9']='e\u0301';
+  assert.deepEqual(reopened.execute(actor,{...command,args:changedValue}),{ok:false,reason:'id_conflict'});
+  assert.equal(transitions,1);assert.deepEqual(rows(),before);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{saved:command.args}});
+ });
  test('nested accessor values never run during initialization or transition serialization',t=>{
   const path=fixture(t);let reads=0;
   const getter=()=>{reads++;throw Error('unexpected_getter')};
