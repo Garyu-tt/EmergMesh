@@ -137,6 +137,46 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.equal(reopened.execute(actor,command).replayed,true);assert.equal(reopened.pending().length,1);
  });
+ test('command envelope refuses accessors, proxies and inherited fields without replay or mutation',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  let before,reads=0;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path);
+   try{
+    before=rows(db);
+    for(const key of ['id','kind','expectedRevision','args']){
+     const accessor=req(),hidden=req(),reason=key==='args'?'invalid_payload':'invalid';
+     Object.defineProperty(accessor,key,{get(){reads++;return req()[key]}});
+     Object.defineProperty(hidden,key,{enumerable:false});
+     for(const bad of [accessor,hidden]){
+      assert.deepEqual(s.execute(actor,bad),{ok:false,reason});
+      assert.deepEqual(rows(db),before);
+     }
+    }
+    const trap=()=>{reads++;throw Error('unexpected request trap')};
+    const proxy=new Proxy(req(),{get:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap});
+    const revoked=Proxy.revocable(req(),{});revoked.revoke();
+    for(const bad of [proxy,revoked.proxy,Object.create(req())]){
+     assert.deepEqual(s.execute(actor,bad),{ok:false,reason:'invalid'});
+     assert.deepEqual(rows(db),before);
+    }
+    assert.equal(reads,0);assert.deepEqual(s.pending(),[]);
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),before);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  assert.equal(reopened.execute(actor,next).revision,2);
+  assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.deepEqual(rows(db).map(list=>list.length),[1,2,2,1]);
+ });
  test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
   const s=use(t,fixture(t));
   assert.equal(s.execute(actor,req()).ok,true);
