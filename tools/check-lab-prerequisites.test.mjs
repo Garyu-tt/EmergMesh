@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -319,4 +319,33 @@ test('real Git preflight resolves relative temporary directories before changing
   assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
   assert.deepEqual(readdirSync(scratch),[]);
  }
+});
+
+test('Git preflight preserves caller-relative POSIX PATH entries despite its isolated cwd',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-relative-path-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),cwd=join(root,'caller cwd'),bin=join(cwd,'bin'),scratch=join(cwd,'scratch');
+ const elsewhere=join(cwd,'elsewhere');
+ mkdirSync(tools);mkdirSync(cwd);mkdirSync(bin);mkdirSync(scratch);mkdirSync(join(elsewhere,'nested'),{recursive:true});
+ symlinkSync(join(elsewhere,'nested'),join(cwd,'link'));
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ for(const cmd of ['git','tar']){
+  const found=spawnSync('sh',['-c','command -v '+cmd],{encoding:'utf8'});
+  assert.equal(found.status,0,found.stderr);
+  const target=found.stdout.trim();assert.ok(target.startsWith('/'));
+  for(const dir of [bin,cwd,elsewhere])symlinkSync(target,join(dir,cmd));
+ }
+ const check=path=>{
+  const result=spawnSync(process.execPath,[script],{cwd,env:{...process.env,PATH:path,TMPDIR:'scratch'},encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  const checks=report(result,0);
+  assert.equal(checks.git.ok,true);assert.equal(checks.tar.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ };
+ for(const path of ['bin','./bin',bin,'missing:bin',''])check(path);
+ // Do not lexically collapse symlink/..: its parent is elsewhere, not cwd.
+ for(const cmd of ['git','tar'])rmSync(join(cwd,cmd));
+ check('link/..');
 });
