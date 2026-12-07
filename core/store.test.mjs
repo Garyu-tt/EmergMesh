@@ -516,6 +516,14 @@ if(process.argv[2]==='race-child'){
  for(const version of [0,1,2])for(const target of ['state','result'])
  for(const [name,payload,accepted] of [
   ['root','{"ok":false,"ok":true}',false],
+  ["slash-alias","{\"ok\":true,\"x\":{\"a\\/b\":1,\"a/b\":2}}",false],
+  ["tab-alias","{\"ok\":true,\"x\":{\"\\t\":1,\"\\u0009\":2}}",false],
+  ["newline-alias","{\"ok\":true,\"x\":{\"\\n\":1,\"\\u000a\":2}}",false],
+  ["lone-surrogate-alias","{\"ok\":true,\"x\":{\"\\uD800\":1,\"\\ud800\":2}}",false],
+  ["lone-surrogate-distinct","{\"ok\":true,\"x\":{\"\\ud800\":1,\"\\ud801\":2,\"\\ufffd\":3,\"\\ud800\\udc00\":4}}",true],
+  ["whitespace-alias","{\"ok\":true,\"x\":{\"a\" \t\r\n :1,\"\\u0061\" \n :2}}",false],
+  ["nested-array-scope","{\"ok\":true,\"x\":[[{\"a\":1}],[{\"\\u0061\":2}]],\"literal\":\"\\\"a\\\": { }\",\"a\":3}",true],
+  ["escaped-controls-distinct","{\"ok\":true,\"x\":{\"\\b\":1,\"\\f\":2,\"\\r\":3,\"\\n\":4,\"\\t\":5,\"\\\\t\":6}}",true],
   ['escaped','{"ok":true,"x":{"a":1,"\\u0061":2}}',false],
   ['array','{"ok":true,"x":[{"😀":1,"\\ud83d\\ude00":2}]}',false],
   ['prototype','{"ok":true,"x":{"__proto__":1,"\\u005f_proto__":2}}',false],
