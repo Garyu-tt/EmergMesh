@@ -263,3 +263,20 @@ test('invalid synchronous stage responses fail closed with a launch diagnostic',
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
  }
 });
+
+test('array responses cannot masquerade as stage results',()=>{
+ for(let index=0;index<7;index++)for(const invalid of [
+  Object.assign([],{status:0}),Object.assign([1],{status:0}),
+  Object.assign([],{status:7}),Object.assign([],{status:null,signal:'SIGTERM'})
+ ]){
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?invalid:{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.equal(errors.length,1);assert.match(errors[0],/invalid stage result/);
+  const retry=[];assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>retry.push(r)}),0);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'));
+ }
+});
