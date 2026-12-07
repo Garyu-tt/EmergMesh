@@ -87,3 +87,24 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(readFileSync(side,'utf8'),value);
  }
 });
+
+test('saved report size limit counts UTF-8 bytes, including additive diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-limit-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const report=record();
+ const empty=JSON.stringify({...report,diagnostic:''});
+ for(const unit of ['x','é','😀'])for(const length of [16_383,16_384,16_385]){
+  const budget=length-Buffer.byteLength(empty);
+  const width=Buffer.byteLength(unit);
+  const diagnostic=unit.repeat(Math.floor(budget/width))+'x'.repeat(budget%width);
+  const bytes=Buffer.from(JSON.stringify({...report,diagnostic}));
+  assert.equal(bytes.length,length);
+  writeFileSync(file,bytes);
+  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,length<=16_384?0:1,result.stderr);
+  if(length<=16_384)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  else assert.equal(result.stdout,'');
+  assert.deepEqual(readFileSync(file),bytes);
+ }
+});
