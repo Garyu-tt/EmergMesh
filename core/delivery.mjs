@@ -25,7 +25,7 @@ function decodeEvent(input){
  return isDeliveryId(e.id)&&isDeliveryId(e.tenant)&&isDeliveryId(e.kind)&&Number.isSafeInteger(e.revision)&&e.revision>0?e:null;
 }
 function eventRow(db,e){
- return db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox WHERE id=? AND tenant=? AND kind=? AND revision=?')
+ return db.prepare("SELECT id,tenant,kind,revision,delivered FROM outbox WHERE id=? AND tenant=? AND kind=? AND revision=? AND typeof(delivered)='integer' AND delivered IN (0,1)")
   .get(e.id,e.tenant,e.kind,e.revision);
 }
 function claimRow(db,id){
