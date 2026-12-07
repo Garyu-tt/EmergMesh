@@ -253,6 +253,24 @@ function runLayerTests(){
   check("foreign executable evidence "+tests.length,result.ok===false&&result.reason===reason&&Object.keys(result).length===2&&foreign.calls()===0);
  }
  check("foreign clean retry",JSON.stringify(restorePlan(...foreignArgs))===JSON.stringify(expected));
+ // Transfer arithmetic must remain exact for all cache subsets, even at the safe-integer limit.
+ const edgeSizes=[0,1,2,Number.MAX_SAFE_INTEGER-1,Number.MAX_SAFE_INTEGER];
+ for(const first of edgeSizes)for(const second of edgeSizes)for(const third of edgeSizes){
+  const objects=[{digest:"alpha",bytes:first},{digest:"beta",bytes:second},{digest:"gamma",bytes:third}];
+  for(let mask=0;mask<8;mask++){
+   const verifiedObjects=objects.filter((_,i)=>mask&(1<<i)).map(o=>o.digest).reverse();
+   const missing=objects.filter((_,i)=>!(mask&(1<<i)));
+   const exact=missing.reduce((total,o)=>total+BigInt(o.bytes),0n);
+   const spec={...s,objects},target={...t,verifiedObjects};
+   const before=JSON.stringify([spec,target,p]);
+   const result=restorePlan(spec,target,p);
+   const expected=exact>BigInt(Number.MAX_SAFE_INTEGER)
+    ?{ok:false,reason:"invalid_object"}
+    :{ok:true,missing:missing.map(o=>o.digest),bytes:Number(exact),mode:"cold_restore",ramSessionPreserved:false};
+   check("exact missing transfer "+first+"/"+second+"/"+third+"/"+mask,
+    JSON.stringify(result)===JSON.stringify(expected)&&JSON.stringify([spec,target,p])===before);
+  }
+ }
  return tests;
 }
 
