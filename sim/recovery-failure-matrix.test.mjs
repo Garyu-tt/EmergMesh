@@ -213,3 +213,40 @@ test('domain and gateway process outages keep equal identifiers independent',()=
  assert.deepEqual(get(domain,'blocked'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'blocked'});
  assert.deepEqual(f,before);
 });
+
+test('all outage switches compose without duplicate scenario identities at fixture limits',()=>{
+ const keys=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures'];
+ const hosts=['h1','h2','h3'];
+ for(const authorities of [[],['core','vault']]){
+  const other=Array.from({length:61-authorities.length},(_,i)=>'d'+String(i).padStart(2,'0'));
+  const f={domains:[...hosts.map(id=>({id,kind:'host'})),...other.map(id=>({id,kind:'network'})),...authorities.map(id=>({id,kind:id==='core'?'core':'online-vault'}))],
+   gateways:Array.from({length:32},(_,i)=>({id:'g'+String(i).padStart(2,'0'),host:hosts[i%3],operator:i%2===0,agent:i%3!==0,
+    dependencies:[hosts[i%3],other[i%other.length],...(authorities.length&&i%7===0?[authorities[i%authorities.length]]:[])]}))};
+  const before=structuredClone(f);
+  for(let mask=0;mask<16;mask++){
+   const opts=Object.fromEntries(keys.map((key,i)=>[key,Boolean(mask&(1<<i))]));
+   const expected=new Map();
+   const add=(failed,gateway)=>{
+    const unavailable=[...authorities,...failed].sort(), key=JSON.stringify([unavailable,gateway??null]);
+    assert.ok(!expected.has(key));
+    const surviving=f.gateways.filter(g=>g.id!==gateway&&!g.dependencies.some(d=>unavailable.includes(d)));
+    expected.set(key,{failed:unavailable,operator:surviving.filter(g=>g.operator).map(g=>g.id),agent:surviving.filter(g=>g.agent).map(g=>g.id),...(gateway===undefined?{}:{failedGateway:gateway})});
+   };
+   for(let bits=0;bits<8;bits++)add(hosts.filter((_,i)=>bits&(1<<i)));
+   for(const d of other)add([d]);
+   if(opts.includeGatewayFailures)for(const g of f.gateways)add([],g.id);
+   if(opts.includeHostGatewayFailures)for(const h of hosts)for(const g of f.gateways)add([h],g.id);
+   if(opts.includeHostDomainFailures)for(const h of hosts)for(const d of other)add([h,d]);
+   if(opts.includeDomainGatewayFailures)for(const d of other)for(const g of f.gateways)add([d],g.id);
+   const rows=rehearseRecoveryAccess(f,opts);
+   assert.equal(rows.length,expected.size);
+   for(const row of rows){
+    const key=JSON.stringify([row.failed,row.failedGateway??null]);
+    assert.ok(expected.has(key));assert.deepEqual(row,expected.get(key));expected.delete(key);
+   }
+   assert.equal(expected.size,0);
+   assert.deepEqual(rehearseRecoveryAccess({domains:[...f.domains].reverse(),gateways:[...f.gateways].reverse()},opts),rows);
+   assert.deepEqual(f,before);
+  }
+ }
+});
