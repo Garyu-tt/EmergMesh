@@ -137,3 +137,31 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('decodes escaped literal dependency names without evaluating source',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const forbidden=[
+  "import '\\x2e./sim/model.mjs';",
+  "import x from '../\\u0073im/model.mjs';",
+  "export {x} from '../\\u{73}im/model.mjs';",
+  "require /*c*/ ('../s\\im/model.mjs');",
+  "import('../s\\\nim/model.mjs');",
+  "import('../s\\\r\nim/model.mjs');",
+  "import './helper\\x2etest.mjs';",
+  "require('\\056./sim/model.mjs');",
+  "import '\\u{110000}';",
+  "import '../sim/model.mjs';",
+  "import './helper%2etest.mjs';"
+ ];
+ const allowed=[
+  "import './he\\x6cper.mjs';",
+  "import './a\\'b.mjs';",
+  'import "./a\'b.mjs";',
+  "require('node:fs');",
+  "import './\\u{1f600}.mjs';",
+  "import /*c*/ './helper.mjs';",
+  "import './helper.mjs';"
+ ];
+ for(const code of forbidden){f.source('core/store.mjs',code);rejected(f.run(),/Forbidden production dependencies/);}
+ for(const code of allowed){f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);}
+});
