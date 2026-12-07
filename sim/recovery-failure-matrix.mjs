@@ -1,8 +1,8 @@
 // R19/P0 isolated synthetic rehearsal, not an access resolver or live evidence.
 // Dependencies are supplied by a trusted fixture; no discovery or network I/O.
 // Missing/unknown dependencies fail closed; rollback: remove this lab module.
-export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailures=false,includeHostGatewayFailures=false}={}) {
- if(typeof includeGatewayFailures!=='boolean'||typeof includeHostGatewayFailures!=='boolean')throw Error('invalid_fixture');
+export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailures=false,includeHostGatewayFailures=false,includeHostDomainFailures=false}={}) {
+ if(typeof includeGatewayFailures!=='boolean'||typeof includeHostGatewayFailures!=='boolean'||typeof includeHostDomainFailures!=='boolean')throw Error('invalid_fixture');
  const kinds=new Set(['host','network','power','dns','identity','storage','core','online-vault','other']);
  const validId=x=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(x);
  if(!Array.isArray(domains)||domains.length>64||!Array.isArray(gateways)||gateways.length>32)throw Error('invalid_fixture');
@@ -29,7 +29,8 @@ export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailur
  const scenarios=[[],...hosts.map(id=>[id])];
  for(let i=0;i<hosts.length;i++)for(let j=i+1;j<hosts.length;j++)scenarios.push([hosts[i],hosts[j]]);
  scenarios.push(hosts);
- for(const id of [...byId.keys()].sort())if(!hosts.includes(id)&&!forbidden.includes(id))scenarios.push([id]);
+ const sharedDomains=[...byId.keys()].sort().filter(id=>!hosts.includes(id)&&!forbidden.includes(id));
+ for(const id of sharedDomains)scenarios.push([id]);
  const evaluate=(failed,failedGateway)=>{
   const unavailable=new Set([...forbidden,...failed]);
   const reachable=paths.filter(g=>g.id!==failedGateway&&g.dependencies.every(id=>!unavailable.has(id)));
@@ -43,5 +44,7 @@ export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailur
  // Optional host/process pairs: retain redundant pairs as explicit controls.
  // Three hosts x at most 32 gateway processes bounds this addition to 96 rows.
  if(includeHostGatewayFailures)for(const host of hosts)for(const g of paths)rows.push(evaluate([host],g.id));
+ // Opt-in host plus non-host domain outages; bounded by 3 * 61 rows.
+ if(includeHostDomainFailures)for(const host of hosts)for(const domain of sharedDomains)rows.push(evaluate([host,domain]));
  return rows;
 }
