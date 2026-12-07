@@ -1,5 +1,14 @@
 // Scope is a dense array of nonempty string identifiers, never a substring or a sparse list.
-function hasScope(scope,id){return Array.isArray(scope)&&scope.length>0&&Array.from(scope).every(x=>typeof x==="string"&&x.length>0)&&scope.includes(id)}
+function hasScope(scope,id){
+ if(!Array.isArray(scope)||scope.length===0)return false;
+ let found=false;
+ for(let i=0;i<scope.length;i++){
+  const entry=Object.getOwnPropertyDescriptor(scope,i);
+  if(!entry||!Object.hasOwn(entry,"value")||typeof entry.value!=="string"||entry.value.length===0)return false;
+  if(entry.value===id)found=true;
+ }
+ return found
+}
 
 function createSip(){return {accounts:[],observations:[],changes:[]}}
 
@@ -139,6 +148,27 @@ function runSipTests(){
   const sample=createSip();
   addAccount(sample,a,auth);observe(sample,{...o,media:"healthy"});
   check("SIP custom health window "+now+"/"+maxAge,health(sample,"a1",now,maxAge)===(healthy?"healthy":"unknown"));
+ }
+ // Scope authority comes only from own indexed data, not caller methods or inherited entries.
+ for(const field of ["actions","workspaces"]){
+  const good=auth[field],missing=field==="actions"?["other"]:["w2"];
+  let calls=0;
+  const forced=Object.assign([...missing],{includes(){calls++;return true}});
+  const forged=Object.assign([null],{[Symbol.iterator]:function*(){calls++;yield* good},includes(){calls++;return true}});
+  const inherited=Array(good.length);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),good));
+  const accessor=[...good];Object.defineProperty(accessor,0,{get(){calls++;return good[0]}});
+  for(const [name,scope] of [["forced includes",forced],["forged iterator",forged],["inherited entry",inherited],["accessor",accessor]]){
+   const lab=createSip(),bad={...auth,[field]:scope};
+   const empty=JSON.stringify(lab);
+   check(field+" "+name+" add refusal",!addAccount(lab,a,bad)&&JSON.stringify(lab)===empty);
+   check(field+" "+name+" setup",addAccount(lab,a,auth)&&observe(lab,o));
+   const before=JSON.stringify(lab);
+   check(field+" "+name+" apply refusal",!reconcile(lab,a.id,r,bad).ok&&JSON.stringify(lab)===before);
+   check(field+" "+name+" revoke refusal",!revoke(lab,a.id,bad)&&JSON.stringify(lab)===before);
+  }
+  const lab=createSip(),frozen={...auth,[field]:Object.freeze([...good])};
+  check(field+" frozen scope works",addAccount(lab,a,frozen)&&observe(lab,o)&&reconcile(lab,a.id,r,frozen).ok&&revoke(lab,a.id,frozen));
+  check(field+" no untrusted scope method invoked",calls===0);
  }
  return tests
 }
