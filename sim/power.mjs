@@ -1,10 +1,25 @@
+import {isProxy} from 'node:util/types';
+
+// Authorization lists are dense own string data, not executable membership hooks.
+const plainList=values=>!isProxy(values)&&Array.isArray(values);
+function listHas(values,expected){
+ if(!plainList(values))return false;
+ let found=false;
+ for(let i=0;i<values.length;i++){
+  const d=Object.getOwnPropertyDescriptor(values,String(i));
+  if(!d||!Object.hasOwn(d,'value')||typeof d.value!=='string')return false;
+  if(d.value===expected)found=true;
+ }
+ return found;
+}
+
 function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],owner:"n1",epoch:1,mode:"pinned",exclusive:true,status:"running"},{id:"w2",tenant:"t2",assigned:["u2"],owner:"n2",epoch:1,mode:"movable",exclusive:true,status:"running"}],requests:[]}}
 
 function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
- if(subject?.valid!==true||!subject.id||!Array.isArray(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||!Number.isFinite(env?.now))return deny("invalid_request");
+ if(subject?.valid!==true||!subject.id||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||!Number.isFinite(env?.now))return deny("invalid_request");
  const w=s.workspaces.find(w=>w.id===r.workspace);
- if(!w||subject.tenant!==w.tenant||!w.assigned.includes(subject.id)||!subject.capabilities.includes("workspace.power."+r.action))return deny("not_authorized");
+ if(!w||subject.tenant!==w.tenant||!listHas(w.assigned,subject.id)||!listHas(subject.capabilities,"workspace.power."+r.action))return deny("not_authorized");
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
  const previous=s.requests.find(q=>q.id===r.id);
@@ -48,6 +63,31 @@ function runPowerTests(){
  check("other workspace remains available",requestPower(f,u2,r2,{...e2,now:200,currentOwnerGrant:true}).status==="queued");
  f.requests[0].status="succeeded";
  check("new request after reconciliation",requestPower(f,u,{...r,id:"next"},{...e,now:200}).status==="queued");
+ // Check authorization before new work and before replay, without invoking
+ // user-defined membership methods, inherited indices, accessors or proxy traps.
+ for(const target of ["capabilities","assigned"]){
+  const expected=target==="capabilities"?"workspace.power.restart":"u1";
+  let reads=0;
+  const revoked=Proxy.revocable([],{});revoked.revoke();
+  const malformed=[Object.assign([], {includes(){reads++;return true}}),
+   Object.setPrototypeOf(Array(1),Object.assign(Object.create(Array.prototype),{0:expected})),
+   Object.defineProperty([expected],"0",{get(){reads++;return expected}}),
+   new Proxy([expected],{get(){reads++;return expected}}),revoked.proxy,
+   [expected,,"other"],[expected,1]];
+  for(const [index,values] of malformed.entries())for(const replay of [false,true]){
+   const g=powerState();let actor=u;
+   if(replay)check("prepare replay "+target+index,requestPower(g,u,r,e).status==="queued");
+   if(target==="capabilities")actor={...u,capabilities:values};else g.workspaces[0].assigned=values;
+   const before=JSON.stringify(g.requests);
+   check("deny malformed "+target+index+replay,!requestPower(g,actor,r,e).ok&&JSON.stringify(g.requests)===before);
+  }
+  check("no membership hooks "+target,reads===0);
+ }
+ const g=powerState();
+ g.workspaces[0].assigned=Object.freeze(["u1"]);
+ const actor={...u,capabilities:Object.freeze(["workspace.power.restart"])};
+ check("frozen own lists accepted",requestPower(g,actor,r,e).status==="queued");
+ check("frozen own lists replay",requestPower(g,actor,r,e).replayed===true);
  return tests;
 }
 
