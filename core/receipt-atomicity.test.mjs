@@ -61,3 +61,47 @@ for(const [name,fault,expected] of [
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// An independently restored WAL image must not contain half of a receipt commit.
+test('WAL snapshots preserve reserved and completed receipt generations',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-snapshot-'));
+ const path=join(dir,'source.sqlite'), pending=join(dir,'pending.sqlite'), complete=join(dir,'complete.sqlite');
+ const reserved=[consumer,null,0], delivered=[consumer,digest,1];
+ let db;
+ const snapshot=destination=>{
+  const reader=new DatabaseSync(path,{readOnly:true});
+  try{reader.prepare('VACUUM INTO ?').run(destination)}finally{reader.close()}
+ };
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  db.exec('BEGIN IMMEDIATE');
+  try{
+   // Synthetic first write of a finish operation; intentionally never committed.
+   db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=?').run(digest,event.id);
+   assert.deepEqual(rows(db),[consumer,digest,0]);
+   snapshot(pending);
+   assert.deepEqual(rows(db),[consumer,digest,0]);
+  }finally{db.exec('ROLLBACK')}
+  assert.deepEqual(rows(db),reserved);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  snapshot(complete);
+  db.close();db=undefined;
+  rmSync(path);
+  for(const [artifact,expected] of [[pending,reserved],[complete,delivered]]){
+   db=open(artifact);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+   assert.deepEqual(rows(db),expected);
+   const replayed=artifact===complete;
+   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:replayed?'delivered':'reconcile'});
+   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+   assert.deepEqual(rows(db),delivered);
+   db.close();db=undefined;
+  }
+ }finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+});
