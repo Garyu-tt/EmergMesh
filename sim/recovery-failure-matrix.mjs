@@ -1,8 +1,8 @@
 // R19/P0 isolated synthetic rehearsal, not an access resolver or live evidence.
 // Dependencies are supplied by a trusted fixture; no discovery or network I/O.
 // Missing/unknown dependencies fail closed; rollback: remove this lab module.
-export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailures=false,includeHostGatewayFailures=false,includeHostDomainFailures=false,includeDomainGatewayFailures=false}={}) {
- if(typeof includeGatewayFailures!=='boolean'||typeof includeHostGatewayFailures!=='boolean'||typeof includeHostDomainFailures!=='boolean'||typeof includeDomainGatewayFailures!=='boolean')throw Error('invalid_fixture');
+export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailures=false,includeHostGatewayFailures=false,includeHostDomainFailures=false,includeDomainGatewayFailures=false,includeGatewayPairFailures=false}={}) {
+ if(typeof includeGatewayFailures!=='boolean'||typeof includeHostGatewayFailures!=='boolean'||typeof includeHostDomainFailures!=='boolean'||typeof includeDomainGatewayFailures!=='boolean'||typeof includeGatewayPairFailures!=='boolean')throw Error('invalid_fixture');
  const kinds=new Set(['host','network','power','dns','identity','storage','core','online-vault','other']);
  const validId=x=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(x);
  if(!Array.isArray(domains)||domains.length>64||!Array.isArray(gateways)||gateways.length>32)throw Error('invalid_fixture');
@@ -31,12 +31,13 @@ export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailur
  scenarios.push(hosts);
  const otherDomains=[...byId.keys()].sort().filter(id=>!hosts.includes(id)&&!forbidden.includes(id));
  for(const id of otherDomains)scenarios.push([id]);
- const evaluate=(failed,failedGateway)=>{
+ const evaluate=(failed,failedGateway,failedGatewayPair)=>{
   const unavailable=new Set([...forbidden,...failed]);
-  const reachable=paths.filter(g=>g.id!==failedGateway&&g.dependencies.every(id=>!unavailable.has(id)));
+  const reachable=paths.filter(g=>g.id!==failedGateway&&!failedGatewayPair?.includes(g.id)&&g.dependencies.every(id=>!unavailable.has(id)));
   const row={failed:[...unavailable].sort(),operator:reachable.filter(g=>g.operator).map(g=>g.id),agent:reachable.filter(g=>g.agent).map(g=>g.id)};
   // Gateway IDs and dependency-domain IDs are separate namespaces.
   if(failedGateway!==undefined)row.failedGateway=failedGateway;
+  if(failedGatewayPair!==undefined)row.failedGateways=failedGatewayPair;
   return row;
  };
  const rows=scenarios.map(failed=>evaluate(failed));
@@ -48,5 +49,8 @@ export function rehearseRecoveryAccess({domains,gateways}, {includeGatewayFailur
  if(includeHostDomainFailures)for(const host of hosts)for(const domain of otherDomains)rows.push(evaluate([host,domain]));
  // Optional non-host domain/process pairs, bounded by 61 x 32 rows.
  if(includeDomainGatewayFailures)for(const domain of otherDomains)for(const g of paths)rows.push(evaluate([domain],g.id));
+ // Distinct unordered gateway-process pairs, at most 32 * 31 / 2 = 496.
+ if(includeGatewayPairFailures)for(let i=0;i<paths.length;i++)for(let j=i+1;j<paths.length;j++)
+  rows.push(evaluate([],undefined,[paths[i].id,paths[j].id]));
  return rows;
 }
