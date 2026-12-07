@@ -89,3 +89,44 @@ test('delivery revisions are positive safe integers without coercion in every ph
  assert.deepEqual(finishDelivery(db,check,e,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('all delivery fields require enumerable own data descriptors in every phase',t=>{
+ const db=fixture(t);
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const failVerify=()=>{throw Error('unexpected verifier')};
+ let reads=0;
+ const bad=[];
+ for(const key of Object.keys(event)){
+  for(const proto of [null,Object.prototype]){
+   for(const descriptor of [
+    {enumerable:true,get(){reads++;return event[key]}},
+    {enumerable:true,set(_value){reads++}},
+    {enumerable:false,value:event[key]}
+   ]){
+    const record=Object.assign(Object.create(proto),event);
+    Object.defineProperty(record,key,descriptor);
+    bad.push(record);
+   }
+   const missing=Object.assign(Object.create(proto),event);
+   delete missing[key];bad.push(missing);
+  }
+ }
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const refuse=()=>{
+  const before=snapshot();
+  for(const record of bad)for(const target of [noSQL,db]){
+   assert.deepEqual(reserveDelivery(target,failVerify,record,'worker'),rejected);
+   assert.deepEqual(finishDelivery(target,failVerify,record,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+  assert.equal(reads,0);
+ };
+ const valid=Object.freeze(Object.assign(Object.create(null),{revision:1,kind:'move',tenant:'t1',id:'first'}));
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,valid,'worker'),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,valid,'worker',digest),{ok:true,replayed:false});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,valid,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
