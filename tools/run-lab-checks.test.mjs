@@ -263,3 +263,34 @@ test('invalid synchronous stage responses fail closed with a launch diagnostic',
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
  }
 });
+
+test('stage result must be an own-data record without proxy or accessor hooks',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected stage result hook')};
+ const invalids=[
+  ()=>Object.assign([],{status:0}),
+  ()=>({get status(){return touch()}}),
+  ()=>({get status(){hooks++;return 0}}),
+  ()=>({status:0,get error(){return touch()}}),
+  ()=>({status:0,get signal(){hooks++;return null}}),
+  ()=>Object.assign(Object.create({error:null}),{status:0}),
+  ()=>Object.assign(Object.create(new Proxy({}, {has:touch})),{status:0}),
+  ()=>new Proxy({status:0},{get:touch,getOwnPropertyDescriptor:touch,getPrototypeOf:touch}),
+  ()=>{const p=Proxy.revocable({status:0},{});p.revoke();return p.proxy;},
+ ];
+ for(let index=0;index<7;index++)for(const make of invalids){
+  const invalid=make();let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?invalid:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(hooks,0);
+  const {exitCode,stages}=reports[0];
+  assert.equal(exitCode,1);
+  assert.deepEqual(stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(stages[index].failureKind,'launch');
+  assert.ok(stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.equal(errors.length,1);assert.match(errors[0],/invalid stage result/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  const retry=[];
+  assert.equal(runAcceptance({runStage:()=>Object.assign(Object.create(null),{status:0}),log:()=>{},report:r=>retry.push(r)}),0);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
+ }
+});
