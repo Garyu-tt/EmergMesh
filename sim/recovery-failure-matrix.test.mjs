@@ -286,3 +286,25 @@ test('recovery options reject misspellings, inheritance and accessors instead of
  }
  assert.equal(getterCalls,0);
 });
+
+test('all recovery scenario switches compose at the joint fixture ceiling',()=>{
+ const f={domains:['h1','h2','h3'].map(id=>({id,kind:'host'})),gateways:[]};
+ for(let i=0;i<61;i++)f.domains.push({id:'d'+String(i).padStart(2,'0'),kind:'network'});
+ for(let i=0;i<32;i++){
+  const host='h'+(1+i%3);
+  f.gateways.push({id:'g'+String(i).padStart(2,'0'),host,dependencies:[host,f.domains[i+3].id],operator:i%2===0,agent:i%3===0});
+ }
+ const flags=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures'];
+ const options=Object.fromEntries(flags.map(k=>[k,true]));
+ const baseline=rehearseRecoveryAccess(f),rows=rehearseRecoveryAccess(f,options);
+ assert.equal(baseline.length,69);
+ assert.equal(rows.length,4658);
+ assert.deepEqual(rows,[...baseline,...flags.flatMap(k=>rehearseRecoveryAccess(f,{[k]:true}).slice(baseline.length))]);
+ assert.equal(new Set(rows.map(r=>JSON.stringify([r.failed,r.failedGateway??null,r.failedGateways??null]))).size,rows.length);
+ for(const row of rows){
+  const survivors=f.gateways.filter(g=>g.id!==row.failedGateway&&!row.failedGateways?.includes(g.id)&&g.dependencies.every(id=>!row.failed.includes(id)));
+  for(const role of ['operator','agent'])assert.deepEqual(row[role],survivors.filter(g=>g[role]).map(g=>g.id));
+ }
+ f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,options),rows);
+});
