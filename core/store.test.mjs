@@ -984,6 +984,50 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
   assert.equal(s.pending().length,1);
  });
+ test('immutable receipt evidence protects completion and cold replay',t=>{
+  const path=fixture(t),expected={...event,consumer:'worker',digest:receipt};
+  let mode='throw',calls=0;
+  const verifyReceipt=e=>{
+   calls++;assert.deepEqual(e,expected);assert.equal(Object.isFrozen(e),true);
+   for(const key of Object.keys(expected)){
+    assert.equal(Reflect.set(e,key,'tampered'),false);
+    assert.equal(Reflect.deleteProperty(e,key),false);
+   }
+   assert.equal(Reflect.defineProperty(e,'extra',{value:1}),false);
+   assert.deepEqual(e,expected);
+   if(mode==='throw')e.digest='b'.repeat(64);
+   return true;
+  };
+  const rows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all())}
+   finally{db.close()}
+  };
+  const s=new ControlStore(path,{...handlers,verifyReceipt});
+  let completed;
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const before=rows();
+   assert.throws(()=>s.finishDelivery(event,'worker',receipt),TypeError);
+   assert.deepEqual(rows(),before);assert.equal(s.pending().length,1);
+   mode='allow';
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   assert.deepEqual(s.pending(),[]);
+   completed=rows();
+  }finally{s.close()}
+  const reopened=new ControlStore(path,{...handlers,verifyReceipt});
+  try{
+   assert.deepEqual(rows(),completed);
+   mode='throw';
+   assert.throws(()=>reopened.finishDelivery(event,'worker',receipt),TypeError);
+   assert.deepEqual(rows(),completed);
+   mode='allow';
+   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(rows(),completed);assert.deepEqual(reopened.pending(),[]);
+   assert.equal(calls,4);
+  }finally{reopened.close()}
+ });
  test('an asynchronous or throwing verifier never records delivery',async t=>{
   const path=fixture(t);
   const a=new ControlStore(path,{...handlers,verifyReceipt:async()=>{throw Error('unavailable')}});
