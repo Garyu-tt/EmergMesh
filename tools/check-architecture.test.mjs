@@ -6,8 +6,8 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 
-function fixture(t){
- const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
+function fixture(t,prefix='emergmesh-architecture-'){
+ const root=mkdtempSync(join(tmpdir(),prefix));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const tools=join(root,'tools');
  mkdirSync(tools);
@@ -118,4 +118,24 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/store.JS',"module.exports=1;");
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
+
+test('encoded literal URL metacharacters preserve production and forbidden path identity',t=>{
+ const f=fixture(t,'emergmesh-architecture-#%-');
+ f.dir('core');f.dir('sim');
+ f.source('core/helper#%.mjs');f.source('core/helper#%.test.mjs');f.source('sim/helper#%.mjs');
+ const variants=(path,relative)=>[relative,pathToFileURL(join(f.root,path)).href,pathToFileURL(join(f.root,path)).pathname];
+ const verifyRuntime=spec=>{
+  f.source('core/store#%.mjs',`import {ok} from ${JSON.stringify(spec+'?v=1#tag')}; if(ok!==true)throw Error('wrong module');`);
+  const actual=spawnSync(process.execPath,[join(f.root,'core/store#%.mjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+ };
+ for(const spec of variants('core/helper#%.mjs','./helper%23%25.mjs')){
+  verifyRuntime(spec);const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+ }
+ for(const [path,relative] of [['core/helper#%.test.mjs','./helper%23%25.test.mjs'],['sim/helper#%.mjs','../sim/helper%23%25.mjs']]){
+  for(const spec of variants(path,relative)){
+   verifyRuntime(spec);rejected(f.run(),/Forbidden production dependencies/);
+  }
+ }
 });
