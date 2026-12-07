@@ -213,3 +213,24 @@ test('domain and gateway process outages keep equal identifiers independent',()=
  assert.deepEqual(get(domain,'blocked'),{failed:domain,operator:['dns'],agent:['independent'],failedGateway:'blocked'});
  assert.deepEqual(f,before);
 });
+
+test('distinct dependency pairs are opt-in, bounded and intersect independent access',()=>{
+ const f=fixture();
+ f.domains.push({id:'power',kind:'power'},{id:'dns',kind:'dns'});
+ f.gateways[0].dependencies=['h1','dns'];
+ f.gateways[1].dependencies=['h2','power'];
+ f.gateways[2].dependencies=['h3','isp'];
+ const before=structuredClone(f),base=rehearseRecoveryAccess(f),opts={includeDomainPairFailures:true};
+ const rows=rehearseRecoveryAccess(f,opts),pairs=rows.slice(base.length);
+ assert.deepEqual(rows.slice(0,base.length),base);
+ assert.equal(pairs.length,3);
+ for(const [i,a] of ['dns','isp','power'].entries())for(const b of ['dns','isp','power'].slice(i+1)){
+  const pair=row(pairs,a,b);assert.ok(pair);
+  for(const role of ['operator','agent'])assert.deepEqual(pair[role],row(base,a)[role].filter(id=>row(base,b)[role].includes(id)));
+ }
+ assert.deepEqual(f,before);f.domains.reverse();f.gateways.reverse();assert.deepEqual(rehearseRecoveryAccess(f,opts),rows);
+ const large={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),...Array.from({length:61},(_,i)=>({id:'d'+i,kind:'network'}))],gateways:[]};
+ const extra=rehearseRecoveryAccess(large,opts).slice(rehearseRecoveryAccess(large).length);
+ assert.equal(extra.length,1830);assert.equal(new Set(extra.map(r=>r.failed.join(','))).size,1830);
+ for(const value of [1,null,'true'])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainPairFailures:value}),/invalid_fixture/);
+});
