@@ -59,3 +59,33 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reservation COMMIT failure rolls back claim and permits retry',t=>{
+ const db=fixture(t);
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,other,'other'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,other,'other',digest),{ok:true,replayed:false});
+ db.exec(`PRAGMA foreign_keys=ON;
+  CREATE TABLE reservation_parent(id INTEGER PRIMARY KEY);
+  CREATE TABLE reservation_probe(id INTEGER REFERENCES reservation_parent(id) DEFERRABLE INITIALLY DEFERRED);
+  CREATE TRIGGER reservation_commit_fault AFTER INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN
+   INSERT INTO reservation_probe VALUES(1);
+  END;`);
+ const rows=()=>['outbox','delivery_receipts','reservation_probe'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=rows();
+ let calls=0;
+ const verifier=()=>{calls++;return true};
+ assert.throws(()=>reserveDelivery(db,verifier,event,'worker'),/FOREIGN KEY constraint failed/);
+ assert.deepEqual(rows(),before);
+ assert.equal(calls,0);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK;');
+ db.exec('DROP TRIGGER reservation_commit_fault');
+ assert.deepEqual(reserveDelivery(db,verifier,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verifier,event,'worker'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verifier,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verifier,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,2);
+ assert.deepEqual(rows()[0].filter(x=>x.id==='second'),before[0].filter(x=>x.id==='second'));
+ assert.deepEqual(rows()[1].filter(x=>x.id==='second'),before[1].filter(x=>x.id==='second'));
+ assert.deepEqual(rows()[2],[]);
+});
