@@ -81,6 +81,19 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // Multiple pending entries: an acknowledgement is bound to both ID and revision.
+ const delivery=createStore({counter:0});
+ const bump=state=>({ok:true,count:++state.counter});
+ const d1=request("delivery-1","test",{},0),d2=request("delivery-2","test",{},1);
+ check("two commits create distinct pending entries",commit(delivery,prepare(delivery,d1,bump)).ok&&commit(delivery,prepare(delivery,d2,bump)).ok&&delivery.outbox.length===2&&delivery.outbox.every(e=>!e.delivered));
+ const pending=copy(delivery);
+ check("crossed ID and revision acknowledgements refuse",!acknowledge(delivery,d1.id,2)&&!acknowledge(delivery,d2.id,1)&&JSON.stringify(delivery)===JSON.stringify(pending));
+ check("later acknowledgement does not acknowledge earlier entry",acknowledge(delivery,d2.id,2)&&!delivery.outbox[0].delivered&&delivery.outbox[1].delivered);
+ const reopened=copy(delivery), beforeReplay=copy(reopened);
+ check("historical replay preserves independently acknowledged entries",prepare(reopened,d1,()=>{throw Error("unexpected transition")}).replayed===true&&prepare(reopened,d2,()=>{throw Error("unexpected transition")}).replayed===true&&JSON.stringify(reopened)===JSON.stringify(beforeReplay));
+ check("repeated later acknowledgement changes nothing",acknowledge(reopened,d2.id,2)&&JSON.stringify(reopened)===JSON.stringify(beforeReplay));
+ check("earlier acknowledgement finishes without reordering",acknowledge(reopened,d1.id,1)&&reopened.outbox.every(e=>e.delivered)&&reopened.outbox.map(e=>e.id).join(",")==="delivery-1,delivery-2"&&reopened.revision===2&&reopened.state.counter===2&&JSON.stringify(reopened.operations)===JSON.stringify(beforeReplay.operations));
  return tests;
 }
 
