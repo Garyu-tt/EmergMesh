@@ -122,6 +122,46 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],[]]}}).replayed,true);
   assert.deepEqual(s.snapshot().state,{values:[{a:1,b:2},[null,false],[]]});assert.equal(calls,1);
  });
+ test('dense array identity ignores non-index hooks through completed delivery and cold replay',t=>{
+  const path=fixture(t);let reads=0,calls=0;
+  const fail=()=>{reads++;throw Error('unexpected_array_hook')};
+  const decorate=()=>{
+   const values=[{a:1},[null,false]];
+   for(const array of [values,values[1]]){
+    for(const key of ['toJSON','map','constructor',Symbol.iterator,'extra'])
+     Object.defineProperty(array,key,{get:fail});
+    Object.freeze(array);
+   }
+   return values;
+  };
+  const opts={initial:{},authorize:()=>true,verifyReceipt:()=>true,
+   transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true,values:args.values}}};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const plain=[{a:1},[null,false]];
+  const command={id:'array-hooks',kind:'array',expectedRevision:0,args:{values:decorate()}};
+  const result={ok:true,values:plain};
+  assert.deepEqual(s.execute(actor,command),{ok:true,result,revision:1});
+  const [event]=s.pending();
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  const rows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(table=>
+    db.prepare('SELECT * FROM '+table+' ORDER BY id').all())}finally{db.close()}
+  };
+  const before=rows();
+  cleanup.get(t).pop().close();
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  for(const values of [plain,decorate()])
+   assert.deepEqual(reopened.execute(actor,{...command,args:{values}}),{ok:true,replayed:true,result,revision:1});
+  for(const values of [[{a:1},[null,true]],[{a:1},[null,false],null],[{a:1}],[{a:2},[null,false]]])
+   assert.deepEqual(reopened.execute(actor,{...command,args:{values}}),{ok:false,reason:'id_conflict'});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(reads,0);assert.equal(calls,1);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:plain}});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(rows(),before);
+ });
  for(const target of ['state','result'])test('sparse transition '+target+' rolls back durable writes',t=>{
   const path=fixture(t);let malformed=true;
   const opts={initial:{values:[]},authorize:()=>true,transition:state=>{
