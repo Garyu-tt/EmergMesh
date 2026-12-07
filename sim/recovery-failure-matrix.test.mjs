@@ -193,3 +193,32 @@ test('dependency and process cross-product is bounded and validates the switch',
  assert.ok(pairs.every(x=>x.operator.length===31&&x.agent.length===0&&!x.operator.includes(x.failedGateway)));
  for(const value of [1,'true',null,{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainGatewayFailures:value}),/invalid_fixture/);
 });
+
+test('non-host dependency pairs are opt-in and preserve role-specific paths',()=>{
+ const f={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),
+  {id:'power',kind:'power'},{id:'dns',kind:'dns'},{id:'net',kind:'network'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],
+  gateways:[{id:'g1',host:'h1',dependencies:['h1','power'],operator:true,agent:false},
+   {id:'g2',host:'h2',dependencies:['h2','dns'],operator:false,agent:true},
+   {id:'g3',host:'h3',dependencies:['h3','net'],operator:true,agent:true}]};
+ const options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true};
+ const before=structuredClone(f),base=rehearseRecoveryAccess(f,options);
+ const rows=rehearseRecoveryAccess(f,{...options,includeDomainPairFailures:true});
+ assert.deepEqual(rows.slice(0,base.length),base);
+ assert.deepEqual(rows.slice(base.length),[
+  {failed:['core','dns','net','vault'],operator:['g1'],agent:[]},
+  {failed:['core','dns','power','vault'],operator:['g3'],agent:['g3']},
+  {failed:['core','net','power','vault'],operator:[],agent:['g2']}]);
+ assert.deepEqual(f,before);
+ f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,{...options,includeDomainPairFailures:true}),rows);
+ for(const value of [null,1,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainPairFailures:value}),/invalid_fixture/);
+});
+test('dependency pair ceiling is 1830 distinct unordered rows',()=>{
+ const f={domains:['h1','h2','h3'].map(id=>({id,kind:'host'})),gateways:[]};
+ for(let i=0;i<61;i++)f.domains.push({id:'d'+i,kind:'network'});
+ const base=rehearseRecoveryAccess(f);
+ const pairs=rehearseRecoveryAccess(f,{includeDomainPairFailures:true}).slice(base.length);
+ assert.equal(pairs.length,1830);
+ assert.equal(new Set(pairs.map(row=>JSON.stringify(row.failed))).size,1830);
+ assert.ok(pairs.every(row=>row.failed.length===2&&row.operator.length===0&&row.agent.length===0));
+});
