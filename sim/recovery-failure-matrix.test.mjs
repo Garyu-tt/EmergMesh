@@ -101,3 +101,46 @@ test('combined rows are independently opt-in, bounded and preserve forbidden dep
  f.gateways=[];assert.deepEqual(rehearseRecoveryAccess(f,{includeHostGatewayFailures:true}),rehearseRecoveryAccess(f));
  assert.throws(()=>rehearseRecoveryAccess(f,{includeHostGatewayFailures:1}),/invalid_fixture/);
 });
+
+test('host and non-host dependency pairs preserve existing scenarios and isolate remaining paths',()=>{
+ const f=fixture();
+ f.domains.push({id:'dns',kind:'dns'},{id:'power',kind:'power'});
+ f.gateways[0].dependencies=['h1','power'];f.gateways[1].dependencies=['h2','dns'];f.gateways[2].dependencies=['h3','isp'];
+ const options={includeGatewayFailures:true,includeHostGatewayFailures:true};
+ const baseline=rehearseRecoveryAccess(f,options);
+ const all=rehearseRecoveryAccess(f,{...options,includeHostDomainFailures:true});
+ assert.deepEqual(all.slice(0,baseline.length),baseline);
+ const combined=all.slice(baseline.length);
+ assert.equal(combined.length,9);
+ assert.deepEqual(combined.map(r=>r.failed.filter(id=>id!=='core'&&id!=='vault')),[
+  ['dns','h1'],['h1','isp'],['h1','power'],['dns','h2'],['h2','isp'],['h2','power'],['dns','h3'],['h3','isp'],['h3','power']
+ ]);
+ const get=(h,d)=>combined.find(r=>r.failed.includes(h)&&r.failed.includes(d));
+ assert.deepEqual(get('h1','dns'),{failed:['core','dns','h1','vault'],operator:[],agent:['g3']});
+ assert.deepEqual(get('h1','isp'),{failed:['core','h1','isp','vault'],operator:['g2'],agent:[]});
+ for(const h of ['h1','h2','h3'])for(const d of ['dns','isp','power']){
+  const host=row(baseline,h),domain=row(baseline,d),pair=get(h,d);
+  assert.deepEqual(pair.operator,host.operator.filter(id=>domain.operator.includes(id)));
+  assert.deepEqual(pair.agent,host.agent.filter(id=>domain.agent.includes(id)));
+  assert.equal(Object.hasOwn(pair,'failedGateway'),false);
+ }
+ const before=structuredClone(f);
+ assert.deepEqual(rehearseRecoveryAccess(f,{...options,includeHostDomainFailures:true}),all);
+ assert.deepEqual(f,before);
+ f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,{...options,includeHostDomainFailures:true}),all);
+});
+test('host/domain combinations are independent, bounded and never restore forbidden paths',()=>{
+ const f=gatewayFixture();
+ f.domains.push({id:'network',kind:'network'});
+ const baseline=rehearseRecoveryAccess(f);
+ const rows=rehearseRecoveryAccess(f,{includeHostDomainFailures:true});
+ assert.deepEqual(rows.slice(0,baseline.length),baseline);
+ assert.equal(rows.length,baseline.length+3);
+ assert.ok(rows.every(r=>!r.operator.includes('blocked')&&!r.agent.includes('blocked')));
+ assert.throws(()=>rehearseRecoveryAccess(f,{includeHostDomainFailures:1}),/invalid_fixture/);
+ f.gateways=[];f.domains=['h1','h2','h3'].map(id=>({id,kind:'host'}));
+ assert.deepEqual(rehearseRecoveryAccess(f,{includeHostDomainFailures:true}),rehearseRecoveryAccess(f));
+ f.domains.push(...Array.from({length:61},(_,i)=>({id:'d'+i,kind:'other'})));
+ assert.equal(rehearseRecoveryAccess(f,{includeHostDomainFailures:true}).length,rehearseRecoveryAccess(f).length+183);
+});
