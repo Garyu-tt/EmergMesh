@@ -89,6 +89,48 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('non-JSON array own fields in trusted state and result roll back durably',t=>{
+  const path=fixture(t);let reads=0,mode=null,make=null;
+  const options={...handlers,transition:(state,kind,args)=>{
+   const result=handlers.transition(state,kind,args);
+   if(result.ok&&mode==='state')state.values=make();
+   if(result.ok&&mode==='result')result.values=make();
+   return result;
+  }};
+  const factories=[
+   ()=>Object.assign([1],{extra:2}),
+   ()=>Object.defineProperty([1],'hidden',{value:2}),
+   ()=>Object.assign([1],{[Symbol('extra')]:2}),
+   ()=>Object.defineProperty([1],'extra',{get(){reads++;return 2}}),
+   ()=>Object.assign(Array(1),{extra:2}),
+   ()=>Object.assign([1],{'01':2})
+  ];
+  const rows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all())}
+   finally{db.close()}
+  };
+  let s=new ControlStore(path,options);
+  try{
+   assert.equal(s.execute(actor,req()).ok,true);
+   const before=rows();
+   const next={...req('next',1),args:{...req().args,epoch:2,target:'n3'}};
+   for(const location of ['state','result'])for(const factory of factories){
+    mode=location;make=factory;
+    assert.throws(()=>s.execute(actor,next),/invalid_json/);
+    assert.equal(reads,0);assert.deepEqual(rows(),before);
+   }
+  }finally{s.close()}
+  mode=null;
+  s=new ControlStore(path,options);
+  try{
+   assert.equal(s.execute(actor,req()).replayed,true);
+   const next={...req('next',1),args:{...req().args,epoch:2,target:'n3'}};
+   assert.equal(s.execute(actor,next).ok,true);
+   assert.equal(s.execute(actor,next).replayed,true);
+   assert.equal(s.snapshot().revision,2);
+  }finally{s.close()}
+ });
  test('non-JSON array own fields cannot alias a valid durable replay',t=>{
   const path=fixture(t);let reads=0,policies=0;
   const options={...handlers,authorize:(...args)=>{policies++;return handlers.authorize(...args)}};
