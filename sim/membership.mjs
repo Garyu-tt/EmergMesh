@@ -45,7 +45,18 @@ function schedule(p,w){
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
 
-function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.nodes.find(n=>n.id===target);if(!canAdvance(p)||!p.quorum||!w||!n||w.node===target||!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch>=Number.MAX_SAFE_INTEGER||!eligible(p,w,n)||proof?.workload!==id||proof?.source!==w.node||proof?.epoch!==w.epoch||proof?.sourceStopped!==true||proof?.stateVerified!==true)return false;w.node=target;w.epoch++;p.revision++;return true}
+// A relocation proof must contain its own data fields, never inherited
+// confirmations or accessor-produced values.
+function ownProofMatches(proof,expected){
+ if(!proof||typeof proof!=="object"||Array.isArray(proof))return false;
+ for(const [key,value] of Object.entries(expected)){
+  const field=Object.getOwnPropertyDescriptor(proof,key);
+  if(!field||!Object.hasOwn(field,"value")||field.value!==value)return false;
+ }
+ return true;
+}
+
+function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.nodes.find(n=>n.id===target);if(!canAdvance(p)||!p.quorum||!w||!n||w.node===target||!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch>=Number.MAX_SAFE_INTEGER||!eligible(p,w,n)||!ownProofMatches(proof,{workload:id,source:w.node,epoch:w.epoch,sourceStopped:true,stateVerified:true}))return false;w.node=target;w.epoch++;p.revision++;return true}
 
 function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||!p.quorum||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
@@ -211,6 +222,28 @@ function runMembershipTests(){
   check("own indexed scope used for initial placement",schedule(q,{...w(80),requires:Object.freeze(["kvm"]),allowedDomains:valid})==="node-80");
   const item=q.workloads[0],placed=JSON.stringify(q);
   check("own indexed scope retained on migration",item.allowedDomains.join(",")==="domain-80"&&!move(q,item.id,"node-81",{workload:item.id,source:item.node,epoch:item.epoch,sourceStopped:true,stateVerified:true})&&JSON.stringify(q)===placed);
+ }
+
+ // Relocation authorization must not execute getters or trust prototypes.
+ {
+  const q=createPool();
+  for(const i of [90,91])check("proof fixture node "+i,invite(q,"ticket-"+i,["compute"],100)&&join(q,req(i),1)&&ready(q,"node-"+i,{checksPassed:true,identity:"key-"+i}));
+  check("proof fixture placement",schedule(q,w(90))==="node-90");
+  const entry=q.workloads[0],expected={workload:entry.id,source:entry.node,epoch:entry.epoch,sourceStopped:true,stateVerified:true};
+  const before=JSON.stringify(q);
+  for(const key of Object.keys(expected)){
+   const inherited=Object.assign(Object.create({[key]:expected[key]}),expected);delete inherited[key];
+   check("inherited relocation proof "+key,!move(q,entry.id,"node-91",inherited)&&JSON.stringify(q)===before);
+   let reads=0;
+   const accessor={...expected};Object.defineProperty(accessor,key,{get(){reads++;return expected[key]}});
+   check("accessor relocation proof "+key,!move(q,entry.id,"node-91",accessor)&&reads===0&&JSON.stringify(q)===before);
+   const missing={...expected};delete missing[key];
+   check("missing relocation proof "+key,!move(q,entry.id,"node-91",missing)&&JSON.stringify(q)===before);
+  }
+  const valid=Object.create(null);
+  for(const [key,value] of Object.entries(expected))Object.defineProperty(valid,key,{value});
+  const revision=q.revision;
+  check("frozen own relocation proof accepted",move(q,entry.id,"node-91",Object.freeze(valid))&&entry.node==="node-91"&&entry.epoch===2&&q.revision===revision+1);
  }
  return tests
 }
