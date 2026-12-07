@@ -269,3 +269,20 @@ test('dependency pairs are bounded, unique, independently opt-in and strictly bo
  }
  for(const value of [1,'true',null,{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainPairFailures:value}),/invalid_fixture/);
 });
+
+test('recovery options reject misspellings, inheritance and accessors instead of omitting scenarios',()=>{
+ const f={domains:['h1','h2','h3'].map(id=>({id,kind:'host'})),gateways:[{id:'g1',host:'h1',dependencies:['h1'],operator:true,agent:true}]};
+ const defaultRows=rehearseRecoveryAccess(f);
+ assert.deepEqual(rehearseRecoveryAccess(f,{}),defaultRows);
+ assert.deepEqual(rehearseRecoveryAccess(f,Object.create(null)),defaultRows);
+ const enabled=Object.assign(Object.create(null),{includeGatewayFailures:true});
+ assert.deepEqual(rehearseRecoveryAccess(f,enabled),rehearseRecoveryAccess(f,{includeGatewayFailures:true}));
+ assert.equal(rehearseRecoveryAccess(f,enabled).length,defaultRows.length+1);
+ let getterCalls=0;
+ const accessor={get includeGatewayFailures(){getterCalls++;return true;}};
+ for(const bad of [null,false,1,'true',[],{includeGatewayFailure:true},{includeGatewayFailures:undefined},
+  {includeDomainPairFailures:0},{[Symbol('flag')]:true},Object.create({includeGatewayFailures:true}),accessor]){
+  assert.throws(()=>rehearseRecoveryAccess(f,bad),/invalid_fixture/);
+ }
+ assert.equal(getterCalls,0);
+});
