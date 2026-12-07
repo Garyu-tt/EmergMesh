@@ -141,7 +141,7 @@ test('checks literal dependency edges separated by lexical comments',t=>{
 // Contract: check decoded standard quoted literals without executing source.
 test('checks escaped and mixed-quote literal module names',t=>{
  const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
- for(const [code,allowed] of [["import '../\\u0073im/model.mjs';",false],["import '../\\x73im/model.mjs';",false],["require('../\\u{73}im/model.mjs');",false],["import \"./helper's.test.mjs\";",false],["import './helper\"s.test.mjs';",false],["import '\\u002e\\u002e/sim/model.mjs';",false],["import '../s\\\nim/model.mjs';",false],["import /*c*/ '../\\x73im/model.mjs';",false],["import './\\u0068elper.mjs';",true],["import \"./helper's.mjs\";",true],["import './helper\"s.mjs';",true],["require('./\\x68elper.mjs');",true]]){
+ for(const [code,allowed] of [["import '../\\u0073im/model.mjs';",false],["import '../\\x73im/model.mjs';",false],["require('../\\u{73}im/model.mjs');",false],["import \"./helper's.test.mjs\";",false],["import './helper\"s.test.mjs';",false],["import '\\u002e\\u002e/sim/model.mjs';",false],["import '../s\\\nim/model.mjs';",false],["import /*c*/ '../\\x73im/model.mjs';",false],["import './\\u0068elper.mjs';",true],["import \"./helper's.mjs\";",true],["import './helper\"s.mjs';",true],["require('./\\x68elper.mjs');",true],["require('../\\u{00000073}im/model.mjs');",false],["import '../s\\\r\nim/model.mjs';",false],["import './he\\\r\nlper.mjs';",true]]){
   f.source('core/store.mjs',code);
   const result=f.run();
   if(allowed)assert.equal(result.status,0,result.stderr);else rejected(result,/Forbidden production dependencies/);
