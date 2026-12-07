@@ -11,6 +11,11 @@ function ingest(s,e){
 }
 
 function propose(s,id,p){
+ const fields=["id","tenant","target","action","risk","epoch"];
+ if(!p||typeof p!=="object"||Array.isArray(p))return false;
+ const data=Object.getOwnPropertyDescriptors(p);
+ if(fields.some(k=>!Object.hasOwn(data,k)||!Object.hasOwn(data[k],"value")||!data[k].enumerable))return false;
+ p=Object.fromEntries(fields.map(k=>[k,data[k].value]));
  const i=s.incidents.find(x=>x.id===id);
  if(!i||!["detected","diagnosed","retry"].includes(i.state)||!p||!nonemptyString(p.id)||s.plans.some(x=>x.id===p.id)||p.tenant!==i.tenant||p.target!==i.target||!nonemptyString(p.action)||!["diagnostic","reversible","disruptive"].includes(p.risk)||!Number.isSafeInteger(p.epoch)||p.epoch<1)return false;
  s.plans.push({...p,incident:id,state:"proposed"});i.state="planned";return true;
@@ -172,6 +177,19 @@ function runAutopilotTests(){
   const before=JSON.stringify(q),last=risk==="diagnostic"?21:22;
   check("backdated retry denied without mutation",admit(q,"next",{...env,now:last-1,approved:true}).reason==="authority"&&JSON.stringify(q)===before);
   check("same-time retry accepted",admit(q,"next",{...env,now:last,approved:true}).ok);
+ }
+ // Required plan fields must be own enumerable data, captured before state changes.
+ for(const field of ["id","tenant","target","action","risk","epoch"]){
+  for(const shape of ["inherited","hidden","getter"]){
+   const q=createIncidentState(),iid=ingest(q,e),candidate={...p};
+   const value=candidate[field];delete candidate[field];let calls=0;
+   if(shape==="inherited")Object.setPrototypeOf(candidate,{[field]:value});
+   else if(shape==="hidden")Object.defineProperty(candidate,field,{value,enumerable:false});
+   else Object.defineProperty(candidate,field,{enumerable:true,get(){calls++;return value}});
+   const before=JSON.stringify(q);
+   check("plan refuses "+shape+" "+field,!propose(q,iid,candidate)&&calls===0&&JSON.stringify(q)===before);
+   check("clean retry after "+shape+" "+field,propose(q,iid,p)&&admit(q,p.id,env).ok);
+  }
  }
  return tests;
 }
