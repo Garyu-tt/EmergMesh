@@ -183,3 +183,16 @@ test('preflight rejects unusable tar despite a valid version on Linux',{skip:pro
  assert.equal(report(run([],env),0).tar.ok,true);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('combined real Git and tar probes isolate caller trace and options on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-combined-preflight-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),trace=join(root,'trace.json');
+ mkdirSync(scratch);
+ const env={...process.env,TMPDIR:scratch,GIT_TRACE2_EVENT:trace,TAR_OPTIONS:'--not-a-real-option'};
+ const checks=report(fixture(t,process.versions.node)([],env),0);
+ assert.equal(checks.git.ok,true);
+ assert.equal(checks.tar.ok,true);
+ assert.equal(existsSync(trace),false,'Git version probe must not create caller trace');
+ assert.deepEqual(readdirSync(scratch),[]);
+});
