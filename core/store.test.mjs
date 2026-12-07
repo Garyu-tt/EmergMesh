@@ -909,6 +909,34 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
  });
+ // A fresh policy must return literal true, even on completed replay.
+ for(const label of ['false','number','string','boxed','thenable','revoked','throw'])for(const completed of [false,true])test('replay refuses synchronous policy '+label+' with '+(completed?'completed':'pending')+' delivery',t=>{
+  const path=fixture(t),initial=use(t,path);
+  assert.equal(initial.execute(actor,req()).revision,1);
+  if(completed){
+   assert.deepEqual(initial.reserveDelivery(event,'consumer'),{ok:true,state:'reserved'});
+   assert.deepEqual(initial.finishDelivery(event,'consumer',receipt),{ok:true,replayed:false});
+  }
+  const db=inspect(t,path),rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows(),snapshot=initial.snapshot(),pending=initial.pending();
+  let calls=0,transitions=0,reads=0,allow=false;
+  const revoked=Proxy.revocable({},{});revoked.revoke();
+  const bad={get then(){reads++;throw Error('unexpected then getter')}};
+  const s=new ControlStore(path,{...handlers,authorize:(subject,command,state)=>{
+   calls++;assert.equal(state.workspaces.w.owner,'n2');
+   state.workspaces.w.owner='corrupt';
+   if(allow)return true;
+   if(label==='throw')throw Error('policy stopped');
+   return {false:false,number:1,string:'true',boxed:new Boolean(true),thenable:bad,revoked:revoked.proxy}[label];
+  },transition:()=>{transitions++;throw Error('unexpected transition')}});
+  cleanup.get(t).push(s);
+  if(label==='throw')assert.throws(()=>s.execute(actor,req()),/policy stopped/);
+  else assert.deepEqual(s.execute(actor,req()),{ok:false,reason:'authorization'});
+  assert.equal(calls,1);assert.equal(transitions,0);assert.equal(reads,0);
+  assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),snapshot);assert.deepEqual(s.pending(),pending);
+  allow=true;assert.equal(s.execute(actor,req()).replayed,true);
+  assert.equal(calls,2);assert.equal(transitions,0);assert.deepEqual(rows(),before);
+ });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
