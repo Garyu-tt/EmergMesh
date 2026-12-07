@@ -85,3 +85,27 @@ test('completion refuses inconsistent persisted receipt or event after either UP
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reservation verifies the durable claim before reporting success',async t=>{
+ const faults=[
+  ['BEFORE','SELECT RAISE(IGNORE)'],
+  ['AFTER',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['AFTER',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+  ['AFTER',"UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id"],
+  ['AFTER',"UPDATE delivery_receipts SET receipt_digest='"+'a'.repeat(64)+"' WHERE id=NEW.id"],
+  ['AFTER',"UPDATE outbox SET delivered=1 WHERE id=NEW.id"],
+  ['AFTER',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"],
+ ];
+ for(const [timing,sql] of faults)await t.test(sql,t=>{
+   const db=fixture(t);
+   const rows=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+   const before=rows();
+   db.exec('CREATE TRIGGER bad_claim '+timing+" INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN "+sql+'; END');
+   assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/);
+   assert.deepEqual(rows(),before);
+   db.exec('DROP TRIGGER bad_claim');
+   assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+   assert.equal(db.prepare("SELECT count(*) AS n FROM delivery_receipts WHERE id='second'").get().n,0);
+ });
+});
