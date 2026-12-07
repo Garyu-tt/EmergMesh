@@ -111,3 +111,31 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI accepts exactly one leading UTF-8 BOM, not alternate encodings or misplaced BOMs',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-bom-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const valid=JSON.stringify({...record(),diagnostic:'inside \ufeff string'});
+ const plain=Buffer.from(valid),bom=Buffer.from([0xef,0xbb,0xbf]);
+ const le=Buffer.from(valid,'utf16le'),be=Buffer.from(le).swap16();
+ writeFileSync(side,'0\r\n');
+ const cases=[
+  [plain,0],[Buffer.concat([bom,plain]),0],
+  [Buffer.concat([bom,bom,plain]),1],
+  [Buffer.concat([Buffer.from(' '),bom,plain]),1],
+  [Buffer.concat([plain,bom]),1],
+  [Buffer.concat([Buffer.from([0xff,0xfe]),le]),1],
+  [Buffer.concat([Buffer.from([0xfe,0xff]),be]),1],
+  [Buffer.concat([bom,plain,bom]),1],
+ ];
+ for(const [bytes,status] of cases){
+  writeFileSync(file,bytes);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,status,result.stderr);
+  if(status===0)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/Saved lab report not accepted/);}
+  assert.deepEqual(readFileSync(file),bytes);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
