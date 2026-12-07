@@ -81,6 +81,31 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // Canonical request identity: record key order is insignificant, array order
+ // and tenant/kind/value are not. Historical replay never calls the transition.
+ const identityStore=createStore({counter:0});
+ const original={id:"identity",tenant:"t1",actor:"operator",kind:"test",expectedRevision:0,
+  args:{outer:{b:2,a:1},array:[1,2]}};
+ let calls=0;
+ const applyIdentity=state=>{calls++;state.counter++;return {ok:true,count:state.counter}};
+ const plan=prepare(identityStore,original,applyIdentity);
+ const equivalent={...original,args:{array:[1,2],outer:{a:1,b:2}}};
+ const equivalentPlan=prepare(identityStore,equivalent,applyIdentity);
+ check("canonical record ordering gives identical prepared fingerprints",plan.ok&&equivalentPlan.ok&&plan.fingerprint===equivalentPlan.fingerprint);
+ check("canonical identity commits exactly once",commit(identityStore,plan).ok&&identityStore.revision===1);
+ const snapshot=copy(identityStore);
+ const replay=prepare(identityStore,{...equivalent,expectedRevision:1},applyIdentity);
+ check("reordered record historical replay bypasses transition",replay.ok&&replay.replayed&&replay.result.count===1&&calls===2);
+ check("equivalent competing plan replays instead of changing revision",commit(identityStore,equivalentPlan).replayed===true);
+ for(const [name,changed] of [
+  ["array order",{args:{...original.args,array:[2,1]}}],
+  ["nested value",{args:{...original.args,outer:{a:1,b:3}}}],
+  ["tenant",{tenant:"t2"}],["kind",{kind:"other"}]
+ ]){
+  check("canonical identity rejects changed "+name,prepare(identityStore,{...original,...changed},applyIdentity).reason==="id_conflict");
+ }
+ check("all canonical identity replays preserve store and transition count",JSON.stringify(identityStore)===JSON.stringify(snapshot)&&calls===2);
  return tests;
 }
 
