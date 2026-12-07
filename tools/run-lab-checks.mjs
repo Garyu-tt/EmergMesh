@@ -36,7 +36,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
   // Reject malformed synchronous adapter results before interpreting exit status.
-  if(!result||typeof result!=='object'||!Object.hasOwn(result,'status')||
+  if(!result||typeof result!=='object'||Array.isArray(result)||!Object.hasOwn(result,'status')||
      (result.status===null?!result.error&&!result.signal:!Number.isSafeInteger(result.status)||result.status<0)){
    result={status:null,error:Error('invalid stage result')};
   }
