@@ -302,3 +302,34 @@ else if(args[0]==='init'){
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+for(const [stage,reason,expected] of [
+ ['init','sha256-init-ETIMEDOUT','--version\ninit\n'],
+ ['rev-parse','sha256-format-ETIMEDOUT','--version\ninit\nrev-parse\n']
+])test('Git probe kills stalled '+stage+' and removes partial data',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-timeout-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),bin=join(root,'bin'),calls=join(root,'calls'),term=join(root,'term');
+ mkdirSync(scratch);mkdirSync(bin);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ writeFileSync(join(bin,'git'),`#!${process.execPath}
+const {appendFileSync,mkdirSync,writeFileSync,existsSync}=require('node:fs');
+const {join}=require('node:path');
+const assert=require('node:assert/strict');
+const cmd=process.argv[2],marker=join(process.cwd(),'objects','pack','partial');
+appendFileSync(${JSON.stringify(calls)},cmd+'\\n');
+if(cmd==='--version')console.log('synthetic git version');
+if(cmd==='init'){mkdirSync(join(process.cwd(),'objects','pack'),{recursive:true});writeFileSync(marker,'temporary');}
+if(cmd==='rev-parse'){assert.ok(existsSync(marker));}
+if(cmd===${JSON.stringify(stage)}){
+ process.on('SIGTERM',()=>writeFileSync(${JSON.stringify(term)},''));
+ setTimeout(()=>{},8000);
+}
+`,{mode:0o700});
+ const checks=report(fixture(t,process.versions.node)([],{...process.env,PATH:bin,TMPDIR:scratch}),1);
+ assert.deepEqual(checks.git,{ok:false,version:'synthetic git version',reason});
+ assert.equal(checks.tar.ok,true);assert.equal(checks.sqlite.ok,true);
+ assert.equal(readFileSync(calls,'utf8'),expected);
+ assert.equal(existsSync(term),false);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
