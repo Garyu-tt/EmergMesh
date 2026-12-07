@@ -89,6 +89,52 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('decorated arrays cannot initialize a store or authorize a command',t=>{
+  let reads=0,policies=0;
+  const factories=[
+   ()=>Object.assign([1],{extra:2}),
+   ()=>Object.defineProperty([1],'hidden',{value:2}),
+   ()=>Object.assign([1],{[Symbol('extra')]:2}),
+   ()=>Object.defineProperty([1],'extra',{get(){reads++;return 2}}),
+   ()=>Object.assign(Array(1),{extra:2}),
+   ()=>Object.assign([1],{'01':2})
+  ];
+  const options={...handlers,authorize:(...args)=>{policies++;return handlers.authorize(...args)}};
+  for(const factory of factories){
+   const path=fixture(t);
+   assert.throws(()=>new ControlStore(path,{...options,initial:{...handlers.initial,values:factory()}}),/invalid_json/);
+   const empty=new DatabaseSync(path);
+   try{
+    assert.deepEqual(meta(empty),[0,0]);
+    assert.equal(empty.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   }finally{empty.close()}
+   const s=new ControlStore(path,{...options,initial:{...handlers.initial,values:Object.freeze([1])}});
+   const rows=()=>{
+    const db=new DatabaseSync(path,{readOnly:true});
+    try{return ['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all())}
+    finally{db.close()}
+   };
+   const valid={...actor,values:Object.freeze([1])};
+   const invalid=()=>({...actor,values:factory()});
+   try{
+    const before=rows(),calls=policies;
+    assert.deepEqual(s.execute(invalid(),req()),{ok:false,reason:'invalid'});
+    assert.equal(policies,calls);assert.deepEqual(rows(),before);
+    assert.equal(s.execute(valid,req()).ok,true);
+    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+    assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   }finally{s.close()}
+   const prior=rows(),calls=policies;
+   const reopened=new ControlStore(path,options);
+   try{
+    assert.deepEqual(reopened.execute(invalid(),req()),{ok:false,reason:'invalid'});
+    assert.equal(policies,calls);assert.deepEqual(rows(),prior);
+    assert.equal(reopened.execute(valid,req()).replayed,true);
+    assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+    assert.deepEqual(rows(),prior);assert.equal(reads,0);
+   }finally{reopened.close()}
+  }
+ });
  test('non-JSON array own fields in trusted state and result roll back durably',t=>{
   const path=fixture(t);let reads=0,mode=null,make=null;
   const options={...handlers,transition:(state,kind,args)=>{
