@@ -89,6 +89,35 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('JSON value types remain distinct across cold replay',t=>{
+  const path=fixture(t);let transitions=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   transitions++;state.last=args.value;return {ok:true,value:args.value};
+  }};
+  const values=[null,false,true,0,1,'0','1','false','true','null','',[],{},[0],{v:0}];
+  const command=(i,value)=>({id:'json-type-'+i,kind:'save',expectedRevision:i,args:{value}});
+  const expected=(i)=>({ok:true,result:{ok:true,value:values[i]},revision:i+1});
+  const s=new ControlStore(path,opts);
+  try{
+   for(let i=0;i<values.length;i++)assert.deepEqual(s.execute(actor,command(i,values[i])),expected(i));
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();let conflicts=0;
+  for(let i=0;i<values.length;i++){
+   assert.deepEqual(reopened.execute(actor,command(i,values[i])),{...expected(i),replayed:true});
+   for(let j=0;j<values.length;j++)if(j!==i){
+    assert.deepEqual(reopened.execute(actor,command(i,values[j])),{ok:false,reason:'id_conflict'});
+    conflicts++;
+   }
+  }
+  // JSON normalizes negative zero, rather than inventing a separate identity.
+  assert.deepEqual(reopened.execute(actor,command(3,-0)),{...expected(3),replayed:true});
+  assert.equal(conflicts,210);assert.equal(transitions,values.length);
+  assert.deepEqual(rows(),before);
+  assert.deepEqual(reopened.snapshot(),{revision:values.length,state:{last:values.at(-1)}});
+ });
  test('nested array order remains part of replay identity after cold reopen',t=>{
   const path=fixture(t);let transitions=0;
   const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
