@@ -156,3 +156,34 @@ test('host-domain cross-product is bounded and excludes permanently unavailable 
  assert.ok(rows.every(x=>x.operator.length===0&&x.agent.length===0));
  for(const invalid of [1,null,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeHostDomainFailures:invalid}),/invalid_fixture/);
 });
+
+test('dependency plus gateway failures are opt-in, bounded and respect separate namespaces',()=>{
+ const f={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),{id:'shared',kind:'network'},{id:'power',kind:'power'},{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}],gateways:[
+ {id:'shared',host:'h1',operator:true,agent:true,dependencies:['h1','power']},
+ {id:'b',host:'h2',operator:true,agent:false,dependencies:['h2','shared']},
+ {id:'c',host:'h3',operator:false,agent:true,dependencies:['h3']},
+ {id:'blocked',host:'h1',operator:true,agent:true,dependencies:['h1','vault']}
+ ]};
+ const before=JSON.stringify(f),oldOptions={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true};
+ const baseline=rehearseRecoveryAccess(f,oldOptions),opts={...oldOptions,includeDomainGatewayFailures:true};
+ const rows=rehearseRecoveryAccess(f,opts),pairs=rows.slice(baseline.length);
+ assert.deepEqual(rows.slice(0,baseline.length),baseline);
+ assert.equal(pairs.length,8);
+ for(const domain of ['power','shared'])for(const g of f.gateways){
+  const failed=['core','vault',domain].sort();
+  const reachable=f.gateways.filter(x=>x.id!==g.id&&!x.dependencies.some(id=>failed.includes(id)));
+  const expected={failed,operator:reachable.filter(x=>x.operator).map(x=>x.id).sort(),agent:reachable.filter(x=>x.agent).map(x=>x.id).sort(),failedGateway:g.id};
+  assert.deepEqual(pairs.find(x=>x.failed.includes(domain)&&x.failedGateway===g.id),expected);
+ }
+ assert.deepEqual(pairs.find(x=>x.failed.includes('shared')&&x.failedGateway==='c').operator,['shared']);
+ assert.equal(JSON.stringify(f),before);
+ assert.deepEqual(rehearseRecoveryAccess({domains:[...f.domains].reverse(),gateways:[...f.gateways].reverse()},opts),rows);
+ assert.deepEqual(rehearseRecoveryAccess(f,{...oldOptions,includeDomainGatewayFailures:false}),baseline);
+ for(const invalid of [null,0,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainGatewayFailures:invalid}),/invalid_fixture/);
+ const large={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),...Array.from({length:61},(_,i)=>({id:'d'+i,kind:'network'}))],gateways:Array.from({length:32},(_,i)=>({id:'g'+i,host:'h1',operator:true,agent:false,dependencies:['h1','d'+i]}))};
+ const ordinary=rehearseRecoveryAccess(large),expanded=rehearseRecoveryAccess(large,{includeDomainGatewayFailures:true});
+ assert.equal(expanded.length-ordinary.length,1952);
+ assert.equal(new Set(expanded.slice(ordinary.length).map(x=>JSON.stringify([x.failed,x.failedGateway]))).size,1952);
+ for(const x of expanded.slice(ordinary.length))assert.ok(!x.operator.includes(x.failedGateway)&&x.agent.length===0);
+ large.gateways=[];assert.deepEqual(rehearseRecoveryAccess(large,{includeDomainGatewayFailures:true}),rehearseRecoveryAccess(large));
+});
