@@ -234,3 +234,33 @@ test('distinct dependency pairs are opt-in, bounded and intersect independent ac
  assert.equal(extra.length,1830);assert.equal(new Set(extra.map(r=>r.failed.join(','))).size,1830);
  for(const value of [1,null,'true'])assert.throws(()=>rehearseRecoveryAccess(f,{includeDomainPairFailures:value}),/invalid_fixture/);
 });
+
+test('two distinct gateway processes can fail independently of their domains',()=>{
+ const f=gatewayFixture();
+ f.gateways.push({id:'vault',host:'h2',operator:true,agent:true,dependencies:['h2']});
+ const options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true,includeDomainPairFailures:true};
+ const before=structuredClone(f),old=rehearseRecoveryAccess(f,options);
+ const rows=rehearseRecoveryAccess(f,{...options,includeGatewayPairFailures:true});
+ assert.deepEqual(rows.slice(0,old.length),old);
+ const pairs=rows.slice(old.length),ids=f.gateways.map(g=>g.id).sort();
+ assert.equal(pairs.length,10);
+ let n=0;
+ for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
+  const failedGateways=[ids[i],ids[j]],baseline=old[0];
+  const expected={failed:baseline.failed,operator:baseline.operator.filter(id=>!failedGateways.includes(id)),agent:baseline.agent.filter(id=>!failedGateways.includes(id)),failedGateways};
+  assert.deepEqual(pairs[n++],expected);
+ }
+ assert.deepEqual(f,before);
+ f.domains.reverse();f.gateways.reverse();
+ assert.deepEqual(rehearseRecoveryAccess(f,{...options,includeGatewayPairFailures:true}),rows);
+ for(const value of [null,0,'true',{}])assert.throws(()=>rehearseRecoveryAccess(f,{includeGatewayPairFailures:value}),/invalid_fixture/);
+ f.gateways=Array.from({length:32},(_,i)=>({id:'g'+i,host:'h1',operator:true,agent:false,dependencies:['h1']}));
+ const max=rehearseRecoveryAccess(f,{includeGatewayPairFailures:true}).filter(x=>x.failedGateways);
+ assert.equal(max.length,496);
+ assert.equal(new Set(max.map(x=>x.failedGateways.join(','))).size,496);
+ assert.ok(max.every(x=>x.operator.length===30&&x.agent.length===0&&x.failedGateways.every(id=>!x.operator.includes(id))));
+ for(const count of [0,1]){
+  f.gateways=f.gateways.slice(0,count);
+  assert.deepEqual(rehearseRecoveryAccess(f,{includeGatewayPairFailures:true}),rehearseRecoveryAccess(f));
+ }
+});
