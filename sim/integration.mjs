@@ -66,9 +66,9 @@ function relocate(s,id,target,manifest,cache,proof){
 
 function confirmBoot(s,id,e){
  const r=active(s,id),w=s.pool.workloads.find(x=>x.id===id),d=s.access.devices.find(x=>x.id===id),p=s.power.workspaces.find(x=>x.id===id);
- if(!r||!w||!d||!p||e?.verified!==true||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
- if(d.online&&p.status==="running")return true;
- if(d.online||p.status!=="unknown")return false;
+ if(!r||!w||!d||!p||w.tenant!==r.tenant||d.tenant!==r.tenant||p.tenant!==r.tenant||d.epoch!==w.epoch||p.epoch!==w.epoch||p.owner!==w.node||e?.verified!==true||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
+ if(d.online===true&&p.status==="running")return true;
+ if(d.online!==false||p.status!=="unknown")return false;
  d.online=true;p.status="running";emit(s,"workspace.boot_verified",r);return true
 }
 
@@ -130,7 +130,21 @@ function runIntegrationTests(){
  check("old SIP observation invalidated",Sip.health(s.sip,"sip1",13)==="unknown"&&!observeSip(s,{...obs,time:13}));
  check("old boot proof rejected",!confirmBoot(s,"w",{verified:true,node:"n1",epoch:1,tenant:"t1"}));
  check("unverified destination cannot report healthy SIP",!observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
+ // Boot evidence is bound to all four records, not just the current placement.
+ const boot={verified:true,node:"n2",epoch:2,tenant:"t1"};
+ const placement=s.pool.workloads.find(x=>x.id==="w"),device=s.access.devices.find(x=>x.id==="w"),powerRecord=s.power.workspaces.find(x=>x.id==="w");
+ const mismatches=[[placement,"tenant","t2"],[device,"tenant","t2"],[powerRecord,"tenant","t2"],[device,"epoch",1],[powerRecord,"epoch",1],[powerRecord,"owner","n1"],[device,"online",0],[device,"online","false"],[device,"online",null]];
+ for(const [record,key,value] of mismatches){
+  const saved=record[key];record[key]=value;const before=JSON.stringify(s);
+  check("boot refuses mismatched "+key+" "+JSON.stringify(value),!confirmBoot(s,"w",boot)&&JSON.stringify(s)===before);
+  record[key]=saved;
+ }
  check("new boot confirmed",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"}));
+ for(const [record,key,value] of [...mismatches,[device,"online","true"]]){
+  const saved=record[key];record[key]=value;const before=JSON.stringify(s);
+  check("boot replay refuses mismatched "+key+" "+JSON.stringify(value),!confirmBoot(s,"w",boot)&&JSON.stringify(s)===before);
+  record[key]=saved;
+ }
  check("boot replay is idempotent",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"})&&s.events.filter(e=>e.type==="workspace.boot_verified").length===1);
  check("new SIP observation accepted",observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
  const user={valid:true,id:"u",tenant:"t1",capabilities:["workspace.power.restart"]},powerReq={id:"restart1",workspace:"w",action:"restart"},pe={now:20,localAvailable:true,policyFresh:true,storageAvailable:true,owner:"n2",epoch:2,bootGuardValid:true,currentOwnerGrant:true};
