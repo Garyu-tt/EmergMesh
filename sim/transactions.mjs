@@ -81,6 +81,26 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ // A failed transition must not publish even if it mutated its private copy.
+ const rejectedStore=createStore({nested:{value:1}});
+ const rejectedRequest={id:"refused",tenant:"t1",actor:"operator",kind:"update",args:{},expectedRevision:0};
+ const before=JSON.stringify(rejectedStore);
+ const failures=[
+  ["explicit refusal","rejected",state=>{state.nested.value=9;return {ok:false}}],
+  ["missing result","rejected",state=>{state.nested.value=9;return undefined}],
+  ["nonboolean success","rejected",state=>{state.nested.value=9;return {ok:1}}],
+  ["nonfinite state","transition_failed",state=>{state.nested.value=Infinity;return {ok:true}}],
+  ["nonfinite result","transition_failed",state=>{state.nested.value=9;return {ok:true,value:NaN}}],
+  ["throw after mutation","transition_failed",state=>{state.nested.value=9;throw Error("fault")}]
+ ];
+ for(const [label,reason,transition] of failures){
+  const plan=prepare(rejectedStore,rejectedRequest,transition);
+  check(label+" rejects with exact reason",!plan.ok&&plan.reason===reason);
+  check(label+" cannot commit",commit(rejectedStore,plan).reason==="invalid_plan");
+  check(label+" preserves whole record",JSON.stringify(rejectedStore)===before);
+ }
+ const good=prepare(rejectedStore,rejectedRequest,state=>{state.nested.value=2;return {ok:true}});
+ check("refused ID can be retried",commit(rejectedStore,good).ok&&rejectedStore.revision===1&&rejectedStore.state.nested.value===2&&rejectedStore.operations.length===1&&rejectedStore.outbox.length===1);
  return tests;
 }
 
