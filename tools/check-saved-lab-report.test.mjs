@@ -142,3 +142,22 @@ test('requires own data fields for report and stages without running accessors',
  const b=record(),s=b.stages[0];delete b.stages[0];Object.setPrototypeOf(b.stages,{0:s});
  assert.throws(()=>checkReport(b,pin));
 });
+
+test('refuses proxy containers without invoking traps at any evidence position',()=>{
+ const valid=record();
+ for(const stage of valid.stages)Object.freeze(stage);
+ Object.freeze(valid.stages);Object.freeze(valid);
+ assert.deepEqual(checkReport(valid,pin),{ok:true,node:pin,passedStages:7});
+ for(const location of [-2,-1,0,1,2,3,4,5,6])for(const kind of ['transparent','counting','revoked']){
+  const r=record();let traps=0;
+  const target=location===-2?r:location===-1?r.stages:r.stages[location];
+  const handler={get(t,k,v){traps++;return Reflect.get(t,k,v)},getOwnPropertyDescriptor(t,k){traps++;return Reflect.getOwnPropertyDescriptor(t,k)}};
+  let proxy;
+  if(kind==='revoked'){const pair=Proxy.revocable(target,handler);proxy=pair.proxy;pair.revoke()}
+  else proxy=new Proxy(target,kind==='transparent'?{}:handler);
+  let input=r;
+  if(location===-2)input=proxy;else if(location===-1)r.stages=proxy;else r.stages[location]=proxy;
+  assert.throws(()=>checkReport(input,pin),/expected a version-1|report does not cover|expected passed stage/);
+  assert.equal(traps,0);
+ }
+});
