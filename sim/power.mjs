@@ -36,6 +36,23 @@ function runPowerTests(){
  const u2={...u,id:"u2",tenant:"t2"},r2={id:"c",workspace:"w2",action:"restart"},e2={...e,owner:"n2"};
  check("movable restart requires grant",!requestPower(s,u2,r2,e2).ok);
  check("movable restart with grant",requestPower(s,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+ // A queued action and its cooldown belong to the workspace, not the owner or tenant.
+ for(const sameTenant of [false,true])for(const sameOwner of [false,true]){
+  const fresh=powerState(),w=fresh.workspaces[1];
+  if(sameTenant)w.tenant=u.tenant;
+  if(sameOwner)w.owner=e.owner;
+  const second={...u,id:"u2",tenant:w.tenant},secondEnv={...e,owner:w.owner,currentOwnerGrant:true};
+  const other={id:"other",workspace:w.id,action:"restart"};
+  check("first workspace queued",requestPower(fresh,u,r,e).status==="queued");
+  check("other workspace queued independently",requestPower(fresh,second,other,secondEnv).status==="queued");
+  check("both requests present",fresh.requests.length===2);
+  fresh.requests[0].status="succeeded";
+  const before=JSON.stringify(fresh);
+  check("first workspace cooldown",requestPower(fresh,u,{...r,id:"first-next"},{...e,now:159}).reason==="cooldown"&&JSON.stringify(fresh)===before);
+  check("other workspace still busy",requestPower(fresh,second,{...other,id:"other-next"},{...secondEnv,now:161}).reason==="busy"&&JSON.stringify(fresh)===before);
+  check("first workspace resumes despite other queue",requestPower(fresh,u,{...r,id:"first-next"},{...e,now:160}).status==="queued");
+  check("other request remains intact",fresh.requests.length===3&&fresh.requests[1].id==="other"&&fresh.requests[1].status==="queued");
+ }
  return tests;
 }
 
