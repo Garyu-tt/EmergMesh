@@ -241,3 +241,35 @@ test('mutated stage arguments cannot alter the next offline acceptance run',()=>
   assert.deepEqual(retry,baseline);
  }
 });
+
+test('every gate fails closed for each failure category and a subsequent run starts fresh',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const budgets=[60000,60000,60000,120000,60000,60000,60000];
+ const baseline=[];
+ assert.equal(runAcceptance({runStage:(args,timeout)=>{baseline.push({args:[...args],timeout});return {status:0}},log:()=>{}}),0);
+ const failures=[
+  [{status:23},'exit',23],
+  [{status:null,signal:'SIGTERM'},'signal',1],
+  [{status:null,error:Object.assign(Error('missing'),{code:'ENOENT'})},'launch',1],
+  [{status:null,signal:'SIGKILL',error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},'timeout',1]
+ ];
+ for(const [failure,kind,exitCode] of failures)for(let at=0;at<names.length;at++){
+  let calls=0,tick=0;
+  const reports=[],logs=[],errors=[];
+  const status=runAcceptance({
+   runStage:(args,timeout)=>{assert.equal(timeout,budgets[calls]);args.splice(0,args.length,'synthetic-mutation');return calls++===at?failure:{status:0}},
+   now:()=>tick++,log:x=>logs.push(x),error:x=>errors.push(x),report:x=>reports.push(x)
+  });
+  assert.equal(status,exitCode);assert.equal(calls,at+1);assert.equal(tick,2*calls);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,exitCode);
+  assert.equal(errors.length,1);assert.ok(errors[0].startsWith('FAILED: '+names[at]+' ('));
+  assert.ok(!logs.some(x=>x.startsWith('PASS:')));
+  const expected=names.map((name,i)=>({name,status:i<at?'pass':i===at?'fail':'not_run',timeoutMs:budgets[i],...(i<=at?{durationMs:1}:{}),...(i===at?{failureKind:kind}:{})}));
+  assert.deepEqual(reports[0].stages,expected);
+  let retry,retryIndex=0;
+  assert.equal(runAcceptance({runStage:(args,timeout)=>{assert.deepEqual(args,baseline[retryIndex].args);assert.equal(timeout,baseline[retryIndex++].timeout);return {status:0}},now:()=>tick++,log:()=>{},report:x=>{retry=x}}),0);
+  assert.equal(retryIndex,7);
+  assert.deepEqual(retry.stages,names.map((name,i)=>({name,status:'pass',timeoutMs:budgets[i],durationMs:1})));
+  assert.deepEqual(reports[0].stages,expected);
+ }
+});
