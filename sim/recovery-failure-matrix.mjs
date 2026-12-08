@@ -27,12 +27,23 @@ export function rehearseRecoveryAccess({domains,gateways}, options={}) {
  const seen=new Set();
  const paths=[];
  for(const g of gateways){
-  if(!g||!validId(g.id)||seen.has(g.id)||byId.get(g.host)!=='host'||
-     typeof g.operator!=='boolean'||typeof g.agent!=='boolean'||!Array.isArray(g.dependencies)||
-     g.dependencies.length>64||new Set(g.dependencies).size!==g.dependencies.length||
-     !g.dependencies.includes(g.host)||[...g.dependencies].some(id=>!byId.has(id)))throw Error('invalid_gateway');
-  seen.add(g.id);
-  paths.push({id:g.id,host:g.host,operator:g.operator,agent:g.agent,dependencies:[...g.dependencies]});
+  if(!g)throw Error('invalid_gateway');
+  const {id,host,operator,agent,dependencies}=g;
+  if(!validId(id)||seen.has(id)||byId.get(host)!=='host'||
+     typeof operator!=='boolean'||typeof agent!=='boolean'||!Array.isArray(dependencies)||
+     dependencies.length>64)throw Error('invalid_gateway');
+  // Validate and use the same dense own-data snapshot. Instance includes/iterator
+  // overrides, inherited indices and accessors cannot substitute dependencies.
+  const snapshot=[], unique=new Set(), length=dependencies.length;
+  for(let i=0;i<length;i++){
+   const descriptor=Object.getOwnPropertyDescriptor(dependencies,String(i));
+   if(!descriptor||!Object.hasOwn(descriptor,'value')||!byId.has(descriptor.value)||unique.has(descriptor.value))throw Error('invalid_gateway');
+   unique.add(descriptor.value);
+   snapshot.push(descriptor.value);
+  }
+  if(!unique.has(host))throw Error('invalid_gateway');
+  seen.add(id);
+  paths.push({id,host,operator,agent,dependencies:snapshot});
  }
  paths.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
  const forbidden=[...byId].filter(([,kind])=>kind==='core'||kind==='online-vault').map(([id])=>id).sort();
