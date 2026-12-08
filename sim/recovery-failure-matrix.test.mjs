@@ -456,3 +456,26 @@ test('mixed host, dependency and process outages are independent opt-in',()=>{
  assert.deepEqual(rehearseRecoveryAccess(f,{includeHostDomainGatewayFailures:false}),baseline);
  assert.throws(()=>rehearseRecoveryAccess(f,{includeHostDomainGatewayFailures:'true'}),/invalid_fixture/);
 });
+
+test('gateway dependencies are validated from one dense own-data snapshot',()=>{
+ const refuse=dependencies=>{
+  const f=fixture();f.gateways[0].dependencies=dependencies;
+  assert.throws(()=>rehearseRecoveryAccess(f),/invalid_gateway/);
+ };
+ let called=0;
+ const falseHost=['isp'];falseHost.includes=()=>{called++;return true;};
+ refuse(falseHost);
+ const forged=['isp'];forged[Symbol.iterator]=function*(){called++;yield 'h1';yield 'isp';};
+ refuse(forged);
+ const inherited=['h1',,'isp'];Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{1:'power'}));
+ refuse(inherited);
+ const accessor=['h1','isp'];Object.defineProperty(accessor,'1',{get(){called++;return 'isp';}});
+ refuse(accessor);
+ const f=fixture(),expected=rehearseRecoveryAccess(f,{includeHostDomainGatewayFailures:true});
+ const valid=['h1','isp'];
+ valid.includes=()=>{called++;throw Error('unexpected includes');};
+ valid[Symbol.iterator]=()=>{called++;throw Error('unexpected iterator');};
+ f.gateways[0].dependencies=valid;
+ assert.deepEqual(rehearseRecoveryAccess(f,{includeHostDomainGatewayFailures:true}),expected);
+ assert.equal(called,0);
+});
