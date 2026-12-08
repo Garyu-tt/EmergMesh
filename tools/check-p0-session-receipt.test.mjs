@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {checkSessionReceipt} from './check-p0-session-receipt.mjs';
+const make=()=>{
+ const candidate='a'.repeat(40),environment='synthetic-lab',workspace='ws-1',session='run-1';
+ const start='2026-01-01T00:00:00.000Z',end='2026-01-01T00:01:00.000Z';
+ const rows=Object.fromEntries(['F','T','M','G','Recovery'].map(g=>[g,{status:'PASS',evidence:[{ref:'synthetic-'+g,candidate,environment,workspace,session,observedAt:start}]}]));
+ return {schemaVersion:1,candidate,environment,workspace,session,start,end,authorizationRef:'synthetic-auth',operator:'operator-1',reviewer:'reviewer-2',rows,sip:{required:false,status:'OUT OF SCOPE',scopeApprovalRef:'synthetic-scope'}};
+};
+const check=r=>checkSessionReceipt(JSON.stringify(r));
+test('a structurally complete synthetic receipt reports all rows PASS, not authorization',()=>assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]}));
+test('a missing or failed gate cannot report all rows PASS',()=>{
+ for(const status of ['FAIL','NOT RUN']){const r=make();r.rows.G={status,evidence:[]};assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});}
+});
+test('each gate requires evidence and an exact identity and time binding',()=>{
+ for(const gate of ['F','T','M','G','Recovery']){
+  const empty=make();empty.rows[gate].evidence=[];assert.equal(check(empty).consistent,false);
+  for(const key of ['candidate','environment','workspace','session','observedAt']){const r=make();r.rows[gate].evidence[0][key]='wrong';assert.equal(check(r).consistent,false,gate+': '+key);}
+ }
+});
+test('reject malformed UTC interval, extra/missing gate, same reviewer, optional whole row',()=>{
+ for(const change of [r=>r.start=r.end,r=>r.start='2026-02-30T00:00:00.000Z',r=>delete r.rows.F,r=>r.rows.Other=r.rows.F,r=>r.reviewer=r.operator,r=>r.rows.M.status='OUT OF SCOPE',r=>r.rows.F.status='NOT RUN',r=>r.candidate='a',r=>r.authorizationRef='']){const r=make();change(r);assert.equal(check(r).consistent,false);}
+});
+test('SIP may be omitted only by explicit scope decision; if required, it must report PASS',()=>{
+ const r=make();delete r.sip.scopeApprovalRef;assert.equal(check(r).consistent,false);
+ r.sip={required:true,status:'NOT RUN',evidence:[]};assert.equal(check(r).allRowsReportedPass,false);
+ r.sip.status='PASS';assert.equal(check(r).consistent,false);
+ r.sip.evidence=r.rows.M.evidence;assert.equal(check(r).allRowsReportedPass,true);
+});
+test('malformed or oversized text never passes',()=>{for(const json of [null,{},'null','{',' '.repeat(65537),'['.repeat(15000)+'0'+']'.repeat(15000)])assert.equal(checkSessionReceipt(json).consistent,false);});
+test('ambiguous duplicate fields and noncanonical text fail closed',()=>{
+ const json=JSON.stringify(make());assert.equal(checkSessionReceipt(json.replace('"schemaVersion":1','"schemaVersion":2,"schemaVersion":1')).consistent,false);
+ assert.equal(checkSessionReceipt(' '+json).consistent,false);
+});
