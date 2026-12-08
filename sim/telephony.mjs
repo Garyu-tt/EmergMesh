@@ -43,9 +43,27 @@ function addAccount(s,a,auth){
  s.accounts.push({...a,revision:1,enabled:true});return true
 }
 
+function observationData(e){
+ if(!e||typeof e!=="object"||types.isProxy(e)||Array.isArray(e))return null;
+ const required=["account","tenant","workspace","revision","verified","time","registration","media","microphone","call"];
+ const keys=Reflect.ownKeys(e),hasPlacement=keys.includes("epoch")||keys.includes("node");
+ const fields=hasPlacement?[...required,"epoch","node"]:required;
+ if(keys.length!==fields.length)return null;
+ const record={};
+ for(const key of fields){
+  const d=Object.getOwnPropertyDescriptor(e,key);
+  if(!d||!d.enumerable||!Object.hasOwn(d,"value"))return null;
+  const value=d.value;
+  if(key==="verified"?value!==true:key==="time"?!Number.isFinite(value):key==="revision"||key==="epoch"?!Number.isSafeInteger(value)||value<1:typeof value!=="string"||!value)return null;
+  record[key]=value;
+ }
+ return record;
+}
+
 function observe(s,e){
+ e=observationData(e);if(!e)return false;
  const a=s.accounts.find(x=>x.id===e?.account);
- if(!a||e.tenant!==a.tenant||e.workspace!==a.workspace||e.revision!==a.revision||e.verified!==true||!Number.isFinite(e.time)||!["registered","auth_failed","unreachable","unregistered","unknown"].includes(e.registration)||!["healthy","failed","unknown"].includes(e.media)||!["ready","failed","unknown"].includes(e.microphone)||!["idle","active","unknown"].includes(e.call))return false;
+ if(!a||a.enabled!==true||e.tenant!==a.tenant||e.workspace!==a.workspace||e.revision!==a.revision||e.verified!==true||!Number.isFinite(e.time)||!["registered","auth_failed","unreachable","unregistered","unknown"].includes(e.registration)||!["healthy","failed","unknown"].includes(e.media)||!["ready","failed","unknown"].includes(e.microphone)||!["idle","active","unknown"].includes(e.call))return false;
  const old=s.observations.find(x=>x.account===a.id);
  if(old&&old.time>=e.time)return false;
  s.observations=s.observations.filter(x=>x.account!==a.id);s.observations.push({...e});return true
@@ -133,7 +151,25 @@ function runSipTests(){
  check("null-prototype own account accepted",addAccount(plain,Object.assign(Object.create(null),a),auth));
  check("duplicate account refused",!addAccount(plain,a,auth));
  check("no account hooks executed",traps===0&&reads===0);
+ // Snapshot evidence before checking identity or persisting it; no input hooks.
+ const obsTrap=()=>{throw Error("unexpected observation hook")};
+ const revokedObs=Proxy.revocable(o,{});revokedObs.revoke();
+ const badObs=[null,42,[],Object.assign([],o),new Proxy(o,{get:obsTrap,ownKeys:obsTrap,getOwnPropertyDescriptor:obsTrap}),revokedObs.proxy,{...o,extra:1},{...o,[Symbol("extra")]:1},{...o,epoch:1,node:undefined}];
+ for(const key of Object.keys(o)){
+  const missing={...o};delete missing[key];
+  badObs.push(missing,Object.assign(Object.create(o),missing),Object.defineProperty({...o},key,{get:obsTrap}),Object.defineProperty({...o},key,{enumerable:false}),{...o,[key]:null});
+ }
+ for(const [i,bad] of badObs.entries()){
+  const sample=createSip();if(!addAccount(sample,a,auth))throw Error("setup");
+  const before=JSON.stringify(sample);
+  check("invalid observation unchanged "+i,!observe(sample,bad)&&JSON.stringify(sample)===before);
+  check("valid observation retry "+i,observe(sample,o)&&JSON.stringify(sample.observations)==JSON.stringify([o]));
+ }
+ const disabled=createSip();addAccount(disabled,a,auth);revoke(disabled,a.id,auth);
+ check("disabled account refuses current revision observation",!observe(disabled,{...o,revision:2})&&disabled.observations.length===0);
+ const plainObs=createSip();addAccount(plainObs,a,auth);
+ check("own null-prototype observation accepted",observe(plainObs,Object.assign(Object.create(null),o)));
  return tests
 }
 
-export {createSip,addAccount,observe,health,reconcile,revoke,runSipTests};
+export {createSip,addAccount,observationData,observe,health,reconcile,revoke,runSipTests};
