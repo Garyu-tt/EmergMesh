@@ -36,6 +36,20 @@ function runAutonomyTests(){
  s.storageAvailable=true;s.policyFresh=false;check("expired policy blocks restart",!localAction(s,{...r,operationId:"op10"}).ok);
  s.policyFresh=true;s.globalAvailable=true;check("movable VM needs live grant",!localAction(s,{...r,operationId:"op11",vm:"vm2",epoch:2}).ok);
  check("movable VM restarts with live grant",localAction(s,{...r,operationId:"op12",vm:"vm2",epoch:2,currentOwnerGrant:true}).ok);
+
+ // Local journal IDs bind the workspace, ownership epoch and action together.
+ const bound=localState();bound.globalAvailable=true;bound.workspaces[1].epoch=1;
+ const original={operationId:"bound",vm:"vm1",epoch:1,authorized:true,action:"stop"};
+ check("journal identity seed",localAction(bound,original).ok&&!bound.workspaces[0].running);
+ const frozen=JSON.stringify(bound);
+ check("same ID cannot stop a different locally owned VM at the same epoch",localAction(bound,{...original,vm:"vm2"}).reason==="operation_id_conflict"&&JSON.stringify(bound)===frozen);
+ check("same ID cannot restart the original VM",localAction(bound,{...original,action:"restart"}).reason==="operation_id_conflict"&&JSON.stringify(bound)===frozen);
+ bound.workspaces[0].epoch=2;const newEpoch=JSON.stringify(bound);
+ check("old epoch cannot replay after ownership epoch advances",localAction(bound,original).reason==="ownership"&&JSON.stringify(bound)===newEpoch);
+ check("same ID cannot be rebound to current epoch",localAction(bound,{...original,epoch:2}).reason==="operation_id_conflict"&&JSON.stringify(bound)===newEpoch);
+ check("fresh ID permits current epoch restart",localAction(bound,{...original,operationId:"fresh",epoch:2,action:"restart"}).ok&&bound.workspaces[0].running&&bound.journal.length===2);
+ const completed=JSON.stringify(bound);
+ check("fresh request replay does not append",localAction(bound,{...original,operationId:"fresh",epoch:2,action:"restart"}).replayed===true&&JSON.stringify(bound)===completed);
  return tests;
 }
 
