@@ -61,6 +61,7 @@ function prepare(store,req,apply){
 }
 
 function commit(store,p,fault="none"){
+ if(fault!=="none"&&fault!=="before_commit"&&fault!=="after_commit")return {ok:false,reason:"invalid_fault_mode"};
  if(!p?.ok||p.replayed)return {ok:false,reason:"invalid_plan"};
  const prior=store.operations.find(x=>x.id===p.id);
  if(prior)return prior.fingerprint===p.fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
@@ -437,6 +438,16 @@ function runFaultTests(){
   check("frozen plan still replays after recovery",commit(copy(store),plan).replayed===true);
  }
 
+
+ {
+ const probe=createStore({counter:0}),planned=prepare(probe,request("probe","test",{},0),state=>{state.counter++;return {ok:true}});
+ const untouched=copy(probe);
+ for(const fault of ["before-commit","after_comit","",null,false,0,{},[]]){
+  check("invalid simulated fault mode refused "+tests.length,commit(probe,planned,fault).reason==="invalid_fault_mode"&&canonical(probe)===canonical(untouched));
+ }
+ check("valid retry after invalid fault mode",commit(probe,planned).ok&&probe.revision===1&&probe.state.counter===1&&probe.operations.length===1&&probe.outbox.length===1);
+ check("invalid fault mode cannot be treated as successful replay",commit(probe,planned,"unknown").reason==="invalid_fault_mode"&&probe.revision===1);
+ }
  return tests;
 }
 
