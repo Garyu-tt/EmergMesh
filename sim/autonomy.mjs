@@ -3,7 +3,10 @@ function localState(){return {node:"n1",globalAvailable:false,localAvailable:tru
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
- const w=s.workspaces.find(w=>w.id===req.vm);
+ if(typeof req.vm!=="string"||!req.vm)return no("ownership");
+ const matches=s.workspaces.filter(w=>w.id===req.vm);
+ if(matches.length!==1)return no("ownership");
+ const w=matches[0];
  if(!w||w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
  const prev=s.journal.find(x=>x.id===req.operationId);
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
@@ -61,6 +64,28 @@ function runAutonomyTests(){
  const degraded=localState();degraded.policyFresh=undefined;degraded.bootGuardValid=undefined;degraded.storageAvailable=false;
  check("degraded local stop still permitted",localAction(degraded,{...r,action:"stop"}).ok&&degraded.workspaces[0].running===false);
  check("degraded stop replay is idempotent",localAction(degraded,{...r,action:"stop"}).replayed&&degraded.journal.length===1);
+ // Ambiguous workspace identity must never select a first matching owner or replay.
+ for(const action of ["inspect","stop","start","restart"]){
+  for(const owner of ["n1","n2"]){
+   for(const reversed of [false,true]){
+    const state=localState(),ws=state.workspaces[0];
+    const req={...r,action};
+    check("unique identity positive "+action,localAction(state,req).ok);
+    const duplicate={...ws,owner,running:!ws.running};
+    if(reversed)state.workspaces.unshift(duplicate);else state.workspaces.push(duplicate);
+    const before=JSON.stringify(state);
+    check("ambiguous identity rejects replay "+action+"/"+owner+"/"+reversed,
+     localAction(state,req).reason==="ownership"&&JSON.stringify(state)===before);
+    check("ambiguous identity rejects fresh "+action+"/"+owner+"/"+reversed,
+     localAction(state,{...req,operationId:"fresh"}).reason==="ownership"&&JSON.stringify(state)===before);
+   }
+  }
+ }
+ for(const vm of [undefined,null,"",0,true,{}]){
+  const state=localState();state.workspaces[0].id=vm;
+  const before=JSON.stringify(state);
+  check("invalid identity rejected "+String(vm),localAction(state,{...r,vm}).reason==="ownership"&&JSON.stringify(state)===before);
+ }
  return tests;
 }
 
