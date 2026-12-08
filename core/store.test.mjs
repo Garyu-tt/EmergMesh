@@ -1270,6 +1270,32 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending()[0].id,ids[winner]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
+ test('deep canonical arrays and records persist and reopen without recursive stack overflow',t=>{
+  const path=fixture(t),opts={authorize:()=>true,transition:()=>({ok:true})};
+  const leaf={};let initial=leaf;
+  const depth=20000;
+  for(let i=0;i<depth;i++)initial=i%2?[initial]:{x:initial};
+  leaf.back=initial;
+  assert.throws(()=>new ControlStore(path,{...opts,initial}),{message:'invalid_json'});
+  const empty=new DatabaseSync(path);try{
+   assert.deepEqual(meta(empty),[0,0]);
+   assert.equal(empty.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{empty.close()}
+  delete leaf.back;
+  const s=new ControlStore(path,{...opts,initial});try{
+   assert.equal(s.snapshot().revision,0);
+  }finally{s.close()}
+  const db=new DatabaseSync(path,{readOnly:true});try{
+   const expected='[{"x":'.repeat(depth/2)+'{}'+'}]'.repeat(depth/2);
+   assert.equal(db.prepare('SELECT payload FROM control_state WHERE id=1').get().payload,expected);
+  }finally{db.close()}
+  const reopened=new ControlStore(path,opts);try{
+   let value=reopened.snapshot().state;
+   for(let i=depth-1;i>=0;i--)value=i%2?value[0]:value.x;
+   assert.deepEqual(value,{});
+   assert.deepEqual(reopened.pending(),[]);
+  }finally{reopened.close()}
+ });
  test('canonical cycles refuse initial state and requests without rejecting shared JSON',t=>{
   const path=fixture(t);
   const object={};object.self=object;
