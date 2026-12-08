@@ -38,13 +38,30 @@ function ownEvidence(e,keys){
  return out;
 }
 
+function snapshotPolicy(policy){
+ const p=ownEvidence(policy,["apiVersions","allowedPermissions"]);if(!p)return null;
+ for(const key of ["apiVersions","allowedPermissions"]){
+  const a=p[key];if(!a||types.isProxy(a)||!Array.isArray(a)||Object.getPrototypeOf(a)!==Array.prototype)return null;
+  const ds=Object.getOwnPropertyDescriptors(a),n=ds.length.value,copy=[];
+  if(Reflect.ownKeys(ds).length<n+1)return null;
+  for(let i=0;i<n;i++){
+   const d=Object.getOwnPropertyDescriptor(ds,String(i))?.value;
+   if(!d||!Object.hasOwn(d,"value")||(key==="apiVersions"?(!Number.isSafeInteger(d.value)||d.value<=0):(typeof d.value!=="string"||!d.value.length)))return null;
+   copy.push(d.value);
+  }
+  p[key]=copy;
+ }
+ return p;
+}
+
 function planInstall(s,m,policy,e){
  const deny=reason=>({ok:false,reason});
  m=snapshotManifest(m);
  if(!validManifest(m)||!policy||!e)return deny("invalid");
  e=ownEvidence(e,["signatureVerified","digestVerified","metadataFresh","publisherApproved","artifactDigest","backupVerified","rollbackVerified"]);if(!e)return deny("untrusted_artifact");
  if(e.signatureVerified!==true||e.digestVerified!==true||e.metadataFresh!==true||e.publisherApproved!==true||e.artifactDigest!==m.digest)return deny("untrusted_artifact");
- if(!policy.apiVersions?.includes(m.api)||!m.permissions.every(x=>policy.allowedPermissions?.includes(x)))return deny("incompatible_or_permission");
+ policy=snapshotPolicy(policy);
+ if(!policy||!policy.apiVersions.includes(m.api)||!m.permissions.every(x=>policy.allowedPermissions.includes(x)))return deny("incompatible_or_permission");
  if(s.modules.some(x=>x.id===m.id&&x.state==="staged"))return deny("pending");
  const prior=s.modules.filter(x=>x.id===m.id&&x.state==="active");
  if(prior.length&&m.version<=prior[0].version)return deny("version_not_forward");
@@ -195,6 +212,22 @@ function runModuleTests(){
  input.provides[0]="changed";input.id="changed";
  check("manifest staged snapshot",registry.modules[0].id===m.id&&registry.modules[0].provides[0]===m.provides[0]);
  check("no manifest hooks",manifestCalls===0);
+ let policyCalls=0;
+ const policyRegistry=createRegistry(),policyBefore=JSON.stringify(policyRegistry);
+ const rejectPolicy=input=>check("malformed policy denied",stage(policyRegistry,m,input,e).reason==="incompatible_or_permission"&&JSON.stringify(policyRegistry)===policyBefore);
+ for(const key of Object.keys(p)){
+  const getter={...p};Object.defineProperty(getter,key,{get(){policyCalls++;throw Error("get")}});
+  const inherited=Object.assign(Object.create({[key]:p[key]}),p);delete inherited[key];
+  const arr=[];Object.defineProperty(arr,0,{get(){policyCalls++;throw Error("element")}});
+  const rev=Proxy.revocable([],{});rev.revoke();
+  for(const input of [getter,inherited,{...p,[key]:arr},{...p,[key]:new Array(1)},{...p,[key]:rev.proxy},{...p,[key]:{includes(){policyCalls++;return true}}},{...p,[key]:[null]}])rejectPolicy(input);
+  const spoof=[];Object.defineProperty(spoof,"includes",{get(){policyCalls++;return ()=>true}});
+  rejectPolicy({...p,[key]:spoof});
+ }
+ const policyRev=Proxy.revocable(p,{});policyRev.revoke();
+ rejectPolicy(policyRev.proxy);rejectPolicy(new Proxy(p,{get(){policyCalls++;throw Error("get")}}));
+ check("null prototype policy",stage(policyRegistry,m,Object.assign(Object.create(null),p),e).ok);
+ check("no policy hooks",policyCalls===0);
  return tests;
 }
 
