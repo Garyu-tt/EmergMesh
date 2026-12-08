@@ -15,13 +15,13 @@ const ctxA=Object.freeze({}),ctxB=Object.freeze({}),viewer=Object.freeze({});
 function who(tenant,workspaceId,kind=[G,F]){
  return {id:'operator',tenant,grants:kind.map(kind=>({kind,workspaceId}))};
 }
-function setup(t,initialEpoch=7){
+function setup(t,initialEpoch=7,extraWorkspaces={}){
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-'));const path=join(dir,'db');
  const grants=new Map([[ctxA,who('red','a')],[ctxB,who('blue','b')],[viewer,who('red','a',[G])]]);
  const cfg={initial:{workspaces:{
   a:{tenant:'red',active:true,epoch:initialEpoch,owner:'host-a',secretRef:'fixture-only'},
   b:{tenant:'blue',active:true,epoch:7,owner:'host-b'},
-  c:{tenant:'red',active:true,epoch:7}
+  c:{tenant:'red',active:true,epoch:7},...extraWorkspaces
  }},verifyPrincipal:async c=>grants.get(c)};
  const instances=new Set();
  const reopen=()=>{const api=openWorkspaceGateway(path,cfg);instances.add(api);return api};
@@ -395,4 +395,35 @@ test('closing a gateway during identity verification prevents a late write even 
  const final=reopen();
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
+});
+
+test('case-distinct tenant, workspace and request identities stay separate after reopen',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t,7,{
+  A:{tenant:'Red',active:true,epoch:7},
+  C:{tenant:'red',active:true,epoch:7}
+ });
+ const list={version:1,kind:'workspace.list'};
+ const p=(workspaceId,epoch=7,active=true)=>({workspaceId,epoch,active});
+ const result=(workspaceId,replayed=false)=>({ok:true,replayed,workspace:p(workspaceId,8,false)});
+ grants.set(ctxA,{...who('red','a'),grants:['a','A','c','C'].flatMap(k=>who('red',k).grants)});
+ grants.set(ctxB,{...who('Red','A'),grants:['a','A','c','C'].flatMap(k=>who('Red',k).grants)});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[p('C'),p('a'),p('c')]});
+ assert.deepEqual(await api.handle(ctxB,list),{ok:true,workspaces:[p('A')]});
+ assert.deepEqual(await api.handle(ctxA,freeze('A','case')),denial);
+ assert.deepEqual(await api.handle(ctxB,freeze('a','case')),denial);
+ assert.deepEqual(counts(),[0,0]);
+ const operations=[[ctxA,freeze('C','case'),'C'],[ctxA,freeze('c','Case'),'c'],[ctxB,freeze('A','case'),'A']];
+ for(const [ctx,req,key] of operations)assert.deepEqual(await api.handle(ctx,req),result(key));
+ assert.deepEqual(await api.handle(ctxA,freeze('a','case')),conflict);
+ assert.deepEqual(await api.handle(ctxA,get('a')),{ok:true,workspace:p('a')});
+ assert.deepEqual(counts(),[3,3]);
+ close(api);const restored=reopen();
+ for(const [ctx,req,key] of operations)assert.deepEqual(await restored.handle(ctx,req),result(key,true));
+ assert.deepEqual(await restored.handle(ctxA,freeze('A','case')),denial);
+ assert.deepEqual(await restored.handle(ctxB,freeze('C','case')),denial);
+ assert.deepEqual(await restored.handle(ctxA,freeze('a','Case')),conflict);
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[p('C',8,false),p('a'),p('c',8,false)]});
+ assert.deepEqual(await restored.handle(ctxB,list),{ok:true,workspaces:[p('A',8,false)]});
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,F,F]);
 });
