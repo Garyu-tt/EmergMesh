@@ -3,9 +3,14 @@ function localState(){return {node:"n1",globalAvailable:false,localAvailable:tru
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
- const w=s.workspaces.find(w=>w.id===req.vm);
- if(!w||w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
- const prev=s.journal.find(x=>x.id===req.operationId);
+ if(typeof req.vm!=="string"||!req.vm||!Number.isSafeInteger(req.epoch)||req.epoch<0||typeof s.node!=="string"||!s.node)return no("ownership");
+ const matches=s.workspaces.filter(w=>w.id===req.vm);
+ if(matches.length!==1)return no("ownership");
+ const w=matches[0];
+ if(w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
+ const receipts=s.journal.filter(x=>x.id===req.operationId);
+ if(receipts.length>1)return no("operation_id_conflict");
+ const prev=receipts[0];
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
  if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
  if(req.action!=="inspect"&&req.action!=="stop"){
@@ -61,6 +66,46 @@ function runAutonomyTests(){
  const degraded=localState();degraded.policyFresh=undefined;degraded.bootGuardValid=undefined;degraded.storageAvailable=false;
  check("degraded local stop still permitted",localAction(degraded,{...r,action:"stop"}).ok&&degraded.workspaces[0].running===false);
  check("degraded stop replay is idempotent",localAction(degraded,{...r,action:"stop"}).replayed&&degraded.journal.length===1);
+ // Identity ambiguity or invalid epoch must not choose the first record.
+ for(const epoch of [undefined,null,-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,"1",true]){
+  const state=localState();state.workspaces[0].epoch=epoch;
+  const before=JSON.stringify(state);
+  check("malformed epoch denied / "+String(epoch),!localAction(state,{...r,epoch}).ok&&JSON.stringify(state)===before);
+ }
+ for(const vm of [undefined,null,"",1,true]){
+  const state=localState();state.workspaces[0].id=vm;
+  const before=JSON.stringify(state);
+  check("malformed VM identity denied / "+String(vm),!localAction(state,{...r,vm}).ok&&JSON.stringify(state)===before);
+ }
+ for(const node of [undefined,null,"",1,true]){
+  const state=localState();state.node=node;state.workspaces[0].owner=node;
+  const before=JSON.stringify(state);
+  check("malformed owner denied / "+String(node),!localAction(state,r).ok&&JSON.stringify(state)===before);
+ }
+ for(const action of ["inspect","stop","start","restart"]){
+  for(const owner of ["n1","n2"]){
+   for(const reverse of [false,true]){
+    const state=localState();state.workspaces.push({...state.workspaces[0],owner});
+    if(reverse)state.workspaces.reverse();
+    const before=JSON.stringify(state);
+    check("ambiguous workspace denied / "+action+" / "+owner+" / "+reverse,!localAction(state,{...r,action}).ok&&JSON.stringify(state)===before);
+   }
+  }
+ }
+ for(const action of ["restart","stop"]){
+  for(const reverse of [false,true]){
+   const state=localState();
+   localAction(state,r);
+   state.journal.push({...state.journal[0],action});
+   if(reverse)state.journal.reverse();
+   const before=JSON.stringify(state);
+   check("ambiguous receipt denied / "+action+" / "+reverse,!localAction(state,r).ok&&JSON.stringify(state)===before);
+  }
+ }
+ const zero=localState();zero.workspaces[0].epoch=0;
+ check("zero epoch remains legal",localAction(zero,{...r,epoch:0}).ok);
+ const max=localState();max.workspaces[0].epoch=Number.MAX_SAFE_INTEGER;
+ check("maximum safe epoch remains legal",localAction(max,{...r,epoch:Number.MAX_SAFE_INTEGER}).ok);
  return tests;
 }
 
