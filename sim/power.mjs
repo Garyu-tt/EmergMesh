@@ -8,18 +8,18 @@ function requestPower(s,subject,r,env){
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
  const previous=s.requests.find(q=>q.id===r.id);
- if(previous)return previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
+ if(previous)return previous.tenant===subject.tenant&&previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
  if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&["queued","reconcile_required"].includes(q.status)))return deny("busy");
  if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped")){
   // Remember successful no-ops: a retry must not become a new power action.
-  s.requests.push({id:r.id,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"already_satisfied"});
+  s.requests.push({id:r.id,tenant:subject.tenant,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"already_satisfied"});
   return {ok:true,status:"already_satisfied"};
  }
  if((r.action==="restart"||r.action==="force_restart")&&w.status!=="running")return deny("not_running");
  if(s.requests.some(q=>q.workspace===w.id&&q.status!=="already_satisfied"&&env.now-q.time<60))return deny("cooldown");
- s.requests.push({id:r.id,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"queued"});return {ok:true,status:"queued"};
+ s.requests.push({id:r.id,tenant:subject.tenant,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"queued"});return {ok:true,status:"queued"};
 }
 
 function runPowerTests(){
@@ -178,6 +178,25 @@ function runPowerTests(){
  const queuedSnapshot=JSON.stringify(timed);
  check("queued operation remains interlocked after cooldown",requestPower(timed,u,{...r,id:"later"},{...e,now:221}).reason==="busy"&&JSON.stringify(timed)===queuedSnapshot);
 
+ }
+ // Receipt identity includes the tenant even if principal IDs and placement are reused.
+ for(const action of ["restart","start"])for(const status of (action==="restart"?["queued","reconcile_required","succeeded","failed"]:["already_satisfied"])){
+  const state=powerState(),req={...r,action};
+  const accepted=requestPower(state,u,req,e);
+  check("receipt admitted",accepted.ok);
+  state.requests[0].status=status;
+  check("same tenant replay",requestPower(state,u,req,e).replayed===true);
+  state.workspaces[0].tenant="t2";
+  const other={...u,tenant:"t2"},snapshot=JSON.stringify(state);
+  check("old tenant denied",requestPower(state,u,req,e).reason==="not_authorized"&&JSON.stringify(state)===snapshot);
+  check("new tenant cannot read historical receipt",requestPower(state,other,req,e).reason==="request_conflict"&&JSON.stringify(state)===snapshot);
+  state.workspaces[0].tenant=u.tenant;
+  check("original tenant receipt preserved",requestPower(state,u,req,e).status===status);
+ }
+ {
+  const state=powerState();requestPower(state,u,r,e);delete state.requests[0].tenant;
+  const snapshot=JSON.stringify(state);
+  check("unscoped historical receipt denied",requestPower(state,u,r,e).reason==="request_conflict"&&JSON.stringify(state)===snapshot);
  }
  return tests;
 }
