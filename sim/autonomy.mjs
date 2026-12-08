@@ -1,9 +1,20 @@
 function localState(){return {node:"n1",globalAvailable:false,localAvailable:true,storageAvailable:true,policyFresh:true,bootGuardValid:true,workspaces:[{id:"vm1",owner:"n1",epoch:1,mode:"pinned",running:true,transferPending:false,exclusiveLocalStorage:true},{id:"vm2",owner:"n1",epoch:2,mode:"movable",running:true,transferPending:false,exclusiveLocalStorage:true}],journal:[]}}
 
+function isRecordList(items){
+ if(!Array.isArray(items))return false;
+ for(let i=0;i<items.length;i++){
+  if(!Object.hasOwn(items,i))return false;
+  const item=items[i];
+  if(item===null||typeof item!=="object"||Array.isArray(item))return false;
+ }
+ return true;
+}
+
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  if(typeof req.vm!=="string"||!req.vm||!Number.isSafeInteger(req.epoch)||req.epoch<0||typeof s.node!=="string"||!s.node)return no("ownership");
+ if(!isRecordList(s.workspaces)||!isRecordList(s.journal))return no("invalid_local_state");
  const matches=s.workspaces.filter(w=>w.id===req.vm);
  if(matches.length!==1)return no("ownership");
  const w=matches[0];
@@ -120,6 +131,21 @@ function runAutonomyTests(){
   check("supported action still succeeds / "+action,localAction(state,request).ok);
   const before=JSON.stringify(state);
   check("supported replay still succeeds / "+action,localAction(state,request).replayed===true&&JSON.stringify(state)===before);
+ }
+ // Collection corruption must refuse rather than throw or silently skip a hole.
+ for(const field of ["workspaces","journal"]){
+  for(const action of ["inspect","stop","start","restart"]){
+   for(const bad of [null,undefined,1,"record",true,{},[null],[undefined],[1],[true],["record"],[[]],Array(1)]){
+    const state=localState();state[field]=bad;
+    const before=JSON.stringify(state),result=localAction(state,{...r,action});
+    check("malformed collection refused / "+field+" / "+action+" / "+String(bad),!result.ok&&result.reason==="invalid_local_state"&&JSON.stringify(state)===before);
+   }
+   for(const bad of [null,1,[],undefined]){
+    const state=localState();state[field].push(bad);
+    const before=JSON.stringify(state),result=localAction(state,{...r,action});
+    check("malformed trailing record refused / "+field+" / "+action,!result.ok&&result.reason==="invalid_local_state"&&JSON.stringify(state)===before);
+   }
+  }
  }
  return tests;
 }
