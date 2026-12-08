@@ -382,6 +382,27 @@ function runEconomyTests(){
   check("exact safe price endpoints accepted",result.ok&&result.node==="b"&&result.requiresExecutionAuthorization===true);
  }
  }
+
+ {
+ // Exact resource floors and latency ceiling are inclusive; malformed numeric evidence
+ // must never keep a session on an unsafe candidate or enter the unknown-cost set.
+ const exact={...b,latencyMs:p.maxLatencyMs,free:{...w.minimum},marginalCents:0};
+ const variants=[-1,NaN,Infinity,-Infinity,"0",true,null,undefined,{}];
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const value of [...variants,w.minimum[key]-0.25]){
+   const bad={...exact,free:{...exact.free,[key]:value},marginalCents:null};
+   check("invalid capacity cannot block or preserve",recommendPlacement({...w,running:true,current:"b"},[n,bad],p).node==="a");
+   check("invalid capacity alone cannot execute",recommendPlacement(w,[bad],p).reason==="no_safe_capacity");
+  }
+ }
+ for(const value of [...variants,p.maxLatencyMs+0.25]){
+  const bad={...exact,latencyMs:value,marginalCents:null};
+  check("invalid latency cannot block or preserve",recommendPlacement({...w,running:true,current:"b"},[n,bad],p).node==="a");
+  check("invalid latency alone cannot execute",recommendPlacement(w,[bad],p).reason==="no_safe_capacity");
+ }
+ check("exact floors and latency ceiling accepted",recommendPlacement(w,[n,exact],p).node==="b");
+ check("exact boundary healthy session preserved",recommendPlacement({...w,running:true,current:"b"},[n,exact],p).reason==="preserve_healthy_session");
+ }
  return tests;
 }
 
