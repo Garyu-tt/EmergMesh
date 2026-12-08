@@ -535,3 +535,39 @@ test('a sole write grant at index 255 is required for replay after reopen',async
  assert.deepEqual(counts(),[2,2]);
  assert.deepEqual(outboxKinds(),[F,T]);
 });
+
+test('every grant slot must be own enumerable data even at maximum capacity after reopen',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const req=freeze(),list={version:1,kind:'workspace.list'};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,req),{ok:true,replayed:false,workspace:frozen});
+ close(api);const next=reopen();
+ const read={kind:G,workspaceId:'a'},write={kind:F,workspaceId:'a'};
+ let traps=0;
+ for(const index of [0,1,127,254,255]){
+  for(const type of ['hole','hidden','getter','inherited','proxy']){
+   const slots=Array(256).fill(read);slots[index]=write;
+   const trap=()=>{traps++;return write};
+   if(type==='hole')delete slots[index];
+   if(type==='hidden')Object.defineProperty(slots,index,{value:write,enumerable:false});
+   if(type==='getter')Object.defineProperty(slots,index,{get:trap,enumerable:true});
+   if(type==='inherited'){
+    delete slots[index];
+    const proto=Object.create(Array.prototype);
+    Object.defineProperty(proto,index,{get:trap});
+    Object.setPrototypeOf(slots,proto);
+   }
+   if(type==='proxy')slots[index]=new Proxy(write,{getPrototypeOf:trap,get:trap,getOwnPropertyDescriptor:trap});
+   grants.set(ctxA,{id:'operator',tenant:'red',grants:slots});
+   for(const input of [req,get(),list])assert.deepEqual(await next.handle(ctxA,input),denial,type+' at '+index);
+   assert.equal(traps,0);
+   assert.deepEqual(counts(),[1,1]);
+   Object.defineProperty(slots,index,{value:write,enumerable:true,configurable:true,writable:true});
+   assert.deepEqual(await next.handle(ctxA,req),{ok:true,replayed:true,workspace:frozen});
+   assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:frozen});
+   assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+   assert.deepEqual(counts(),[1,1]);
+  }
+ }
+ assert.deepEqual(outboxKinds(),[F]);
+});
