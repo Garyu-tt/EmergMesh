@@ -27,7 +27,7 @@ test('SIP may be omitted only by explicit scope decision; if required, it must r
  r.sip.status='PASS';assert.equal(check(r).consistent,false);
  r.sip.evidence=r.rows.M.evidence;assert.equal(check(r).allRowsReportedPass,true);
 });
-test('malformed or oversized text never passes',()=>{for(const json of [null,{},'null','{',' '.repeat(65537)])assert.equal(checkSessionReceipt(json).consistent,false);});
+test('malformed or oversized text never passes',()=>{for(const json of [null,{},'null','{',' '.repeat(65537),'['.repeat(15000)+'0'+']'.repeat(15000)])assert.equal(checkSessionReceipt(json).consistent,false);});
 test('ambiguous duplicate fields and noncanonical text fail closed',()=>{
  const json=JSON.stringify(make());assert.equal(checkSessionReceipt(json.replace('"schemaVersion":1','"schemaVersion":2,"schemaVersion":1')).consistent,false);
  assert.equal(checkSessionReceipt(' '+json).consistent,false);
