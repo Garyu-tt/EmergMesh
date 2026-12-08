@@ -15,13 +15,14 @@ const ctxA=Object.freeze({}),ctxB=Object.freeze({}),viewer=Object.freeze({});
 function who(tenant,workspaceId,kind=[G,F]){
  return {id:'operator',tenant,grants:kind.map(kind=>({kind,workspaceId}))};
 }
-function setup(t,initialEpoch=7){
+function setup(t,initialEpoch=7,additionalWorkspaces={}){
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-'));const path=join(dir,'db');
  const grants=new Map([[ctxA,who('red','a')],[ctxB,who('blue','b')],[viewer,who('red','a',[G])]]);
  const cfg={initial:{workspaces:{
   a:{tenant:'red',active:true,epoch:initialEpoch,owner:'host-a',secretRef:'fixture-only'},
   b:{tenant:'blue',active:true,epoch:7,owner:'host-b'},
-  c:{tenant:'red',active:true,epoch:7}
+  c:{tenant:'red',active:true,epoch:7},
+  ...additionalWorkspaces
  }},verifyPrincipal:async c=>grants.get(c)};
  const instances=new Set();
  const reopen=()=>{const api=openWorkspaceGateway(path,cfg);instances.add(api);return api};
@@ -395,4 +396,38 @@ test('closing a gateway during identity verification prevents a late write even 
  const final=reopen();
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
+});
+
+test('own prototype-named workspace IDs remain tenant-scoped across freeze and cold replay',async t=>{
+ const {api,close,reopen,counts,grants,outboxKinds}=setup(t,7,{
+  constructor:{tenant:'red',active:true,epoch:7},
+  toString:{tenant:'blue',active:true,epoch:7},
+  hasOwnProperty:{tenant:'red',active:true,epoch:7}
+ });
+ const ids=['constructor','toString','hasOwnProperty','valueOf'];
+ const all=ids.flatMap(workspaceId=>[G,F].map(kind=>({kind,workspaceId})));
+ grants.set(ctxA,{id:'operator',tenant:'red',grants:all});
+ grants.set(ctxB,{id:'operator',tenant:'blue',grants:all});
+ const list={version:1,kind:'workspace.list'};
+ const view=(workspaceId,epoch=7,active=true)=>({workspaceId,epoch,active});
+ const red=[view('constructor'),view('hasOwnProperty')],blue=[view('toString')];
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:red});
+ assert.deepEqual(await api.handle(ctxB,list),{ok:true,workspaces:blue});
+ for(const [ctx,key] of [[ctxA,'toString'],[ctxB,'constructor'],[ctxB,'hasOwnProperty'],[ctxA,'valueOf'],[ctxB,'valueOf']]){
+  assert.deepEqual(await api.handle(ctx,get(key)),denial);
+  assert.deepEqual(await api.handle(ctx,freeze(key,'denied-'+key)),denial);
+ }
+ assert.deepEqual(counts(),[0,0]);
+ const request=freeze('constructor','named-freeze');
+ const frozen=view('constructor',8,false);
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ close(api);const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxB,request),denial);
+ assert.deepEqual(await next.handle(ctxA,get('constructor')),{ok:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxA,get('valueOf')),denial);
+ assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[frozen,red[1]]});
+ assert.deepEqual(await next.handle(ctxB,list),{ok:true,workspaces:blue});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
 });
