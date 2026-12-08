@@ -24,9 +24,22 @@ function hasScope(auth,key,required){
 
 function createSip(){return {accounts:[],observations:[],changes:[]}}
 
+function accountData(a){
+ if(!a||typeof a!=="object"||types.isProxy(a)||Array.isArray(a))return null;
+ const keys=["id","tenant","principal","workspace","provider","secretRef","mode"];
+ if(Reflect.ownKeys(a).length!==keys.length)return null;
+ const record={};
+ for(const key of keys){
+  const d=Object.getOwnPropertyDescriptor(a,key);
+  if(!d||!d.enumerable||!Object.hasOwn(d,"value")||typeof d.value!=="string"||!d.value)return null;
+  record[key]=d.value;
+ }
+ return record;
+}
+
 function addAccount(s,a,auth){
- if(!a||!a.id||!a.tenant||!a.principal||!a.workspace||!a.provider||!a.secretRef||!["direct","pbx"].includes(a.mode)||ownData(auth,"verified")!==true||ownData(auth,"tenant")!==a.tenant||!hasScope(auth,"actions","sip.manage")||!hasScope(auth,"workspaces",a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
- if(Object.keys(a).some(k=>!["id","tenant","principal","workspace","provider","secretRef","mode"].includes(k)))return false;
+ a=accountData(a);
+ if(!a||!["direct","pbx"].includes(a.mode)||ownData(auth,"verified")!==true||ownData(auth,"tenant")!==a.tenant||!hasScope(auth,"actions","sip.manage")||!hasScope(auth,"workspaces",a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
  s.accounts.push({...a,revision:1,enabled:true});return true
 }
 
@@ -103,6 +116,23 @@ function runSipTests(){
   check(`invalid authorization ${i} denies revoke`,!revoke(sample,"a1",bad)&&JSON.stringify(sample)===before);
  }
  check("no authorization hooks executed",traps===0);
+ // Account identity must be the same inert record at authorization and persistence.
+ let reads=0;
+ const switched=Object.defineProperty({...a},"tenant",{enumerable:true,get(){return ++reads===3?"t2":"t1"}});
+ const invalidAccounts=[null,undefined,42,Object.assign([],a),Object.assign(()=>{},a),new Proxy(a,{get:trap,ownKeys:trap,getOwnPropertyDescriptor:trap}),{...a,[Symbol("secret")]:1},{...a,password:"synthetic"}];
+ const revokedAccount=Proxy.revocable(a,{});revokedAccount.revoke();invalidAccounts.push(revokedAccount.proxy,switched);
+ for(const key of Object.keys(a)){
+  invalidAccounts.push({...a,[key]:42},{...a,[key]:""},{...a,[key]:null},Object.defineProperty({...a},key,{get:trap}),Object.defineProperty({...a},key,{enumerable:false}),Object.assign(Object.create(a),Object.fromEntries(Object.entries(a).filter(([k])=>k!==key))));
+ }
+ for(const [i,bad] of invalidAccounts.entries()){
+  const sample=createSip();
+  check(`invalid account ${i} refuses without mutation`,!addAccount(sample,bad,auth)&&JSON.stringify(sample)===JSON.stringify(createSip()));
+  check(`valid retry ${i} persists exact account`,addAccount(sample,a,auth)&&JSON.stringify(sample.accounts)===JSON.stringify([{...a,revision:1,enabled:true}]));
+ }
+ const plain=createSip();
+ check("null-prototype own account accepted",addAccount(plain,Object.assign(Object.create(null),a),auth));
+ check("duplicate account refused",!addAccount(plain,a,auth));
+ check("no account hooks executed",traps===0&&reads===0);
  return tests
 }
 
