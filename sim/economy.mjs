@@ -38,9 +38,20 @@ function hasTenant(scope,tenant){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||isProxy(candidates)||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
- const keys=["ram","cpu","disk","gpu"];
- if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
+ const recordInput=o=>o&&typeof o==="object"&&!isProxy(o)&&!Array.isArray(o);
+ if(!recordInput(work)||isProxy(candidates)||!Array.isArray(candidates)||!recordInput(policy))return {ok:false,reason:"invalid"};
+ const tenant=ownData(work,"tenant"),maxLatencyMs=ownData(policy,"maxLatencyMs");
+ if(typeof tenant!=="string"||!tenant||!Number.isFinite(maxLatencyMs)||maxLatencyMs<0)return {ok:false,reason:"invalid"};
+ // Missing optional session fields are allowed; accessors cannot authorize a decision.
+ for(const k of ["running","current"]){
+  const d=Object.getOwnPropertyDescriptor(work,k);
+  if(d&&!Object.hasOwn(d,"value"))return {ok:false,reason:"invalid"};
+ }
+ const running=ownData(work,"running"),current=ownData(work,"current");
+ const keys=["ram","cpu","disk","gpu"],floor=ownData(work,"minimum");
+ if(!recordInput(floor))return {ok:false,reason:"invalid_floor"};
+ const minimum=Object.fromEntries(keys.map(k=>[k,ownData(floor,k)]));
+ if(!keys.every(k=>Number.isFinite(minimum[k])&&minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
  // A node identity must name one evidence record, even if one record is ineligible.
  const seen=new Set(), records=[];
  for(let i=0;i<candidates.length;i++){
@@ -55,8 +66,8 @@ function recommendPlacement(work,candidates,policy){
   record.free=free&&typeof free==="object"&&!isProxy(free)&&!Array.isArray(free)?Object.fromEntries(keys.map(k=>[k,ownData(free,k)])):null;
   records.push(record);
  }
- const eligible=records.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&hasTenant(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ const eligible=records.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&hasTenant(n.tenants,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=minimum[k]));
+ if(running===true&&eligible.some(n=>n.id===current))return {ok:true,node:current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
@@ -324,6 +335,26 @@ function runEconomyTests(){
  check("candidate list ignores custom iterator",recommendPlacement(w,arr,p).node==="b");
  check("frozen capacity accepted",recommendPlacement(w,[n,{...b,free:Object.freeze({...b.free})}],p).node==="b");
  check("candidate getters never execute",reads===0);
+ }
+ {
+ let reads=0;
+ for(const [source,key,reason] of [[w,"tenant","invalid"],[w,"minimum","invalid_floor"],[p,"maxLatencyMs","invalid"]]){
+  const inherited=Object.assign(Object.create(source),source);delete inherited[key];
+  const accessor={...source};Object.defineProperty(accessor,key,{get(){reads++;return source[key]}});
+  for(const bad of [inherited,accessor])check("non-own placement input "+key,recommendPlacement(source===w?bad:w,[n,b],source===p?bad:p).reason===reason);
+ }
+ for(const key of ["ram","cpu","disk","gpu"]){
+  const inherited=Object.assign(Object.create(w.minimum),w.minimum);delete inherited[key];
+  const accessor={...w.minimum};Object.defineProperty(accessor,key,{get(){reads++;return w.minimum[key]}});
+  for(const minimum of [inherited,accessor])check("non-own workload floor "+key,recommendPlacement({...w,minimum},[n,b],p).reason==="invalid_floor");
+ }
+ for(const key of ["running","current"]){
+  const accessor={...w,running:true,current:"a"};Object.defineProperty(accessor,key,{get(){reads++;return key==="running"?true:"a"}});
+  check("session accessor refused "+key,recommendPlacement(accessor,[n,b],p).reason==="invalid");
+ }
+ check("placement input getters never execute",reads===0);
+ check("frozen explicit workload and policy accepted",recommendPlacement(Object.freeze({...w,minimum:Object.freeze({...w.minimum})}),[n,b],Object.freeze({...p})).node==="b");
+ check("own running session preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
  }
  return tests;
 }
