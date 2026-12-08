@@ -41,7 +41,7 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
+ if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<1)return false;
  const old=inbox.find(x=>x.id===event.id);
  if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
  inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
@@ -96,6 +96,17 @@ function runFaultTests(){
  first.kind="changed";
  check("consumer keeps detached receipt identity",consume(receipts,{id:"a",tenant:"t1",kind:"move",revision:1})&&JSON.stringify(receipts)===receiptSnapshot);
  check("consumer accepts repeat of later event",consume(receipts,second)&&JSON.stringify(receipts)===receiptSnapshot);
+
+ const valid={id:"fresh",tenant:"t1",kind:"move",revision:1};
+ const strictReceipts=[];
+ for(const [field,values] of [["id",[null,0,1,true,{},[],""]],["tenant",[null,0,1,true,{},[],""]],["kind",[undefined,null,0,1,true,{},[],""]],["revision",[0,-1,Number.MIN_SAFE_INTEGER,"1",NaN,Infinity,1.5,Number.MAX_SAFE_INTEGER+1]]]){
+  for(const value of values){
+   check("malformed fresh receipt "+field+" "+String(value),!consume(strictReceipts,{...valid,[field]:value})&&strictReceipts.length===0);
+  }
+ }
+ check("valid receipt after malformed delivery",consume(strictReceipts,valid)&&strictReceipts.length===1);
+ check("positive safe revision upper boundary",consume(strictReceipts,{...valid,id:"upper",revision:Number.MAX_SAFE_INTEGER})&&strictReceipts.length===2);
+ check("retry after rejection remains idempotent",consume(strictReceipts,valid)&&strictReceipts.length===2);
  return tests;
 }
 
