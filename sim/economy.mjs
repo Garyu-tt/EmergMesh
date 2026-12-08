@@ -4,7 +4,7 @@ function ledger(entries,currency){
  if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
  for(const e of entries){
- if(!e||!e.id||ids.has(e.id)||!e.category||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
+ if(!e||typeof e.id!=="string"||!e.id||ids.has(e.id)||typeof e.category!=="string"||!e.category||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  ids.add(e.id);if(e.cents===null){unknown.push(e.id);continue}
  if(!money(e.cents)||!Number.isSafeInteger(total+e.cents))return {ok:false,reason:"invalid_cost"};
  total+=e.cents;totals[e.category]=(totals[e.category]||0)+e.cents;
@@ -110,6 +110,19 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+
+ // Invoice and category identities are exact nonempty strings, not coercible values.
+ let coercions=0;
+ const coercible={toString(){coercions++;return "compute"}};
+ for(const field of ["id","category"])for(const value of [1,true,{},[],["compute"],coercible,Symbol("compute"),null,""]){
+  const invalid={...e[0],[field]:value};
+  check("invalid ledger "+field,ledger([invalid],"USD").reason==="invalid_or_duplicate");
+  check("invalid unknown-cost ledger "+field,ledger([{...invalid,cents:null}],"USD").reason==="invalid_or_duplicate");
+ }
+ check("ledger does not coerce category identities",coercions===0);
+ const unusual=ledger([{...e[0],id:"é",category:"__proto__"},{...e[1],id:"e\u0301",category:"constructor"}],"USD");
+ check("distinct ordinal invoice IDs and prototype-like category names",unusual.ok&&unusual.knownCents===12000&&unusual.totals["__proto__"]===10000&&unusual.totals.constructor===2000);
+ check("exact duplicate ID across categories rejected",ledger([e[0],{...e[1],id:e[0].id}],"USD").reason==="invalid_or_duplicate");
  return tests;
 }
 
