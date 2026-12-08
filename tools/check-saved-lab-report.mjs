@@ -48,7 +48,18 @@ function readText(path,limit,ignoreBOM=false) {
 }
 
 function parseReport(source){
-  const report=JSON.parse(source);
+  // Port the raw-token guards from #199/#200 into the strict v1 profile.
+  const invalidTimings=new WeakSet(),invalidHeader=new WeakSet();
+  const report=JSON.parse(source,function(key,value,context){
+   if((key==='durationMs'||key==='timeoutMs')&&typeof value==='number'&&
+      !/^(?:0|[1-9]\d*)$/.test(context.source??''))invalidTimings.add(this);
+   if(typeof value==='number'&&((key==='schemaVersion'&&context.source!=='1')||
+      (key==='exitCode'&&context.source!=='0')))invalidHeader.add(this);
+   return value;
+  });
+  if(invalidHeader.has(report))throw Error('invalid report header literal');
+  if(Array.isArray(report?.stages)&&report.stages.some(stage=>invalidTimings.has(stage)))
+   throw Error('invalid stage timing literal');
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
   // while allowing identical names in different stage or diagnostic objects.
   const objects=[];
