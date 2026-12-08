@@ -1,3 +1,4 @@
+import {isProxy} from 'node:util/types';
 import * as Life from './lifecycle.mjs';
 import * as Pool from './membership.mjs';
 import * as Access from './access.mjs';
@@ -65,7 +66,18 @@ function relocate(s,id,target,manifest,cache,proof){
  invalidate(s,id);d.epoch=w.epoch;p.epoch=w.epoch;p.owner=w.node;p.status="unknown";d.online=false;emit(s,"workspace.relocated",r);return plan
 }
 
+function bootEvidence(e){
+ if(!e||typeof e!=="object"||isProxy(e)||Array.isArray(e))return null;
+ const proto=Object.getPrototypeOf(e);if(proto!==Object.prototype&&proto!==null)return null;
+ const keys=["verified","node","epoch","tenant"],data=Object.create(null);
+ if(Reflect.ownKeys(e).length!==keys.length)return null;
+ for(const k of keys){const d=Object.getOwnPropertyDescriptor(e,k);if(!d||!d.enumerable||!Object.hasOwn(d,"value"))return null;data[k]=d.value}
+ if(data.verified!==true||typeof data.node!=="string"||!data.node||typeof data.tenant!=="string"||!data.tenant||!Number.isSafeInteger(data.epoch)||data.epoch<0)return null;
+ return data
+}
+
 function confirmBoot(s,id,e){
+ e=bootEvidence(e);if(!e)return false;
  const r=active(s,id),w=s.pool.workloads.find(x=>x.id===id),d=s.access.devices.find(x=>x.id===id),p=s.power.workspaces.find(x=>x.id===id);
  if(!r||!w||!d||!p||e?.verified!==true||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
  if(d.online&&p.status==="running")return true;
@@ -155,7 +167,19 @@ function runIntegrationTests(){
  check("old SIP observation invalidated",Sip.health(s.sip,"sip1",13)==="unknown"&&!observeSip(s,{...obs,time:13}));
  check("old boot proof rejected",!confirmBoot(s,"w",{verified:true,node:"n1",epoch:1,tenant:"t1"}));
  check("unverified destination cannot report healthy SIP",!observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
- check("new boot confirmed",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"}));
+ const boot={verified:true,node:"n2",epoch:2,tenant:"t1"};let bootHooks=0;const bootTrap=()=>{bootHooks++;throw Error("unexpected boot evidence hook")};
+ const revokedBoot=Proxy.revocable(boot,{});revokedBoot.revoke();
+ const invalidBoot=[null,1,[],Object.assign([],boot),Object.assign(()=>{},boot),new Proxy(boot,{get:bootTrap,ownKeys:bootTrap,getOwnPropertyDescriptor:bootTrap}),revokedBoot.proxy,{...boot,extra:1},{...boot,[Symbol("extra")]:1},{...boot,verified:1},{...boot,epoch:2.5},{...boot,epoch:"2"},{...boot,tenant:"t2"},{...boot,node:"n1"}];
+ for(const key of Object.keys(boot)){
+  const missing={...boot};delete missing[key];
+  invalidBoot.push(missing,Object.assign(Object.create(boot),missing),Object.defineProperty({...boot},key,{get:bootTrap}),Object.defineProperty({...boot},key,{enumerable:false}),{...boot,[key]:null});
+ }
+ for(const [i,bad] of invalidBoot.entries()){
+  const before=JSON.stringify(s);
+  check("malformed boot evidence "+i,!confirmBoot(s,"w",bad)&&JSON.stringify(s)===before);
+ }
+ check("boot evidence hooks not executed",bootHooks===0);
+ check("new boot confirmed",confirmBoot(s,"w",Object.assign(Object.create(null),boot)));
  check("boot replay is idempotent",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"})&&s.events.filter(e=>e.type==="workspace.boot_verified").length===1);
  check("new SIP observation accepted",observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
  const user={valid:true,id:"u",tenant:"t1",capabilities:["workspace.power.restart"]},powerReq={id:"restart1",workspace:"w",action:"restart"},pe={now:20,localAvailable:true,policyFresh:true,storageAvailable:true,owner:"n2",epoch:2,bootGuardValid:true,currentOwnerGrant:true};
