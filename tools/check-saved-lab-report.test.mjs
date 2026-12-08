@@ -177,7 +177,7 @@ test('CLI refuses evidence observably modified while reading the opened descript
   "const {syncBuiltinESMExports}=require('node:module');",
   "const open=fs.openSync,read=fs.readSync;",
   "let target=-1,changed=false;",
-  "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path===process.env.EVIDENCE_PATH)target=fd;return fd;};",
+  "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path===process.env.EVIDENCE_PATH&&target===-1)target=fd;return fd;};",
   "fs.readSync=function(fd,...args){",
   " const n=read.call(this,fd,...args);",
   " if(fd===target&&n>0&&!changed){",
@@ -194,11 +194,12 @@ test('CLI refuses evidence observably modified while reading the opened descript
    encoding:'utf8',windowsHide:true,timeout:5000,
    env:{...process.env,EVIDENCE_PATH:file,MUTATION:mutation}
   });
-  assert.equal(result.status,mutation==='none'?0:1,result.stderr);
+  // Verify the injection ran on the original reader, not the confirmation handle.
+  assert.equal(readFileSync(file,'utf8'),expected,'mutation injection: '+mutation);
+  assert.equal(result.status,mutation==='none'?0:1,mutation+': '+result.stderr);
   if(mutation!=='none'){
    assert.equal(result.stdout,'');
    assert.match(result.stderr,/evidence file changed during read/);
   }else assert.equal(JSON.parse(result.stdout).passedStages,7);
-  assert.equal(readFileSync(file,'utf8'),expected);
  }
 });
