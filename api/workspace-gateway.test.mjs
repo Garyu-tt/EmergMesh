@@ -535,3 +535,44 @@ test('a sole write grant at index 255 is required for replay after reopen',async
  assert.deepEqual(counts(),[2,2]);
  assert.deepEqual(outboxKinds(),[F,T]);
 });
+
+test('malformed final grant invalidates earlier grants even during historical replay',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const T='workspace.thaw',list={version:1,kind:'workspace.list'};
+ const head=[...who('red','a',[G,F,T]).grants,...Array.from({length:252},()=>({kind:G,workspaceId:'b'}))];
+ const tail={kind:G,workspaceId:'c'},valid=[...head,tail];
+ const principal=grants=>({id:'operator',tenant:'red',grants});
+ const req=freeze('a','tail-descriptor-freeze',7),thaw={...freeze('a','tail-descriptor-thaw',8),kind:T};
+ const frozen={workspaceId:'a',epoch:8,active:false},active={workspaceId:'a',epoch:9,active:true};
+ const c={workspaceId:'c',epoch:7,active:true};
+ grants.set(ctxA,principal(valid));
+ assert.deepEqual(await api.handle(ctxA,req),{ok:true,replayed:false,workspace:frozen});
+ close(api);const next=reopen();
+ let reads=0;
+ const inherited=[...head,,];
+ Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{255:tail}));
+ const bad=[
+  [...head,,],
+  Object.defineProperty([...valid],'255',{enumerable:false}),
+  Object.defineProperty([...valid],'255',{enumerable:true,get(){reads++;throw Error('unexpected getter')}}),
+  inherited,
+  [...head,Object.create(tail)],
+  [...head,{kind:'unknown',workspaceId:'c'}]
+ ];
+ for(const array of bad){
+  assert.equal(array.length,256);
+  grants.set(ctxA,principal(array));
+  for(const input of [req,thaw,get(),get('c'),list])assert.deepEqual(await next.handle(ctxA,input),denial);
+  assert.deepEqual(counts(),[1,1]);
+  assert.deepEqual(outboxKinds(),[F]);
+ }
+ assert.equal(reads,0);
+ grants.set(ctxA,principal(valid));
+ assert.deepEqual(await next.handle(ctxA,req),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[frozen,c]});
+ assert.deepEqual(await next.handle(ctxA,get('b')),denial);
+ assert.deepEqual(await next.handle(ctxA,thaw),{ok:true,replayed:false,workspace:active});
+ assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[active,c]});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+});
