@@ -3,11 +3,19 @@ function money(v){return Number.isSafeInteger(v)&&v>=0}
 function ledger(entries,currency){
  if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
- for(const e of entries){
- if(!e||typeof e.id!=="string"||!e.id||ids.has(e.id)||typeof e.category!=="string"||!e.category||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
- ids.add(e.id);if(e.cents===null){unknown.push(e.id);continue}
- if(!money(e.cents)||!Number.isSafeInteger(total+e.cents))return {ok:false,reason:"invalid_cost"};
- total+=e.cents;totals[e.category]=(totals[e.category]||0)+e.cents;
+ // Ordinary synthetic arrays and records must expose own data fields, not getters.
+ for(let i=0;i<entries.length;i++){
+ const slot=Object.getOwnPropertyDescriptor(entries,String(i));
+ if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_or_duplicate"};
+ const e=slot.value;
+ if(!e||typeof e!=="object")return {ok:false,reason:"invalid_or_duplicate"};
+ const fields=["id","category","currency","cents"].map(k=>Object.getOwnPropertyDescriptor(e,k));
+ if(fields.some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false,reason:"invalid_or_duplicate"};
+ const [id,category,unit,cents]=fields.map(d=>d.value);
+ if(typeof id!=="string"||!id||ids.has(id)||typeof category!=="string"||!category||unit!==currency)return {ok:false,reason:"invalid_or_duplicate"};
+ ids.add(id);if(cents===null){unknown.push(id);continue}
+ if(!money(cents)||!Number.isSafeInteger(total+cents))return {ok:false,reason:"invalid_cost"};
+ total+=cents;totals[category]=(totals[category]||0)+cents;
  }
  return {ok:true,currency,knownCents:total,complete:unknown.length===0,unknown,totals};
 }
@@ -52,6 +60,22 @@ function runEconomyTests(){
  const exact=ledger([{...e[0],id:"01",category:"__proto__"},{...e[1],id:"1",category:"__proto__"}],"USD");
  check("distinct string IDs and literal category retained",exact.ok&&exact.knownCents===12000&&Object.getPrototypeOf(exact.totals)===null&&exact.totals.__proto__===12000);
  check("unknown invoice identity stays exact",ledger([{...e[0],id:"01",cents:null}],"USD").unknown[0]==="01");
+ // Accessors, inherited fields, and sparse/index-accessor arrays are not invoice data.
+ let reads=0;
+ for(const key of ["id","category","currency","cents"]){
+  const item={...e[0]};
+  Object.defineProperty(item,key,{get(){reads++;return e[0][key]}});
+  check("ledger refuses accessor field",ledger([e[1],item],"USD").ok===false);
+  const inherited=Object.create(e[0]);Object.assign(inherited,e[0]);delete inherited[key];
+  check("ledger refuses inherited field",ledger([inherited],"USD").ok===false);
+ }
+ const indexed=[e[0]];Object.defineProperty(indexed,"0",{get(){reads++;return e[0]}});
+ check("ledger refuses indexed accessor",ledger(indexed,"USD").ok===false);
+ check("ledger refuses sparse array",ledger(new Array(1),"USD").ok===false);
+ const custom=[e[0]];Object.defineProperty(custom,Symbol.iterator,{get(){reads++;throw Error("iterator")}});
+ check("ledger reads array data rather than custom iterator",ledger(custom,"USD").knownCents===10000);
+ check("ledger never invokes ordinary getters",reads===0);
+ check("frozen data invoice supported",ledger(Object.freeze([Object.freeze({...e[0]})]),"USD").knownCents===10000);
  check("missing costs not zero",!ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD").complete);
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
