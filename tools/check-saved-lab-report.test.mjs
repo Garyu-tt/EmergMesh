@@ -238,3 +238,35 @@ test('CLI refuses same-size evidence changes between inspection and open',t=>{
   }
  }
 });
+
+
+test('CLI assembles short reads and rejects premature EOF for either evidence file',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-short-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\r\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ for(const target of [file,side]){
+  for(const premature of [false,true]){
+   writeFileSync(preload,[
+    "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched,calls=0;",
+    "const target="+JSON.stringify(target)+",premature="+JSON.stringify(premature)+";",
+    "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target&&watched===undefined)watched=fd;return fd;};",
+    "fs.closeSync=(fd)=>{if(fd===watched)watched=null;return close(fd);};",
+    "fs.readSync=(fd,buffer,offset,length,position)=>{if(fd!==watched)return read(fd,buffer,offset,length,position);calls++;if(premature&&calls>1)return 0;return read(fd,buffer,offset,Math.min(length,1),position);};",
+    "process.on('exit',()=>{if(calls<2){process.stderr.write('short-read hook did not run twice');process.exitCode=99;}});",
+    "require('node:module').syncBuiltinESMExports();",
+   ].join('\n'));
+   const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.signal,null);
+   assert.equal(result.status,premature?1:0,result.stderr);
+   if(premature){
+    assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
+   }else{
+    assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   }
+   assert.deepEqual(readFileSync(file),report);
+   assert.deepEqual(readFileSync(side),status);
+  }
+ }
+});
