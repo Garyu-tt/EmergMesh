@@ -81,6 +81,92 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ // Consolidated regression from #503.
+ {
+ 
+  // Canonical request identity: record key order is insignificant, array order
+  // and tenant/kind/value are not. Historical replay never calls the transition.
+  const identityStore=createStore({counter:0});
+  const original={id:"identity",tenant:"t1",actor:"operator",kind:"test",expectedRevision:0,
+   args:{outer:{b:2,a:1},array:[1,2]}};
+  let calls=0;
+  const applyIdentity=state=>{calls++;state.counter++;return {ok:true,count:state.counter}};
+  const plan=prepare(identityStore,original,applyIdentity);
+  const equivalent={...original,args:{array:[1,2],outer:{a:1,b:2}}};
+  const equivalentPlan=prepare(identityStore,equivalent,applyIdentity);
+  check("canonical record ordering gives identical prepared fingerprints",plan.ok&&equivalentPlan.ok&&plan.fingerprint===equivalentPlan.fingerprint);
+  check("canonical identity commits exactly once",commit(identityStore,plan).ok&&identityStore.revision===1);
+  const snapshot=copy(identityStore);
+  const replay=prepare(identityStore,{...equivalent,expectedRevision:1},applyIdentity);
+  check("reordered record historical replay bypasses transition",replay.ok&&replay.replayed&&replay.result.count===1&&calls===2);
+  check("equivalent competing plan replays instead of changing revision",commit(identityStore,equivalentPlan).replayed===true);
+  for(const [name,changed] of [
+   ["array order",{args:{...original.args,array:[2,1]}}],
+   ["nested value",{args:{...original.args,outer:{a:1,b:3}}}],
+   ["tenant",{tenant:"t2"}],["kind",{kind:"other"}]
+  ]){
+   check("canonical identity rejects changed "+name,prepare(identityStore,{...original,...changed},applyIdentity).reason==="id_conflict");
+  }
+  check("all canonical identity replays preserve store and transition count",JSON.stringify(identityStore)===JSON.stringify(snapshot)&&calls===2);
+ }
+
+ // Consolidated regression from #504.
+ {
+ 
+  // Multiple pending entries: an acknowledgement is bound to both ID and revision.
+  const delivery=createStore({counter:0});
+  const bump=state=>({ok:true,count:++state.counter});
+  const d1=request("delivery-1","test",{},0),d2=request("delivery-2","test",{},1);
+  check("two commits create distinct pending entries",commit(delivery,prepare(delivery,d1,bump)).ok&&commit(delivery,prepare(delivery,d2,bump)).ok&&delivery.outbox.length===2&&delivery.outbox.every(e=>!e.delivered));
+  const pending=copy(delivery);
+  check("crossed ID and revision acknowledgements refuse",!acknowledge(delivery,d1.id,2)&&!acknowledge(delivery,d2.id,1)&&JSON.stringify(delivery)===JSON.stringify(pending));
+  check("later acknowledgement does not acknowledge earlier entry",acknowledge(delivery,d2.id,2)&&!delivery.outbox[0].delivered&&delivery.outbox[1].delivered);
+  const reopened=copy(delivery), beforeReplay=copy(reopened);
+  check("historical replay preserves independently acknowledged entries",prepare(reopened,d1,()=>{throw Error("unexpected transition")}).replayed===true&&prepare(reopened,d2,()=>{throw Error("unexpected transition")}).replayed===true&&JSON.stringify(reopened)===JSON.stringify(beforeReplay));
+  check("repeated later acknowledgement changes nothing",acknowledge(reopened,d2.id,2)&&JSON.stringify(reopened)===JSON.stringify(beforeReplay));
+  check("earlier acknowledgement finishes without reordering",acknowledge(reopened,d1.id,1)&&reopened.outbox.every(e=>e.delivered)&&reopened.outbox.map(e=>e.id).join(",")==="delivery-1,delivery-2"&&reopened.revision===2&&reopened.state.counter===2&&JSON.stringify(reopened.operations)===JSON.stringify(beforeReplay.operations));
+ }
+
+ // Consolidated regression from #505.
+ {
+ 
+  // Prepared contenders can share an ID before either commits. The winning
+  // operation identity takes precedence over stale-revision checks on retry.
+  const race=createStore({counter:0});
+  const increment=(state,args)=>({ok:true,count:state.counter+=args.delta});
+  const a=request("shared","increment",{delta:1},0);
+  const b=request("shared","increment",{delta:2},0);
+  const pa=prepare(race,a,increment), pb=prepare(race,b,increment);
+  const same=prepare(race,{...a},increment);
+  check("same-ID contenders prepared against identical revision",pa.ok&&pb.ok&&same.ok&&race.revision===0);
+  check("winning commit loses response",commit(race,pa,"after_commit").reason==="response_lost");
+  const restored=copy(race), snapshot=copy(restored);
+  check("competing prepared payload conflicts after lost response",commit(restored,pb).reason==="id_conflict"&&JSON.stringify(restored)===JSON.stringify(snapshot));
+  const retry=commit(restored,same);
+  check("identical prepared contender replays original result",retry.ok&&retry.replayed===true&&retry.result.count===1&&JSON.stringify(restored)===JSON.stringify(snapshot));
+  retry.result.count=99;
+  check("replayed result is detached from durable record",prepare(restored,a,()=>{throw Error("unexpected transition")}).result.count===1&&JSON.stringify(restored)===JSON.stringify(snapshot));
+  check("conflicting request remains rejected after recovery",prepare(restored,b,increment).reason==="id_conflict"&&restored.operations.length===1&&restored.outbox.length===1);
+ }
+
+ // Consolidated regression from #506.
+ {
+ 
+  // A consumer must match the entire identity of a duplicate, not merely its ID.
+  const receipts=[], first={id:"a",tenant:"t1",kind:"move",revision:1},
+        second={id:"b",tenant:"t1",kind:"freeze",revision:2};
+  check("consumer accepts distinct events out of order",consume(receipts,second)&&consume(receipts,first)&&receipts.length===2);
+  const receiptSnapshot=JSON.stringify(receipts);
+  for(const [field,value] of [["revision",2],["tenant","t2"],["kind","freeze"]]){
+   check("consumer rejects duplicate changed "+field,!consume(receipts,{...first,[field]:value})&&JSON.stringify(receipts)===receiptSnapshot);
+  }
+  for(const revision of [NaN,Infinity,1.5,Number.MAX_SAFE_INTEGER+1]){
+   check("consumer refuses invalid revision "+revision,!consume(receipts,{...first,id:"invalid",revision})&&JSON.stringify(receipts)===receiptSnapshot);
+  }
+  first.kind="changed";
+  check("consumer keeps detached receipt identity",consume(receipts,{id:"a",tenant:"t1",kind:"move",revision:1})&&JSON.stringify(receipts)===receiptSnapshot);
+  check("consumer accepts repeat of later event",consume(receipts,second)&&JSON.stringify(receipts)===receiptSnapshot);
+ }
  return tests;
 }
 
