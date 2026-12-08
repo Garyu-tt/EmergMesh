@@ -2,16 +2,19 @@ function createStore(initial){return {revision:0, state:JSON.parse(canonical(ini
 
 function copy(value){return JSON.parse(JSON.stringify(value))}
 
-function canonical(v){
+function canonical(v,ancestors=new Set()){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
+ if(!v||typeof v!=="object"||ancestors.has(v))throw Error("non_json_value");
+ ancestors.add(v);
+ try{
  if(Array.isArray(v)){
   const items=[];
   if(Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
   for(let i=0;i<v.length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   items.push(canonical(entry.value));
+   items.push(canonical(entry.value,ancestors));
   }
   return "["+items.join(",")+"]";
  }
@@ -21,10 +24,11 @@ function canonical(v){
   return "{"+keys.sort().map(k=>{
    const entry=Object.getOwnPropertyDescriptor(v,k);
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   return JSON.stringify(k)+":"+canonical(entry.value);
+   return JSON.stringify(k)+":"+canonical(entry.value,ancestors);
   }).join(",")+"}";
  }
  throw Error("non_json_value")
+ }finally{ancestors.delete(v)}
 }
 
 // Plans returned by prepare are immutable in memory; serialized or forged plans are not authenticated.
@@ -471,6 +475,28 @@ function runFaultTests(){
  }
  check("valid retry after invalid fault mode",commit(probe,planned).ok&&probe.revision===1&&probe.state.counter===1&&probe.operations.length===1&&probe.outbox.length===1);
  check("invalid fault mode cannot be treated as successful replay",commit(probe,planned,"unknown").reason==="invalid_fault_mode"&&probe.revision===1);
+
+ {
+  // Reject cycles explicitly, while equal acyclic shared references retain value identity.
+  const obj={};obj.self=obj;
+  const arr=[];arr.push(arr);
+  const mixed={items:[]};mixed.items.push(mixed);
+  const store=createStore({counter:0}),req=request("cycle-identity","test",{},0);
+  const prior=canonical(store);let calls=0;
+  for(const value of [obj,arr,mixed]){
+   let reason;try{createStore(value)}catch(e){reason=e.message}
+   check("initial cycle has stable refusal "+tests.length,reason==="non_json_value");
+   check("cyclic request refused "+tests.length,prepare(store,{...req,args:value},()=>{calls++;return {ok:true}}).reason==="invalid_payload"&&calls===0&&canonical(store)===prior);
+   check("cyclic output refused "+tests.length,prepare(store,req,state=>{state.counter++;return {ok:true,value}}).reason==="transition_failed"&&canonical(store)===prior);
+   check("cyclic state refused "+tests.length,prepare(store,req,state=>{state.value=value;return {ok:true}}).reason==="transition_failed"&&canonical(store)===prior);
+  }
+  const shared={n:1},args={a:shared,b:[shared]};
+  const plan=prepare(store,{...req,args},state=>{state.counter++;return {ok:true,args}});
+  check("shared references accepted as JSON values",plan.ok&&commit(store,plan).ok&&store.state.counter===1);
+  const recovered=copy(store),snapshot=canonical(recovered);
+  check("independent equal values replay",prepare(recovered,{...req,args:{a:{n:1},b:[{n:1}]}},()=>{throw Error("unexpected transition")}).replayed===true&&canonical(recovered)===snapshot);
+  check("cycle cannot alias historical replay",prepare(recovered,{...req,args:obj},()=>{throw Error("unexpected transition")}).reason==="invalid_payload"&&canonical(recovered)===snapshot);
+ }
  return tests;
 }
 
