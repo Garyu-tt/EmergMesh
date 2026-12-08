@@ -91,7 +91,7 @@ if(process.argv[2]==='race-child'){
 }else{
  test('literal special JSON keys remain inert across durable replay',t=>{
   const path=fixture(t);
-  const value=JSON.parse('{"__proto__":{"emergmeshPolluted":true},"constructor":{"prototype":{"emergmeshPolluted":true}},"toJSON":"literal","hasOwnProperty":false}');
+  const value=JSON.parse('{"__proto__":{"emergmeshPolluted":true},"constructor":{"prototype":{"emergmeshPolluted":true}},"toJSON":"literal","hasOwnProperty":false,"key\\u0000suffix":1,"key":2,"\\u00e9":3,"e\\u0301":4}');
   const reversed=Object.fromEntries(Object.entries(value).reverse());
   let calls=0;
   const opts={initial:{value:[value]},authorize:()=>true,transition:(state,kind,args)=>{
@@ -110,6 +110,8 @@ if(process.argv[2]==='race-child'){
    for(const key of Object.keys(value)){
     const changed={...value};delete changed[key];
     assert.deepEqual(s.execute(actor,{...command,args:{value:[changed]}}),{ok:false,reason:'id_conflict'});
+    const modified=Object.fromEntries(Object.entries(value).map(([k,v])=>[k,k===key?null:v]));
+    assert.deepEqual(s.execute(actor,{...command,args:{value:[modified]}}),{ok:false,reason:'id_conflict'});
    }
   };
   let s=new ControlStore(path,opts);
