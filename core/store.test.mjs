@@ -89,6 +89,40 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('command envelope refuses accessors and proxies before policy or durable writes',t=>{
+  const path=fixture(t);let reads=0,policy=0,transitions=0;
+  const opts={initial:{},authorize:()=>{policy++;return true},transition:()=>{transitions++;return {ok:true}}};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+  const original=rows(), valid={id:'envelope',kind:'check',expectedRevision:0,args:{x:1}};
+  const trap=()=>{reads++;throw Error('unexpected envelope trap')};
+  const reject=(input,reason='invalid')=>{
+   assert.deepEqual(s.execute(actor,input),{ok:false,reason});
+   assert.deepEqual(rows(),original);
+   assert.equal(policy,0);assert.equal(transitions,0);assert.equal(reads,0);
+  };
+  for(const key of Object.keys(valid)){
+   const reason=key==='args'?'invalid_payload':'invalid';
+   for(const enumerable of [true,false]){
+    const input={...valid};
+    Object.defineProperty(input,key,{enumerable,get:trap});
+    reject(input,reason);
+   }
+   const hidden={...valid};
+   Object.defineProperty(hidden,key,{enumerable:false});
+   reject(hidden,reason);
+   const missing={...valid};delete missing[key];reject(missing,reason);
+  }
+  const proxy=new Proxy(valid,{get:trap,ownKeys:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap});
+  const revoked=Proxy.revocable(valid,{});revoked.revoke();
+  for(const input of [proxy,revoked.proxy,Object.create(valid),[],null])reject(input);
+  assert.deepEqual(s.execute(actor,Object.freeze({...valid})),{ok:true,result:{ok:true},revision:1});
+  assert.deepEqual(s.execute(actor,Object.assign(Object.create(null),valid)),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.equal(transitions,1);assert.equal(policy,2);assert.equal(reads,0);
+  assert.equal(s.pending().length,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
