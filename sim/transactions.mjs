@@ -411,6 +411,33 @@ function runFaultTests(){
  check('initial canonical snapshot is isolated',isolated.state.z[0]===1&&isolated.state.a.x==='ok'&&isolated.revision===0&&!isolated.operations.length&&!isolated.outbox.length);
 
  }
+
+ {
+  // Required data fields must be present and enumerable even during replay.
+  const store=createStore({counter:0}),req=request("own-data-envelope","test",{delta:1},0);
+  let calls=0;
+  const bump=(state,args)=>{calls++;return {ok:true,count:state.counter+=args.delta}};
+  const refuse=()=>{
+   const snapshot=JSON.stringify(store),oldCalls=calls;
+   for(const key of ["id","tenant","actor","kind","expectedRevision","args"]){
+    for(const mode of ["missing","hidden-data","inherited-data"]){
+     const bad={...req};
+     if(mode==="missing")delete bad[key];
+     else if(mode==="hidden-data")Object.defineProperty(bad,key,{enumerable:false,value:req[key]});
+     else{delete bad[key];Object.setPrototypeOf(bad,{[key]:req[key]})}
+     const result=prepare(store,bad,bump);
+     check("own data envelope "+store.revision+"/"+key+"/"+mode,
+      !result.ok&&result.reason===(key==="args"?"invalid_payload":"invalid")&&calls===oldCalls&&JSON.stringify(store)===snapshot);
+    }
+   }
+  };
+  refuse();
+  const frozen=Object.freeze({...req,args:Object.freeze({...req.args})});
+  const plan=prepare(store,frozen,bump);
+  check("frozen data envelope commits",commit(store,plan).ok&&calls===1&&store.state.counter===1);
+  refuse();
+  check("frozen data envelope replays",prepare(store,frozen,bump).replayed===true&&calls===1&&store.operations.length===1&&store.outbox.length===1);
+ }
  return tests;
 }
 
