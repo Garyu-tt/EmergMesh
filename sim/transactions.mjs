@@ -16,6 +16,7 @@ function prepare(store,req,apply){
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ if(store.revision===Number.MAX_SAFE_INTEGER)return {ok:false,reason:"revision_exhausted"};
  const state=copy(store.state);let output;
  try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
  return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
@@ -26,6 +27,7 @@ function commit(store,p,fault="none"){
  const prior=store.operations.find(x=>x.id===p.id);
  if(prior)return prior.fingerprint===p.fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(p.baseRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ if(store.revision===Number.MAX_SAFE_INTEGER)return {ok:false,reason:"revision_exhausted"};
  if(fault==="before_commit")return {ok:false,reason:"crash_before_commit"};
  const revision=store.revision+1;
  const next={revision,state:copy(p.state),operations:[...store.operations,{id:p.id,fingerprint:p.fingerprint,result:copy(p.result),revision}],outbox:[...store.outbox,{id:p.id,tenant:p.tenant,kind:p.kind,revision,delivered:false}]};
@@ -81,6 +83,18 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ const ceiling=createStore({counter:0});ceiling.revision=Number.MAX_SAFE_INTEGER-1;
+ const bump=state=>{state.counter++;return {ok:true,counter:state.counter}};
+ const lastRequest=request("last","bump",{},ceiling.revision),last=prepare(ceiling,lastRequest,bump);
+ check("last safe revision can prepare",last.ok);
+ const before=JSON.stringify(ceiling);
+ check("last safe revision survives precommit failure",commit(ceiling,last,"before_commit").reason==="crash_before_commit"&&JSON.stringify(ceiling)===before);
+ check("last safe revision commits despite lost response",commit(ceiling,last,"after_commit").reason==="response_lost"&&ceiling.revision===Number.MAX_SAFE_INTEGER&&ceiling.operations[0].revision===ceiling.revision&&ceiling.outbox[0].revision===ceiling.revision);
+ const cold=copy(ceiling),atCeiling=JSON.stringify(cold);let invoked=0;
+ check("exhausted revision rejects fresh prepare before transition",prepare(cold,request("next","bump",{},cold.revision),()=>{invoked++;return {ok:true}}).reason==="revision_exhausted"&&invoked===0&&JSON.stringify(cold)===atCeiling);
+ check("exhausted revision refuses a matching fresh plan",commit(cold,{...last,id:"next",baseRevision:cold.revision}).reason==="revision_exhausted"&&JSON.stringify(cold)===atCeiling);
+ check("exhausted revision still replays committed request",prepare(cold,lastRequest,bump).replayed&&commit(cold,last).replayed&&JSON.stringify(cold)===atCeiling);
+ check("exhausted revision still rejects conflicting ID",prepare(cold,{...lastRequest,args:{changed:true}},bump).reason==="id_conflict"&&JSON.stringify(cold)===atCeiling);
  return tests;
 }
 
