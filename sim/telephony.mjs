@@ -1,7 +1,31 @@
+import {types} from 'node:util';
+
+// Scopes are explicit lists of own string data, not arbitrary includes methods.
+function ownData(record,key){
+ if(!record||typeof record!=="object"||types.isProxy(record))return undefined;
+ const d=Object.getOwnPropertyDescriptor(record,key);
+ return d&&Object.hasOwn(d,"value")?d.value:undefined;
+}
+
+function hasScope(auth,key,required){
+ if(!auth||typeof auth!=="object"||types.isProxy(auth)||typeof required!=="string"||!required)return false;
+ const d=Object.getOwnPropertyDescriptor(auth,key);
+ if(!d||!Object.hasOwn(d,"value")||types.isProxy(d.value)||!Array.isArray(d.value))return false;
+ const list=d.value;
+ let found=false;
+ // Inspect own indexed entries only, without calling user-supplied getters.
+ for(let i=0;i<list.length;i++){
+  const item=Object.getOwnPropertyDescriptor(list,String(i));
+  if(!item||!Object.hasOwn(item,"value")||typeof item.value!=="string"||!item.value)return false;
+  if(item.value===required)found=true;
+ }
+ return found;
+}
+
 function createSip(){return {accounts:[],observations:[],changes:[]}}
 
 function addAccount(s,a,auth){
- if(!a||!a.id||!a.tenant||!a.principal||!a.workspace||!a.provider||!a.secretRef||!["direct","pbx"].includes(a.mode)||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
+ if(!a||!a.id||!a.tenant||!a.principal||!a.workspace||!a.provider||!a.secretRef||!["direct","pbx"].includes(a.mode)||ownData(auth,"verified")!==true||ownData(auth,"tenant")!==a.tenant||!hasScope(auth,"actions","sip.manage")||!hasScope(auth,"workspaces",a.workspace)||s.accounts.some(x=>x.id===a.id))return false;
  if(Object.keys(a).some(k=>!["id","tenant","principal","workspace","provider","secretRef","mode"].includes(k)))return false;
  s.accounts.push({...a,revision:1,enabled:true});return true
 }
@@ -27,14 +51,14 @@ function health(s,id,now,maxAge=90){
 
 function reconcile(s,id,r,auth){
  const a=s.accounts.find(x=>x.id===id),o=s.observations.find(x=>x.account===id);
- if(!a||!a.enabled||!r||!r.id||auth?.verified!==true||auth.tenant!==a.tenant||!auth.workspaces?.includes(a.workspace)||!auth.actions?.includes("sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
+ if(!a||!a.enabled||!r||!r.id||ownData(auth,"verified")!==true||ownData(auth,"tenant")!==a.tenant||!hasScope(auth,"workspaces",a.workspace)||!hasScope(auth,"actions","sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
  if(!o||o.revision!==a.revision||o.time>r.now||r.now-o.time>90||o.call!=="idle")return {ok:false,reason:"active_or_unknown_call"};
  if(s.changes.some(x=>x.account===id&&x.state==="pending"))return {ok:false,reason:"pending"};
  s.changes.push({id:r.id,account:id,revision:r.revision,state:"pending"});return {ok:true,action:"eligible_for_scoped_apply"}
 }
 
-function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||auth?.verified!==true||auth.tenant!==a.tenant||!auth.actions?.includes("sip.manage")||!auth.workspaces?.includes(a.workspace))return false;a.enabled=false;a.revision++;return true}
+function revoke(s,id,auth){const a=s.accounts.find(x=>x.id===id);if(!a||ownData(auth,"verified")!==true||ownData(auth,"tenant")!==a.tenant||!hasScope(auth,"actions","sip.manage")||!hasScope(auth,"workspaces",a.workspace))return false;a.enabled=false;a.revision++;return true}
 
 function runSipTests(){
  const s=createSip(),auth={verified:true,tenant:"t1",actions:["sip.manage","sip.apply"],workspaces:["w1"]},a={id:"a1",tenant:"t1",principal:"u1",workspace:"w1",provider:"p1",secretRef:"vault-ref-1",mode:"direct"},tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
@@ -59,6 +83,26 @@ function runSipTests(){
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
+ // Invalid scopes and principal evidence must refuse without executing input hooks.
+ let traps=0;
+ const trap=()=>{traps++;throw Error("unexpected authorization hook")};
+ const malformed=(field)=>{
+  const valid=auth[field],getter=[];Object.defineProperty(getter,"0",{get:trap});
+  const inherited=[];inherited.length=1;Object.setPrototypeOf(inherited,{0:valid[0],includes:Array.prototype.includes});
+  const revoked=Proxy.revocable([],{});revoked.revoke();
+  const values=[valid.join(" "),{includes:trap},Object.assign(["wrong"],{includes:trap}),getter,inherited,[...valid,42],[...valid,,],new Proxy(valid,{get:trap}),revoked.proxy,null];
+  return [...values.map(value=>({...auth,[field]:value})),Object.defineProperty({...auth},field,{get:trap}),Object.assign(Object.create(auth),Object.fromEntries(Object.entries(auth).filter(([k])=>k!==field)))];
+ };
+ const badAuth=[...malformed("actions"),...malformed("workspaces"),Object.create(auth),Object.defineProperty({...auth},"verified",{get:trap}),Object.defineProperty({...auth},"tenant",{get:trap}),new Proxy(auth,{get:trap})];
+ for(const [i,bad] of badAuth.entries()){
+  const sample=createSip();
+  check(`invalid authorization ${i} denies add`,!addAccount(sample,a,bad)&&JSON.stringify(sample)===JSON.stringify(createSip()));
+  if(!addAccount(sample,a,auth)||!observe(sample,o))throw Error("SIP setup failed");
+  const before=JSON.stringify(sample);
+  check(`invalid authorization ${i} denies apply`,!reconcile(sample,"a1",{...r,now:10},bad).ok&&JSON.stringify(sample)===before);
+  check(`invalid authorization ${i} denies revoke`,!revoke(sample,"a1",bad)&&JSON.stringify(sample)===before);
+ }
+ check("no authorization hooks executed",traps===0);
  return tests
 }
 
