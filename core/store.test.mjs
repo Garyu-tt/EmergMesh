@@ -1003,6 +1003,68 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.snapshot().state.workspaces.w.active,false);
   assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
  });
+ for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])test('ABORT, IGNORE, FAIL and ROLLBACK preserve delivered history and hook boundary: '+encoding,t=>{
+  const path=fixture(t);
+  const seed=new DatabaseSync(path);
+  try{
+   seed.exec(`PRAGMA encoding='${encoding}'; CREATE TABLE encoding_seed(id); DROP TABLE encoding_seed;`);
+   assert.equal(seed.prepare('PRAGMA encoding').get().encoding,encoding);
+  }finally{seed.close()}
+  const s=new ControlStore(path,handlers);
+  const phases=[],faultHook=phase=>phases.push(phase);
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  let before;
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path);
+   try{
+    before=rows(db);
+    for(const [timing,action,reason] of [
+     ['BEFORE',"RAISE(ABORT,'injected state update failure')",/injected state update failure/],
+     ['BEFORE','RAISE(IGNORE)',/revision_conflict/],
+     ['BEFORE',"RAISE(FAIL,'injected state update failure')",/injected state update failure/],
+     ['AFTER',"RAISE(FAIL,'injected state update failure')",/injected state update failure/],
+     ['BEFORE',"RAISE(ROLLBACK,'injected transaction rollback')",/injected transaction rollback/],
+     ['AFTER',"RAISE(ROLLBACK,'injected transaction rollback')",/injected transaction rollback/]
+    ]){
+     // Unlike ABORT, AFTER FAIL leaves the changed row in the open transaction
+     // until the store explicitly rolls it back.
+     db.exec(`CREATE TRIGGER command_state_fault ${timing} UPDATE ON control_state BEGIN
+      SELECT CASE WHEN OLD.revision<>1 OR NEW.revision<>2
+       OR (SELECT count(*) FROM operations)<>1
+       OR (SELECT count(*) FROM delivery_receipts WHERE receipt_digest IS NOT NULL)<>1
+       THEN RAISE(ABORT,'unexpected state update boundary') END;
+      SELECT ${action}; END;`);
+     try{
+      assert.throws(()=>s.execute(actor,next,{faultHook}),reason);
+      assert.deepEqual(phases,[]);
+      assert.deepEqual(rows(db),before);
+      assert.equal(s.snapshot().revision,1);
+      assert.equal(s.snapshot().state.workspaces.w.active,true);
+      assert.deepEqual(s.pending(),[]);
+      // A distinct connection must be able to acquire the released writer lock.
+      db.exec('BEGIN IMMEDIATE; ROLLBACK');
+     }finally{db.exec('DROP TRIGGER command_state_fault')}
+    }
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),before);
+  assert.equal(reopened.execute(actor,req(),{faultHook}).replayed,true);
+  assert.deepEqual(phases,[]);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(reopened.execute(actor,next,{faultHook}).revision,2);
+  assert.deepEqual(phases,['before_commit','after_commit']);
+  assert.equal(reopened.execute(actor,next,{faultHook}).replayed,true);
+  assert.deepEqual(phases,['before_commit','after_commit']);
+  assert.equal(reopened.snapshot().state.workspaces.w.active,false);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+  assert.deepEqual(rows(db).map(list=>list.length),[1,2,2,1]);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
