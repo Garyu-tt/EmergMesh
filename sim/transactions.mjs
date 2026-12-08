@@ -120,6 +120,23 @@ function runFaultTests(){
  const nullProto=Object.assign(Object.create(null),{...valid,id:"null-proto"});
  check("consumer accepts own null-prototype data",consume(typed,nullProto)&&typed.length===2);
  check("consumer accepts frozen duplicate",consume(typed,Object.freeze({...valid}))&&typed.length===2);
+
+ // Receipt strings are opaque, not normalized or used as object keys.
+ const opaque=[];
+ const identities=["__proto__","constructor","prototype","a\u0000b","\ud800","\u00e9","e\u0301","01","1"];
+ for(const id of identities){
+  const event={id,tenant:id,kind:id,revision:Number.MAX_SAFE_INTEGER};
+  check("opaque identity accepted "+JSON.stringify(id),consume(opaque,event));
+ }
+ check("all opaque IDs distinct",opaque.length===identities.length);
+ const restored=copy(opaque),before=JSON.stringify(restored);
+ for(const id of identities){
+  const event={id,tenant:id,kind:id,revision:Number.MAX_SAFE_INTEGER};
+  check("opaque identity replay "+JSON.stringify(id),consume(restored,event)&&JSON.stringify(restored)===before);
+  check("opaque tenant mismatch "+JSON.stringify(id),!consume(restored,{...event,tenant:id+"x"})&&JSON.stringify(restored)===before);
+  check("opaque kind mismatch "+JSON.stringify(id),!consume(restored,{...event,kind:id+"x"})&&JSON.stringify(restored)===before);
+  check("opaque revision mismatch "+JSON.stringify(id),!consume(restored,{...event,revision:Number.MAX_SAFE_INTEGER-1})&&JSON.stringify(restored)===before);
+ }
  return tests;
 }
 
