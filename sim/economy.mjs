@@ -52,7 +52,7 @@ function recommendPlacement(work,candidates,policy){
  }
  const running=ownData(work,"running"),current=ownData(work,"current");
  // Explicit running evidence must be typed; a running session must name its current node.
- if((running!==undefined&&typeof running!=="boolean")||(running===true&&(typeof current!=="string"||!current)))return {ok:false,reason:"invalid"};
+ if((Object.hasOwn(work,"running")&&typeof running!=="boolean")||(running===true&&(typeof current!=="string"||!current)))return {ok:false,reason:"invalid"};
  // A node identity must name one evidence record, even if one record is ineligible.
  const seen=new Set(), records=[];
  for(let i=0;i<candidates.length;i++){
@@ -386,7 +386,7 @@ function runEconomyTests(){
  }
  {
  // Malformed explicit session evidence must not become a new placement recommendation.
- for(const running of [null,0,1,"true","false",{},[],NaN]){
+ for(const running of [undefined,null,0,1,"true","false",{},[],NaN,Infinity,1n,Symbol("running")]){
   for(const order of [[n,b],[b,n]])check("malformed running flag refused",recommendPlacement({...w,running,current:"a"},order,p).reason==="invalid");
  }
  for(const current of [undefined,null,"",0,1,true,{},[]]){
