@@ -450,3 +450,30 @@ test('revoked grant proxies deny cold replay without affecting durable counts',a
   assert.deepEqual(counts(),[1,1]);assert.deepEqual(outboxKinds(),[F]);
  }
 });
+
+test('revoked request and principal proxies cannot replay freeze or thaw after reopen',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const valid=who('red','a',[G,F,'workspace.thaw']);
+ const list={version:1,kind:'workspace.list'};
+ const thaw={...freeze('a','revoked-thaw',8),kind:'workspace.thaw'};
+ const frozen={workspaceId:'a',epoch:8,active:false},active={workspaceId:'a',epoch:9,active:true};
+ const revoke=target=>{const p=Proxy.revocable(target,{});p.revoke();return p.proxy};
+ grants.set(ctxA,valid);
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:active});
+ close(api);const current=reopen();
+ const requests=[get(),list,freeze(),thaw];
+ for(const principal of [valid,revoke(valid)]){
+  grants.set(ctxA,principal);
+  for(const request of requests)assert.deepEqual(await current.handle(ctxA,revoke(request)),invalid);
+  assert.deepEqual(counts(),[2,2]);assert.deepEqual(outboxKinds(),[F,'workspace.thaw']);
+ }
+ for(const request of requests)assert.deepEqual(await current.handle(ctxA,request),denial);
+ assert.deepEqual(counts(),[2,2]);assert.deepEqual(outboxKinds(),[F,'workspace.thaw']);
+ grants.set(ctxA,valid);
+ assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(await current.handle(ctxA,list),{ok:true,workspaces:[active]});
+ assert.deepEqual(await current.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await current.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);assert.deepEqual(outboxKinds(),[F,'workspace.thaw']);
+});
