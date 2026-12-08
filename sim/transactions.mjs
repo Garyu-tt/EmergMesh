@@ -507,6 +507,35 @@ function runFaultTests(){
   check("duplicated JSON replays equivalent shared reference",prepare(dagStore,{...dagReq,args:copy(shared)},()=>{throw Error("unexpected transition")}).replayed===true);
  }
 
+ {
+  // JSON numeric identity uses the finite IEEE-754 value, not decimal spelling.
+  const values=[0,Number.MIN_VALUE,-Number.MIN_VALUE,1,1+Number.EPSILON,
+   Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER+1,Number.MAX_VALUE,-Number.MAX_VALUE];
+  const store=createStore({counter:0});
+  let calls=0;
+  const bump=(state,args)=>{calls++;state.counter++;return {ok:true,value:args.value}};
+  for(let i=0;i<values.length;i++){
+   const value=values[i],req=request("numeric-"+i,"test",{value},i);
+   const plan=prepare(store,req,bump);
+   check("finite number commits "+i,plan.ok&&commit(store,plan).ok&&store.operations[i].result.value===value);
+   const before=JSON.stringify(store);
+   const reopened=copy(store);
+   const replay=prepare(reopened,{...req,args:{value:i===0?-0:value}},bump);
+   check("numeric recovery preserves identity "+i,replay.replayed===true&&Object.is(replay.result.value,value)&&JSON.stringify(reopened)===before);
+   for(const other of values.filter(n=>n!==value)){
+    check("distinct finite value conflicts "+i,prepare(reopened,{...req,args:{value:other}},bump).reason==="id_conflict"&&JSON.stringify(reopened)===before);
+   }
+  }
+  const before=JSON.stringify(store),req=request("numeric-invalid","test",{},store.revision);
+  for(const value of [NaN,Infinity,-Infinity]){
+   check("nonfinite nested argument refuses",prepare(store,{...req,args:{value:[value]}},bump).reason==="invalid_payload");
+   check("nonfinite output refuses",prepare(store,req,()=>({ok:true,value})).reason==="transition_failed");
+   check("nonfinite state refuses",prepare(store,req,state=>{state.value=value;return {ok:true}}).reason==="transition_failed");
+  }
+  check("numeric refusals and replay leave state unchanged",calls===values.length&&JSON.stringify(store)===before);
+  check("valid retry after numeric refusal commits",commit(store,prepare(store,{...req,args:{value:2}},bump)).ok);
+ }
+
  return tests;
 }
 
