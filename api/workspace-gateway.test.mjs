@@ -427,3 +427,26 @@ test('grant array indices must be enumerable own data even on historical replay'
   assert.deepEqual(counts(),[1,1]);
  }
 });
+
+test('revoked grant proxies deny cold replay without affecting durable counts',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const valid=who('red','a'),list={version:1,kind:'workspace.list'};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ close(api);const current=reopen();
+ const revoked=target=>{const p=Proxy.revocable(target,{});p.revoke();return p.proxy};
+ for(const index of [0,1,255]){
+  const dense=Array(256).fill(valid.grants[0]);dense[0]=valid.grants[1];
+  const malformed=[...dense];malformed[index]=revoked(dense[index]);
+  for(const bad of [revoked(dense),malformed]){
+   grants.set(ctxA,{...valid,grants:bad});
+   for(const request of [get(),list,freeze()])assert.deepEqual(await current.handle(ctxA,request),denial);
+   assert.deepEqual(counts(),[1,1]);assert.deepEqual(outboxKinds(),[F]);
+  }
+  grants.set(ctxA,{...valid,grants:dense});
+  assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:frozen});
+  assert.deepEqual(await current.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+  assert.deepEqual(await current.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+  assert.deepEqual(counts(),[1,1]);assert.deepEqual(outboxKinds(),[F]);
+ }
+});
