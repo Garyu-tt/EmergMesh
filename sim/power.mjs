@@ -22,6 +22,7 @@ function requestPower(s,subject,r,env){
  if(!w||subject.tenant!==w.tenant||!listHas(w.assigned,subject.id)||!listHas(subject.capabilities,"workspace.power."+r.action))return deny("not_authorized");
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
+ if(typeof w.owner!=="string"||!w.owner||!Number.isSafeInteger(w.epoch)||w.epoch<0)return deny("ownership_or_health");
  const previous=s.requests.find(q=>q.id===r.id);
  if(previous)return previous.tenant===subject.tenant&&previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
  if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
@@ -249,6 +250,17 @@ function runPowerTests(){
    check("invalid placement state denied "+field+action,requestPower(state,u,req,e).reason==="placement_state"&&JSON.stringify(state)===before);
    w[field]=original;
    check("valid retry after placement refusal "+field+action,requestPower(state,u,req,e).ok);
+  }
+ }
+ // Matching invalid ownership values are not proof of an ownership generation.
+ for(const [field,values] of [["owner",[undefined,null,false,0,"",{}]],["epoch",[undefined,null,false,-1,0.5,Infinity,Number.MAX_SAFE_INTEGER+1,"1"]]]){
+  for(const value of values)for(const action of ["start","shutdown","restart","force_restart"]){
+   const state=powerState(),w=state.workspaces[0],original=w[field];
+   w[field]=value;
+   const req={...r,action,confirmed:true},badEnv={...e,[field]:value},before=JSON.stringify(state);
+   check("invalid ownership generation refused "+field+action,requestPower(state,u,req,badEnv).reason==="ownership_or_health"&&JSON.stringify(state)===before);
+   w[field]=original;
+   check("valid ownership retry "+field+action,requestPower(state,u,req,e).ok);
   }
  }
  return tests;
