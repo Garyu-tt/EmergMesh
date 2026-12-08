@@ -876,17 +876,30 @@ if(process.argv[2]==='race-child'){
  test('authorization precedes replay and tenant isolation',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,req()).ok,true);assert.equal(s.execute({...actor,allowed:false},req()).reason,'authorization');assert.equal(s.execute({...actor,tenant:'t2'},req()).reason,'authorization');
  });
- test('command getters are read once and replay matches the applied payload',t=>{
+ test('command getters are refused without invocation and plain data replay matches the applied payload',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{
    let reads=0,ids=0;
-   const r={...req(),get id(){return ++ids===1?'move':'changed'},get args(){return {...req().args,target:++reads===1?'n2':'n3'}}};
-   assert.equal(s.execute(actor,r).ok,true);
-   assert.equal(reads,1);assert.equal(ids,1);
+   const idGetter={...req(),get id(){return ++ids===1?'move':'changed'}};
+   const argsGetter={...req(),get args(){return {...req().args,target:++reads===1?'n2':'n3'}}};
+   const db=inspect(t,path);
+   const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+   const refuse=()=>{
+    const before=rows();
+    assert.deepEqual(s.execute(actor,idGetter),{ok:false,reason:'invalid'});
+    assert.deepEqual(s.execute(actor,argsGetter),{ok:false,reason:'invalid_payload'});
+    assert.deepEqual(rows(),before);
+    assert.equal(reads,0);assert.equal(ids,0);
+   };
+   refuse();
+   assert.equal(s.execute(actor,req()).ok,true);
    assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
    assert.equal(s.pending()[0].id,'move');
+   refuse();
+   const committed=rows();
    assert.equal(s.execute(actor,req()).replayed,true);
    assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');
+   assert.deepEqual(rows(),committed);
   }finally{s.close()}
  });
  test('policy cannot change the command used for the transition and journal',t=>{
