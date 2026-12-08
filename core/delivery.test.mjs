@@ -113,3 +113,38 @@ test('reservation refuses inconsistent persisted claim or event after INSERT',t=
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
  assert.equal(db.prepare("SELECT count(*) AS n FROM delivery_receipts WHERE id='second'").get().n,0);
 });
+
+test('delivery write faults on a second event preserve completed history and retry',t=>{
+ const db=fixture(t), second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const rows=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ let before=rows();
+ for(const [timing,body] of [
+  ['BEFORE','SELECT RAISE(IGNORE)'],
+  ['AFTER',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['AFTER',"UPDATE delivery_receipts SET consumer=consumer||char(0) WHERE id=NEW.id"],
+  ['AFTER',"UPDATE outbox SET delivered=1 WHERE id=NEW.id"]
+ ]){
+  db.exec('CREATE TRIGGER fault '+timing+" INSERT ON delivery_receipts WHEN NEW.id='second' BEGIN "+body+'; END');
+  assert.throws(()=>reserveDelivery(db,verify,second,'worker'),/outbox_receipt_invariant/);
+  assert.deepEqual(rows(),before);
+  db.exec('DROP TRIGGER fault');
+ }
+ assert.deepEqual(reserveDelivery(db,verify,second,'worker'),{ok:true,state:'reserved'});
+ before=rows();
+ for(const [table,body] of [
+  ['delivery_receipts',"UPDATE delivery_receipts SET receipt_digest=NULL WHERE id=NEW.id"],
+  ['delivery_receipts',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['outbox',"UPDATE outbox SET delivered=0 WHERE id=NEW.id"],
+  ['outbox',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"]
+ ]){
+  db.exec('CREATE TRIGGER fault AFTER UPDATE ON '+table+" WHEN NEW.id='second' BEGIN "+body+'; END');
+  assert.throws(()=>finishDelivery(db,verify,second,'worker',digest),/outbox_receipt_invariant/);
+  assert.deepEqual(rows(),before);
+  db.exec('DROP TRIGGER fault');
+ }
+ assert.deepEqual(finishDelivery(db,verify,second,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(finishDelivery(db,verify,second,'worker',digest),{ok:true,replayed:true});
+});
