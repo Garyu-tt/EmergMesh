@@ -310,3 +310,20 @@ test('two failed hosts and one process expose the last recovery path, independen
  }
  for(const bad of [0,1,null,undefined,'true',{}])assert.throws(()=>rehearseRecoveryAccess(fixture(),{includeHostPairGatewayFailures:bad}),/invalid_fixture/);
 });
+
+
+test('host-pair gateway option rejects live and revoked proxies without traps',()=>{
+ const opts={includeHostPairGatewayFailures:true};
+ let traps=0;
+ const proxy=new Proxy(opts,{
+  getPrototypeOf(){traps++;return Object.prototype;},
+  ownKeys(){traps++;return Reflect.ownKeys(opts);},
+  getOwnPropertyDescriptor(t,k){traps++;return Reflect.getOwnPropertyDescriptor(t,k);}
+ });
+ const revoked=Proxy.revocable(opts,{});revoked.revoke();
+ for(const bad of [proxy,revoked.proxy])assert.throws(()=>rehearseRecoveryAccess(fixture(),bad),/^Error: invalid_fixture$/);
+ assert.equal(traps,0);
+ const expected=rehearseRecoveryAccess(fixture(),opts);
+ assert.deepEqual(rehearseRecoveryAccess(fixture(),Object.freeze(opts)),expected);
+ assert.deepEqual(rehearseRecoveryAccess(fixture(),Object.assign(Object.create(null),opts)),expected);
+});
