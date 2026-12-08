@@ -48,6 +48,9 @@ function readText(path,limit,ignoreBOM=false) {
    size+=count;
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
+  const after=fstatSync(fd);
+  if(size!==opened.size || after.size!==opened.size || after.mtimeMs!==opened.mtimeMs || after.ctimeMs!==opened.ctimeMs)
+   throw Error('evidence file changed during read');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }
