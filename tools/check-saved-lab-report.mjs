@@ -83,6 +83,7 @@ function parseReport(source){
  // timing fields of objects in the root stages array.
  const report=JSON.parse(source);
  const frames=[];
+ let invalidHeader=false,invalidTiming=false;
  const tokens=/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]:,]|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null/g;
  for(const [token] of source.matchAll(tokens)){
   if(token==='}'||token===']'){frames.pop();continue}
@@ -104,12 +105,14 @@ function parseReport(source){
    frames.push({role,keys:token==='{'?new Set():null,key:undefined});
   }else if(parent?.role==='root' && /^[-0-9]/.test(token) &&
            ((key==='schemaVersion'&&token!=='1')||(key==='exitCode'&&token!=='0'))){
-   throw Error('invalid report header literal');
+   invalidHeader=true;
   }else if(parent?.role==='stage'&&(key==='durationMs'||key==='timeoutMs')&&
            /^[-0-9]/.test(token)&&!/^(?:0|[1-9][0-9]*)$/.test(token)){
-   throw Error('stage timing must use decimal integer notation');
+   invalidTiming=true;
   }
  }
+ if(invalidHeader)throw Error('invalid report header literal');
+ if(invalidTiming)throw Error('stage timing must use decimal integer notation');
  return report;
 }
 
