@@ -948,7 +948,7 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
- test('aborted, ignored or failed state update preserves delivered history and permits cold retry',t=>{
+ test('ABORT, IGNORE, FAIL and ROLLBACK state updates preserve delivered history and permits cold retry',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
   let before;
@@ -965,7 +965,9 @@ if(process.argv[2]==='race-child'){
      ['BEFORE',"RAISE(ABORT,'injected state update failure')",/injected state update failure/],
      ['BEFORE','RAISE(IGNORE)',/revision_conflict/],
      ['BEFORE',"RAISE(FAIL,'injected state update failure')",/injected state update failure/],
-     ['AFTER',"RAISE(FAIL,'injected state update failure')",/injected state update failure/]
+     ['AFTER',"RAISE(FAIL,'injected state update failure')",/injected state update failure/],
+     ['BEFORE',"RAISE(ROLLBACK,'injected transaction rollback')",/injected transaction rollback/],
+     ['AFTER',"RAISE(ROLLBACK,'injected transaction rollback')",/injected transaction rollback/]
     ]){
      // Unlike ABORT, AFTER FAIL leaves the changed row in the open transaction
      // until the store explicitly rolls it back.
