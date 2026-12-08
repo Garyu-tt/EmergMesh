@@ -270,3 +270,31 @@ test('CLI assembles short reads and rejects premature EOF for either evidence fi
   }
  }
 });
+
+
+test('CLI refuses an exit-code sidecar changed during its descriptor read',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-sidecar-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'sidecar.cjs');
+ const report=JSON.stringify(record())+'\n';
+ writeFileSync(file,report);
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync;let watched,changed=false;",
+  "const target="+JSON.stringify(side)+";",
+  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target&&watched===undefined)watched=fd;return fd;};",
+  "fs.readSync=(fd,...args)=>{const n=read(fd,...args);if(fd===watched&&n>0&&!changed){changed=true;if(process.env.SIDECAR_MUTATE==='yes')fs.utimesSync(target,200000,200000);}return n;};",
+  "process.on('exit',()=>{if(!changed)process.exitCode=99;});",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ for(const mutate of ['no','yes']){
+  writeFileSync(side,'0\r\n');utimesSync(side,100000,100000);
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,SIDECAR_MUTATE:mutate}});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,mutate==='yes'?1:0,result.stderr);
+  if(mutate==='yes'){
+   assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed during read/);
+  }else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),report);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
