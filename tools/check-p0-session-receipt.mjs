@@ -21,10 +21,14 @@ export function checkSessionReceipt(json){
  if(receipt.operator===receipt.reviewer)fail('operator and reviewer must differ');
  const interval=stamp(receipt.start)&&stamp(receipt.end)&&receipt.start<receipt.end;
  if(!interval)fail('invalid UTC interval');
+ const observationTimes=new Map();
  function evidence(row,label){
   if(!exact(row,['ref','candidate','environment','workspace','session','observedAt'])||!id(row.ref)){fail(label+': invalid evidence fields');return;}
   for(const key of ['candidate','environment','workspace','session'])if(row[key]!==receipt[key])fail(label+': mismatched '+key);
   if(!interval||!stamp(row.observedAt)||row.observedAt<receipt.start||row.observedAt>receipt.end)fail(label+': observation outside session');
+  // An opaque ref identifies one observation, not several conflicting timestamps.
+  if(observationTimes.has(row.ref)&&observationTimes.get(row.ref)!==row.observedAt)fail(label+': conflicting observation time for evidence ref');
+  else observationTimes.set(row.ref,row.observedAt);
  }
  if(!exact(receipt.rows,gates))fail('required gates must occur exactly once');
  else for(const gate of gates){
