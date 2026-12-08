@@ -1033,6 +1033,50 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
   assert.deepEqual(rows(db).map(list=>list.length),[1,2,2,1]);
  });
+ test('commit hook exceptions preserve transaction boundary and delivered history',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  let committed;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path);
+   try{
+    const before=rows(db),beforeError=Error('before commit hook'),afterError=Error('after commit hook');
+    const phases=[];
+    assert.throws(()=>s.execute(actor,next,{faultHook:phase=>{phases.push(phase);throw beforeError}}),e=>e===beforeError);
+    assert.deepEqual(phases,['before_commit']);
+    assert.deepEqual(rows(db),before);
+    assert.equal(s.snapshot().revision,1);
+    assert.deepEqual(s.pending(),[]);
+    // A failed hook must release the writer lock, not merely hide uncommitted rows.
+    db.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE; ROLLBACK');
+    phases.length=0;
+    assert.throws(()=>s.execute(actor,next,{faultHook:phase=>{phases.push(phase);if(phase==='after_commit')throw afterError}}),e=>e===afterError);
+    assert.deepEqual(phases,['before_commit','after_commit']);
+    committed=rows(db);
+    assert.deepEqual(committed.map(list=>list.length),[1,2,2,1]);
+    assert.deepEqual(committed[1].filter(x=>x.id==='move'),before[1]);
+    assert.deepEqual(committed[2].filter(x=>x.id==='move'),before[2]);
+    assert.deepEqual(committed[3],before[3]);
+    assert.equal(s.snapshot().revision,2);
+    assert.equal(s.snapshot().state.workspaces.w.active,false);
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),committed);
+  const unexpectedHook=()=>assert.fail('replay must not invoke commit hooks');
+  assert.equal(reopened.execute(actor,req(),{faultHook:unexpectedHook}).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  const replay=reopened.execute(actor,next,{faultHook:unexpectedHook});
+  assert.equal(replay.replayed,true);
+  assert.equal(replay.revision,2);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+  assert.deepEqual(rows(db),committed);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
