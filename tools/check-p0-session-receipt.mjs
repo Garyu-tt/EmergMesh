@@ -11,8 +11,10 @@ export function checkSessionReceipt(json){
  const fail=message=>errors.push(message);
  let receipt;
  if(typeof json!=='string'||json.length>65536)return {consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']};
- try{receipt=JSON.parse(json)}catch{return {consistent:false,allRowsReportedPass:false,errors:['invalid JSON']}}
- if(JSON.stringify(receipt)!==json)return {consistent:false,allRowsReportedPass:false,errors:['receipt must be compact canonical JSON']};
+ try{
+  receipt=JSON.parse(json);
+  if(JSON.stringify(receipt)!==json)return {consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']};
+ }catch{return {consistent:false,allRowsReportedPass:false,errors:['invalid or excessively nested JSON']}}
  if(!exact(receipt,['schemaVersion','candidate','environment','workspace','session','start','end','authorizationRef','operator','reviewer','rows','sip']))return {consistent:false,allRowsReportedPass:false,errors:['invalid receipt fields']};
  if(receipt.schemaVersion!==1||!sha(receipt.candidate))fail('invalid version or candidate');
  for(const key of ['environment','workspace','session','authorizationRef','operator','reviewer'])if(!id(receipt[key]))fail('invalid '+key);
