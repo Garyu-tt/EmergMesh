@@ -81,6 +81,31 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // A transition receives private state and argument copies; failed attempts cannot
+ // consume the operation identity or change the caller's nested request.
+ const isolated=createStore({counter:0,nested:{value:1}});
+ const req={id:"copy-args",tenant:"t1",actor:"operator",kind:"test",expectedRevision:0,args:{nested:{delta:2},items:[3]}};
+ const initialRequest=JSON.stringify(req),initialStore=JSON.stringify(isolated);
+ for(const failure of ["rejected","throw"]){
+  const failed=prepare(isolated,req,(state,args)=>{
+   state.nested.value=99;args.nested.delta=99;args.items.push(4);
+   if(failure==="throw")throw Error("synthetic");
+   return {ok:false};
+  });
+  check("private transition copies "+failure,failed.reason===(failure==="throw"?"transition_failed":"rejected")&&JSON.stringify(req)===initialRequest&&JSON.stringify(isolated)===initialStore);
+ }
+ const good=prepare(isolated,req,(state,args)=>{
+  state.counter+=args.nested.delta;args.items.push(4);args.nested.delta=99;
+  return {ok:true,items:args.items};
+ });
+ check("successful prepare leaves caller and store unchanged",good.ok&&JSON.stringify(req)===initialRequest&&JSON.stringify(isolated)===initialStore);
+ req.args.items.push(5);req.args.nested.delta=7;
+ check("prepared output detached from subsequent caller edits",commit(isolated,good).ok&&isolated.state.counter===2&&JSON.stringify(isolated.operations[0].result.items)==="[3,4]");
+ let invoked=0;
+ const replay=prepare(isolated,JSON.parse(initialRequest),()=>{invoked++;throw Error("unexpected callback")});
+ check("replay uses original request identity without invoking transition",replay.ok&&replay.replayed&&invoked===0&&isolated.revision===1&&isolated.outbox.length===1);
+ check("edited caller request conflicts with committed identity",prepare(isolated,req,()=>{invoked++;return {ok:true}}).reason==="id_conflict"&&invoked===0);
  return tests;
 }
 
