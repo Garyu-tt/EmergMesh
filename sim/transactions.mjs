@@ -5,7 +5,15 @@ function copy(value){return JSON.parse(JSON.stringify(value))}
 function canonical(v){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
- if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";
+ if(Array.isArray(v)){
+  const items=[];
+  for(let i=0;i<v.length;i++){
+   const entry=Object.getOwnPropertyDescriptor(v,String(i));
+   if(!entry||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
+   items.push(canonical(entry.value));
+  }
+  return "["+items.join(",")+"]";
+ }
  if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype)return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
  throw Error("non_json_value")
 }
@@ -72,6 +80,17 @@ function runFaultTests(){
  const bad=prepare(recovered,request("bad","test",{},recovered.revision),state=>{state.counter=99;throw Error("fault")});
  check("transition exception has no partial state",!bad.ok&&recovered.state.counter===0);
  check("non-json input rejected",!prepare(recovered,request("bad2","test",{x:undefined},recovered.revision),freeze).ok);
+ // Sparse arrays cannot alias dense JSON fingerprints; accessors must not run.
+ const arrayStore=createStore({counter:0});
+ const arrayReq=request("array","test",[],0);
+ const transition=(state)=>{state.counter++;return {ok:true}};
+ check("dense empty array commits",commit(arrayStore,prepare(arrayStore,arrayReq,transition)).ok);
+ let reads=0;const accessor=[1];Object.defineProperty(accessor,"0",{get(){reads++;return 1}});
+ for(const [name,args] of [["sparse",Array(1)],["interior hole",[1,,3]],["nested hole",{nested:Array(1)}],["accessor",accessor]]){
+  check(name+" rejected before replay",prepare(arrayStore,{...arrayReq,args},transition).reason==="invalid_payload");
+ }
+ check("invalid arrays do not invoke getter or mutate state",reads===0&&arrayStore.revision===1&&arrayStore.state.counter===1&&arrayStore.operations.length===1&&arrayStore.outbox.length===1);
+ check("dense empty array still replays",prepare(arrayStore,arrayReq,transition).replayed);
  const inbox=[],event=recovered.outbox[0];
  check("outbox survives restart",event.id==="move1"&&!event.delivered);
  check("consumer handles repeated delivery",consume(inbox,event)&&consume(inbox,event)&&inbox.length===1);
