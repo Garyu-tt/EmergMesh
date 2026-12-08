@@ -125,4 +125,15 @@ syncBuiltinESMExports();
  assert.equal(remaining.length,1);
  assert.match(remaining[0],/^emergmesh-walkthrough-/);
  assert.ok(readdirSync(join(root,remaining[0])).includes('workspace.sqlite'));
+ // A fresh invocation must neither reuse nor delete the abandoned fixture.
+ const abandoned=join(root,remaining[0]);
+ const names=readdirSync(abandoned).sort();
+ const bytes=names.map(name=>readFileSync(join(abandoned,name)));
+ const rootNames=readdirSync(root).sort();
+ const retry=run();
+ assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),JSON.parse(normal.stdout));
+ assert.deepEqual(readdirSync(root).sort(),rootNames);
+ assert.deepEqual(readdirSync(abandoned).sort(),names);
+ for(const [index,name] of names.entries())assert.deepEqual(readFileSync(join(abandoned,name)),bytes[index]);
 });
