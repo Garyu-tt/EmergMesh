@@ -41,7 +41,7 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
+ if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<1)return false;
  const old=inbox.find(x=>x.id===event.id);
  if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
  inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
@@ -81,6 +81,21 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // Only committed event identities may enter the simulated consumer journal.
+ const validated=[], validEvent={id:"delivery",tenant:"t1",kind:"move",revision:1};
+ for(const [field,values] of Object.entries({id:[undefined,"",1,{}],tenant:[undefined,"",true,[]],kind:[undefined,"",1,{}],revision:[undefined,0,-1,1.5,Number.MAX_SAFE_INTEGER+1]})){
+  for(const value of values){
+   check("invalid delivery "+field+" refused before insert: "+String(value),!consume(validated,{...validEvent,[field]:value})&&validated.length===0);
+  }
+ }
+ check("valid delivery remains admissible",consume(validated,validEvent)&&validated.length===1);
+ const validatedSnapshot=JSON.stringify(validated);
+ for(const [field,value] of [["kind",undefined],["revision",0],["tenant",true],["id",1]]){
+  check("invalid delivery "+field+" preserves accepted history",!consume(validated,{...validEvent,[field]:value})&&JSON.stringify(validated)===validatedSnapshot);
+ }
+ check("exact valid retry preserves history",consume(validated,{...validEvent})&&JSON.stringify(validated)===validatedSnapshot);
+ check("maximum safe committed revision accepted",consume(validated,{...validEvent,id:"last",revision:Number.MAX_SAFE_INTEGER})&&validated.length===2);
  return tests;
 }
 
