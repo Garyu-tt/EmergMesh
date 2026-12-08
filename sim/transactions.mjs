@@ -7,25 +7,34 @@ function canonical(v){
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
  if(Array.isArray(v)){
   const items=[];
+  if(Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
   for(let i=0;i<v.length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
-   if(!entry||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
+   if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
    items.push(canonical(entry.value));
   }
   return "["+items.join(",")+"]";
  }
- if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype)return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
+ if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype){
+  const keys=Reflect.ownKeys(v);
+  if(keys.some(k=>typeof k!=="string"))throw Error("non_json_value");
+  return "{"+keys.sort().map(k=>{
+   const entry=Object.getOwnPropertyDescriptor(v,k);
+   if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
+   return JSON.stringify(k)+":"+canonical(entry.value);
+  }).join(",")+"}";
+ }
  throw Error("non_json_value")
 }
 
 function prepare(store,req,apply){
  if(!req||typeof req.id!=="string"||!req.id||typeof req.tenant!=="string"||!req.tenant||typeof req.actor!=="string"||!req.actor||typeof req.kind!=="string"||!req.kind||!Number.isSafeInteger(req.expectedRevision))return {ok:false,reason:"invalid"};
- let fingerprint;try{fingerprint=canonical({tenant:req.tenant,actor:req.actor,kind:req.kind,args:req.args})}catch{return {ok:false,reason:"invalid_payload"}}
+ let fingerprint,args;try{const encoded=canonical({tenant:req.tenant,actor:req.actor,kind:req.kind,args:req.args});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const state=copy(store.state);let output;
- try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
+ try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
  return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
 }
 
@@ -185,6 +194,26 @@ function runFaultTests(){
   first.kind="changed";
   check("consumer keeps detached receipt identity",consume(receipts,{id:"a",tenant:"t1",kind:"move",revision:1})&&JSON.stringify(receipts)===receiptSnapshot);
   check("consumer accepts repeat of later event",consume(receipts,second)&&JSON.stringify(receipts)===receiptSnapshot);
+ }
+
+ // The transition consumes the same canonical JSON data that was fingerprinted.
+ {
+  const store=createStore({counter:0}), req=request("strict-record","test",{value:1},0);
+  let getters=0,calls=0;
+  const apply=(state,args)=>{calls++;state.counter+=args.value;return {ok:true,count:state.counter}};
+  const accessor={};Object.defineProperty(accessor,"value",{enumerable:true,get(){getters++;return 1}});
+  const hidden={value:1};Object.defineProperty(hidden,"toJSON",{value(){getters++;return {value:9}}});
+  const symbol={value:1,[Symbol("extra")]:2};
+  const array=[1];array.toJSON=()=>{getters++;return [9]};
+  const extra=[1];extra.other=2;
+  const malformed=[["record accessor",accessor],["nested accessor",{value:1,nested:accessor}],["hidden toJSON",hidden],["symbol field",symbol],["array toJSON",array],["array extra field",extra]];
+  const empty=JSON.stringify(store);
+  for(const [name,args] of malformed)check("fresh refuses "+name,prepare(store,{...req,args},apply).reason==="invalid_payload");
+  check("fresh refusals do not execute getters or transition",getters===0&&calls===0&&JSON.stringify(store)===empty);
+  check("valid canonical request commits",commit(store,prepare(store,req,apply)).ok&&store.state.counter===1);
+  const snapshot=JSON.stringify(store);
+  for(const [name,args] of malformed)check("replay refuses "+name,prepare(store,{...req,args},apply).reason==="invalid_payload");
+  check("valid replay and refusal leave exact snapshot",prepare(store,req,apply).replayed&&getters===0&&calls===1&&JSON.stringify(store)===snapshot);
  }
  return tests;
 }
