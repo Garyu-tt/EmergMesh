@@ -34,6 +34,11 @@ function eventRow(db,e){
 function claimRow(db,id){
  return db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(id);
 }
+// A delivered event requires a completed claim; a pending event cannot have one.
+function assertClaimState(e,c){
+ if(e.delivered===1?(!c||c.receipt_digest===null):(c&&c.receipt_digest!==null))
+  throw Error('outbox_receipt_invariant');
+}
 function write(db,fn){
  db.exec('BEGIN IMMEDIATE');
  try{const result=fn();db.exec('COMMIT');return result}
@@ -46,8 +51,10 @@ export function reserveDelivery(db,verify,event,consumer){
  return write(db,()=>{
   const e=eventRow(db,snapshot);
   if(!e)return rejected();
+  const c=claimRow(db,e.id);
+  assertClaimState(e,c);
   if(e.delivered===1)return {ok:true,state:'delivered'};
-  if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
+  if(c)return {ok:true,state:'reconcile'};
   db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer);
   return {ok:true,state:'reserved'};
  });
@@ -61,13 +68,13 @@ export function finishDelivery(db,verify,event,consumer,digest){
   const e=eventRow(db,snapshot);
   if(!e)return rejected();
   const c=claimRow(db,e.id);
+  assertClaimState(e,c);
   if(!c||c.consumer!==consumer)return rejected();
   const evidence=Object.freeze({id:e.id,tenant:e.tenant,kind:e.kind,revision:e.revision,consumer,digest});
   const verified=verify(evidence);
   if(isPromise(verified))Promise.prototype.then.call(verified,undefined,()=>{});
   if(verified!==true)return rejected('unverified');
   if(e.delivered===1)return c.receipt_digest===digest?{ok:true,replayed:true}:rejected('receipt_conflict');
-  if(c.receipt_digest!==null)throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=? AND receipt_digest IS NULL').run(digest,e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND delivered=0').run(e.id).changes!==1)
