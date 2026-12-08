@@ -173,6 +173,26 @@ function runAutopilotTests(){
   check("backdated retry denied without mutation",admit(q,"next",{...env,now:last-1,approved:true}).reason==="authority"&&JSON.stringify(q)===before);
   check("same-time retry accepted",admit(q,"next",{...env,now:last,approved:true}).ok);
  }
+ // Event IDs are tenant-scoped and remain reserved after successful resolution.
+ for(const risk of ["diagnostic","reversible","disruptive"]){
+  const x=createIncidentState(),iid=ingest(x,e);
+  check("event identity setup",propose(x,iid,{...p,risk})&&admit(x,p.id,{...env,approved:true}).ok);
+  check("event identity resolution",outcome(x,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true}));
+  let before=JSON.stringify(x);
+  check("resolved event replay is idempotent",ingest(x,{...e,now:22})===iid&&JSON.stringify(x)===before);
+  for(const change of [{target:"vm2"},{kind:"network"},{target:"vm2",kind:"network"}])
+   check("resolved identity conflict denied",ingest(x,{...e,...change,now:22})===null&&JSON.stringify(x)===before);
+  const next=ingest(x,{...e,id:"new-event",now:23});
+  check("new event starts new incident",next!==iid&&next!==null&&x.incidents.length===2&&x.incidents[1].count===1);
+  before=JSON.stringify(x);
+  check("old replay cannot correlate into newer incident",ingest(x,{...e,now:24})===iid&&JSON.stringify(x)===before);
+  const other=ingest(x,{...e,tenant:"t2",now:25});
+  check("other tenant may reuse event ID",other!==iid&&other!==next&&other!==null&&x.incidents.length===3);
+  before=JSON.stringify(x);
+  check("tenant-local replay remains idempotent",ingest(x,{...e,tenant:"t2",now:26})===other&&JSON.stringify(x)===before);
+  check("tenant-local conflict denied",ingest(x,{...e,tenant:"t2",kind:"network",now:26})===null&&JSON.stringify(x)===before);
+  check("prior audit and resolved state preserved",x.audit.length===2&&x.incidents[0].state==="resolved"&&x.plans[0].state==="verified");
+ }
  return tests;
 }
 
