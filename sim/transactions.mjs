@@ -9,7 +9,7 @@ function canonical(v){
   const parts=[];
   // A JSON array has dense own data indices only. Never call a caller's
   // map method or read inherited/accessor elements when defining identity.
-  if(Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
+  if(Object.getPrototypeOf(v)!==Array.prototype||Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
   for(let i=0;i<v.length;i++){
    const d=Object.getOwnPropertyDescriptor(v,String(i));
    if(!d||!("value" in d))throw Error("non_json_value");
@@ -17,7 +17,11 @@ function canonical(v){
   }
   return "["+parts.join(",")+"]";
  }
- if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype)return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
+ if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype){
+  const fields=Object.getOwnPropertyDescriptors(v),keys=Reflect.ownKeys(fields);
+  if(keys.some(k=>typeof k!=="string"||!fields[k].enumerable||!Object.hasOwn(fields[k],"value")))throw Error("non_json_value");
+  return "{"+keys.sort().map(k=>JSON.stringify(k)+":"+canonical(fields[k].value)).join(",")+"}";
+ }
  throw Error("non_json_value")
 }
 
@@ -83,6 +87,17 @@ function runFaultTests(){
  const bad=prepare(recovered,request("bad","test",{},recovered.revision),state=>{state.counter=99;throw Error("fault")});
  check("transition exception has no partial state",!bad.ok&&recovered.state.counter===0);
  check("non-json input rejected",!prepare(recovered,request("bad2","test",{x:undefined},recovered.revision),freeze).ok);
+ let invoked=0;
+ const accessor={};Object.defineProperty(accessor,"x",{enumerable:true,get(){invoked++;return 1}});
+ const hidden={};Object.defineProperty(hidden,"toJSON",{value(){invoked++;return {x:2}}});
+ const symbolic={[Symbol("hidden")]:1};
+ for(const [name,args] of [["accessor",accessor],["hidden toJSON",hidden],["symbol",symbolic]]){
+  const before=copy(recovered);
+  check(name+" rejected before transition",prepare(recovered,request("bad-record","test",args,recovered.revision),()=>{invoked++;return {ok:true}}).reason==="invalid_payload");
+  check(name+" leaves state intact",JSON.stringify(recovered)===JSON.stringify(before)&&invoked===0);
+ }
+ check("accessor transition result rejected",prepare(recovered,request("bad-result","test",{},recovered.revision),()=>({ok:true,nested:accessor})).reason==="transition_failed"&&invoked===0);
+ check("plain record remains valid",prepare(recovered,request("good-record","test",{x:1},recovered.revision),()=>({ok:true})).ok);
  const inbox=[],event=recovered.outbox[0];
  check("outbox survives restart",event.id==="move1"&&!event.delivered);
  check("consumer handles repeated delivery",consume(inbox,event)&&consume(inbox,event)&&inbox.length===1);
@@ -107,12 +122,18 @@ function runFaultTests(){
  const symbol=[];symbol[Symbol("extra")]=1;
  const customMap=[];customMap.map=()=>{getterCalls++;return []};
  const sparseExtra=Array(1);sparseExtra.extra=1;
- const malformed=[Array(1),Array(2),[Array(1)],inherited,accessor,extra,symbol,customMap,sparseExtra];
+ const decorated=[];Object.setPrototypeOf(decorated,Object.create(Array.prototype,{toJSON:{value(){getterCalls++;return [7]}}}));
+ const malformed=[decorated,Array(1),Array(2),[Array(1)],inherited,accessor,extra,symbol,customMap,sparseExtra];
  for(const [i,args] of malformed.entries()){
   check("invalid array shape rejects historical replay "+i,prepare(arrayStore,{...arrayRequest,args},arrayApply).reason==="invalid_payload");
   check("invalid array shape rejects fresh request "+i,prepare(arrayStore,{...arrayRequest,id:"fresh-"+i,args,expectedRevision:1},arrayApply).reason==="invalid_payload");
  }
  check("array rejection leaves store and callbacks unchanged",JSON.stringify(arrayStore)===JSON.stringify(savedArrayStore)&&arrayCalls===1&&getterCalls===0);
+ for(const [i,value] of malformed.entries()){
+  check("invalid array transition state rejects "+i,prepare(arrayStore,{...arrayRequest,id:"state-"+i,expectedRevision:1},state=>{state.value=value;return {ok:true}}).reason==="transition_failed");
+  check("invalid array transition result rejects "+i,prepare(arrayStore,{...arrayRequest,id:"result-"+i,expectedRevision:1},()=>({ok:true,value})).reason==="transition_failed");
+ }
+ check("invalid transition leaves store and getters unchanged",JSON.stringify(arrayStore)===JSON.stringify(savedArrayStore)&&getterCalls===0);
  check("dense frozen empty array still replays",prepare(arrayStore,{...arrayRequest,args:Object.freeze([])},arrayApply).replayed===true);
  const dense=Object.freeze([null,1,Object.freeze([2])]);
  check("dense frozen nested arrays still commit",commit(arrayStore,prepare(arrayStore,{...arrayRequest,id:"dense",args:dense,expectedRevision:1},arrayApply)).ok);
