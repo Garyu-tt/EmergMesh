@@ -111,3 +111,32 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI accepts only a single initial report BOM and preserves evidence with embedded BOM data',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-bom-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const valid=Buffer.from(JSON.stringify({...record(),diagnostic:'\ufeff'}));
+ const bom=Buffer.from([0xef,0xbb,0xbf]);
+ const status=Buffer.from('0\r\n');
+ writeFileSync(side,status);
+ const cases=[
+  [valid,true],[Buffer.concat([bom,valid]),true],
+  [Buffer.concat([bom,bom,valid]),false],
+  [Buffer.concat([Buffer.from(' '),bom,valid]),false],
+  [Buffer.concat([valid,bom]),false],
+  [Buffer.concat([bom.subarray(0,1),valid]),false],
+  [Buffer.concat([bom.subarray(0,2),valid]),false],
+  [Buffer.concat([valid,bom.subarray(0,2)]),false],
+  [Buffer.concat([bom,valid]),true],
+ ];
+ for(const [bytes,pass] of cases){
+  writeFileSync(file,bytes);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/Saved lab report not accepted:/);}
+  assert.deepEqual(readFileSync(file),bytes);assert.deepEqual(readFileSync(side),status);
+ }
+});
