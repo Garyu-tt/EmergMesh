@@ -2,7 +2,27 @@ import {types} from "node:util";
 
 function createRegistry(){return {modules:[],journal:[]}}
 
+function snapshotManifest(m){
+ if(!m||typeof m!=="object"||types.isProxy(m)||Array.isArray(m))return null;
+ const proto=Object.getPrototypeOf(m);if(proto!==null&&proto!==Object.prototype)return null;
+ const out=Object.create(null),descriptors=Object.getOwnPropertyDescriptors(m);
+ for(const key of Reflect.ownKeys(descriptors)){
+  const d=descriptors[key];if(!Object.hasOwn(d,"value"))return null;
+  if(d.enumerable)out[key]=d.value;
+ }
+ for(const key of ["provides","requires","permissions"]){
+  const a=out[key];if(!a||types.isProxy(a)||!Array.isArray(a)||Object.getPrototypeOf(a)!==Array.prototype)return null;
+  const ds=Object.getOwnPropertyDescriptors(a),n=ds.length.value;
+  if(Reflect.ownKeys(ds).length<n+1)return null;
+  const copy=[];
+  for(let i=0;i<n;i++){const d=Object.getOwnPropertyDescriptor(ds,String(i))?.value;if(!d||!Object.hasOwn(d,"value")||typeof d.value!=="string")return null;copy.push(d.value)}
+  out[key]=copy;
+ }
+ return out;
+}
+
 function validManifest(m){
+ m=snapshotManifest(m);
  return !!m&&typeof m.id==="string"&&/^[a-z][a-z0-9.-]{0,80}$/.test(m.id)&&Number.isSafeInteger(m.version)&&m.version>0&&Number.isSafeInteger(m.api)&&m.api>0&&typeof m.digest==="string"&&/^sha256:[a-f0-9]{64}$/.test(m.digest)&&Array.isArray(m.provides)&&m.provides.length>0&&Array.isArray(m.requires)&&Array.isArray(m.permissions)&&[...m.provides,...m.requires,...m.permissions].every(x=>typeof x==="string"&&x.length>0)&&new Set(m.provides).size===m.provides.length&&!m.requires.some(x=>m.provides.includes(x));
 }
 
@@ -20,6 +40,7 @@ function ownEvidence(e,keys){
 
 function planInstall(s,m,policy,e){
  const deny=reason=>({ok:false,reason});
+ m=snapshotManifest(m);
  if(!validManifest(m)||!policy||!e)return deny("invalid");
  e=ownEvidence(e,["signatureVerified","digestVerified","metadataFresh","publisherApproved","artifactDigest","backupVerified","rollbackVerified"]);if(!e)return deny("untrusted_artifact");
  if(e.signatureVerified!==true||e.digestVerified!==true||e.metadataFresh!==true||e.publisherApproved!==true||e.artifactDigest!==m.digest)return deny("untrusted_artifact");
@@ -36,6 +57,7 @@ function planInstall(s,m,policy,e){
 }
 
 function stage(s,m,policy,e){
+ m=snapshotManifest(m);
  const p=planInstall(s,m,policy,e);if(!p.ok)return p;
  s.modules.push({...m,provides:[...m.provides],requires:[...m.requires],permissions:[...m.permissions],state:"staged"});
  s.journal.push({event:"staged",id:m.id,version:m.version});return p;
@@ -152,6 +174,27 @@ function runModuleTests(){
   check(operation+" null-prototype evidence",fn(registry,m.id,Object.assign(Object.create(null),evidence))&&registry.modules[1].state===(operation==="rollback"?"failed":"retired")&&registry.journal.length===JSON.parse(before).journal.length+1);
  }
  check("no rollback/remove evidence accessors or proxy traps",exitCalls===0);
+ let manifestCalls=0;
+ const registry=createRegistry(),empty=JSON.stringify(registry);
+ const denyManifest=(kind,input)=>check("manifest "+kind,!validManifest(input)&&!stage(registry,input,p,e).ok&&JSON.stringify(registry)===empty);
+ for(const key of Object.keys(m)){
+  const getter={...m};Object.defineProperty(getter,key,{get(){manifestCalls++;return m[key]},enumerable:true});
+  const inherited=Object.assign(Object.create({[key]:m[key]}),m);delete inherited[key];
+  const hidden={...m};Object.defineProperty(hidden,key,{enumerable:false});
+  for(const input of [getter,inherited,hidden])denyManifest(key,input);
+ }
+ for(const key of ["provides","requires","permissions"]){
+  const getter=[];Object.defineProperty(getter,0,{get(){manifestCalls++;return "x"}});
+  const revoked=Proxy.revocable([],{});revoked.revoke();
+  for(const input of [getter,new Array(1),new Proxy(["x"],{get(){manifestCalls++;throw Error("get")}}),revoked.proxy])denyManifest(key,{...m,[key]:input});
+ }
+ const revokedManifest=Proxy.revocable(m,{});revokedManifest.revoke();
+ for(const input of [new Proxy(m,{get(){manifestCalls++;throw Error("get")}}),revokedManifest.proxy])denyManifest("proxy",input);
+ const input=Object.assign(Object.create(null),m,{provides:[...m.provides]});
+ check("manifest null-prototype stage",stage(registry,input,p,e).ok);
+ input.provides[0]="changed";input.id="changed";
+ check("manifest staged snapshot",registry.modules[0].id===m.id&&registry.modules[0].provides[0]===m.provides[0]);
+ check("no manifest hooks",manifestCalls===0);
  return tests;
 }
 
