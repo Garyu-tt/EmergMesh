@@ -38,16 +38,24 @@ function hasTenant(scope,tenant){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
+ if(!work||isProxy(candidates)||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
  // A node identity must name one evidence record, even if one record is ineligible.
- const seen=new Set();
- for(const n of candidates){
-  if(!n||typeof n.id!=="string"||!n.id||seen.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
-  seen.add(n.id);
+ const seen=new Set(), records=[];
+ for(let i=0;i<candidates.length;i++){
+  const n=ownData(candidates,String(i));
+  if(!n||typeof n!=="object"||isProxy(n)||Array.isArray(n))return {ok:false,reason:"invalid_candidate_identity"};
+  const id=ownData(n,"id");
+  if(typeof id!=="string"||!id||seen.has(id))return {ok:false,reason:"invalid_candidate_identity"};
+  seen.add(id);
+  const record={id};
+  for(const key of ["ready","fresh","policyVerified","tenants","reserveVerified","recoveryVerified","compatible","latencyMs","marginalCents"])record[key]=ownData(n,key);
+  const free=ownData(n,"free");
+  record.free=free&&typeof free==="object"&&!isProxy(free)&&!Array.isArray(free)?Object.fromEntries(keys.map(k=>[k,ownData(free,k)])):null;
+  records.push(record);
  }
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&hasTenant(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=records.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&hasTenant(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
@@ -293,6 +301,29 @@ function runEconomyTests(){
  check("frozen null-prototype summary accepted",economics(frozen,20000,4).marginCents===8000);
  check("explicit incomplete summary hides economics",economics({...l,complete:false},20000,4).marginCents===null);
 
+ }
+ {
+ let reads=0;
+ for(const k of ["ready","fresh","policyVerified","tenants","reserveVerified","recoveryVerified","compatible","latencyMs","free"]){
+  const inherited=Object.assign(Object.create(b),b);delete inherited[k];
+  const getter={...b};Object.defineProperty(getter,k,{get(){reads++;return b[k]}});
+  for(const bad of [inherited,getter]){
+   check("non-own candidate evidence excluded "+k,recommendPlacement(w,[n,bad],p).node==="a");
+   check("non-own candidate evidence cannot preserve session "+k,recommendPlacement({...w,running:true,current:"b"},[n,bad],p).node==="a");
+  }
+ }
+ for(const k of ["ram","cpu","disk","gpu"]){
+  const f=Object.assign(Object.create(b.free),b.free);delete f[k];
+  const g={...b.free};Object.defineProperty(g,k,{get(){reads++;return b.free[k]}});
+  for(const free of [f,g])check("non-own capacity excluded "+k,recommendPlacement(w,[n,{...b,free}],p).node==="a");
+ }
+ const getter={...b};Object.defineProperty(getter,"id",{get(){reads++;return "b"}});
+ const arr=[n,b];Object.defineProperty(arr,Symbol.iterator,{get(){reads++;throw Error("iterator")}});
+ const revoked=Proxy.revocable(b,{});revoked.revoke();
+ for(const a of [[n,getter],[n,revoked.proxy],[n,,b]])check("invalid candidate record refused",recommendPlacement(w,a,p).reason==="invalid_candidate_identity");
+ check("candidate list ignores custom iterator",recommendPlacement(w,arr,p).node==="b");
+ check("frozen capacity accepted",recommendPlacement(w,[n,{...b,free:Object.freeze({...b.free})}],p).node==="b");
+ check("candidate getters never execute",reads===0);
  }
  return tests;
 }
