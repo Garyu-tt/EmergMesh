@@ -129,3 +129,37 @@ test('rejects contradictory successful-stage diagnostics while preserving option
   assert.equal(checkReport(valid,pin).passedStages,7);
  }
 });
+
+
+test('CLI refuses a regular file substituted after pathname inspection',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-swap-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'), replacement=join(dir,'replacement.json');
+ const preload=join(dir,'swap.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,'not a report');
+ writeFileSync(replacement,valid);
+ writeFileSync(preload,[
+  "const fs=require('node:fs');",
+  "const {syncBuiltinESMExports}=require('node:module');",
+  "const original=fs.lstatSync;",
+  "fs.lstatSync=function(path,...args){",
+  " const stat=original.call(this,path,...args);",
+  " if(path===process.env.EVIDENCE_SWAP_PATH){",
+  "  fs.renameSync(path,path+'.old');",
+  "  fs.renameSync(process.env.EVIDENCE_SWAP_REPLACEMENT,path);",
+  " }",
+  " return stat;",
+  "};",
+  "syncBuiltinESMExports();"
+ ].join('\n'));
+ const result=spawnSync(process.execPath,['--require',preload,cli,file],{
+  encoding:'utf8',windowsHide:true,timeout:5000,
+  env:{...process.env,EVIDENCE_SWAP_PATH:file,EVIDENCE_SWAP_REPLACEMENT:replacement}
+ });
+ assert.equal(result.status,1,result.stderr);
+ assert.equal(result.stdout,'');
+ assert.match(result.stderr,/evidence file changed before open/);
+ assert.equal(readFileSync(file,'utf8'),valid);
+ assert.equal(readFileSync(file+'.old','utf8'),'not a report');
+});
