@@ -28,6 +28,7 @@ function commit(store,p,fault="none"){
  if(p.baseRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  if(fault==="before_commit")return {ok:false,reason:"crash_before_commit"};
  const revision=store.revision+1;
+ if(!Number.isSafeInteger(revision))return {ok:false,reason:"revision_overflow"};
  const next={revision,state:copy(p.state),operations:[...store.operations,{id:p.id,fingerprint:p.fingerprint,result:copy(p.result),revision}],outbox:[...store.outbox,{id:p.id,tenant:p.tenant,kind:p.kind,revision,delivered:false}]};
  // One atomic assignment of a simulated persistent record; not a disk transaction.
  Object.assign(store,next);
@@ -81,6 +82,16 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ // A numeric revision must remain a safe integer, including after recovery.
+ const boundary=createStore({workspace:{active:true,owner:"n1",epoch:1}});
+ boundary.revision=Number.MAX_SAFE_INTEGER-1;
+ const last=prepare(boundary,request("last","freeze",{},boundary.revision),freeze);
+ check("last safe revision commits",commit(boundary,last).revision===Number.MAX_SAFE_INTEGER);
+ const exhausted=copy(boundary), before=JSON.stringify(exhausted);
+ const over=prepare(exhausted,request("overflow","test",{},exhausted.revision),state=>{state.counter=1;return {ok:true}});
+ check("revision overflow rejected",commit(exhausted,over).reason==="revision_overflow");
+ check("overflow keeps state and outbox",JSON.stringify(exhausted)===before);
+ check("historical replay at limit",commit(exhausted,last).replayed&&JSON.stringify(exhausted)===before);
  return tests;
 }
 
