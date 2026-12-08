@@ -30,6 +30,8 @@ jobs:
         run: node tools/check-lab-prerequisites.mjs
       - name: Run all offline acceptance gates
         run: node tools/run-lab-checks.mjs --report
+      - name: Check synthetic P0 receipt structure
+        run: node --test tools/check-p0-session-receipt.test.mjs
       - name: Repeat offline acceptance from clean source
         shell: pwsh
         run: |
@@ -59,6 +61,8 @@ jobs:
           try {
             node tools/run-lab-checks.mjs --report
             if ($LASTEXITCODE -ne 0) { throw "Acceptance failed from extracted source" }
+            node --test tools/check-p0-session-receipt.test.mjs
+            if ($LASTEXITCODE -ne 0) { throw "P0 receipt structural checks failed from extracted source" }
           } finally {
             Pop-Location
           }
