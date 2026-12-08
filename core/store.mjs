@@ -17,34 +17,40 @@ function ownData(record,key){
  if(!field||!Object.hasOwn(field,'value'))throw Error('invalid_request');
  return field.value;
 }
-function canonical(v,active=new Set()){
- if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
- if(isProxy(v))throw Error('invalid_json');
- // Only ancestors are active: shared acyclic objects still encode normally.
- if(v&&typeof v==='object'){
-  if(active.has(v))throw Error('invalid_json');
-  active.add(v);
-  try{
-   if(Array.isArray(v)){
-    const length=v.length,items=[];
-    // A dense JSON array has exactly its indexed elements and length.
-    if(Reflect.ownKeys(v).length!==length+1)throw Error('invalid_json');
-    for(let i=0;i<length;i++){
-     const entry=Object.getOwnPropertyDescriptor(v,String(i));
-     if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
-     items.push(canonical(entry.value,active));
-    }
-    return '['+items.join(',')+']';
+function canonical(v){
+ const active=new Set(),frames=[],parts=[];
+ let value=v;
+ // Explicit frames avoid the JS call-stack limit while retaining ancestor-only
+ // cycle detection and the original canonical byte ordering.
+ for(;;){
+  if(value===null||typeof value==='string'||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value))parts.push(JSON.stringify(value));
+  else{
+   if(isProxy(value)||!value||typeof value!=='object'||active.has(value))throw Error('invalid_json');
+   if(Array.isArray(value)){
+    if(Reflect.ownKeys(value).length!==value.length+1)throw Error('invalid_json');
+    frames.push({value,length:value.length,index:0,keys:null});parts.push('[');
+   }else{
+    if(Object.getPrototypeOf(value)!==Object.prototype)throw Error('invalid_json');
+    const keys=Reflect.ownKeys(value),descriptors=Object.getOwnPropertyDescriptors(value);
+    if(keys.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
+    keys.sort();frames.push({value,length:keys.length,index:0,keys,descriptors});parts.push('{');
    }
-   if(Object.getPrototypeOf(v)===Object.prototype){
-    const fields=Reflect.ownKeys(v);
-    const descriptors=Object.getOwnPropertyDescriptors(v);
-    if(fields.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
-    return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value,active)).join(',')+'}';
+   active.add(value);
+  }
+  while(frames.length){
+   const frame=frames[frames.length-1];
+   if(frame.index===frame.length){
+    parts.push(frame.keys===null?']':'}');active.delete(frame.value);frames.pop();continue;
    }
-  }finally{active.delete(v);}
+   if(frame.index)parts.push(',');
+   const key=frame.keys===null?String(frame.index):frame.keys[frame.index];
+   const entry=frame.keys===null?Object.getOwnPropertyDescriptor(frame.value,key):frame.descriptors[key];
+   if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
+   if(frame.keys!==null)parts.push(JSON.stringify(key),':');
+   frame.index++;value=entry.value;break;
+  }
+  if(!frames.length)return parts.join('');
  }
- throw Error('invalid_json');
 }
 // JSON.parse accepts exponent overflow as +/-Infinity, which the canonical
 // writer rejects. Refuse those persisted values before accepting a database.
