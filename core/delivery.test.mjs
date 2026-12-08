@@ -83,3 +83,28 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
+
+test('delivery refuses native promises without reading their shadowed then',async t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ let thenReads=0;
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const reject of [false,true]){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,()=>{
+    calls++;
+    const promise=reject?Promise.reject(Error('synthetic verifier rejection')):Promise.resolve(true);
+    Object.defineProperty(promise,'then',{get(){thenReads++;throw Error('unexpected then access')}});
+    return promise;
+   },event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(thenReads,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+});
