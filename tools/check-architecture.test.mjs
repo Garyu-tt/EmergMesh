@@ -137,3 +137,15 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks simple template literal dynamic dependency arguments',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const form of ['import(@);','require(@);','import /* a */ ( /* b */ @);','require // a\n( // b\n @);']){
+  for(const spec of ['../sim/model.mjs','../%73im/model.mjs?x=1','./helper.test.mjs#x','./helper.mjs','./%68elper.mjs?x=1']){
+   f.source('core/store.mjs',form.replace('@','`'+spec+'`'));
+   if(spec==='./helper.mjs'||spec==='./%68elper.mjs?x=1'){
+    const result=f.run();assert.equal(result.status,0,result.stderr);
+   }else rejected(f.run(),/Forbidden production dependencies/);
+  }
+ }
+});
