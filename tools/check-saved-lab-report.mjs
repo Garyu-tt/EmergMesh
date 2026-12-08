@@ -38,7 +38,8 @@ function readText(path,limit,ignoreBOM=false) {
  const fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
  try {
   const opened=fstatSync(fd);
-  if(!opened.isFile() || opened.size>limit || opened.size!==stat.size)
+  if(!opened.isFile() || opened.size>limit || opened.size!==stat.size ||
+     opened.mtimeMs!==stat.mtimeMs || (process.platform!=='win32' && opened.ctimeMs!==stat.ctimeMs))
    throw Error('evidence file changed before open or is not a bounded regular file');
   if(opened.dev!==stat.dev || opened.ino!==stat.ino){
    // Windows pathname and descriptor stat implementations may report different
