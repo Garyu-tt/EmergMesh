@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 test('local lab runner includes every gate and reports success only at the end',()=>{
  const calls=[], logs=[];
@@ -221,4 +222,59 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('gate subprocess uses checkout root even when invoked outside the checkout',t=>{
+ const outside=mkdtempSync(join(tmpdir(),'emergmesh unrelated cwd '));
+ t.after(()=>rmSync(outside,{recursive:true,force:true}));
+ const root=realpathSync(fileURLToPath(new URL('../',import.meta.url)));
+ const module=new URL('./run-lab-checks.mjs',import.meta.url).href;
+ const script=`import {spawnGate} from ${JSON.stringify(module)};
+ const result=spawnGate(['-e','process.stdout.write(process.cwd())'],'pipe',5000);
+ if(result.error)throw result.error;
+ if(result.status!==0)throw Error('gate failed: '+result.status);
+ process.stdout.write(result.stdout);`;
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:outside,env,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+ assert.equal(realpathSync(result.stdout),root);
+});
+
+test('CLI report records a real child signal and permits a fresh successful run', {skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh signal '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'console.log("fixture stdout");\n');
+ }
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const run=()=>spawnSync(process.execPath,[runner,'--report'],{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true});
+ const gate=join(root,'sim','test.mjs');
+ for(const signal of ['SIGTERM','SIGKILL']){
+  writeFileSync(gate,'process.kill(process.pid,'+JSON.stringify(signal)+');\n');
+  const refused=run();assert.ifError(refused.error);assert.equal(refused.signal,null);
+  assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout.trim().split(/\r?\n/).length,1);
+  const report=JSON.parse(refused.stdout);
+  assert.equal(report.exitCode,1);
+  assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','fail',...Array(4).fill('not_run')]);
+  assert.equal(report.stages[2].failureKind,'signal');
+  assert.ok(Number.isSafeInteger(report.stages[2].durationMs));
+  assert.ok(report.stages.slice(3).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.ok(refused.stderr.includes('FAILED: simulation ('+signal+')'));
+  assert.doesNotMatch(refused.stderr,/Checking storage and gateway|PASS: all/);
+  writeFileSync(gate,'console.log("fixture stdout");\n');
+  const retry=run();assert.ifError(retry.error);assert.equal(retry.signal,null);
+  assert.equal(retry.status,0,retry.stderr);
+  const fresh=JSON.parse(retry.stdout);
+  assert.equal(fresh.exitCode,0);
+  assert.deepEqual(fresh.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.ok(fresh.stages.every(s=>!Object.hasOwn(s,'failureKind')));
+ }
 });
