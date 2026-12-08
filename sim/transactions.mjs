@@ -81,6 +81,21 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // A consumer must match the entire identity of a duplicate, not merely its ID.
+ const receipts=[], first={id:"a",tenant:"t1",kind:"move",revision:1},
+       second={id:"b",tenant:"t1",kind:"freeze",revision:2};
+ check("consumer accepts distinct events out of order",consume(receipts,second)&&consume(receipts,first)&&receipts.length===2);
+ const receiptSnapshot=JSON.stringify(receipts);
+ for(const [field,value] of [["revision",2],["tenant","t2"],["kind","freeze"]]){
+  check("consumer rejects duplicate changed "+field,!consume(receipts,{...first,[field]:value})&&JSON.stringify(receipts)===receiptSnapshot);
+ }
+ for(const revision of [NaN,Infinity,1.5,Number.MAX_SAFE_INTEGER+1]){
+  check("consumer refuses invalid revision "+revision,!consume(receipts,{...first,id:"invalid",revision})&&JSON.stringify(receipts)===receiptSnapshot);
+ }
+ first.kind="changed";
+ check("consumer keeps detached receipt identity",consume(receipts,{id:"a",tenant:"t1",kind:"move",revision:1})&&JSON.stringify(receipts)===receiptSnapshot);
+ check("consumer accepts repeat of later event",consume(receipts,second)&&JSON.stringify(receipts)===receiptSnapshot);
  return tests;
 }
 
