@@ -437,6 +437,32 @@ function runFaultTests(){
   check("frozen plan still replays after recovery",commit(copy(store),plan).replayed===true);
  }
 
+
+ {
+  // JSON property names are opaque, including names inherited by ordinary objects.
+  const keys=["__proto__","constructor","prototype","toString","","\u0000","\ud800","\udc00"];
+  const record=Object.fromEntries(keys.map((key,i)=>[key,{value:i}]));
+  const store=createStore({record});
+  const req=request("opaque-json-keys","test",record,0);
+  const owns=(obj)=>Object.getPrototypeOf(obj)===Object.prototype&&keys.every((key,i)=>Object.hasOwn(obj,key)&&obj[key].value===i);
+  check("opaque keys survive initial snapshot as own data",owns(store.state.record));
+  const plan=prepare(store,req,(state,args)=>{
+   if(!owns(args)||!owns(state.record))throw Error("lost opaque data");
+   state.record=args;return {ok:true,record:args};
+  });
+  check("opaque keys survive validated transition and freeze",plan.ok&&owns(plan.state.record)&&owns(plan.result.record)&&Object.isFrozen(plan.state.record.__proto__));
+  const done=commit(store,plan);
+  check("opaque keys survive commit and detached result",done.ok&&owns(store.state.record)&&owns(done.result.record)&&owns(store.operations[0].result.record));
+  done.result.record.__proto__.value=99;
+  const reopened=copy(store),snapshot=JSON.stringify(reopened);
+  check("opaque keys survive recovery and reordered historical replay",owns(reopened.state.record)&&prepare(reopened,{...req,args:Object.fromEntries(Object.entries(record).reverse())},()=>{throw Error("unexpected transition")}).replayed===true);
+  for(const key of keys){
+   const changed={...record,[key]:{value:100}};
+   check("opaque identity rejects changed key "+JSON.stringify(key),prepare(reopened,{...req,args:changed},()=>{throw Error("unexpected transition")}).reason==="id_conflict"&&JSON.stringify(reopened)===snapshot);
+  }
+  check("prototype remains intact and replay result detached",Object.getPrototypeOf(reopened.state.record)===Object.prototype&&owns(prepare(reopened,req,()=>{throw Error("unexpected transition")}).result.record)&&reopened.revision===1&&reopened.operations.length===1&&reopened.outbox.length===1);
+ }
+
  return tests;
 }
 
