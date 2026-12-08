@@ -210,7 +210,7 @@ export class ControlStore {
   try{
    subjectJson=canonical(subject);
    identity=JSON.parse(subjectJson);
-   if(!identity||Array.isArray(identity)||!isStoredIdentity(identity.id)||!isDeliveryId(identity.tenant))return deny('invalid');
+   if(!identity||typeof identity!=='object'||Array.isArray(identity)||!Object.hasOwn(identity,'id')||!Object.hasOwn(identity,'tenant')||!isStoredIdentity(identity.id)||!isDeliveryId(identity.tenant))return deny('invalid');
   }catch{return deny('invalid')}
   let command;
   try{
