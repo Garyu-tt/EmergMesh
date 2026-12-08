@@ -11,7 +11,8 @@ function planInstall(s,m,policy,e){
  if(!policy.apiVersions?.includes(m.api)||!m.permissions.every(x=>policy.allowedPermissions?.includes(x)))return deny("incompatible_or_permission");
  if(s.modules.some(x=>x.id===m.id&&x.state==="staged"))return deny("pending");
  const prior=s.modules.filter(x=>x.id===m.id&&x.state==="active");
- if(prior.length&&m.version<=prior[0].version)return deny("version_not_forward");
+ // Rollback changes the active release, not the monotonic metadata floor.
+ if(s.modules.some(x=>x.id===m.id&&m.version<=x.version))return deny("version_not_forward");
  const providers=new Set(s.modules.filter(x=>x.state==="active"&&x.id!==m.id).flatMap(x=>x.provides));
  if(!m.requires.every(x=>providers.has(x)))return deny("missing_dependency");
  if(prior.length&&(e.backupVerified!==true||e.rollbackVerified!==true))return deny("recovery_gate");
@@ -82,7 +83,17 @@ function runModuleTests(){
  check("unverified restore blocks rollback",!rollback(s,"compute",{approved:true,previousArtifactVerified:true,stateRestored:false,activeOperationsSafe:true,policyRechecked:true}));
  check("verified rollback",rollback(s,"compute",{approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true}));
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
- check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ const historyBefore=JSON.stringify(s);
+ for(const version of [1,2]){
+  check("recorded release rejected after rollback "+version,stage(s,{...m,version},p,e).reason==="version_not_forward");
+  check("refusal leaves registry and journal unchanged "+version,JSON.stringify(s)===historyBefore);
+ }
+ check("new release after rollback",stage(s,{...m,version:3},p,e).ok&&activate(s,"compute",3,a));
+ check("retired module keeps version floor",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ const retiredBefore=JSON.stringify(s);
+ check("retired version cannot be restaged",stage(s,d,p,e).reason==="version_not_forward"&&JSON.stringify(s)===retiredBefore);
+ check("unrelated module has independent floor",stage(s,{...d,id:"new-client"},p,e).ok);
+ check("strictly newer retired module may be staged",stage(s,{...d,version:2},p,e).ok);
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  const pending=createRegistry(),exit={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
  check("pending-removal initial active",stage(pending,m,p,e).ok&&activate(pending,m.id,1,a));
