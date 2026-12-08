@@ -72,10 +72,22 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<=0)return false;
- const old=inbox.find(x=>x.id===event.id);
- if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
- inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
+ // Bind receipt identity to the validated own data fields, never to getters.
+ let fields;
+ try{
+  if(!event||typeof event!=="object")return false;
+  fields=Object.create(null);
+  for(const key of ["id","tenant","kind","revision"]){
+   const entry=Object.getOwnPropertyDescriptor(event,key);
+   if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))return false;
+   fields[key]=entry.value;
+  }
+ }catch{return false}
+ const {id,tenant,kind,revision}=fields;
+ if(typeof id!=="string"||!id||typeof tenant!=="string"||!tenant||typeof kind!=="string"||!kind||!Number.isSafeInteger(revision)||revision<=0)return false;
+ const old=inbox.find(x=>x.id===id);
+ if(old)return old.revision===revision&&old.tenant===tenant&&old.kind===kind;
+ inbox.push({id,tenant,revision,kind});return true
 }
 
 function runFaultTests(){
@@ -353,6 +365,30 @@ function runFaultTests(){
   rejectMalformed();
   check("valid own envelope still replays",prepare(store,req,bump).replayed===true&&calls===1&&reads===0&&store.operations.length===1&&store.outbox.length===1);
  }
+ {
+  // Malformed event envelopes may neither execute getters nor poison receipts.
+  const receipts=[], event={id:"receipt-own",tenant:"t1",kind:"test",revision:1};
+  let reads=0;
+  function refuse(){
+   const snapshot=JSON.stringify(receipts);
+   for(const key of ["id","tenant","kind","revision"]){
+    for(const mode of ["enumerable","hidden","throwing","inherited","missing","hidden-data"]){
+     const bad={...event};
+     const descriptor={enumerable:mode!=="hidden",get(){reads++;if(mode==="throwing")throw Error("unexpected getter");return event[key]}};
+     if(mode==="missing")delete bad[key];
+     else if(mode==="inherited"){delete bad[key];const proto={};Object.defineProperty(proto,key,descriptor);Object.setPrototypeOf(bad,proto)}
+     else if(mode==="hidden-data")Object.defineProperty(bad,key,{enumerable:false,value:event[key]});
+     else Object.defineProperty(bad,key,descriptor);
+     check("consumer envelope refusal "+receipts.length+"/"+key+"/"+mode,!consume(receipts,bad)&&reads===0&&JSON.stringify(receipts)===snapshot);
+    }
+   }
+  }
+  refuse();
+  check("valid own receipt accepted after malformed inputs",consume(receipts,event)&&receipts.length===1);
+  refuse();
+  check("valid own receipt replays after refusals",consume(receipts,event)&&receipts.length===1&&reads===0);
+ }
+
  return tests;
 }
 
