@@ -67,8 +67,23 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
     laterJournal=journal(reader);
     assert.deepEqual(laterJournal.map(rows => rows.map(({kind,revision}) => [kind,revision])),
      Array.from({length:2},() => [['workspace.freeze',1],['workspace.thaw',2]]));
-    reader.prepare('VACUUM INTO ?').run(laterArtifact);
    });
+   // A second live writer temporarily removes the earlier committed journal pair.
+   // The reader and the second image must retain both committed generations.
+   withDb(source,{},writer => {
+    writer.exec('PRAGMA busy_timeout=1000; BEGIN IMMEDIATE');
+    try {
+     writer.exec('DELETE FROM outbox WHERE revision=1; DELETE FROM operations WHERE revision=1');
+     assert.deepEqual(journal(writer),laterJournal.map(rows => rows.slice(1)));
+     withDb(source,{readOnly:true},reader => {
+      reader.exec('PRAGMA busy_timeout=1000');
+      assert.deepEqual(journal(reader),laterJournal);
+      reader.prepare('VACUUM INTO ?').run(laterArtifact);
+     });
+     assert.deepEqual(journal(writer),laterJournal.map(rows => rows.slice(1)));
+    } finally {writer.exec('ROLLBACK')}
+   });
+   withDb(source,{readOnly:true},reader => assert.deepEqual(journal(reader),laterJournal));
   } finally {gateway.close()}
 
   renameSync(primary,join(root,'source-offline'));
