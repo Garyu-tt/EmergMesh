@@ -32,3 +32,29 @@ test('ambiguous duplicate fields and noncanonical text fail closed',()=>{
  const json=JSON.stringify(make());assert.equal(checkSessionReceipt(json.replace('"schemaVersion":1','"schemaVersion":2,"schemaVersion":1')).consistent,false);
  assert.equal(checkSessionReceipt(' '+json).consistent,false);
 });
+
+test('a shared evidence reference must describe the same observation time',()=>{
+ const gates=['F','T','M','G','Recovery'];
+ for(const first of gates)for(const second of gates){
+  const r=make();
+  const shared={...r.rows[first].evidence[0]};
+  r.rows[second].evidence.push(shared);
+  assert.equal(check(r).allRowsReportedPass,true);
+  shared.observedAt=r.end;
+  const bad=check(r);
+  assert.equal(bad.consistent,false);
+  assert.equal(bad.allRowsReportedPass,false);
+  assert.ok(bad.errors.some(x=>x.includes('conflicting observation time')));
+ }
+ for(const gate of gates){
+  const r=make();
+  r.sip={required:true,status:'PASS',evidence:[{...r.rows[gate].evidence[0]}]};
+  assert.equal(check(r).allRowsReportedPass,true);
+  r.sip.evidence[0].observedAt=r.end;
+  assert.equal(check(r).consistent,false);
+  assert.equal(check(r).allRowsReportedPass,false);
+ }
+ const distinct=make();
+ distinct.rows.T.evidence.push({...distinct.rows.T.evidence[0],ref:'synthetic-T-after',observedAt:distinct.end});
+ assert.equal(check(distinct).allRowsReportedPass,true);
+});
