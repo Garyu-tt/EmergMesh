@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
@@ -84,27 +85,60 @@ test('delivery requires synchronous true for completion and replay',async t=>{
  }
 });
 
-test('delivery refuses native promises without reading their shadowed then',async t=>{
+test('foreign and shadowed promises cannot acknowledge or replay delivery',async t=>{
  const db=fixture(t),consumer='worker';
- const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ let reads=0;
+ const shadow=promise=>Object.defineProperties(promise,{
+  then:{get(){reads++;throw Error('unexpected then getter')}},
+  catch:{get(){reads++;throw Error('unexpected catch getter')}}
+ });
+ const makers=[
+  ()=>runInNewContext('Promise.resolve(true)'),
+  ()=>runInNewContext("Promise.reject(Error('foreign rejection'))"),
+  ()=>shadow(Promise.resolve(true)),
+  ()=>shadow(Promise.reject(Error('shadowed rejection'))),
+  ()=>shadow(runInNewContext('Promise.resolve(true)')),
+  ()=>shadow(runInNewContext("Promise.reject(Error('foreign shadowed rejection'))"))
+ ];
  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
- let thenReads=0;
  for(const replayed of [false,true]){
-  const before=snapshot();
-  for(const reject of [false,true]){
+  const before=rows();
+  for(const make of makers){
    let calls=0;
-   assert.deepEqual(finishDelivery(db,()=>{
-    calls++;
-    const promise=reject?Promise.reject(Error('synthetic verifier rejection')):Promise.resolve(true);
-    Object.defineProperty(promise,'then',{get(){thenReads++;throw Error('unexpected then access')}});
-    return promise;
-   },event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.deepEqual(finishDelivery(db,()=>{calls++;return make()},event,consumer,digest),{ok:false,reason:'unverified'});
    assert.equal(calls,1);
-   assert.deepEqual(snapshot(),before);
+   assert.deepEqual(rows(),before);
    db.exec('BEGIN IMMEDIATE; ROLLBACK');
   }
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(thenReads,0);
+  assert.equal(reads,0);
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
+});
+
+test('throwing verifier rolls back delivery and permits a verified retry',t=>{
+ const db=fixture(t),consumer='worker';
+ const failure=new Error('synthetic verifier failure');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const before=snapshot();
+ let calls=0;
+ assert.throws(()=>finishDelivery(db,e=>{
+  calls++;
+  assert.deepEqual(e,{...event,consumer,digest});
+  assert.equal(Object.isFrozen(e),true);
+  throw failure;
+ },event,consumer,digest),e=>e===failure);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const completed=snapshot();
+ assert.equal(completed.receipts[0].receipt_digest,digest);
+ assert.equal(completed.outbox[0].delivered,1);
+ assert.deepEqual(completed.outbox[1],before.outbox[1]);
+ assert.throws(()=>finishDelivery(db,()=>{throw failure},event,consumer,digest),e=>e===failure);
+ assert.deepEqual(snapshot(),completed);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
 });
