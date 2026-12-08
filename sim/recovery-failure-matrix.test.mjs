@@ -370,3 +370,27 @@ test('each of the 128 recovery option subsets selects exactly its own ordered sc
   assert.deepEqual(f,before);
  }
 });
+
+test('a malformed recovery flag refuses the entire mixed option record',()=>{
+ const f=fixture(),before=structuredClone(f);
+ const names=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures','includeHostPairGatewayFailures'];
+ const good=Object.fromEntries(names.map(name=>[name,true]));
+ const expected=rehearseRecoveryAccess(f,good);
+ let getterCalls=0;
+ for(const name of names)for(const proto of [Object.prototype,null]){
+  for(const value of [undefined,null,0,1,'true',{},[]]){
+   const options=Object.assign(Object.create(proto),good);
+   Object.defineProperty(options,name,{value,enumerable:true,configurable:true,writable:true});
+   assert.throws(()=>rehearseRecoveryAccess(f,options),/invalid_fixture/);
+   assert.deepEqual(f,before);
+  }
+  for(const enumerable of [false,true]){
+   const options=Object.assign(Object.create(proto),good);
+   Object.defineProperty(options,name,{get(){getterCalls++;return true;},enumerable,configurable:true});
+   assert.throws(()=>rehearseRecoveryAccess(f,options),/invalid_fixture/);
+   assert.deepEqual(f,before);
+  }
+  assert.deepEqual(rehearseRecoveryAccess(f,good),expected);
+ }
+ assert.equal(getterCalls,0);
+});
