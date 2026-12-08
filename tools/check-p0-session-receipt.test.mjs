@@ -32,3 +32,27 @@ test('ambiguous duplicate fields and noncanonical text fail closed',()=>{
  const json=JSON.stringify(make());assert.equal(checkSessionReceipt(json.replace('"schemaVersion":1','"schemaVersion":2,"schemaVersion":1')).consistent,false);
  assert.equal(checkSessionReceipt(' '+json).consistent,false);
 });
+
+test('every mandatory and required SIP row enforces evidence bounds and identity',()=>{
+ for(const gate of ['F','T','M','G','Recovery','SIP']){
+  const r=make();
+  r.sip={required:true,status:'PASS',evidence:[{...r.rows.M.evidence[0],ref:'synthetic-SIP'}]};
+  const row=gate==='SIP'?r.sip:r.rows[gate];
+  const sample={...row.evidence[0]};
+  row.evidence=Array.from({length:32},(_,i)=>({...sample,ref:'evidence-'+i,observedAt:i%2?r.end:r.start}));
+  assert.equal(check(r).allRowsReportedPass,true,gate+': inclusive bounds');
+  row.evidence.push({...sample,ref:'overflow'});
+  assert.equal(check(r).consistent,false,gate+': 33 evidence entries');
+  row.evidence.pop();
+  for(const key of ['candidate','environment','workspace','session','ref','observedAt']){
+   const original=row.evidence[31][key];
+   row.evidence[31][key]=key==='ref'?'':key==='observedAt'?'2026-01-01T00:01:00.001Z':'wrong';
+   assert.equal(check(r).consistent,false,gate+': mismatched '+key);
+   row.evidence[31][key]=original;
+  }
+  row.evidence[31].observedAt='2025-12-31T23:59:59.999Z';
+  assert.equal(check(r).consistent,false,gate+': before start');
+  row.evidence[31].observedAt=r.start;
+  assert.equal(check(r).allRowsReportedPass,true,gate+': corrected evidence');
+ }
+});
