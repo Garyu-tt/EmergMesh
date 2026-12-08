@@ -79,7 +79,7 @@ function bootEvidence(e){
 function confirmBoot(s,id,e){
  e=bootEvidence(e);if(!e)return false;
  const r=active(s,id),w=s.pool.workloads.find(x=>x.id===id),d=s.access.devices.find(x=>x.id===id),p=s.power.workspaces.find(x=>x.id===id);
- if(!r||!w||!d||!p||e?.verified!==true||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
+ if(!r||!w||!d||!p||w.tenant!==r.tenant||d.tenant!==r.tenant||p.tenant!==r.tenant||d.epoch!==w.epoch||p.epoch!==w.epoch||p.owner!==w.node||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
  if(d.online&&p.status==="running")return true;
  if(d.online||p.status!=="unknown")return false;
  d.online=true;p.status="running";emit(s,"workspace.boot_verified",r);return true
@@ -179,7 +179,19 @@ function runIntegrationTests(){
   check("malformed boot evidence "+i,!confirmBoot(s,"w",bad)&&JSON.stringify(s)===before);
  }
  check("boot evidence hooks not executed",bootHooks===0);
+ // Every dependent placement record must agree before a boot can be confirmed or replayed.
+ const bootWorkload=s.pool.workloads.find(x=>x.id==="w"),bootDevice=s.access.devices.find(x=>x.id==="w"),bootPower=s.power.workspaces.find(x=>x.id==="w");
+ const staleBootRecords=[[bootWorkload,"tenant","t2"],[bootDevice,"tenant","t2"],[bootPower,"tenant","t2"],[bootDevice,"epoch",1],[bootPower,"epoch",1],[bootPower,"owner","n1"]];
+ const checkStaleBoot=(phase)=>{
+  for(const [record,key,bad] of staleBootRecords){
+   const saved=record[key];record[key]=bad;const before=JSON.stringify(s);
+   check("boot "+phase+" rejects inconsistent record "+staleBootRecords.findIndex(x=>x[0]===record&&x[1]===key),!confirmBoot(s,"w",boot)&&JSON.stringify(s)===before);
+   record[key]=saved;
+  }
+ };
+ checkStaleBoot("initial");
  check("new boot confirmed",confirmBoot(s,"w",Object.assign(Object.create(null),boot)));
+ checkStaleBoot("replay");
  check("boot replay is idempotent",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"})&&s.events.filter(e=>e.type==="workspace.boot_verified").length===1);
  check("new SIP observation accepted",observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
  const user={valid:true,id:"u",tenant:"t1",capabilities:["workspace.power.restart"]},powerReq={id:"restart1",workspace:"w",action:"restart"},pe={now:20,localAvailable:true,policyFresh:true,storageAvailable:true,owner:"n2",epoch:2,bootGuardValid:true,currentOwnerGrant:true};
