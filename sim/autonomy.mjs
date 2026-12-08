@@ -3,6 +3,7 @@ function localState(){return {node:"n1",globalAvailable:false,localAvailable:tru
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
+ if(typeof s.node!=="string"||!s.node||typeof req.vm!=="string"||!req.vm)return no("ownership");
  // Ambiguous local authority must not select the first matching record.
  const targets=s.workspaces.filter(w=>w.id===req.vm);
  if(targets.length!==1)return no("ownership");
@@ -104,6 +105,19 @@ function runAutonomyTests(){
   for(const action of ["inspect","stop"]){
    const fresh=localState();fresh.workspaces[0].mode=mode;
    check("unknown placement allows safe "+action+" "+String(mode),localAction(fresh,{...r,action}).ok&&fresh.journal.length===1&&fresh.workspaces[0].running===(action==="inspect"));
+  }
+ }
+ // Missing or non-string identities never become local authority by equality.
+ for(const value of [undefined,null,false,0,1,"",{},[]])for(const action of ["inspect","stop","start","restart"]){
+  for(const key of ["node","vm"]){
+   const fresh=localState(),request={...r,action};
+   if(key==="node"){fresh.node=value;fresh.workspaces[0].owner=value;}
+   else {fresh.workspaces[0].id=value;request.vm=value;}
+   const before=JSON.stringify(fresh);
+   check("invalid identity "+key+" "+String(value)+" "+action,localAction(fresh,request).reason==="ownership"&&JSON.stringify(fresh)===before);
+   fresh.journal.push({id:request.operationId,vm:request.vm,epoch:request.epoch,action});
+   const historical=JSON.stringify(fresh);
+   check("invalid replay identity "+key+" "+String(value)+" "+action,localAction(fresh,request).reason==="ownership"&&JSON.stringify(fresh)===historical);
   }
  }
  return tests;
