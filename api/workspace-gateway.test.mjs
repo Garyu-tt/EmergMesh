@@ -396,3 +396,27 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('replay is independent of valid grant ordering but requires the current write grant',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const read={kind:G,workspaceId:'a'},write={kind:F,workspaceId:'a'},other={kind:G,workspaceId:'c'};
+ const set=list=>grants.set(ctxA,{id:'operator',tenant:'red',grants:list});
+ set([read,write,other]);
+ const request=freeze(),changed={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:changed});
+ close(api);const next=reopen();
+ for(const list of [[other,write,read],[write,write],[read,other,write,read]]){
+  set(list);
+  assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:changed});
+  assert.deepEqual(counts(),[1,1]);
+ }
+ set([read,other]);
+ assert.deepEqual(await next.handle(ctxA,request),denial);
+ set([write]);
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(await next.handle(ctxA,get()),denial);
+ set([read,write]);
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:changed});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
