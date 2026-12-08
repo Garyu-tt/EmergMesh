@@ -35,7 +35,7 @@ function requestPower(s,subject,r,env){
   return {ok:true,status:"already_satisfied"};
  }
  if((r.action==="restart"||r.action==="force_restart")&&w.status!=="running")return deny("not_running");
- if(s.requests.some(q=>q.workspace===w.id&&q.status!=="already_satisfied"&&env.now-q.time<60))return deny("cooldown");
+ if(s.requests.some(q=>q.workspace===w.id&&q.status!=="already_satisfied"&&(!Number.isFinite(q.time)||env.now-q.time<60)))return deny("cooldown");
  s.requests.push({id:r.id,tenant:subject.tenant,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"queued"});return {ok:true,status:"queued"};
 }
 
@@ -262,6 +262,20 @@ function runPowerTests(){
    w[field]=original;
    check("valid ownership retry "+field+action,requestPower(state,u,req,e).ok);
   }
+ }
+
+ // Malformed historical timestamps cannot silently waive a workspace cooldown.
+ for(const time of [undefined,null,false,"0",NaN,Infinity,-Infinity,{},[]]){
+  const state=powerState();
+  check("cooldown history admitted",requestPower(state,u,r,e).status==="queued");
+  state.requests[0].status="succeeded";
+  state.requests[0].time=time;
+  const before=JSON.stringify(state),later={...e,now:200},next={...r,id:"next"};
+  check("invalid cooldown timestamp refused",requestPower(state,u,next,later).reason==="cooldown"&&JSON.stringify(state)===before);
+  check("historical replay preserved",requestPower(state,u,r,later).replayed===true&&JSON.stringify(state)===before);
+  check("other workspace unaffected",requestPower(state,u2,r2,{...e2,now:200,currentOwnerGrant:true}).status==="queued");
+  state.requests[0].time=100;
+  check("valid timestamp retry",requestPower(state,u,next,later).status==="queued");
  }
  return tests;
 }
