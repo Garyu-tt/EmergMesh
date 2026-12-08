@@ -5,7 +5,15 @@ function copy(value){return JSON.parse(JSON.stringify(value))}
 function canonical(v){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
- if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";
+ if(Array.isArray(v)){
+  const items=[];
+  for(let i=0;i<v.length;i++){
+   const d=Object.getOwnPropertyDescriptor(v,String(i));
+   if(!d||!Object.hasOwn(d,"value"))throw Error("non_json_value");
+   items.push(canonical(d.value));
+  }
+  return "["+items.join(",")+"]";
+ }
  if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype)return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
  throw Error("non_json_value")
 }
@@ -81,6 +89,31 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // A hole must not share the fingerprint of an empty array. Require own data
+ // indices even when inherited values or getters would make JSON.stringify succeed.
+ const dense=createStore({counter:0});
+ const dr=request("dense","test",{items:[]},0);
+ let denseCalls=0, getterCalls=0;
+ const applyDense=state=>{denseCalls++;state.counter++;return {ok:true,count:state.counter}};
+ const malformed=[Array(1),[1,,2],Object.setPrototypeOf(Array(1),{0:7})];
+ const accessor=[0];Object.defineProperty(accessor,"0",{get(){getterCalls++;return 0}});
+ malformed.push(accessor);
+ const initialDense=JSON.stringify(dense);
+ for(const items of malformed){
+  check("malformed array before commit",prepare(dense,{...dr,args:{items}},applyDense).reason==="invalid_payload"&&denseCalls===0&&getterCalls===0&&JSON.stringify(dense)===initialDense);
+ }
+ check("empty array commits",commit(dense,prepare(dense,dr,applyDense)).ok&&denseCalls===1);
+ const reopenedDense=copy(dense), savedDense=JSON.stringify(reopenedDense);
+ for(const items of malformed){
+  check("malformed array cannot replay empty array",prepare(reopenedDense,{...dr,args:{items}},applyDense).reason==="invalid_payload"&&denseCalls===1&&getterCalls===0&&JSON.stringify(reopenedDense)===savedDense);
+ }
+ check("valid empty array replays",prepare(reopenedDense,dr,applyDense).replayed&&denseCalls===1);
+ check("explicit null does not alias empty array",prepare(reopenedDense,{...dr,args:{items:[null]}},applyDense).reason==="id_conflict");
+ const nextDense=request("nextDense","test",{},1);
+ check("sparse transition state is rejected",prepare(reopenedDense,nextDense,state=>{state.items=Array(1);return {ok:true}}).reason==="transition_failed"&&JSON.stringify(reopenedDense)===savedDense);
+ check("sparse result is rejected",prepare(reopenedDense,nextDense,()=>({ok:true,items:Array(1)})).reason==="transition_failed"&&JSON.stringify(reopenedDense)===savedDense);
+ check("dense null result can commit",commit(reopenedDense,prepare(reopenedDense,nextDense,()=>({ok:true,items:[null]}))).ok&&reopenedDense.revision===2);
  return tests;
 }
 
