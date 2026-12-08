@@ -28,12 +28,24 @@ function canonical(v){
 }
 
 function prepare(store,req,apply){
- if(!req||typeof req.id!=="string"||!req.id||typeof req.tenant!=="string"||!req.tenant||typeof req.actor!=="string"||!req.actor||typeof req.kind!=="string"||!req.kind||!Number.isSafeInteger(req.expectedRevision))return {ok:false,reason:"invalid"};
- let fingerprint,args;try{const encoded=canonical({tenant:req.tenant,actor:req.actor,kind:req.kind,args:req.args});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
- const prior=store.operations.find(x=>x.id===req.id);
+ // Snapshot the required own data fields once, without evaluating accessors.
+ let fields;
+ try{
+  if(!req||typeof req!=="object")return {ok:false,reason:"invalid"};
+  fields=Object.create(null);
+  for(const key of ["id","tenant","actor","kind","expectedRevision","args"]){
+   const entry=Object.getOwnPropertyDescriptor(req,key);
+   if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))return {ok:false,reason:key==="args"?"invalid_payload":"invalid"};
+   fields[key]=entry.value;
+  }
+ }catch{return {ok:false,reason:"invalid"}}
+ const {id,tenant,actor,kind,expectedRevision}=fields;
+ if(typeof id!=="string"||!id||typeof tenant!=="string"||!tenant||typeof actor!=="string"||!actor||typeof kind!=="string"||!kind||!Number.isSafeInteger(expectedRevision))return {ok:false,reason:"invalid"};
+ let fingerprint,args;try{const encoded=canonical({tenant,actor,kind,args:fields.args});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
+ const prior=store.operations.find(x=>x.id===id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
- if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
- const baseRevision=store.revision,id=req.id,tenant=req.tenant,kind=req.kind;
+ if(expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ const baseRevision=store.revision;
  const state=copy(store.state);let output;
  try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};const status=Object.getOwnPropertyDescriptor(output,"ok");if(!status||!Object.hasOwn(status,"value")||status.value!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
  return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
@@ -315,6 +327,31 @@ function runFaultTests(){
   const plan=prepare(store,req,state=>({ok:true,count:++state.counter}));
   check("ordinary result commits after refusal",commit(store,plan).ok&&store.state.counter===1);
   check("ordinary result replays",prepare(store,req,()=>{throw Error("unexpected transition")}).replayed===true&&reads===0);
+ }
+
+ {
+  // Reject non-data request envelopes on both new and replay paths.
+  const store=createStore({counter:0}), req=request("own-envelope","test",{delta:1},0);
+  let reads=0,calls=0;
+  const bump=(state,args)=>{calls++;return {ok:true,count:state.counter+=args.delta}};
+  function rejectMalformed(){
+   const snapshot=JSON.stringify(store),oldCalls=calls;
+   for(const key of ["id","tenant","actor","kind","expectedRevision","args"]){
+    for(const mode of ["enumerable","hidden","throwing","inherited"]){
+     const malformed={...req};
+     const descriptor={enumerable:mode!=="hidden",get(){reads++;if(mode==="throwing")throw Error("unexpected getter");return req[key]}};
+     if(mode==="inherited"){
+      delete malformed[key];const proto={};Object.defineProperty(proto,key,descriptor);Object.setPrototypeOf(malformed,proto);
+     }else Object.defineProperty(malformed,key,descriptor);
+     const result=prepare(store,malformed,bump);
+     check("request field refusal "+store.revision+"/"+key+"/"+mode,!result.ok&&reads===0&&calls===oldCalls&&JSON.stringify(store)===snapshot);
+    }
+   }
+  }
+  rejectMalformed();
+  check("valid own envelope commits",commit(store,prepare(store,req,bump)).ok&&calls===1&&store.state.counter===1);
+  rejectMalformed();
+  check("valid own envelope still replays",prepare(store,req,bump).replayed===true&&calls===1&&reads===0&&store.operations.length===1&&store.outbox.length===1);
  }
  return tests;
 }
