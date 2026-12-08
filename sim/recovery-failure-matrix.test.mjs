@@ -393,3 +393,26 @@ test('all recovery options on zero or one process and non-host dependency have n
   assert.deepEqual(rehearseRecoveryAccess({domains:domains.slice().reverse(),gateways},options),expected);
  }
 });
+
+test('one host and two gateway processes fail together, independently opt-in',()=>{
+ const f=gatewayFixture(),option={includeHostGatewayPairFailures:true};
+ const baseline=rehearseRecoveryAccess(f),combined=rehearseRecoveryAccess(f,option);
+ assert.deepEqual(combined.slice(0,baseline.length),baseline);
+ const ids=['blocked','g2','g3','h1'],expected=[];
+ for(const host of ['h1','h2','h3'])for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
+  const failedGateways=[ids[i],ids[j]];
+  const available=(id,physical)=>physical!==host&&!failedGateways.includes(id);
+  expected.push({failed:['core',host,'vault'].sort(),operator:['g2','h1'].filter(id=>available(id,'h1')),agent:['g3','h1'].filter(id=>available(id,id==='g3'?'h3':'h1')),failedGateways});
+ }
+ assert.equal(expected.length,18);
+ assert.deepEqual(combined.slice(baseline.length),expected);
+ assert.deepEqual(rehearseRecoveryAccess({domains:f.domains.slice().reverse(),gateways:f.gateways.slice().reverse()},option),combined);
+ assert.deepEqual(rehearseRecoveryAccess(f,{includeHostGatewayPairFailures:false}),baseline);
+ assert.throws(()=>rehearseRecoveryAccess(f,{includeHostGatewayPairFailures:1}),/invalid_fixture/);
+ for(const gateways of [[],f.gateways.slice(0,1)])assert.deepEqual(rehearseRecoveryAccess({domains:f.domains,gateways},option),rehearseRecoveryAccess({domains:f.domains,gateways}));
+ const max={domains:f.domains,gateways:Array.from({length:32},(_,i)=>({id:'p'+i,host:'h1',operator:true,agent:true,dependencies:['h1']}))};
+ const rows=rehearseRecoveryAccess(max,option).slice(rehearseRecoveryAccess(max).length);
+ assert.equal(rows.length,1488);
+ assert.equal(new Set(rows.map(x=>JSON.stringify([x.failed,x.failedGateways]))).size,1488);
+ assert.ok(rows.every(x=>x.failedGateways.length===2&&x.failedGateways[0]<x.failedGateways[1]&&x.operator.length===(x.failed.includes('h1')?0:30)&&JSON.stringify(x.operator)===JSON.stringify(x.agent)));
+});
