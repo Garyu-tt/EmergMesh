@@ -18,7 +18,7 @@ function prepare(store,req,apply){
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const state=copy(store.state);let output;
  try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:copy(state),result:copy(output)}
 }
 
 function commit(store,p,fault="none"){
@@ -81,6 +81,19 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // A transition may retain its working state; later mutation must not rewrite a prepared plan.
+ const detached=createStore({nested:{count:0}});
+ const detachReq=request("detach-state","test",{},0);
+ let retained;
+ const detachedPlan=prepare(detached,detachReq,state=>{retained=state;state.nested.count=1;return {ok:true,count:1}});
+ check("prepared state initially valid",detachedPlan.ok&&detachedPlan.state.nested.count===1&&detached.state.nested.count===0);
+ retained.nested.count=99;
+ retained.extra=true;
+ check("prepared state detached from transition working copy",detachedPlan.state.nested.count===1&&!Object.hasOwn(detachedPlan.state,"extra"));
+ check("commit preserves prepared state and matching result",commit(detached,detachedPlan).ok&&detached.state.nested.count===1&&detached.operations[0].result.count===1);
+ retained.nested.count=100;
+ check("historical replay preserves detached state",prepare(detached,detachReq,()=>{throw Error("unexpected transition")}).result.count===1&&detached.state.nested.count===1);
  return tests;
 }
 
