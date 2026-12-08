@@ -23,7 +23,9 @@ function requestPower(s,subject,r,env){
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
  if(typeof w.owner!=="string"||!w.owner||!Number.isSafeInteger(w.epoch)||w.epoch<0)return deny("ownership_or_health");
- const previous=s.requests.find(q=>q.id===r.id);
+ const matches=s.requests.filter(q=>q.id===r.id);
+ if(matches.length>1)return deny("request_conflict");
+ const previous=matches[0];
  if(previous)return previous.tenant===subject.tenant&&previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch&&["queued","reconcile_required","succeeded","failed","already_satisfied"].includes(previous.status)?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
  if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(!["pinned","movable"].includes(w.mode)||!["running","stopped"].includes(w.status))return deny("placement_state");
@@ -292,6 +294,23 @@ function runPowerTests(){
   check("unrelated workspace remains available",requestPower(state,u2,r2,{...e2,now:200,currentOwnerGrant:true}).status==="queued");
   state.requests[0].status="succeeded";
   check("valid reconciliation permits retry",requestPower(state,u,{...r,id:"next"},later).status==="queued");
+ }
+
+ // A duplicated global receipt ID is ambiguous even when both rows agree.
+ for(const status of ["queued","reconcile_required","succeeded","failed","already_satisfied"]){
+  for(const change of [{},{tenant:"t2",workspace:"w2"},{action:"shutdown"},{status:"unknown"}]){
+   for(const reverse of [false,true]){
+    const state=powerState(),req={...r,action:status==="already_satisfied"?"start":"restart"};
+    check("duplicate fixture admitted",requestPower(state,u,req,e).ok);
+    const original=state.requests[0];original.status=status;
+    const duplicate={...original,...change};
+    if(reverse)state.requests.unshift(duplicate);else state.requests.push(duplicate);
+    const before=JSON.stringify(state);
+    check("ambiguous receipt refused",requestPower(state,u,req,e).reason==="request_conflict"&&JSON.stringify(state)===before);
+    state.requests.splice(reverse?0:1,1);
+    check("unique receipt replay restored",requestPower(state,u,req,e).replayed===true);
+   }
+  }
  }
  return tests;
 }
