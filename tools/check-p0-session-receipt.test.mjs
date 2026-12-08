@@ -56,3 +56,39 @@ test('every mandatory and required SIP row enforces evidence bounds and identity
   assert.equal(check(r).allRowsReportedPass,true,gate+': corrected evidence');
  }
 });
+
+test('compact receipt size limit is inclusive and checked before parsing',()=>{
+ const r=make();
+ for(const key of ['environment','workspace','session'])r[key]='x'.repeat(128);
+ r.sip={required:true,status:'PASS',evidence:[]};
+ for(const row of [...Object.values(r.rows),r.sip]){
+  row.evidence=Array.from({length:32},(_,i)=>({ref:'e'+i,candidate:r.candidate,environment:r.environment,workspace:r.workspace,session:r.session,observedAt:r.start}));
+ }
+ const rows=[...Object.values(r.rows),r.sip];
+ let excess=JSON.stringify(r).length-65536;
+ assert.equal(excess>0,true);
+ for(const row of rows)for(const entry of row.evidence){
+  for(const key of ['environment','workspace','session'])assert.equal(entry[key],r[key]);
+ }
+ // Reduce common identifiers and update every corresponding evidence binding.
+ while(excess>=193){
+  const key=['environment','workspace','session'].find(k=>r[k].length>1);
+  assert.equal(typeof key,'string');
+  r[key]=r[key].slice(1);
+  for(const row of rows)for(const entry of row.evidence)entry[key]=r[key];
+  excess=JSON.stringify(r).length-65536;
+ }
+ // Adjust evidence reference lengths independently to land on the exact limit.
+ for(const row of rows)for(const entry of row.evidence){
+  const delta=Math.min(entry.ref.length-1,Math.max(0,excess));
+  entry.ref=entry.ref.slice(0,entry.ref.length-delta);excess-=delta;
+ }
+ assert.equal(excess,0);
+ assert.equal(JSON.stringify(r).length,65536);
+ assert.equal(check(r).allRowsReportedPass,true);
+ r.sip.evidence[0].ref+='x';
+ assert.equal(JSON.stringify(r).length,65537);
+ assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']});
+ r.sip.evidence[0].ref=r.sip.evidence[0].ref.slice(0,-1);
+ assert.equal(check(r).allRowsReportedPass,true);
+});
