@@ -1,12 +1,27 @@
+import {types} from "node:util";
+
 function createRegistry(){return {modules:[],journal:[]}}
 
 function validManifest(m){
  return !!m&&typeof m.id==="string"&&/^[a-z][a-z0-9.-]{0,80}$/.test(m.id)&&Number.isSafeInteger(m.version)&&m.version>0&&Number.isSafeInteger(m.api)&&m.api>0&&typeof m.digest==="string"&&/^sha256:[a-f0-9]{64}$/.test(m.digest)&&Array.isArray(m.provides)&&m.provides.length>0&&Array.isArray(m.requires)&&Array.isArray(m.permissions)&&[...m.provides,...m.requires,...m.permissions].every(x=>typeof x==="string"&&x.length>0)&&new Set(m.provides).size===m.provides.length&&!m.requires.some(x=>m.provides.includes(x));
 }
 
+function installEvidence(e){
+ if(!e||typeof e!=="object"||types.isProxy(e)||Array.isArray(e))return null;
+ const p=Object.getPrototypeOf(e);if(p!==null&&p!==Object.prototype)return null;
+ const out=Object.create(null);
+ for(const key of ["signatureVerified","digestVerified","metadataFresh","publisherApproved","artifactDigest","backupVerified","rollbackVerified"]){
+  const d=Object.getOwnPropertyDescriptor(e,key);
+  if(d&&!Object.hasOwn(d,"value"))return null;
+  out[key]=d?.value;
+ }
+ return out;
+}
+
 function planInstall(s,m,policy,e){
  const deny=reason=>({ok:false,reason});
  if(!validManifest(m)||!policy||!e)return deny("invalid");
+ e=installEvidence(e);if(!e)return deny("untrusted_artifact");
  if(e.signatureVerified!==true||e.digestVerified!==true||e.metadataFresh!==true||e.publisherApproved!==true||e.artifactDigest!==m.digest)return deny("untrusted_artifact");
  if(!policy.apiVersions?.includes(m.api)||!m.permissions.every(x=>policy.allowedPermissions?.includes(x)))return deny("incompatible_or_permission");
  if(s.modules.some(x=>x.id===m.id&&x.state==="staged"))return deny("pending");
@@ -82,6 +97,21 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ let evidenceCalls=0;
+ for(const upgrade of [false,true]){
+  const registry=createRegistry();
+  if(upgrade)check("evidence fixture activation",stage(registry,m,p,e).ok&&activate(registry,m.id,m.version,a));
+  const manifest={...m,version:upgrade?2:1},before=JSON.stringify(registry);
+  for(const key of Object.keys(e)){
+   const getter={...e};Object.defineProperty(getter,key,{get(){evidenceCalls++;return e[key]}});
+   const inherited=Object.assign(Object.create({[key]:e[key]}),e);delete inherited[key];
+   for(const [kind,input] of [["accessor",getter],["inherited",inherited]])check("install "+upgrade+" "+kind+" "+key,stage(registry,manifest,p,input).reason==="untrusted_artifact"&&JSON.stringify(registry)===before);
+  }
+  const rev=Proxy.revocable(e,{});rev.revoke();
+  for(const input of [new Proxy(e,{get(){evidenceCalls++;throw Error("get")},getPrototypeOf(){evidenceCalls++;throw Error("proto")},getOwnPropertyDescriptor(){evidenceCalls++;throw Error("descriptor")}}),rev.proxy])check("install "+upgrade+" proxy refusal",stage(registry,manifest,p,input).reason==="untrusted_artifact"&&JSON.stringify(registry)===before);
+  check("install "+upgrade+" null-prototype evidence",stage(registry,manifest,p,Object.assign(Object.create(null),e)).ok);
+ }
+ check("no install evidence accessors or proxy traps",evidenceCalls===0);
  return tests;
 }
 
