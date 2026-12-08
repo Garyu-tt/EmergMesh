@@ -24,11 +24,11 @@ function requestPower(s,subject,r,env){
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
  if(typeof w.owner!=="string"||!w.owner||!Number.isSafeInteger(w.epoch)||w.epoch<0)return deny("ownership_or_health");
  const previous=s.requests.find(q=>q.id===r.id);
- if(previous)return previous.tenant===subject.tenant&&previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
+ if(previous)return previous.tenant===subject.tenant&&previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch&&["queued","reconcile_required","succeeded","failed","already_satisfied"].includes(previous.status)?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
  if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(!["pinned","movable"].includes(w.mode)||!["running","stopped"].includes(w.status))return deny("placement_state");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
- if(s.requests.some(q=>q.workspace===w.id&&["queued","reconcile_required"].includes(q.status)))return deny("busy");
+ if(s.requests.some(q=>q.workspace===w.id&&!["succeeded","failed","already_satisfied"].includes(q.status)))return deny("busy");
  if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped")){
   // Remember successful no-ops: a retry must not become a new power action.
   s.requests.push({id:r.id,tenant:subject.tenant,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"already_satisfied"});
@@ -276,6 +276,22 @@ function runPowerTests(){
   check("other workspace unaffected",requestPower(state,u2,r2,{...e2,now:200,currentOwnerGrant:true}).status==="queued");
   state.requests[0].time=100;
   check("valid timestamp retry",requestPower(state,u,next,later).status==="queued");
+ }
+
+ // An unknown receipt status is not proof of a completed operation.
+ for(const status of [undefined,null,false,0,"","unknown","SUCCEEDED",{},[]]){
+  const state=powerState();
+  check("status history admitted",requestPower(state,u,r,e).status==="queued");
+  state.requests[0].status=status;
+  const before=JSON.stringify(state),later={...e,now:200};
+  check("unknown receipt cannot replay as success",requestPower(state,u,r,later).reason==="request_conflict"&&JSON.stringify(state)===before);
+  for(const action of ["start","shutdown","restart","force_restart"]){
+   const next={...r,id:"next-"+action,action,confirmed:true};
+   check("unknown receipt interlocks "+action,requestPower(state,u,next,later).reason==="busy"&&JSON.stringify(state)===before);
+  }
+  check("unrelated workspace remains available",requestPower(state,u2,r2,{...e2,now:200,currentOwnerGrant:true}).status==="queued");
+  state.requests[0].status="succeeded";
+  check("valid reconciliation permits retry",requestPower(state,u,{...r,id:"next"},later).status==="queued");
  }
  return tests;
 }
