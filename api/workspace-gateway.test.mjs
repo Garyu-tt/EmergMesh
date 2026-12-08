@@ -396,3 +396,34 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('principal and grant arrays with reassigned prototypes are not records',async t=>{
+ const {api,grants,counts,close,reopen,outboxKinds}=setup(t);
+ const T='workspace.thaw',list={version:1,kind:'workspace.list'};
+ const valid=who('red','a',[G,F,T]);
+ const disguised=record=>Object.assign(Object.setPrototypeOf([],Object.prototype),record);
+ const bad=[disguised(valid),...valid.grants.map((g,i)=>({
+  ...valid,grants:valid.grants.map((h,j)=>i===j?disguised(g):h)
+ }))];
+ for(const p of bad)assert.equal(Array.isArray(p)||p.grants.some(Array.isArray),true);
+ grants.set(ctxA,valid);
+ const first=freeze();
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,first),{ok:true,replayed:false,workspace:frozen});
+ close(api);const restored=reopen();
+ const thaw={...freeze('a','array-thaw',8),kind:T};
+ for(const p of bad){
+  grants.set(ctxA,p);
+  for(const request of [get(),list,first,thaw]){
+   assert.deepEqual(await restored.handle(ctxA,request),denial);
+   assert.deepEqual(counts(),[1,1]);
+   assert.deepEqual(outboxKinds(),[F]);
+  }
+ }
+ grants.set(ctxA,valid);
+ assert.deepEqual(await restored.handle(ctxA,first),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,thaw),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:9,active:true}});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+});
