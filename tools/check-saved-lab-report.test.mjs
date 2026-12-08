@@ -270,3 +270,30 @@ test('CLI assembles short reads and rejects premature EOF for either evidence fi
   }
  }
 });
+
+test('CLI balances evidence handles on successful and invalid UTF-8 reads',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-decode-close-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync;const watched=new Map(),seen=new Set();",
+  "const targets=new Map([["+JSON.stringify(file)+",'report'],["+JSON.stringify(side)+",'sidecar']]);",
+  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(targets.has(path)){const label=targets.get(path);watched.set(fd,label);seen.add(label);}return fd;};",
+  "fs.closeSync=(fd)=>{const result=close(fd);watched.delete(fd);return result;};",
+  "process.on('exit',()=>{process.stderr.write('evidence handles '+JSON.stringify({seen:[...seen],remaining:watched.size})+'\\n');});",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ for(const invalid of [null,file,side]){
+  const bytes=original=>Buffer.concat([original,Buffer.from([0xff])]);
+  const reportBytes=invalid===file?bytes(report):report,statusBytes=invalid===side?bytes(status):status;
+  writeFileSync(file,reportBytes);writeFileSync(side,statusBytes);
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,invalid===null?0:1,result.stderr);
+  const lines=result.stderr.trimEnd().split(/\r?\n/),last=lines.pop();
+  assert.equal(last,'evidence handles '+JSON.stringify({seen:invalid===file?['report']:['report','sidecar'],remaining:0}));
+  if(invalid===null){assert.deepEqual(lines,[]);assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});}
+  else{assert.equal(result.stdout,'');assert.match(lines.join('\n'),/not valid for encoding utf-8/);}
+  assert.deepEqual(readFileSync(file),reportBytes);assert.deepEqual(readFileSync(side),statusBytes);
+ }
+});
