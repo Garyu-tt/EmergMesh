@@ -59,3 +59,45 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+
+test('delivery revisions remain exact at the safe integer boundary',t=>{
+ const db=fixture(t),max=Number.MAX_SAFE_INTEGER;
+ const first={...event,revision:max-1},second={id:'second',tenant:'t2',kind:'move',revision:max};
+ db.prepare('UPDATE outbox SET revision=? WHERE id=?').run(first.revision,first.id);
+ db.prepare('UPDATE outbox SET revision=? WHERE id=?').run(second.revision,second.id);
+ const snapshot=()=>[
+  db.prepare('SELECT * FROM outbox ORDER BY id').all(),
+  db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()
+ ];
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verification')};
+ const malformed=[0,-1,1.5,NaN,Infinity,-Infinity,max+1,max+2,BigInt(max),String(max)];
+ const refuse=()=>{
+  const before=snapshot();
+  for(const revision of malformed){
+   const input={...second,revision};
+   assert.deepEqual(reserveDelivery(noSQL,noVerify,input,'worker'),rejected);
+   assert.deepEqual(finishDelivery(noSQL,noVerify,input,'worker',digest),rejected);
+   assert.deepEqual(reserveDelivery(db,noVerify,input,'worker'),rejected);
+   assert.deepEqual(finishDelivery(db,noVerify,input,'worker',digest),rejected);
+  }
+  for(const input of [{...first,revision:max},{...second,revision:max-1}]){
+   assert.deepEqual(reserveDelivery(db,noVerify,input,'worker'),rejected);
+   assert.deepEqual(finishDelivery(db,noVerify,input,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ };
+ refuse();
+ for(const input of [first,second])assert.deepEqual(reserveDelivery(db,verify,input,'worker'),{ok:true,state:'reserved'});
+ refuse();
+ for(const input of [second,first]){
+  const check=e=>{assert.deepEqual(e,{...input,consumer:'worker',digest});return true};
+  assert.deepEqual(finishDelivery(db,check,input,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,check,input,'worker',digest),{ok:true,replayed:true});
+ }
+ refuse();
+ assert.deepEqual(db.prepare('SELECT revision,delivered FROM outbox ORDER BY revision').all().map(r=>[r.revision,r.delivered]),[[max-1,1],[max,1]]);
+ assert.deepEqual(db.prepare('SELECT receipt_digest FROM delivery_receipts ORDER BY id').all().map(r=>r.receipt_digest),[digest,digest]);
+});
