@@ -316,7 +316,7 @@ test('all recovery failure options compose at maximum fixture size with exact in
  const domains=[...hosts.map(id=>({id,kind:'host'})),...other.map(id=>({id,kind:'network'})),{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}];
  const gateways=Array.from({length:32},(_,i)=>({id:i===1?'h1':'g'+String(i).padStart(2,'0'),host:hosts[i%3],operator:i%2===0,agent:i%3!==0,
   dependencies:[hosts[i%3],other[i],...(i%5===0?['core']:i%7===0?['vault']:[])]}));
- const f={domains,gateways},options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true,includeGatewayPairFailures:true,includeDomainPairFailures:true,includeHostPairGatewayFailures:true,includeHostGatewayPairFailures:true,includeHostPairDomainFailures:true,includeHostDomainGatewayFailures:true};
+ const f={domains,gateways},options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true,includeGatewayPairFailures:true,includeDomainPairFailures:true,includeHostPairGatewayFailures:true,includeHostGatewayPairFailures:true,includeHostPairDomainFailures:true,includeHostDomainGatewayFailures:true,includeHostDomainPairFailures:true};
  const pairs=xs=>xs.flatMap((x,i)=>xs.slice(i+1).map(y=>[x,y]));
  const ids=gateways.map(g=>g.id).sort();
  const expected=new Map();
@@ -338,8 +338,9 @@ test('all recovery failure options compose at maximum fixture size with exact in
  for(const h of hosts)for(const pair of pairs(ids))add([h],pair);
  for(const pair of pairs(hosts))for(const d of other)add([...pair,d]);
  for(const h of hosts)for(const d of other)for(const g of ids)add([h,d],[g]);
+ for(const h of hosts)for(const pair of pairs(other))add([h,...pair]);
  const rows=rehearseRecoveryAccess(f,options);
- assert.equal(rows.length,67+32+96+177+1888+496+1711+96+1488+177+5664);
+ assert.equal(rows.length,67+32+96+177+1888+496+1711+96+1488+177+5664+5133);
  assert.equal(rows.length,expected.size);
  for(const r of rows){
   const gs=r.failedGateways??(Object.hasOwn(r,'failedGateway')?[r.failedGateway]:[]);
@@ -352,19 +353,19 @@ test('all recovery failure options compose at maximum fixture size with exact in
  assert.deepEqual(rehearseRecoveryAccess({domains:domains.slice().reverse(),gateways:gateways.slice().reverse()},options),rows);
 });
 
-test('each of the 1024 recovery option subsets selects exactly its own ordered scenario families',()=>{
+test('each of the 2048 recovery option subsets selects exactly its own ordered scenario families',()=>{
  const f=fixture();f.domains.push({id:'power',kind:'power'});
  f.gateways[1].dependencies.push('power');
- const names=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures','includeHostPairGatewayFailures','includeHostGatewayPairFailures','includeHostPairDomainFailures','includeHostDomainGatewayFailures'];
+ const names=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures','includeHostPairGatewayFailures','includeHostGatewayPairFailures','includeHostPairDomainFailures','includeHostDomainGatewayFailures','includeHostDomainPairFailures'];
  const baseline=rehearseRecoveryAccess(f);
  const families=names.map(name=>{
   const rows=rehearseRecoveryAccess(f,{[name]:true});
   assert.deepEqual(rows.slice(0,baseline.length),baseline);
   return rows.slice(baseline.length);
  });
- assert.deepEqual(families.map(rows=>rows.length),[3,9,6,6,3,1,9,9,6,18]);
+ assert.deepEqual(families.map(rows=>rows.length),[3,9,6,6,3,1,9,9,6,18,3]);
  const before=structuredClone(f);
- for(let mask=0;mask<1024;mask++){
+ for(let mask=0;mask<2048;mask++){
   const expected=[...baseline,...families.flatMap((rows,i)=>mask&(1<<i)?rows:[])];
   const explicit=Object.fromEntries(names.map((name,i)=>[name,!!(mask&(1<<i))]));
   const sparse=Object.assign(Object.create(null),Object.fromEntries(Object.entries(explicit).filter(([,value])=>value)));
@@ -375,7 +376,7 @@ test('each of the 1024 recovery option subsets selects exactly its own ordered s
 });
 
 test('all recovery options on zero or one process and non-host dependency have no self-pairs',()=>{
- const options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true,includeGatewayPairFailures:true,includeDomainPairFailures:true,includeHostPairGatewayFailures:true,includeHostGatewayPairFailures:true,includeHostPairDomainFailures:true,includeHostDomainGatewayFailures:true};
+ const options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true,includeGatewayPairFailures:true,includeDomainPairFailures:true,includeHostPairGatewayFailures:true,includeHostGatewayPairFailures:true,includeHostPairDomainFailures:true,includeHostDomainGatewayFailures:true,includeHostDomainPairFailures:true};
  const hosts=['h1','h2','h3'],pairs=[['h1','h2'],['h1','h3'],['h2','h3']];
  for(const shared of [false,true])for(const gateway of [false,true])for(const blocked of [false,true])for(const role of [0,1,2,3]){
   const domains=[...hosts.map(id=>({id,kind:'host'})),{id:'core',kind:'core'},{id:'vault',kind:'online-vault'},...(shared?[{id:'isp',kind:'network'}]:[])];
@@ -455,4 +456,21 @@ test('mixed host, dependency and process outages are independent opt-in',()=>{
  assert.deepEqual(rows,[...baseline,...expected]);
  assert.deepEqual(rehearseRecoveryAccess(f,{includeHostDomainGatewayFailures:false}),baseline);
  assert.throws(()=>rehearseRecoveryAccess(f,{includeHostDomainGatewayFailures:'true'}),/invalid_fixture/);
+});
+
+
+test('host and two independent dependencies fail together without double counting',()=>{
+ const f=fixture(),option={includeHostDomainPairFailures:true};
+ f.domains.push({id:'power',kind:'power'},{id:'dns',kind:'dns'});
+ f.gateways[0].dependencies=['h1','dns'];f.gateways[1].dependencies=['h2','power'];f.gateways[2].dependencies=['h3','isp'];
+ const baseline=rehearseRecoveryAccess(f),expected=[];
+ for(const h of ['h1','h2','h3'])for(const pair of [['dns','isp'],['dns','power'],['isp','power']]){
+  const failed=['core','vault',h,...pair].sort();
+  const surviving=pair.includes('dns')?(pair.includes('isp')?'g2':'g3'):'g1';
+  const live=!failed.includes(f.gateways.find(g=>g.id===surviving).host);
+  expected.push({failed,operator:live&&surviving!=='g3'?[surviving]:[],agent:live&&surviving!=='g2'?[surviving]:[]});
+ }
+ assert.deepEqual(rehearseRecoveryAccess(f,option),[...baseline,...expected]);
+ assert.deepEqual(rehearseRecoveryAccess(f,{includeHostDomainPairFailures:false}),baseline);
+ assert.throws(()=>rehearseRecoveryAccess(f,{includeHostDomainPairFailures:1}),/invalid_fixture/);
 });
