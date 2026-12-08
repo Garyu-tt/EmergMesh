@@ -20,14 +20,18 @@ function economics(costs,revenue,activeDesks){
 
 // A tenant allowlist is dense ordinary string data, not a substring or caller method.
 function tenantAllowed(tenants,tenant){
- if(!Array.isArray(tenants))return false;
- let allowed=false;
- for(let i=0;i<tenants.length;i++){
-  const entry=Object.getOwnPropertyDescriptor(tenants,String(i));
-  if(!entry||!Object.hasOwn(entry,"value")||typeof entry.value!=="string"||!entry.value)return false;
-  if(entry.value===tenant)allowed=true;
- }
- return allowed;
+ try{
+  if(!Array.isArray(tenants))return false;
+  const length=Object.getOwnPropertyDescriptor(tenants,"length")?.value;
+  if(!Number.isInteger(length)||length<0||length>0xffffffff)return false;
+  let allowed=false;
+  for(let i=0;i<length;i++){
+   const entry=Object.getOwnPropertyDescriptor(tenants,String(i));
+   if(!entry||!Object.hasOwn(entry,"value")||typeof entry.value!=="string"||!entry.value)return false;
+   if(entry.value===tenant)allowed=true;
+  }
+  return allowed;
+ }catch{return false}
 }
 
 function recommendPlacement(work,candidates,policy){
@@ -73,6 +77,16 @@ function runEconomyTests(){
   check("tenant fallback "+label,recommendPlacement(w,[n,bad],p).node==="a");
   check("running session cannot bypass tenant "+label,recommendPlacement({...w,running:true,current:"b"},[n,bad],p).node==="a");
  }
+ const revoked=Proxy.revocable(["t1"],{});revoked.revoke();
+ for(const [label,tenants] of [["revoked",revoked.proxy],...["0","length"].map(key=>[key,new Proxy(["t1"],{getOwnPropertyDescriptor(target,prop){if(prop===key)throw Error("descriptor");return Reflect.getOwnPropertyDescriptor(target,prop)}})])]){
+  const bad={...b,tenants};
+  check("tenant descriptor refuses "+label,recommendPlacement(w,[bad],p).reason==="no_safe_capacity");
+  check("tenant descriptor fallback "+label,recommendPlacement(w,[n,bad],p).node==="a");
+  check("tenant descriptor running fallback "+label,recommendPlacement({...w,running:true,current:"b"},[n,bad],p).node==="a");
+ }
+ let proxyGets=0;
+ const noGet=new Proxy(["t1"],{get(){proxyGets++;throw Error("unexpected property read")}});
+ check("tenant length uses descriptor",recommendPlacement(w,[{...b,tenants:noGet}],p).node==="b"&&proxyGets===0);
  check("no tenant getter or includes calls",getterCalls===0&&methodCalls===0);
  check("frozen exact tenant list accepted",recommendPlacement(w,[{...b,tenants:Object.freeze(["t2","t1"])}],p).node==="b");
  for(const tenant of [1,true,{},["t1"],""])
