@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkP0SessionReceipt as check} from './check-p0-session-receipt.mjs';
 const expected={candidate:'a'.repeat(40),environment:'lab',workspace:'vm',session:'run',start:'2026-12-08T00:00:00.000Z',end:'2026-12-08T00:01:00.000Z'};
-const fields={F:['reservation','nativeWorkspace','scopedIdentity'],T:['beforeConnect','afterReconnect','diagnostics'],M:['microphone','basicAudio'],G:['remoteDesktop','reconnect','lifecycle','networkProfile'],Recovery:['backup','restore','rollback','independentAccess']};
+const fields={F:['reservation','nativeWorkspace','scopedIdentity'],T:['beforeConnect','afterReconnect','diagnostics'],M:['microphone','basicAudio'],G:['remoteDesktop','reconnect','lifecycle','networkProfile','audioContinuity'],Recovery:['backup','restore','rollback','independentAccess']};
 function fixture(sip=false){return {schemaVersion:1,binding:{...expected},operator:'operator',reviewer:'reviewer',sip:{required:sip,scopeRef:'owner-scope'},rows:Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,{status:'PASS',binding:{...expected},evidence:Object.fromEntries((k==='M'&&sip?[...v,'sip']:v).map(x=>[x,'ref-'+x]))}]))};}
 const reject=(r,e=expected)=>{const a=check(r,e,{required:r?.sip?.required??false,scopeRef:'owner-scope'});assert.equal(a.readyForManualReview,false);assert.equal(a.pilotAuthorized,false);};
 for(const sip of [false,true])test('complete shape remains manual only, SIP='+sip,()=>assert.deepEqual(check(fixture(sip),expected,{required:sip,scopeRef:'owner-scope'}),{readyForManualReview:true,pilotAuthorized:false}));
@@ -19,3 +19,4 @@ test('trusted binding cannot come from a different candidate',()=>reject(fixture
 test('noncanonical time and reversed interval',()=>{reject(fixture(),{...expected,start:'2026-02-30T00:00:00.000Z'});reject(fixture(),{...expected,end:expected.start})});
 test('missing trusted binding and malformed receipt',()=>{reject(fixture(),null);reject(null)});
 test('submitted SIP downgrade cannot override trusted scope',()=>assert.deepEqual(check(fixture(false),expected,{required:true,scopeRef:'owner-scope'}),{readyForManualReview:false,reason:'sip-scope-mismatch',pilotAuthorized:false}));
+for(const sip of [false,true])test('M basic audio does not substitute for G continuity, SIP='+sip,()=>{const r=fixture(sip);delete r.rows.G.evidence.audioContinuity;assert.deepEqual(check(r,expected,{required:sip,scopeRef:'owner-scope'}),{readyForManualReview:false,reason:'missing-evidence-reference:G',pilotAuthorized:false});});
