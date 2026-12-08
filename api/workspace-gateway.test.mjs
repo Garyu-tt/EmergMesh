@@ -535,3 +535,31 @@ test('a sole write grant at index 255 is required for replay after reopen',async
  assert.deepEqual(counts(),[2,2]);
  assert.deepEqual(outboxKinds(),[F,T]);
 });
+
+test('mixed maximal grants keep list/read scope independent of historical write replay',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'},read=workspaceId=>({kind:G,workspaceId});
+ const all=[...Array.from({length:252},()=>read('c')),read('b'),read('missing'),{kind:F,workspaceId:'a'},read('a')];
+ const principal=grants=>({id:'operator',tenant:'red',grants});
+ const req=freeze('a','mixed-max-grants',7);
+ const a={workspaceId:'a',epoch:8,active:false},c={workspaceId:'c',epoch:7,active:true};
+ grants.set(ctxA,principal(all));
+ assert.deepEqual(await api.handle(ctxA,req),{ok:true,replayed:false,workspace:a});
+ close(api);const next=reopen();
+ for(const offset of [0,1,127,253,255]){
+  const rotated=[...all.slice(offset),...all.slice(0,offset)];
+  grants.set(ctxA,principal(rotated));
+  assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[a,c]});
+  assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:a});
+  assert.deepEqual(await next.handle(ctxA,req),{ok:true,replayed:true,workspace:a});
+  grants.set(ctxA,principal(rotated.map(g=>g.kind===G&&g.workspaceId==='a'?read('c'):g)));
+  assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[c]});
+  assert.deepEqual(await next.handle(ctxA,get()),denial);
+  assert.deepEqual(await next.handle(ctxA,req),{ok:true,replayed:true,workspace:a});
+  grants.set(ctxA,principal(rotated.map(g=>g.kind===F?read('c'):g)));
+  assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[a,c]});
+  assert.deepEqual(await next.handle(ctxA,req),denial);
+  assert.deepEqual(counts(),[1,1]);
+ }
+ assert.deepEqual(outboxKinds(),[F]);
+});
