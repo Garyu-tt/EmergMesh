@@ -212,3 +212,22 @@ test('composes template literal edges and CRLF continuations with existing polic
  for(const code of forbidden){f.source('core/store.mjs',code);rejected(f.run(),/Forbidden production dependencies/);}
  for(const code of allowed){f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);}
 });
+
+test('rejects every ECMAScript line continuation at literal dependency edges',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/model.mjs');
+ const edges=[];
+ for(const quote of ["'",'"','`'])for(const prefix of ['import /* edge */ (','require /* edge */ ('])
+  edges.push(spec=>prefix+quote+spec+quote+');');
+ for(const quote of ["'",'"'])for(const prefix of ['import ','export {x} from /* edge */ '])
+  edges.push(spec=>prefix+quote+spec+quote+';');
+ for(const edge of edges){
+  for(const ending of ['\n','\r','\r\n','\u2028','\u2029'])for(const [left,right] of [['../s','im/model.mjs'],['./he','lper.mjs']]){
+   f.source('core/store.mjs',edge(left+'\\'+ending+right));
+   rejected(f.run(),/escaped dependency literal/);
+  }
+  f.source('core/store.mjs',edge('../sim/model.mjs'));
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',edge('./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
