@@ -152,10 +152,11 @@ if(process.argv[2]==='race-child'){
  for(const [name,shape] of [['root',v=>v],['nested record',v=>({values:[{value:v}]})]])
  test('nonfinite '+name+' cannot replay the corresponding null command',t=>{
   const path=fixture(t);let policies=0,transitions=0;
-  const s=new ControlStore(path,{initial:{},authorize:()=>{policies++;return true},
-   transition:(state,kind,args)=>{transitions++;state.args=args;return {ok:true,args}}});
+  const opts={initial:{},authorize:()=>{policies++;return true},
+   transition:(state,kind,args)=>{transitions++;state.args=args;return {ok:true,args}}};
+  let s=new ControlStore(path,opts);
   cleanup.get(t).push(s);
-  const db=inspect(t,path);
+  let db=inspect(t,path);
   const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
    db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
   const args=shape(null),command={id:'alias',kind:'numeric',expectedRevision:0,args};
@@ -173,6 +174,12 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,args},revision:1});
   refuse();
   const committed=rows();
+  db.close();cleanup.get(t).splice(cleanup.get(t).indexOf(db),1);
+  s.close();cleanup.get(t).splice(cleanup.get(t).indexOf(s),1);
+  s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  db=inspect(t,path);
+  assert.deepEqual(rows(),committed);
+  refuse();
   assert.deepEqual(s.execute(actor,command),{ok:true,replayed:true,result:{ok:true,args},revision:1});
   assert.deepEqual(rows(),committed);
   assert.deepEqual([policies,transitions],[2,1]);
