@@ -317,6 +317,25 @@ function runExitTests(){
  check("cycle after an acyclic wave returns no partial order",JSON.stringify(recoveryOrder([{id:"a",requires:[]},{id:"b",requires:["a","c"]},{id:"c",requires:["b"]}]))===JSON.stringify({ok:false,reason:"dependency_cycle"}));
  const chain=Array.from({length:2048},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
  check("long recovery chain stays ordered",JSON.stringify(recoveryOrder(chain.slice().reverse()))===JSON.stringify({ok:true,order:chain.map(x=>x.id)}));
+ // Exhaust every directed graph over four named components, including loops.
+ // Compare the optimized traversal to an independent sorted-wave scan.
+ const names=["d","a","c","b"];
+ function reference(graph){
+  const seen=new Set(),out=[];
+  while(out.length<graph.length){
+   const wave=graph.filter(x=>!seen.has(x.id)&&x.requires.every(y=>seen.has(y))).map(x=>x.id).sort();
+   if(wave.length===0)return {ok:false,reason:"dependency_cycle"};
+   for(const id of wave){seen.add(id);out.push(id)}
+  }
+  return {ok:true,order:out};
+ }
+ for(let mask=0;mask<65536;mask++){
+  const graph=names.map((id,i)=>({id,requires:names.filter((_,j)=>mask&(1<<(4*i+j)))}));
+  const expected=JSON.stringify(reference(graph));
+  if(JSON.stringify(recoveryOrder(graph))!==expected||JSON.stringify(recoveryOrder(graph.slice().reverse()))!==expected)
+   throw Error("recovery graph differential mismatch: "+mask);
+ }
+ check("exhaustive four-node graphs preserve sorted waves and cycle refusal",true);
  return tests;
 }
 
