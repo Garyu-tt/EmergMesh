@@ -189,3 +189,38 @@ const result=run(process.argv.slice(2));process.exitCode=result.status??1;
  assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+// Check phase order, isolation and early refusal in the same subprocess chain.
+test('Git preflight isolates every phase and stops after its first failure',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-phase-order-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'log');
+ mkdirSync(bin);mkdirSync(scratch);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar');\n`,{mode:0o700});
+ writeFileSync(join(bin,'git'),`#!${process.execPath}
+const {appendFileSync}=require('node:fs');
+const assert=require('node:assert/strict');
+const {join}=require('node:path');
+const phase=process.argv[2];
+appendFileSync(process.env.PROBE_LOG,phase+'\\n');
+for(const key of ['GIT_WORK_TREE','GIT_OBJECT_DIRECTORY','GIT_CONFIG_COUNT','git_work_tree'])assert.equal(process.env[key],undefined);
+for(const key of ['GIT_DIR','HOME','XDG_CONFIG_HOME'])assert.equal(process.env[key],process.cwd());
+assert.equal(process.env.GIT_CONFIG_GLOBAL,join(process.cwd(),'no-global-config'));
+assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
+if(phase===process.env.PROBE_FAIL)process.exit(7);
+if(phase==='--version')console.log('synthetic git');
+if(phase==='rev-parse')console.log('sha256');
+`,{mode:0o700});
+ const phases=['--version','init','rev-parse'];
+ const run=fixture(t,process.versions.node);
+ for(const [fail,expected,reason] of [['--version',1,'exit-7'],['init',2,'sha256-init-exit-7'],['rev-parse',3,'sha256-format-exit-7'],['none',3,undefined]]){
+  writeFileSync(log,'');
+  const result=run([],{...process.env,PATH:bin,TMPDIR:scratch,PROBE_LOG:log,PROBE_FAIL:fail,GIT_DIR:root,GIT_WORK_TREE:root,GIT_OBJECT_DIRECTORY:root,GIT_CONFIG_COUNT:'1',git_work_tree:root,HOME:root,XDG_CONFIG_HOME:root});
+  assert.ifError(result.error);assert.equal(result.status,reason?1:0,result.stderr);
+  const checks=JSON.parse(result.stdout).checks;
+  assert.equal(checks.git.ok,!reason);assert.equal(checks.git.reason,reason);
+  assert.equal(checks.tar.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),phases.slice(0,expected));
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
