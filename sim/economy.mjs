@@ -42,9 +42,9 @@ function recommendPlacement(work,candidates,policy){
  }
  const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
+ const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
- if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
+ if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
 }
 
@@ -92,6 +92,19 @@ function runEconomyTests(){
  check("distinct candidates remain eligible",recommendPlacement(w,[n,b],p).node==="b");
  check("distinct running candidate preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
+ // Distinct opaque IDs must never compare equal due to locale collation.
+ for(const [left,right] of [["é","e\u0301"],["a","A"],["z","ä"],["a","aa"]]){
+  const pair=[{...n,id:left},{...n,id:right}];
+  const expected=[left,right].sort()[0];
+  for(const order of [pair,[...pair].reverse()])
+   check("equal-cost placement has ordinal ID tie break",recommendPlacement(w,order,p).node===expected);
+ }
+ // Refusal diagnostics must also be invariant to inventory order.
+ const unknownNodes=[{...n,id:"é",marginalCents:null},{...n,id:"e\u0301"},{...n,id:"A"}];
+ for(const order of [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]]){
+  const result=recommendPlacement(w,order.map(i=>unknownNodes[i]),p);
+  check("unknown cost diagnostic ordinal order",!result.ok&&result.reason==="cost_unknown"&&JSON.stringify(result.eligible)===JSON.stringify(["A","e\u0301","é"]));
+ }
  return tests;
 }
 
