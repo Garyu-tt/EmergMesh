@@ -1,6 +1,6 @@
 // Shape/binding check for a proposed R19 session receipt (#388).
 // No evidence is fetched or authenticated; this is NOT a pilot decision.
-const required={F:['reservation','nativeWorkspace','scopedIdentity'],T:['beforeConnect','afterReconnect','diagnostics'],M:['microphone','basicAudio'],G:['remoteDesktop','reconnect','lifecycle','networkProfile'],Recovery:['backup','restore','rollback','independentAccess']};
+const required={F:['reservation','nativeWorkspace','scopedIdentity'],T:['beforeConnect','afterReconnect','diagnostics'],M:['microphone','basicAudio'],G:['remoteDesktop','reconnect','lifecycle','networkProfile','audioContinuity'],Recovery:['backup','restore','rollback','independentAccess']};
 const keys=(v,w)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===w.length&&w.every(k=>Object.hasOwn(v,k));
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(v);
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
