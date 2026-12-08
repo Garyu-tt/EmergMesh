@@ -281,7 +281,11 @@ if(process.argv[2]==='race-child'){
    getPrototypeOf(){traps++;throw Error('unexpected_prototype')},
    ownKeys(){traps++;throw Error('unexpected_keys')}};
   const revoked=Proxy.revocable([],{});revoked.revoke();
-  const invalid=[new Proxy({},trap),new Proxy([1],trap),revoked.proxy];
+  // A proxy handler can itself be a proxy: merely looking up any trap
+  // is observable, even before the trap function would be called.
+  const handler=new Proxy({}, {get(){traps++;throw Error('unexpected_handler_lookup')}});
+  const invalid=[new Proxy({},trap),new Proxy([1],trap),revoked.proxy,
+   new Proxy({},handler),new Proxy([1],handler)];
   for(target of ['state','result'])for(malformed of invalid){
    assert.throws(()=>s.execute(actor,command),/invalid_json/);
    assert.deepEqual(rows(),before);
