@@ -38,9 +38,19 @@ function hasTenant(scope,tenant){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||isProxy(candidates)||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
- const keys=["ram","cpu","disk","gpu"];
- if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
+ const record=v=>v!==null&&typeof v==="object"&&!isProxy(v)&&!Array.isArray(v);
+ if(!record(work)||isProxy(candidates)||!Array.isArray(candidates)||!record(policy))return {ok:false,reason:"invalid"};
+ const tenant=ownData(work,"tenant"),maxLatencyMs=ownData(policy,"maxLatencyMs");
+ if(typeof tenant!=="string"||!tenant||!Number.isFinite(maxLatencyMs)||maxLatencyMs<0)return {ok:false,reason:"invalid"};
+ const keys=["ram","cpu","disk","gpu"],minimum=ownData(work,"minimum");
+ if(!record(minimum))return {ok:false,reason:"invalid_floor"};
+ const floor=Object.fromEntries(keys.map(k=>[k,ownData(minimum,k)]));
+ if(!keys.every(k=>Number.isFinite(floor[k])&&floor[k]>=0))return {ok:false,reason:"invalid_floor"};
+ for(const key of ["running","current"]){
+  const d=Object.getOwnPropertyDescriptor(work,key);
+  if(d&&!Object.hasOwn(d,"value"))return {ok:false,reason:"invalid"};
+ }
+ const running=ownData(work,"running"),current=ownData(work,"current");
  // A node identity must name one evidence record, even if one record is ineligible.
  const seen=new Set(), records=[];
  for(let i=0;i<candidates.length;i++){
@@ -55,8 +65,8 @@ function recommendPlacement(work,candidates,policy){
   record.free=free&&typeof free==="object"&&!isProxy(free)&&!Array.isArray(free)?Object.fromEntries(keys.map(k=>[k,ownData(free,k)])):null;
   records.push(record);
  }
- const eligible=records.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&hasTenant(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ const eligible=records.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&hasTenant(n.tenants,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=floor[k]));
+ if(running===true&&eligible.some(n=>n.id===current))return {ok:true,node:current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
@@ -324,6 +334,28 @@ function runEconomyTests(){
  check("candidate list ignores custom iterator",recommendPlacement(w,arr,p).node==="b");
  check("frozen capacity accepted",recommendPlacement(w,[n,{...b,free:Object.freeze({...b.free})}],p).node==="b");
  check("candidate getters never execute",reads===0);
+ }
+ {
+ let reads=0;const trap=()=>{reads++;throw Error("unexpected input read")};
+ const malformed=(source,key)=>{
+  const inherited=Object.assign(Object.create(source),source);delete inherited[key];
+  const getter={...source};Object.defineProperty(getter,key,{get:trap});
+  return [inherited,getter];
+ };
+ for(const key of ["tenant","minimum"])for(const bad of malformed(w,key))check("work evidence refused "+key,!recommendPlacement(bad,[n,b],p).ok);
+ for(const bad of malformed(p,"maxLatencyMs"))check("policy evidence refused",!recommendPlacement(w,[n,b],bad).ok);
+ for(const key of ["ram","cpu","disk","gpu"])for(const minimum of malformed(w.minimum,key))check("floor evidence refused "+key,recommendPlacement({...w,minimum},[n,b],p).reason==="invalid_floor");
+ for(const key of ["running","current"]){const bad={...w,running:true,current:"a"};Object.defineProperty(bad,key,{get:trap});check("session accessor refused "+key,!recommendPlacement(bad,[n,b],p).ok)}
+ const proxy=v=>new Proxy(v,{get:trap,getOwnPropertyDescriptor:trap});
+ check("work proxy refused",!recommendPlacement(proxy(w),[n,b],p).ok);
+ check("policy proxy refused",!recommendPlacement(w,[n,b],proxy(p)).ok);
+ check("floor proxy refused",recommendPlacement({...w,minimum:proxy(w.minimum)},[n,b],p).reason==="invalid_floor");
+ check("input traps never called",reads===0);
+ const frozen=Object.freeze({...w,minimum:Object.freeze({...w.minimum})});
+ check("frozen valid input accepted",recommendPlacement(frozen,[n,b],Object.freeze({...p})).node==="b");
+ check("own healthy session preserved",recommendPlacement({...frozen,running:true,current:"a"},[n,b],p).node==="a");
+ const inherited=Object.assign(Object.create({running:true,current:"a"}),w);
+ check("inherited optional session ignored",recommendPlacement(inherited,[n,b],p).node==="b");
  }
  return tests;
 }
