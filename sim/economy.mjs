@@ -401,6 +401,29 @@ function runEconomyTests(){
  check("known unhealthy current can be replanned",recommendPlacement({...w,running:true,current:"a"},[{...n,ready:false},b],p).node==="b");
  check("explicit inactive workload can be placed",recommendPlacement({...w,running:false,current:null},[n,b],p).node==="b");
  }
+
+ {
+ const malformed=[NaN,Infinity,-Infinity,undefined,null,"1",true,{}];
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const floor of [0,0.5,4]){
+   const work={...w,minimum:{...w.minimum,[key]:floor}};
+   const exact={...b,free:{...b.free,[key]:floor}};
+   check("exact capacity floor allowed "+key,recommendPlacement(work,[exact],p).node==="b");
+   for(const value of [...malformed,floor-0.25]){
+    const bad={...exact,free:{...exact.free,[key]:value}};
+    check("invalid capacity cannot preserve session "+key,recommendPlacement({...work,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
+   }
+  }
+  for(const value of [...malformed,-0.25])check("invalid requested floor "+key,recommendPlacement({...w,minimum:{...w.minimum,[key]:value}},[b],p).reason==="invalid_floor");
+ }
+ for(const limit of [0,0.5,60]){
+  const policy={maxLatencyMs:limit};
+  const exact={...b,latencyMs:limit};
+  check("exact latency limit allowed",recommendPlacement(w,[exact],policy).node==="b");
+  for(const latencyMs of [...malformed,-0.25,limit+0.25])check("invalid latency cannot preserve session",recommendPlacement({...w,running:true,current:"b"},[{...exact,latencyMs}],policy).reason==="no_safe_capacity");
+ }
+ for(const maxLatencyMs of [...malformed,-0.25])check("invalid latency policy",recommendPlacement(w,[b],{maxLatencyMs}).reason==="invalid");
+ }
  return tests;
 }
 
