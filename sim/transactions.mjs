@@ -1,4 +1,4 @@
-function createStore(initial){return {revision:0, state:JSON.parse(JSON.stringify(initial)), operations:[],outbox:[]}}
+function createStore(initial){return {revision:0, state:JSON.parse(canonical(initial)), operations:[],outbox:[]}}
 
 function copy(value){return JSON.parse(JSON.stringify(value))}
 
@@ -401,6 +401,16 @@ function runFaultTests(){
   check("canonical snapshot commits and replays",commit(store,plan).ok&&JSON.stringify(store.state.items)==="[1,2]"&&JSON.stringify(prepare(store,req,()=>{throw Error("unexpected transition")}).result.items)==="[3,4]"&&hooks===0);
  }
 
+ {
+ const malformed=[NaN,Infinity,-Infinity,undefined,{x:undefined},{x:NaN},{x:[Infinity]},new Date(0),{x:1n}];
+ for(const [index,value] of malformed.entries()){
+  let rejected=false;try{createStore(value)}catch{rejected=true}
+  check('initial non-JSON rejected '+index,rejected);
+ }
+ const initial={z:[1,null,false],a:{x:'ok'}};const isolated=createStore(initial);initial.z[0]=99;initial.a.x='changed';
+ check('initial canonical snapshot is isolated',isolated.state.z[0]===1&&isolated.state.a.x==='ok'&&isolated.revision===0&&!isolated.operations.length&&!isolated.outbox.length);
+
+ }
  return tests;
 }
 
