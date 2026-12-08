@@ -877,28 +877,46 @@ if(process.argv[2]==='race-child'){
   const s=use(t,fixture(t));assert.equal(s.execute(actor,req()).ok,true);assert.equal(s.execute({...actor,allowed:false},req()).reason,'authorization');assert.equal(s.execute({...actor,tenant:'t2'},req()).reason,'authorization');
  });
  test('command accessors are refused and ordinary data replay matches the applied payload',t=>{
-  const path=fixture(t),s=new ControlStore(path,handlers);
+  const path=fixture(t);let policies=0,transitions=0;
+  const opts={...handlers,authorize:(...args)=>{policies++;return handlers.authorize(...args)},
+   transition:(...args)=>{transitions++;return handlers.transition(...args)}};
+  let s=new ControlStore(path,opts);
+  const rows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all())}
+   finally{db.close()}
+  };
   try{
    let reads=0,ids=0;
    const r={...req(),get id(){ids++;return 'move'},get args(){reads++;return req().args}};
    const argsOnly={...req(),get args(){reads++;return req().args}};
    const refuse=()=>{
-    const before=s.snapshot(),pending=s.pending();
+    const before=rows(),counts=[policies,transitions];
     assert.deepEqual(s.execute(actor,r),{ok:false,reason:'invalid'});
     assert.deepEqual(s.execute(actor,argsOnly),{ok:false,reason:'invalid_payload'});
     assert.equal(reads,0);assert.equal(ids,0);
-    assert.deepEqual(s.snapshot(),before);assert.deepEqual(s.pending(),pending);
+    assert.deepEqual(rows(),before);assert.deepEqual([policies,transitions],counts);
    };
    refuse();
    assert.equal(s.snapshot().revision,0);
-   assert.equal(s.execute(actor,Object.freeze(req())).ok,true);
+   assert.deepEqual(s.execute(actor,Object.freeze(req())),{ok:true,result:{ok:true,epoch:2},revision:1});
    assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
    assert.equal(s.pending()[0].id,'move');
    refuse();
-   assert.equal(s.execute(actor,req()).replayed,true);
+   assert.deepEqual(s.reserveDelivery(event,'consumer'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'consumer',receipt),{ok:true,replayed:false});
+   const delivered=rows();
+   assert.deepEqual(s.pending(),[]);
+   refuse();
+   s.close();s=null;
+   s=new ControlStore(path,opts);
+   assert.deepEqual(rows(),delivered);
+   refuse();
+   assert.deepEqual(s.execute(actor,req()),{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1});
    assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');
-   assert.equal(s.snapshot().revision,1);
-  }finally{s.close()}
+   assert.equal(s.snapshot().revision,1);assert.deepEqual(s.pending(),[]);
+   assert.deepEqual(rows(),delivered);assert.deepEqual([policies,transitions],[3,1]);
+  }finally{s?.close()}
  });
  test('policy cannot change the command used for the transition and journal',t=>{
   const path=fixture(t),original=req();
