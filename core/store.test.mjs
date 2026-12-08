@@ -913,17 +913,28 @@ if(process.argv[2]==='race-child'){
  test('authorization precedes replay and tenant isolation',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,req()).ok,true);assert.equal(s.execute({...actor,allowed:false},req()).reason,'authorization');assert.equal(s.execute({...actor,tenant:'t2'},req()).reason,'authorization');
  });
- test('command getters are read once and replay matches the applied payload',t=>{
+ test('command accessors are refused and ordinary data replay matches the applied payload',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{
    let reads=0,ids=0;
-   const r={...req(),get id(){return ++ids===1?'move':'changed'},get args(){return {...req().args,target:++reads===1?'n2':'n3'}}};
-   assert.equal(s.execute(actor,r).ok,true);
-   assert.equal(reads,1);assert.equal(ids,1);
+   const r={...req(),get id(){ids++;return 'move'},get args(){reads++;return req().args}};
+   const argsOnly={...req(),get args(){reads++;return req().args}};
+   const refuse=()=>{
+    const before=s.snapshot(),pending=s.pending();
+    assert.deepEqual(s.execute(actor,r),{ok:false,reason:'invalid'});
+    assert.deepEqual(s.execute(actor,argsOnly),{ok:false,reason:'invalid_payload'});
+    assert.equal(reads,0);assert.equal(ids,0);
+    assert.deepEqual(s.snapshot(),before);assert.deepEqual(s.pending(),pending);
+   };
+   refuse();
+   assert.equal(s.snapshot().revision,0);
+   assert.equal(s.execute(actor,Object.freeze(req())).ok,true);
    assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
    assert.equal(s.pending()[0].id,'move');
+   refuse();
    assert.equal(s.execute(actor,req()).replayed,true);
    assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');
+   assert.equal(s.snapshot().revision,1);
   }finally{s.close()}
  });
  test('policy cannot change the command used for the transition and journal',t=>{
