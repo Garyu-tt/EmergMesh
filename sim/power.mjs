@@ -141,6 +141,44 @@ function runPowerTests(){
   check("old no-op generation refused",requestPower(state,u,start,{...e,...change,now:200}).reason==="request_conflict"&&JSON.stringify(state)===before);
   check("fresh shutdown not throttled by no-op",requestPower(state,u,{...start,id:"shutdown",action:"shutdown"},{...e,...change,now:101}).status==="queued");
  }
+ {
+ // A queued action and its cooldown belong to the workspace, not the owner or tenant.
+ for(const sameTenant of [false,true])for(const sameOwner of [false,true]){
+  const fresh=powerState(),w=fresh.workspaces[1];
+  if(sameTenant)w.tenant=u.tenant;
+  if(sameOwner)w.owner=e.owner;
+  const second={...u,id:"u2",tenant:w.tenant},secondEnv={...e,owner:w.owner,currentOwnerGrant:true};
+  const other={id:"other",workspace:w.id,action:"restart"};
+  check("first workspace queued",requestPower(fresh,u,r,e).status==="queued");
+  check("other workspace queued independently",requestPower(fresh,second,other,secondEnv).status==="queued");
+  check("both requests present",fresh.requests.length===2);
+  fresh.requests[0].status="succeeded";
+  const before=JSON.stringify(fresh);
+  check("first workspace cooldown",requestPower(fresh,u,{...r,id:"first-next"},{...e,now:159}).reason==="cooldown"&&JSON.stringify(fresh)===before);
+  check("other workspace still busy",requestPower(fresh,second,{...other,id:"other-next"},{...secondEnv,now:161}).reason==="busy"&&JSON.stringify(fresh)===before);
+  check("first workspace resumes despite other queue",requestPower(fresh,u,{...r,id:"first-next"},{...e,now:160}).status==="queued");
+  check("other request remains intact",fresh.requests.length===3&&fresh.requests[1].id==="other"&&fresh.requests[1].status==="queued");
+ }
+
+ }
+ {
+ const timed=powerState();
+ const first=requestPower(timed,u,r,e);check("cooldown baseline queued",first.status==="queued");
+ timed.requests[0].status="succeeded";
+ const snapshot=JSON.stringify(timed);
+ for(const now of [99,100,159]) {
+  const denied=requestPower(timed,u,{...r,id:"next"},{...e,now});
+  check("cooldown refusal at "+now,denied.reason==="cooldown"&&JSON.stringify(timed)===snapshot);
+ }
+ const retry=requestPower(timed,u,r,{...e,now:159});
+ check("historical retry does not extend cooldown",retry.replayed===true&&JSON.stringify(timed)===snapshot);
+ const other=requestPower(timed,u2,r2,{...e2,now:159,currentOwnerGrant:true});
+ check("cooldown is scoped to the workspace",other.status==="queued"&&timed.requests.length===2);
+ check("exact 60 second boundary permits a new request",requestPower(timed,u,{...r,id:"next"},{...e,now:160}).status==="queued"&&timed.requests.length===3);
+ const queuedSnapshot=JSON.stringify(timed);
+ check("queued operation remains interlocked after cooldown",requestPower(timed,u,{...r,id:"later"},{...e,now:221}).reason==="busy"&&JSON.stringify(timed)===queuedSnapshot);
+
+ }
  return tests;
 }
 
