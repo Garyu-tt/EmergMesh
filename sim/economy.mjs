@@ -357,6 +357,31 @@ function runEconomyTests(){
  const inherited=Object.assign(Object.create({running:true,current:"a"}),w);
  check("inherited optional session ignored",recommendPlacement(inherited,[n,b],p).node==="b");
  }
+ {
+ let reads=0;
+ const inherited=Object.assign(Object.create(b),b);delete inherited.marginalCents;
+ const missing={...b};delete missing.marginalCents;
+ const accessor={...b};Object.defineProperty(accessor,"marginalCents",{get(){reads++;throw Error("unexpected price read")}});
+ const invalid=[inherited,missing,accessor,...[null,undefined,-1,0.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,"0",true,{}].map(marginalCents=>({...b,marginalCents}))];
+ for(const bad of invalid){
+  for(const order of [[n,bad],[bad,n]]){
+   const result=recommendPlacement(w,order,p);
+   check("eligible non-evidence price refuses placement",JSON.stringify(result)===JSON.stringify({ok:false,reason:"cost_unknown",eligible:["a","b"]}));
+   const session=recommendPlacement({...w,running:true,current:"b"},order,p);
+   check("healthy unknown-price session preserved",session.ok&&session.node==="b"&&session.reason==="preserve_healthy_session");
+   check("other healthy session preserved",recommendPlacement({...w,running:true,current:"a"},order,p).node==="a");
+  }
+  const offline=Object.create(Object.getPrototypeOf(bad),Object.getOwnPropertyDescriptors(bad));
+  Object.defineProperty(offline,"ready",{value:false});
+  const result=recommendPlacement(w,[n,offline],p);
+  check("ineligible unknown price does not block eligible node",result.ok&&result.node==="a"&&result.requiresExecutionAuthorization===true);
+ }
+ check("price getter never ran",reads===0);
+ for(const marginalCents of [0,Number.MAX_SAFE_INTEGER]){
+  const result=recommendPlacement(w,[{...b,marginalCents}],p);
+  check("exact safe price endpoints accepted",result.ok&&result.node==="b"&&result.requiresExecutionAuthorization===true);
+ }
+ }
  return tests;
 }
 
