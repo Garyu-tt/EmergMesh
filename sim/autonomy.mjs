@@ -4,7 +4,8 @@ function localAction(s,req){
  const no=reason=>({ok:false,reason});
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  const w=s.workspaces.find(w=>w.id===req.vm);
- if(!w||w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
+ if(!w||typeof s.node!=="string"||!s.node||typeof req.vm!=="string"||!req.vm||
+    !Number.isSafeInteger(req.epoch)||req.epoch<0||w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
  const prev=s.journal.find(x=>x.id===req.operationId);
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
  if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
@@ -61,6 +62,21 @@ function runAutonomyTests(){
  const degraded=localState();degraded.policyFresh=undefined;degraded.bootGuardValid=undefined;degraded.storageAvailable=false;
  check("degraded local stop still permitted",localAction(degraded,{...r,action:"stop"}).ok&&degraded.workspaces[0].running===false);
  check("degraded stop replay is idempotent",localAction(degraded,{...r,action:"stop"}).replayed&&degraded.journal.length===1);
+ // Malformed matching identity values are not ownership evidence.
+ for(const field of ["epoch","node","vm"]){
+  const values=field==="epoch"?[undefined,null,false,"1",-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,{}]:[undefined,null,false,0,1,"",{}];
+  for(const value of values)for(const action of ["inspect","stop","start","restart"]){
+   const state=localState(),ws=state.workspaces[0],req={...r,action};
+   if(field==="epoch"){ws.epoch=value;req.epoch=value}
+   if(field==="node"){ws.owner=value;state.node=value}
+   if(field==="vm"){ws.id=value;req.vm=value}
+   const before=JSON.stringify(state),result=localAction(state,req);
+   check("malformed matching ownership "+field+" / "+String(value)+" / "+action,!result.ok&&result.reason==="ownership"&&JSON.stringify(state)===before);
+  }
+ }
+ // Preserve the existing zero-epoch equality contract.
+ const zero=localState();zero.workspaces[0].epoch=0;
+ check("explicit zero epoch accepted",localAction(zero,{...r,epoch:0}).ok);
  return tests;
 }
 
