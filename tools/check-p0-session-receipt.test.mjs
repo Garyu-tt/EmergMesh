@@ -74,3 +74,28 @@ test('FAIL and NOT RUN in any required gate never report complete success',()=>{
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
  }
 });
+
+
+test('compact receipt budget accepts exactly 65536 ASCII characters and rejects 65537',()=>{
+ const [r]=receiptWithRow('SIP');
+ r.environment='e'.repeat(128);
+ const rows=[...Object.values(r.rows),r.sip];
+ for(const row of rows){
+  const item={...row.evidence[0],environment:r.environment};
+  row.evidence=Array.from({length:32},()=>({...item,ref:'r'}));
+ }
+ let budget=65536-JSON.stringify(r).length;
+ assert.ok(budget>=0);
+ for(const row of rows)for(const item of row.evidence){
+  const n=Math.min(budget,126);
+  item.ref+='x'.repeat(n);budget-=n;
+ }
+ assert.equal(budget,0);
+ const json=JSON.stringify(r);
+ assert.equal(json.length,65536);
+ assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+ r.sip.evidence[31].ref+='x';
+ const oversized=JSON.stringify(r);
+ assert.equal(oversized.length,65537);
+ assert.deepEqual(checkSessionReceipt(oversized),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']});
+});
