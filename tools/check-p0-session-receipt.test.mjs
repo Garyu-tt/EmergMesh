@@ -20,3 +20,24 @@ test('noncanonical time and reversed interval',()=>{reject(fixture(),{...expecte
 test('missing trusted binding and malformed receipt',()=>{reject(fixture(),null);reject(null)});
 test('submitted SIP downgrade cannot override trusted scope',()=>assert.deepEqual(check(fixture(false),expected,{required:true,scopeRef:'owner-scope'}),{readyForManualReview:false,reason:'sip-scope-mismatch',pilotAuthorized:false}));
 for(const sip of [false,true])test('M basic audio does not substitute for G continuity, SIP='+sip,()=>{const r=fixture(sip);delete r.rows.G.evidence.audioContinuity;assert.deepEqual(check(r,expected,{required:sip,scopeRef:'owner-scope'}),{readyForManualReview:false,reason:'missing-evidence-reference:G',pilotAuthorized:false});});
+
+// A reference must be an opaque bounded identifier, never embedded evidence.
+for(const sip of [false,true]){
+ const scope={required:sip,scopeRef:'owner-scope'};
+ for(const [row,items] of Object.entries(fields))for(const field of (row==='M'&&sip?[...items,'sip']:items)){
+  test(`invalid evidence references ${row}.${field}, SIP=${sip}`,()=>{
+   for(const value of [null,false,0,{},[],'','a'.repeat(129),'a/b','a b','a\n','é']){
+    const r=fixture(sip);r.rows[row].evidence[field]=value;
+    assert.deepEqual(check(r,expected,scope),{readyForManualReview:false,reason:'missing-evidence-reference:'+row,pilotAuthorized:false});
+   }
+   const r=fixture(sip);r.rows[row].evidence[field]='a'.repeat(128);
+   assert.deepEqual(check(r,expected,scope),{readyForManualReview:true,pilotAuthorized:false});
+  });
+ }
+ test(`trusted SIP scope cannot be replaced by submitted data, SIP=${sip}`,()=>{
+  for(const malformed of [null,[],{}, {required:sip}, {required:sip,scopeRef:''}, {required:String(sip),scopeRef:'owner-scope'}, {required:sip,scopeRef:'different'}, {...scope,extra:true}]){
+   assert.deepEqual(check(fixture(sip),expected,malformed),{readyForManualReview:false,reason:'sip-scope-mismatch',pilotAuthorized:false});
+  }
+  assert.deepEqual(check(fixture(sip),expected,scope),{readyForManualReview:true,pilotAuthorized:false});
+ });
+}
