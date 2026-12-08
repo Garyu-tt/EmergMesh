@@ -264,6 +264,11 @@ export class ControlStore {
    // Verify the two newly persisted records, not just successful SQL execution.
    const persisted=this.#db.prepare('SELECT 1 AS ok FROM operations AS o JOIN outbox AS q ON q.id=o.id WHERE o.id=? AND o.tenant=? AND o.actor=? AND o.kind=? AND o.fingerprint=? AND o.result=? AND o.revision=? AND q.tenant=o.tenant AND q.kind=o.kind AND q.revision=o.revision AND q.delivered=0 AND NOT EXISTS (SELECT 1 FROM delivery_receipts AS dr WHERE dr.id=q.id)').get(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
    if(!persisted)throw Error('command_journal_inconsistent');
+   // A trigger must not create a journal event beyond the committed revision.
+   // Both revision columns have UNIQUE indexes, so these are bounded range probes.
+   if(this.#db.prepare('SELECT 1 FROM operations WHERE revision>? LIMIT 1').get(revision)||
+      this.#db.prepare('SELECT 1 FROM outbox WHERE revision>? LIMIT 1').get(revision))
+    throw Error('command_journal_inconsistent');
    // INSERT triggers may also mutate the already checked state.
    if(!this.#db.prepare("SELECT 1 FROM control_state WHERE id=1 AND revision=? AND typeof(payload)='text' AND payload COLLATE BINARY=?").get(revision,payload))
     throw Error('command_state_inconsistent');
