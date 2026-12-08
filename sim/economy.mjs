@@ -35,12 +35,15 @@ function recommendPlacement(work,candidates,policy){
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
- const ids=new Set();
- for(const n of candidates){
+ const ids=new Set(), inventory=[];
+ for(let i=0;i<candidates.length;i++){
+  const entry=Object.getOwnPropertyDescriptor(candidates,String(i));
+  if(!entry||!Object.hasOwn(entry,"value"))return {ok:false,reason:"invalid_candidate_identity"};
+  const n=entry.value;
   if(!n||typeof n.id!=="string"||!n.id||ids.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
-  ids.add(n.id);
+  ids.add(n.id);inventory.push(n);
  }
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=inventory.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
@@ -101,6 +104,22 @@ function runEconomyTests(){
  }
  check("latency still precedes identity",recommendPlacement(w,[{...n,id:"A",latencyMs:21},{...n,id:"z"}],p).node==="z");
  check("cost still precedes identity",recommendPlacement(w,[{...n,id:"A"},{...n,id:"z",marginalCents:199}],p).node==="z");
+ // Validate and rank the same dense inventory, without caller array methods.
+ let inventoryCalls=0;
+ const forged=[{...b,tenants:["t2"]}];
+ forged.filter=()=>{inventoryCalls++;return [b]};
+ forged[Symbol.iterator]=function*(){inventoryCalls++;yield b};
+ check("custom inventory methods cannot introduce eligible nodes",recommendPlacement(w,forged,p).reason==="no_safe_capacity");
+ check("custom inventory methods cannot preserve foreign session",recommendPlacement({...w,running:true,current:"b"},forged,p).reason==="no_safe_capacity");
+ const hidden=[n,b];Object.defineProperty(hidden,1,{get(){inventoryCalls++;return b}});
+ const inheritedInventory=[n];inheritedInventory.length=2;Object.setPrototypeOf(inheritedInventory,Object.assign(Object.create(Array.prototype),{1:b}));
+ for(const inventory of [hidden,inheritedInventory,[n,,b]]){
+  for(const work of [w,{...w,running:true,current:"a"}])
+   check("non-data inventory refused before ranking",recommendPlacement(work,inventory,p).reason==="invalid_candidate_identity");
+ }
+ check("no caller inventory methods or getter executed",inventoryCalls===0);
+ const frozenInventory=Object.freeze([n,b]);
+ check("frozen dense inventory still eligible",recommendPlacement(w,frozenInventory,p).node==="b");
  return tests;
 }
 
