@@ -119,3 +119,99 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks literal dependency edges separated by lexical comments',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const code of [
+  "import /* comment */ '../sim/model.mjs';",
+  "import x from /* comment */ '../sim/model.mjs';",
+  "export {x} from // comment\n '../sim/model.mjs';",
+  "import /*a*/ ( /*b*/ '../sim/model.mjs');",
+  "require // a\n( // b\n '../sim/model.mjs');",
+  "import // a\u2028 '../sim/model.mjs';",
+  "import '../sim/model.mjs';"
+ ]){
+  f.source('core/store.mjs',code);
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',code.replace('../sim/model.mjs','./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
+
+test('rejects CommonJS extension probing into reserved test and spec modules',t=>{
+ const f=fixture(t);f.dir('core');
+ for(const name of ['helper.test','helper.SpEc']){
+  f.source('core/'+name+'.js','module.exports=42;');
+  f.source('core/store.cjs',`if(require('./${name}')!==42)process.exit(2);`);
+  const run=spawnSync(process.execPath,[join(f.root,'core/store.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(run.error);assert.equal(run.status,0,run.stderr);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+});
+test('allows ordinary CommonJS extension probing',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.js','module.exports=17;');
+ f.source('core/store.cjs',"if(require('./helper')!==17)process.exit(2);");
+ const run=spawnSync(process.execPath,[join(f.root,'core/store.cjs')],{encoding:'utf8',timeout:10000});
+ assert.ifError(run.error);assert.equal(run.status,0,run.stderr);
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
+
+test('rejects native Windows drive and backslash-rooted dependency literals on every host',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.mjs');
+ for(const spec of ['C:/outside/model.mjs','D:relative.mjs','C:\\outside\\model.mjs','\\\\server\\share\\model.mjs','\\outside\\model.mjs']){
+  f.source('core/store.mjs','require('+JSON.stringify(spec)+');');
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const spec of ['node:fs','./helper.mjs']){
+  f.source('core/store.mjs','require('+JSON.stringify(spec)+');');
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
+
+test('commented CommonJS edges retain native path and extension probing checks',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');
+ f.source('core/helper.js','module.exports=17;');
+ for(const name of ['helper.test','helper.SpEc'])f.source('core/'+name+'.js','module.exports=42;');
+ for(const [a,b] of [['',''],[' /*a*/ ',' /*b*/ '],[' //a\n',' //b\n']]){
+  for(const name of ['helper.test','helper.SpEc']){
+   f.source('core/store.cjs',"if(require"+a+"("+b+"'./"+name+"')!==42)process.exit(2);");
+   const real=spawnSync(process.execPath,[join(f.root,'core/store.cjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(real.error);assert.equal(real.status,0,real.stderr);
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  for(const spec of ['C:/outside/model.mjs','D:relative.mjs','C:\\outside\\model.mjs','\\\\server\\share\\model.mjs','\\outside\\model.mjs','../sim/model.mjs']){
+   f.source('core/store.cjs','require'+a+'('+b+JSON.stringify(spec)+');');
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  for(const spec of ['node:fs','./helper','./helper.js']){
+   f.source('core/store.cjs','require'+a+'('+b+JSON.stringify(spec)+');');
+   const result=f.run();assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
+
+test('requires unescaped literal dependency spelling and matches closing quotes',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const code of [
+  "import '..\\x2fsim/model.mjs';",
+  "import '../\\u0073im/model.mjs';",
+  'import("\\u002e./sim/model.mjs");',
+  "export {x} from /* comment */ '../\\u{73}im/model.mjs';",
+  "require /* comment */ ('../\\sim/model.mjs');",
+  "import '../s\\"+'\n'+"im/model.mjs';",
+  "import '../sim/model.mjs';",
+  "import './helper.test.mjs';"
+ ]){
+  f.source('core/store.mjs',code);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const code of [
+  "import './helper.mjs';",
+  "import \"./a'b.mjs\";",
+  'import \'./a"b.mjs\';',
+  "import './%68elper.mjs?x=1';"
+ ]){
+  f.source('core/store.mjs',code);
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
