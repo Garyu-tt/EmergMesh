@@ -16,9 +16,9 @@ function prepare(store,req,apply){
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
- const state=copy(store.state);let output;
- try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ let state=copy(store.state);let output;
+ try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};output=JSON.parse(canonical(output));state=JSON.parse(canonical(state))}catch{return {ok:false,reason:"transition_failed"}}
+ return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:output}
 }
 
 function commit(store,p,fault="none"){
@@ -81,6 +81,20 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ // The trusted transition may retain its draft and result references. A plan
+ // captures the validated JSON at prepare time, not subsequent mutations.
+ const detached=createStore({nested:{value:0}});
+ let retainedState,retainedResult;
+ const draft=prepare(detached,request("detached","test",{},0),state=>{
+  retainedState=state;state.nested.value=1;
+  retainedResult={ok:true,nested:{value:2}};return retainedResult;
+ });
+ check("detached plan prepared",draft.ok);
+ retainedState.nested.value=99;retainedResult.nested.value=98;
+ check("prepared state and result are detached",draft.state.nested.value===1&&draft.result.nested.value===2);
+ check("commit uses validated prepared snapshot",commit(detached,draft).ok&&detached.state.nested.value===1&&detached.operations[0].result.nested.value===2);
+ const invalid=prepare(detached,request("sparse","test",{},1),state=>{state.nested=[1,,3];return {ok:true}});
+ check("invalid serialized state refuses before commit",!invalid.ok&&invalid.reason==="transition_failed"&&detached.revision===1&&detached.state.nested.value===1);
  return tests;
 }
 
