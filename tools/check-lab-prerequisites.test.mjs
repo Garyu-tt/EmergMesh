@@ -346,3 +346,35 @@ test('Git preflight retains caller-relative PATH lookup after changing cwd',{ski
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git preflight preserves PATH precedence and does not fall through on capability failure',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-path-order-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const first=join(root,'first'),second=join(root,'second'),scratch=join(root,'scratch'),tools=join(root,'tools'),log=join(root,'calls');
+ for(const dir of [first,second,scratch,tools])mkdirSync(dir);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ for(const command of ['git','tar']){
+  const found=spawnSync('sh',['-c','command -v '+command],{encoding:'utf8'});
+  assert.equal(found.status,0);const executable=found.stdout.trim();assert.ok(executable.startsWith('/'));
+  symlinkSync(executable,join(second,command));
+ }
+ writeFileSync(join(first,'git'),`#!${process.execPath}
+const fs=require('node:fs');const command=process.argv[2];
+fs.appendFileSync(${JSON.stringify(log)},command+'\\n');
+if(command==='--version')console.log('synthetic first Git');
+else if(command==='init')process.exitCode=0;
+else if(command==='rev-parse')console.log('sha1');
+else process.exitCode=9;
+`,{mode:0o700});
+ for(const [path,pass] of [['first:'+second,false],[second+':first',true]]){
+  writeFileSync(log,'');
+  const result=spawnSync(process.execPath,[script],{cwd:root,env:{...process.env,PATH:path,TMPDIR:scratch},encoding:'utf8',timeout:30_000});
+  assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,pass?0:1,result.stdout+result.stderr);
+  const report=JSON.parse(result.stdout);assert.equal(report.ok,pass);assert.equal(report.checks.tar.ok,true);
+  if(pass){assert.equal(report.checks.git.ok,true);assert.match(report.checks.git.version,/^git version /);assert.equal(readFileSync(log,'utf8'),'');}
+  else{assert.deepEqual(report.checks.git,{ok:false,version:'synthetic first Git',reason:'sha256-format-mismatch'});assert.equal(readFileSync(log,'utf8'),'--version\ninit\nrev-parse\n');}
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
