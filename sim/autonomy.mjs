@@ -3,8 +3,9 @@ function localState(){return {node:"n1",globalAvailable:false,localAvailable:tru
 function isRecordList(items){
  if(!Array.isArray(items))return false;
  for(let i=0;i<items.length;i++){
-  if(!Object.hasOwn(items,i))return false;
-  const item=items[i];
+  const descriptor=Object.getOwnPropertyDescriptor(items,String(i));
+  if(!descriptor||!Object.hasOwn(descriptor,"value"))return false;
+  const item=descriptor.value;
   if(item===null||typeof item!=="object"||Array.isArray(item))return false;
  }
  return true;
@@ -17,12 +18,14 @@ function localAction(s,req){
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  if(typeof req.vm!=="string"||!req.vm||!Number.isSafeInteger(req.epoch)||req.epoch<0||typeof s.node!=="string"||!s.node)return no("ownership");
  if(!isRecordList(s.workspaces)||!isRecordList(s.journal))return no("invalid_local_state");
- const matches=s.workspaces.filter(w=>w.id===req.vm);
+ const matches=[];
+ for(let i=0;i<s.workspaces.length;i++)if(s.workspaces[i].id===req.vm)matches.push(s.workspaces[i]);
  if(matches.length!==1)return no("ownership");
  const w=matches[0];
  if(w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
  if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
- const receipts=s.journal.filter(x=>x.id===req.operationId);
+ const receipts=[];
+ for(let i=0;i<s.journal.length;i++)if(s.journal[i].id===req.operationId)receipts.push(s.journal[i]);
  if(receipts.length>1)return no("operation_id_conflict");
  const prev=receipts[0];
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
@@ -33,7 +36,7 @@ function localAction(s,req){
  }
  if(req.action==="stop")w.running=false;
  if(req.action==="start"||req.action==="restart")w.running=true;
- s.journal.push({id:req.operationId,vm:w.id,epoch:w.epoch,action:req.action});
+ Array.prototype.push.call(s.journal,{id:req.operationId,vm:w.id,epoch:w.epoch,action:req.action});
  return {ok:true,replayed:false};
 }
 
@@ -158,6 +161,30 @@ function runAutonomyTests(){
   const state=localState(),before=JSON.stringify(state),result=localAction(state,bad);
   check("invalid top-level request refused",!result.ok&&result.reason==="local_auth_or_core"&&JSON.stringify(state)===before);
  }
+ // Collection selection must not execute caller-defined array methods or index getters.
+ for(const field of ["workspaces","journal"]){
+  for(const action of ["inspect","stop","start","restart"]){
+   const state=localState(),request={...r,action};
+   let reads=0;
+   if(field==="journal")state.journal.push({id:"other"});
+   Object.defineProperty(state[field],"0",{get(){reads++;throw Error("index getter")},enumerable:true});
+   const result=localAction(state,request);
+   check("accessor collection index refused / "+field+" / "+action,!result.ok&&result.reason==="invalid_local_state"&&reads===0&&state.journal.length===(field==="journal"?1:0));
+  }
+ }
+ for(const action of ["inspect","stop","start","restart"]){
+  const state=localState(),request={...r,action};
+  let calls=0;
+  for(const field of ["workspaces","journal"]){
+   Object.defineProperty(state[field],"filter",{get(){calls++;throw Error("filter getter")}});
+  }
+  Object.defineProperty(state.journal,"push",{get(){calls++;throw Error("push getter")}});
+  check("intrinsic selection and append / "+action,localAction(state,request).ok&&calls===0&&state.journal.length===1);
+  check("intrinsic replay / "+action,localAction(state,request).replayed===true&&calls===0&&state.journal.length===1);
+ }
+ const ambiguous=localState();ambiguous.workspaces.push({...ambiguous.workspaces[0]});
+ ambiguous.workspaces.filter=()=>[ambiguous.workspaces[0]];
+ check("custom filter cannot hide duplicate",!localAction(ambiguous,r).ok&&ambiguous.journal.length===0);
  return tests;
 }
 
