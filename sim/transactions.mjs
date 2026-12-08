@@ -35,7 +35,7 @@ function prepare(store,req,apply){
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const baseRevision=store.revision,id=req.id,tenant=req.tenant,kind=req.kind;
  const state=copy(store.state);let output;
- try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
+ try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};const status=Object.getOwnPropertyDescriptor(output,"ok");if(!status||!Object.hasOwn(status,"value")||status.value!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
  return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
 }
 
@@ -295,6 +295,26 @@ function runFaultTests(){
   const restored=copy(store);
   check("last safe revision replays after restart",prepare(restored,last,()=>{throw Error("unexpected transition")}).replayed===true&&commit(restored,plan).replayed===true&&JSON.stringify(restored)===snapshot);
   check("last safe revision remains deliverable",consume([],restored.outbox[0])&&acknowledge(restored,last.id,Number.MAX_SAFE_INTEGER));
+ }
+
+ {
+  // A rejected transition must never execute an accessor on its result.
+  const store=createStore({counter:0});
+  const req=request("result-accessor","test",{},0);
+  let reads=0;
+  const snapshot=JSON.stringify(store);
+  for(const enumerable of [true,false]){
+   for(const throws of [true,false]){
+    const result={};Object.defineProperty(result,"ok",{enumerable,get(){reads++;if(throws)throw Error("unexpected getter");return true}});
+    const plan=prepare(store,req,state=>{state.counter++;return result});
+    check("result getter refused without invocation "+enumerable+"/"+throws,!plan.ok&&reads===0&&JSON.stringify(store)===snapshot);
+   }
+  }
+  const rejected=prepare(store,req,state=>{state.counter++;return {ok:false}});
+  check("ordinary rejection preserves state",rejected.reason==="rejected"&&JSON.stringify(store)===snapshot);
+  const plan=prepare(store,req,state=>({ok:true,count:++state.counter}));
+  check("ordinary result commits after refusal",commit(store,plan).ok&&store.state.counter===1);
+  check("ordinary result replays",prepare(store,req,()=>{throw Error("unexpected transition")}).replayed===true&&reads===0);
  }
  return tests;
 }
