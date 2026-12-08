@@ -46,6 +46,7 @@ function commit(store,p,fault="none"){
  if(p.baseRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  if(fault==="before_commit")return {ok:false,reason:"crash_before_commit"};
  const revision=store.revision+1;
+ if(!Number.isSafeInteger(revision))return {ok:false,reason:"revision_overflow"};
  const next={revision,state:copy(p.state),operations:[...store.operations,{id:p.id,fingerprint:p.fingerprint,result:copy(p.result),revision}],outbox:[...store.outbox,{id:p.id,tenant:p.tenant,kind:p.kind,revision,delivered:false}]};
  // One atomic assignment of a simulated persistent record; not a disk transaction.
  Object.assign(store,next);
@@ -277,6 +278,23 @@ function runFaultTests(){
   const snapshot=copy(store);
   check("original request replays without transition",prepare(store,original,()=>{throw Error("unexpected transition")}).replayed===true);
   check("mutated request does not alias original operation",prepare(store,req,()=>{throw Error("unexpected transition")}).reason==="revision_conflict"&&JSON.stringify(store)===JSON.stringify(snapshot));
+ }
+ {
+  // The last safe revision can commit and replay; a fresh operation cannot wrap it.
+  const store=createStore({counter:0});
+  store.revision=Number.MAX_SAFE_INTEGER-1;
+  const last=request("last-safe-revision","increment",{},store.revision);
+  const bump=state=>({ok:true,count:++state.counter});
+  const plan=prepare(store,last,bump);
+  check("last safe revision commits",commit(store,plan).ok&&store.revision===Number.MAX_SAFE_INTEGER&&store.state.counter===1&&store.outbox[0].revision===store.revision);
+  const snapshot=JSON.stringify(store);
+  const fresh=request("exhausted-revision","increment",{},store.revision);
+  const next=prepare(store,fresh,bump);
+  check("revision overflow refuses commit",next.ok&&commit(store,next).reason==="revision_overflow");
+  check("revision overflow leaves exact snapshot",JSON.stringify(store)===snapshot);
+  const restored=copy(store);
+  check("last safe revision replays after restart",prepare(restored,last,()=>{throw Error("unexpected transition")}).replayed===true&&commit(restored,plan).replayed===true&&JSON.stringify(restored)===snapshot);
+  check("last safe revision remains deliverable",consume([],restored.outbox[0])&&acknowledge(restored,last.id,Number.MAX_SAFE_INTEGER));
  }
  return tests;
 }
