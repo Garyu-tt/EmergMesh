@@ -35,8 +35,15 @@ function prepare(store,req,apply){
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const baseRevision=store.revision,id=req.id,tenant=req.tenant,kind=req.kind;
  const state=copy(store.state);let output;
- try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
+ let detachedState;
+ try{
+  output=apply(state,args);
+  if(!output)return {ok:false,reason:"rejected"};
+  output=JSON.parse(canonical(output));
+  if(!Object.hasOwn(output,"ok")||output.ok!==true)return {ok:false,reason:"rejected"};
+  detachedState=JSON.parse(canonical(state));
+ }catch{return {ok:false,reason:"transition_failed"}}
+ return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:detachedState,result:output}
 }
 
 function commit(store,p,fault="none"){
@@ -296,6 +303,23 @@ function runFaultTests(){
   check("last safe revision replays after restart",prepare(restored,last,()=>{throw Error("unexpected transition")}).replayed===true&&commit(restored,plan).replayed===true&&JSON.stringify(restored)===snapshot);
   check("last safe revision remains deliverable",consume([],restored.outbox[0])&&acknowledge(restored,last.id,Number.MAX_SAFE_INTEGER));
  }
+ {
+  // Snapshot exactly the validated data, never invoke inherited serialization hooks.
+  const store=createStore({counter:0}),req=request("canonical-transition","test",{},0);
+  let hooks=0;
+  class HookArray extends Array {toJSON(){hooks++;return [99]}}
+  const plan=prepare(store,req,state=>{
+   state.items=new HookArray(1,2);return {ok:true,items:new HookArray(3,4)};
+  });
+  check("transition snapshot uses validated array contents",plan.ok&&JSON.stringify(plan.state.items)==="[1,2]"&&JSON.stringify(plan.result.items)==="[3,4]"&&hooks===0);
+  check("canonical snapshot commits and replays",commit(store,plan).ok&&JSON.stringify(store.state.items)==="[1,2]"&&JSON.stringify(prepare(store,req,()=>{throw Error("unexpected transition")}).result.items)==="[3,4]"&&hooks===0);
+  const snapshot=JSON.stringify(store);
+  const bad=prepare(store,request("getter-transition","test",{},1),state=>{
+   state.counter=99;return {get ok(){hooks++;return true}};
+  });
+  check("transition result accessor refused without invocation",bad.reason==="transition_failed"&&hooks===0&&JSON.stringify(store)===snapshot);
+ }
+
  return tests;
 }
 
