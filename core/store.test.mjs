@@ -1137,6 +1137,36 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(s.pending(),[]);
   }finally{s.close()}
  });
+ test('replay and denied commands never invoke commit fault hooks',t=>{
+  const path=fixture(t), seen=[];
+  const s=new ControlStore(path,handlers);
+  const options={faultHook:phase=>{seen.push(phase);throw Error('unexpected commit hook')}};
+  try{
+   const first=s.execute(actor,req());
+   assert.equal(first.ok,true);
+   const before=s.snapshot(), pending=s.pending();
+   const cases=[
+    [actor,req(),{ok:true,replayed:true,result:first.result,revision:1}],
+    [{...actor,allowed:false},req(),{ok:false,reason:'authorization'}],
+    [actor,{...req(),args:{...req().args,target:'n3'}},{ok:false,reason:'id_conflict'}],
+    [actor,req('stale'),{ok:false,reason:'revision_conflict'}],
+    [actor,req('bad-epoch',1),{ok:false,reason:'transition_rejected'}]
+   ];
+   for(const [subject,request,expected] of cases){
+    assert.deepEqual(s.execute(subject,request,options),expected);
+    assert.deepEqual(seen,[]);
+    assert.deepEqual(s.snapshot(),before);
+    assert.deepEqual(s.pending(),pending);
+    const db=new DatabaseSync(path);
+    try{db.exec('BEGIN IMMEDIATE; ROLLBACK')}finally{db.close()}
+   }
+   const fresh={...req('fresh',1),args:{...req().args,epoch:2,target:'n3'}};
+   assert.equal(s.execute(actor,fresh,{faultHook:phase=>seen.push(phase)}).ok,true);
+   assert.deepEqual(seen,['before_commit','after_commit']);
+   assert.equal(s.snapshot().revision,2);
+   assert.equal(s.pending().length,2);
+  }finally{s.close()}
+ });
  for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
   const path=fixture(t);const init=new ControlStore(path,handlers);init.close();
   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'crash-child',path,phase],{timeout:10000});
