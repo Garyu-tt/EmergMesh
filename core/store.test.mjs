@@ -1375,4 +1375,32 @@ if(process.argv[2]==='race-child'){
   const db=inspect(t,path);
   assert.deepEqual(db.prepare('SELECT actor,tenant FROM operations').all().map(row=>({...row})),[{actor:'admin',tenant:'t1'}]);
  });
+ test('cycles fail explicitly while shared acyclic input retains durable identity',t=>{
+  const path=fixture(t);
+  const record={};record.self=record;
+  const array=[];array.push(array);
+  const mixed={a:[]};mixed.a.push(mixed);
+  for(const bad of [record,array,mixed]){
+   assert.throws(()=>new ControlStore(path,{...handlers,initial:bad}),{message:'invalid_json'});
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);}
+   finally{db.close();}
+  }
+  const s=use(t,path);
+  const valid=req();
+  const shared={value:[1,2]};
+  valid.args.extra=[shared,shared];
+  const decorated=[1];decorated.extra=2;
+  for(const bad of [record,array,mixed,decorated])
+   assert.deepEqual(s.execute(actor,{...valid,args:{...valid.args,extra:bad}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+  assert.equal(s.execute(actor,valid).ok,true);
+  for(const bad of [record,array,mixed,decorated])
+   assert.deepEqual(s.execute(actor,{...valid,args:{...valid.args,extra:bad}}),{ok:false,reason:'invalid_payload'});
+  const reopened=use(t,path);
+  const equivalent={...valid,args:{...valid.args,extra:[{value:[1,2]},{value:[1,2]}]}};
+  assert.equal(reopened.execute(actor,equivalent).replayed,true);
+  assert.equal(reopened.snapshot().revision,1);assert.equal(reopened.pending().length,1);
+ });
+
 }
