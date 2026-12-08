@@ -970,6 +970,8 @@ if(process.argv[2]==='race-child'){
   const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
   const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
   let before;
+  const phases=[];
+  const faultHook=phase=>phases.push(phase);
   try{
    assert.equal(s.execute(actor,req()).revision,1);
    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
@@ -980,7 +982,8 @@ if(process.argv[2]==='race-child'){
     db.exec(`CREATE TRIGGER command_state_mutation AFTER UPDATE ON control_state
       WHEN NEW.revision=2 BEGIN ${mutation}; END;`);
     try{
-     assert.throws(()=>s.execute(actor,next),/control_state_invariant/);
+     assert.throws(()=>s.execute(actor,next,{faultHook}),/control_state_invariant/);
+     assert.deepEqual(phases,[]);
      assert.deepEqual(rows(db),before);
      assert.equal(s.snapshot().revision,1);
      assert.equal(s.snapshot().state.workspaces.w.active,true);
@@ -990,10 +993,13 @@ if(process.argv[2]==='race-child'){
   }finally{s.close()}
   const reopened=use(t,path),db=inspect(t,path);
   assert.deepEqual(rows(db),before);
-  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.execute(actor,req(),{faultHook}).replayed,true);
+  assert.deepEqual(phases,[]);
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
-  assert.equal(reopened.execute(actor,next).revision,2);
-  assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.equal(reopened.execute(actor,next,{faultHook}).revision,2);
+  assert.deepEqual(phases,['before_commit','after_commit']);
+  assert.equal(reopened.execute(actor,next,{faultHook}).replayed,true);
+  assert.deepEqual(phases,['before_commit','after_commit']);
   assert.equal(reopened.snapshot().state.workspaces.w.active,false);
   assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
  });
