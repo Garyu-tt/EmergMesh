@@ -163,3 +163,39 @@ test('CLI refuses a regular file substituted after pathname inspection',t=>{
  assert.equal(readFileSync(file,'utf8'),valid);
  assert.equal(readFileSync(file+'.old','utf8'),'not a report');
 });
+
+test('CLI refuses evidence observably modified while reading the opened descriptor',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),preload=join(dir,'mutate.cjs');
+ const valid=JSON.stringify({...record(),diagnostics:{note:'a'}})+'\n';
+ writeFileSync(preload,[
+  "const fs=require('node:fs');",
+  "const {syncBuiltinESMExports}=require('node:module');",
+  "const open=fs.openSync,read=fs.readSync;",
+  "let target=-1,changed=false;",
+  "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path===process.env.EVIDENCE_PATH)target=fd;return fd;};",
+  "fs.readSync=function(fd,...args){",
+  " const n=read.call(this,fd,...args);",
+  " if(fd===target&&n>0&&!changed){",
+  "  changed=true;const path=process.env.EVIDENCE_PATH;",
+  "  if(process.env.MUTATION==='truncate')fs.truncateSync(path,fs.statSync(path).size-1);",
+  "  if(process.env.MUTATION==='append')fs.appendFileSync(path,' ');",
+  "  if(process.env.MUTATION==='rewrite'){fs.writeFileSync(path,fs.readFileSync(path,'utf8').replace('\\\"note\\\":\\\"a\\\"','\\\"note\\\":\\\"b\\\"'));fs.utimesSync(path,100000,100000);}",
+  " }return n;",
+  "};syncBuiltinESMExports();"
+ ].join('\n'));
+ for(const [mutation,expected] of [['none',valid],['truncate',valid.slice(0,-1)],['append',valid+' '],['rewrite',valid.replace('"note":"a"','"note":"b"')]]){
+  writeFileSync(file,valid);
+  const result=spawnSync(process.execPath,['--require',preload,cli,file],{
+   encoding:'utf8',windowsHide:true,timeout:5000,
+   env:{...process.env,EVIDENCE_PATH:file,MUTATION:mutation}
+  });
+  assert.equal(result.status,mutation==='none'?0:1,result.stderr);
+  if(mutation!=='none'){
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/evidence file changed during read/);
+  }else assert.equal(JSON.parse(result.stdout).passedStages,7);
+  assert.equal(readFileSync(file,'utf8'),expected);
+ }
+});
