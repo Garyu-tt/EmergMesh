@@ -37,7 +37,7 @@ const g=s.grants.find(x=>x.id===id);if(!g||issuer?.valid!==true||issuer.tenant!=
 g.revoked=true;for(const x of s.sessions)if(x.grant===id)x.active=false;return true}
 
 function validateWorkspace(w){
-if(!w||!w.id||!w.tenant||!w.owner||!["human","agent"].includes(w.ownerKind)||!["windows","linux"].includes(w.os)||!w.baseDigest||!w.profile||!w.recoveryPolicy)return false;
+if(!w||!["id","tenant","owner","baseDigest","profile","recoveryPolicy"].every(k=>typeof w[k]==="string"&&w[k].trim().length>0)||!["human","agent"].includes(w.ownerKind)||!["windows","linux"].includes(w.os))return false;
 return ["ram","cpu","disk","gpu"].every(k=>Number.isFinite(w.minimum?.[k])&&Number.isFinite(w.maximum?.[k])&&w.minimum[k]>=0&&w.maximum[k]>=w.minimum[k])&&w.minimum.ram>0&&w.minimum.cpu>0&&w.minimum.disk>0}
 
 function runAccessTests(){
@@ -67,6 +67,13 @@ const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDiges
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
+// These six references are opaque nonblank strings, not arbitrary truthy values.
+for(const field of ["id","tenant","owner","baseDigest","profile","recoveryPolicy"]){
+ for(const [name,value] of [["empty",""],["blank"," \t\n"],["number",1],["boolean",true],["object",{}],["array",["id"]],["null",null],["missing",undefined]]){
+  check("workspace "+field+" rejects "+name,!validateWorkspace({...w,[field]:value}));
+ }
+}
+check("workspace valid opaque identifiers accepted",validateWorkspace({...w,id:"workspace-2",baseDigest:"sha256:example",profile:"Office 2026"}));
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
