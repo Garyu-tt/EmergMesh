@@ -25,6 +25,7 @@ function requestPower(s,subject,r,env){
  const previous=s.requests.find(q=>q.id===r.id);
  if(previous)return previous.tenant===subject.tenant&&previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
  if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
+ if(!["pinned","movable"].includes(w.mode)||!["running","stopped"].includes(w.status))return deny("placement_state");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&["queued","reconcile_required"].includes(q.status)))return deny("busy");
  if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped")){
@@ -238,6 +239,18 @@ function runPowerTests(){
  const actor={...u,capabilities:Object.freeze(["workspace.power.restart"])};
  check("frozen own lists accepted",requestPower(g,actor,r,e).status==="queued");
  check("frozen own lists replay",requestPower(g,actor,r,e).replayed===true);
+ // Unknown placement mode or runtime status cannot admit a new action,
+ // even a no-op, and a valid retry must not inherit a rejected receipt.
+ for(const field of ["mode","status"])for(const value of [undefined,null,false,0,"","unknown","other",{}]){
+  for(const action of ["start","shutdown","restart","force_restart"]){
+   const state=powerState(),w=state.workspaces[0],original=w[field];
+   w[field]=value;
+   const req={...r,action,confirmed:true},before=JSON.stringify(state);
+   check("invalid placement state denied "+field+action,requestPower(state,u,req,e).reason==="placement_state"&&JSON.stringify(state)===before);
+   w[field]=original;
+   check("valid retry after placement refusal "+field+action,requestPower(state,u,req,e).ok);
+  }
+ }
  return tests;
 }
 
