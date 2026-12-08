@@ -6,7 +6,9 @@ function snapshotManifest(m){
  if(!m||typeof m!=="object"||types.isProxy(m)||Array.isArray(m))return null;
  const proto=Object.getPrototypeOf(m);if(proto!==null&&proto!==Object.prototype)return null;
  const out=Object.create(null),descriptors=Object.getOwnPropertyDescriptors(m);
+ const allowed=new Set(["id","version","api","digest","provides","requires","permissions"]);
  for(const key of Reflect.ownKeys(descriptors)){
+  if(!allowed.has(key))return null;
   const d=descriptors[key];if(!Object.hasOwn(d,"value"))return null;
   if(d.enumerable)out[key]=d.value;
  }
@@ -205,6 +207,9 @@ function runModuleTests(){
   const revoked=Proxy.revocable([],{});revoked.revoke();
   for(const input of [getter,new Array(1),new Proxy(["x"],{get(){manifestCalls++;throw Error("get")}}),revoked.proxy])denyManifest(key,{...m,[key]:input});
  }
+ const unknownHook=()=>{manifestCalls++;throw Error("unknown manifest hook")};
+ const unknownRev=Proxy.revocable({},{});unknownRev.revoke();
+ for(const extra of [{...m,toJSON:unknownHook},{...m,metadata:{toJSON:unknownHook}},{...m,metadata:unknownRev.proxy},{...m,state:"active"},{...m,[Symbol("extra")]:true},Object.defineProperty({...m},"hidden",{value:1}),{...m,extra:undefined}])denyManifest("unknown field",extra);
  const revokedManifest=Proxy.revocable(m,{});revokedManifest.revoke();
  for(const input of [new Proxy(m,{get(){manifestCalls++;throw Error("get")}}),revokedManifest.proxy])denyManifest("proxy",input);
  const input=Object.assign(Object.create(null),m,{provides:[...m.provides]});
