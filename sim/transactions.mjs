@@ -46,9 +46,9 @@ function prepare(store,req,apply){
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const baseRevision=store.revision;
- const state=copy(store.state);let output;
- try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};const status=Object.getOwnPropertyDescriptor(output,"ok");if(!status||!Object.hasOwn(status,"value")||status.value!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
+ const state=copy(store.state);let output,detachedState;
+ try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};const status=Object.getOwnPropertyDescriptor(output,"ok");if(!status||!Object.hasOwn(status,"value")||status.value!==true)return {ok:false,reason:"rejected"};output=JSON.parse(canonical(output));detachedState=JSON.parse(canonical(state))}catch{return {ok:false,reason:"transition_failed"}}
+ return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:detachedState,result:output}
 }
 
 function commit(store,p,fault="none"){
@@ -387,6 +387,18 @@ function runFaultTests(){
   check("valid own receipt accepted after malformed inputs",consume(receipts,event)&&receipts.length===1);
   refuse();
   check("valid own receipt replays after refusals",consume(receipts,event)&&receipts.length===1&&reads===0);
+ }
+
+ {
+  // Preserve canonical values despite an inherited array serialization hook.
+  const store=createStore({counter:0}),req=request("canonical-transition","test",{},0);
+  let hooks=0;
+  class HookArray extends Array {toJSON(){hooks++;return [99]}}
+  const plan=prepare(store,req,state=>{
+   state.items=new HookArray(1,2);return {ok:true,items:new HookArray(3,4)};
+  });
+  check("transition snapshot uses validated array contents",plan.ok&&JSON.stringify(plan.state.items)==="[1,2]"&&JSON.stringify(plan.result.items)==="[3,4]"&&hooks===0);
+  check("canonical snapshot commits and replays",commit(store,plan).ok&&JSON.stringify(store.state.items)==="[1,2]"&&JSON.stringify(prepare(store,req,()=>{throw Error("unexpected transition")}).result.items)==="[3,4]"&&hooks===0);
  }
 
  return tests;
