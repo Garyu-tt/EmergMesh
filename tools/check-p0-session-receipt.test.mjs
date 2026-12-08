@@ -168,3 +168,22 @@ test('failed rows still require every evidence field and exact session binding',
   }
  }
 });
+
+test('all receipt identifiers require exact ASCII syntax and length',()=>{
+ const cases=[['a',true],['a._-9',true],['a'.repeat(128),true],['a'.repeat(129),false],['',false],['_a',false],['a b',false],['a\\b',false],['a/b',false],['a\n',false],['é',false],[null,false],[1,false]];
+ for(const field of ['environment','workspace','session','authorizationRef','operator','reviewer','scopeApprovalRef','ref']){
+  for(const [value,valid] of cases){
+   const r=make();
+   if(field==='scopeApprovalRef')r.sip.scopeApprovalRef=value;
+   else if(field==='ref')r.rows.F.evidence[0].ref=value;
+   else{
+    r[field]=value;
+    if(['environment','workspace','session'].includes(field))
+     for(const row of Object.values(r.rows))row.evidence[0][field]=value;
+   }
+   const result=check(r);
+   assert.equal(result.consistent,valid,field+': '+JSON.stringify(value));
+   assert.equal(result.allRowsReportedPass,valid);
+  }
+ }
+});
