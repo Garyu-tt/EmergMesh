@@ -17,8 +17,15 @@ export function checkReport(report,expectedNode) {
  if (!Array.isArray(report.stages) || report.stages.length!==stages.length)
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
-  if (report.stages[index]?.name!==name || report.stages[index]?.status!=='pass')
+  const stage=report.stages[index];
+  if (stage?.name!==name || stage?.status!=='pass')
    throw Error('expected passed stage: '+name);
+  // The runner emits failureKind only for failed stages. Optional timing
+  // diagnostics must not contradict the successful v1 runner contract.
+  if (Object.hasOwn(stage,'failureKind') ||
+      (Object.hasOwn(stage,'durationMs') && (!Number.isSafeInteger(stage.durationMs) || stage.durationMs<0)) ||
+      (Object.hasOwn(stage,'timeoutMs') && stage.timeoutMs!==(name==='storage and gateway'?120_000:60_000)))
+   throw Error('inconsistent passed-stage diagnostics: '+name);
  }
  return {ok:true,node:expectedNode,passedStages:stages.length};
 }
