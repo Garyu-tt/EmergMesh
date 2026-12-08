@@ -33,10 +33,10 @@ function prepare(store,req,apply){
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
- const baseRevision=store.revision;
+ const baseRevision=store.revision,id=req.id,tenant=req.tenant,kind=req.kind;
  const state=copy(store.state);let output;
  try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:copy(state),result:copy(output)}
+ return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
 }
 
 function commit(store,p,fault="none"){
@@ -260,6 +260,23 @@ function runFaultTests(){
  const retry=prepare(race,req("outer",1),increment);
  check("fresh retry applies once",commit(race,retry).ok&&race.revision===2&&race.state.counter===2&&race.operations.length===2&&race.outbox.length===2);
  check("fresh retry is historically replayable",prepare(race,req("outer",0),()=>{throw Error("unexpected transition")}).replayed===true);
+ }
+
+ {
+  // A transition retaining the caller's request cannot relabel a prepared command.
+  const store=createStore({counter:0});
+  const req=request("identity-before-transition","increment",{delta:1},0);
+  const original=copy(req);
+  const plan=prepare(store,req,(state,args)=>{
+   req.id="other-id";req.tenant="other-tenant";req.kind="other-kind";req.actor="other-actor";
+   req.args.delta=99;req.expectedRevision=99;
+   state.counter+=args.delta;return {ok:true,count:state.counter};
+  });
+  check("prepared identity is fixed before callback",plan.ok&&plan.id===original.id&&plan.tenant===original.tenant&&plan.kind===original.kind&&plan.baseRevision===0&&plan.fingerprint===canonical({tenant:original.tenant,actor:original.actor,kind:original.kind,args:original.args}));
+  check("commit retains original operation and event identities",commit(store,plan).ok&&store.operations[0].id===original.id&&store.outbox[0].id===original.id&&store.outbox[0].tenant===original.tenant&&store.outbox[0].kind===original.kind&&store.state.counter===1);
+  const snapshot=copy(store);
+  check("original request replays without transition",prepare(store,original,()=>{throw Error("unexpected transition")}).replayed===true);
+  check("mutated request does not alias original operation",prepare(store,req,()=>{throw Error("unexpected transition")}).reason==="revision_conflict"&&JSON.stringify(store)===JSON.stringify(snapshot));
  }
  return tests;
 }
