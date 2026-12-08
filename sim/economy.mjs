@@ -51,6 +51,8 @@ function recommendPlacement(work,candidates,policy){
   if(d&&!Object.hasOwn(d,"value"))return {ok:false,reason:"invalid"};
  }
  const running=ownData(work,"running"),current=ownData(work,"current");
+ // Explicit running evidence must be typed; a running session must name its current node.
+ if((running!==undefined&&typeof running!=="boolean")||(running===true&&(typeof current!=="string"||!current)))return {ok:false,reason:"invalid"};
  // A node identity must name one evidence record, even if one record is ineligible.
  const seen=new Set(), records=[];
  for(let i=0;i<candidates.length;i++){
@@ -381,6 +383,19 @@ function runEconomyTests(){
   const result=recommendPlacement(w,[{...b,marginalCents}],p);
   check("exact safe price endpoints accepted",result.ok&&result.node==="b"&&result.requiresExecutionAuthorization===true);
  }
+ }
+ {
+ // Malformed explicit session evidence must not become a new placement recommendation.
+ for(const running of [null,0,1,"true","false",{},[],NaN]){
+  for(const order of [[n,b],[b,n]])check("malformed running flag refused",recommendPlacement({...w,running,current:"a"},order,p).reason==="invalid");
+ }
+ for(const current of [undefined,null,"",0,1,true,{},[]]){
+  for(const order of [[n,b],[b,n]])check("running session without exact current identity refused",recommendPlacement({...w,running:true,current},order,p).reason==="invalid");
+ }
+ check("missing current while running refused",recommendPlacement({...w,running:true},[n,b],p).reason==="invalid");
+ check("known running session preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
+ check("known unhealthy current can be replanned",recommendPlacement({...w,running:true,current:"a"},[{...n,ready:false},b],p).node==="b");
+ check("explicit inactive workload can be placed",recommendPlacement({...w,running:false,current:null},[n,b],p).node==="b");
  }
  return tests;
 }
