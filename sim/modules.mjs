@@ -224,6 +224,17 @@ function runModuleTests(){
   const spoof=[];Object.defineProperty(spoof,"includes",{get(){policyCalls++;return ()=>true}});
   rejectPolicy({...p,[key]:spoof});
  }
+ // Dense arrays with real values must use their snapshot, not a supplied method.
+ for(const key of Object.keys(p))for(const allowed of [false,true]){
+  const values=allowed?[...p[key]]:[key==="apiVersions"?2:"vm.stop"];
+  for(const kind of ["method","accessor"]){
+   const list=[...values],registry=createRegistry(),before=JSON.stringify(registry);
+   const fake=()=>{policyCalls++;return !allowed};
+   Object.defineProperty(list,"includes",kind==="method"?{value:fake}:{get(){policyCalls++;return fake}});
+   const result=stage(registry,m,{...p,[key]:list},e);
+   check("dense policy "+key+" "+allowed+" "+kind,allowed?result.ok&&registry.modules.length===1&&registry.journal.length===1:result.reason==="incompatible_or_permission"&&JSON.stringify(registry)===before);
+  }
+ }
  const policyRev=Proxy.revocable(p,{});policyRev.revoke();
  rejectPolicy(policyRev.proxy);rejectPolicy(new Proxy(p,{get(){policyCalls++;throw Error("get")}}));
  check("null prototype policy",stage(policyRegistry,m,Object.assign(Object.create(null),p),e).ok);
