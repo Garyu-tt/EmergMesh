@@ -396,3 +396,39 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('workspace map must be a record, not a positional array, across reopen',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-map-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const zero={tenant:'red',epoch:7,active:true};
+ const principal=who('red','0',[G,F,'workspace.thaw']);
+ const list={version:1,kind:'workspace.list'};
+ const thaw={...freeze('0','thaw',7),kind:'workspace.thaw'};
+ const requests=[get('0'),freeze('0'),thaw];
+ for(const [index,workspaces] of [[0,[zero]],[1,{'0':zero}]]){
+  const path=join(dir,String(index));
+  const config={initial:{workspaces},verifyPrincipal:async()=>principal};
+  const assertCounts=expected=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),expected);}
+   finally{db.close()}
+  };
+  for(let round=0;round<2;round++){
+   const api=openWorkspaceGateway(path,config);
+   try{
+    if(index===0){
+     for(const request of requests)assert.deepEqual(await api.handle(ctxA,request),denial);
+     assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[]});
+     assertCounts([0,0]);
+    }else{
+     const before={workspaceId:'0',epoch:round?8:7,active:!round};
+     const frozen={workspaceId:'0',epoch:8,active:false};
+     assert.deepEqual(await api.handle(ctxA,get('0')),{ok:true,workspace:before});
+     assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[before]});
+     assert.deepEqual(await api.handle(ctxA,freeze('0')),{ok:true,replayed:round===1,workspace:frozen});
+     assertCounts([1,1]);
+    }
+   }finally{api.close()}
+  }
+ }
+});
