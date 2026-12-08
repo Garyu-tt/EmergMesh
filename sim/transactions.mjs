@@ -2,16 +2,20 @@ function createStore(initial){return {revision:0, state:JSON.parse(canonical(ini
 
 function copy(value){return JSON.parse(JSON.stringify(value))}
 
-function canonical(v){
+function canonical(v,active=new Set()){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
+ if(v&&typeof v==="object"){
+  if(active.has(v))throw Error("non_json_value");
+  active.add(v);
+  try{
  if(Array.isArray(v)){
   const items=[];
   if(Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
   for(let i=0;i<v.length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   items.push(canonical(entry.value));
+   items.push(canonical(entry.value,active));
   }
   return "["+items.join(",")+"]";
  }
@@ -21,8 +25,10 @@ function canonical(v){
   return "{"+keys.sort().map(k=>{
    const entry=Object.getOwnPropertyDescriptor(v,k);
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   return JSON.stringify(k)+":"+canonical(entry.value);
+   return JSON.stringify(k)+":"+canonical(entry.value,active);
   }).join(",")+"}";
+ }
+  }finally{active.delete(v)}
  }
  throw Error("non_json_value")
 }
@@ -435,6 +441,28 @@ function runFaultTests(){
   done.result.nested.count=8;
   check("returned result stays mutable and detached",done.result.nested.count===8&&prepare(store,req,()=>{throw Error("unexpected transition")}).result.nested.count===1);
   check("frozen plan still replays after recovery",commit(copy(store),plan).replayed===true);
+ }
+
+ {
+  // A cycle is invalid JSON; shared acyclic objects are valid by value.
+  const object={};object.self=object;
+  const array=[];array.push(array);
+  for(const [i,value] of [object,array].entries()){
+   let failure;try{canonical(value)}catch(e){failure=e}
+   check("cycle reports explicit validation error "+i,failure?.constructor===Error&&failure.message==="non_json_value");
+   const st=createStore({counter:0}), req=request("cycle-"+i,"test",{},0);
+   let invoked=0;
+   check("cyclic request rejected before transition "+i,prepare(st,{...req,args:value},()=>{invoked++;return {ok:true}}).reason==="invalid_payload"&&invoked===0);
+   check("cyclic state rejected "+i,prepare(st,req,state=>{state.bad=value;return {ok:true}}).reason==="transition_failed");
+   check("cyclic result rejected "+i,prepare(st,req,()=>({ok:true,bad:value})).reason==="transition_failed");
+   check("cycle failures leave state unchanged "+i,st.revision===0&&st.state.counter===0&&st.operations.length===0&&st.outbox.length===0);
+   check("retry after cycle failure succeeds "+i,commit(st,prepare(st,req,state=>({ok:true,count:++state.counter}))).ok);
+   check("cyclic replay rejected "+i,prepare(st,{...req,args:value},()=>{throw Error("unexpected")}).reason==="invalid_payload");
+  }
+  const shared={value:7},dag={a:shared,b:[shared,shared]};
+  check("shared objects canonicalize by value",canonical(dag)==='{"a":{"value":7},"b":[{"value":7},{"value":7}]}');
+  const st=createStore(dag);
+  check("shared objects detach after snapshot",st.state.a!==st.state.b[0]&&st.state.b[0]!==st.state.b[1]);
  }
 
  return tests;
