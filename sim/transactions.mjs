@@ -49,7 +49,7 @@ function prepare(store,req,apply){
   }
  }catch{return {ok:false,reason:"invalid"}}
  const {id,tenant,actor,kind,expectedRevision}=fields;
- if(typeof id!=="string"||!id||typeof tenant!=="string"||!tenant||typeof actor!=="string"||!actor||typeof kind!=="string"||!kind||!Number.isSafeInteger(expectedRevision))return {ok:false,reason:"invalid"};
+ if(typeof id!=="string"||!id||typeof tenant!=="string"||!tenant||typeof actor!=="string"||!actor||typeof kind!=="string"||!kind||(!Number.isSafeInteger(expectedRevision)||expectedRevision<0))return {ok:false,reason:"invalid"};
  let fingerprint,args;try{const encoded=canonical({tenant,actor,kind,args:fields.args});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
  const prior=store.operations.find(x=>x.id===id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
@@ -61,6 +61,7 @@ function prepare(store,req,apply){
 }
 
 function commit(store,p,fault="none"){
+ if(fault!=="none"&&fault!=="before_commit"&&fault!=="after_commit")return {ok:false,reason:"invalid_fault"};
  if(!p?.ok||p.replayed)return {ok:false,reason:"invalid_plan"};
  const prior=store.operations.find(x=>x.id===p.id);
  if(prior)return prior.fingerprint===p.fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
@@ -437,6 +438,30 @@ function runFaultTests(){
   check("frozen plan still replays after recovery",commit(copy(store),plan).replayed===true);
  }
 
+
+ {
+  // Malformed revisions must not be accepted even on historical replay.
+  const store=createStore({counter:0}), req=request("revision-domain","test",{},0);
+  let calls=0;
+  const bump=state=>({ok:true,count:++state.counter+(calls++*0)});
+  for(const revision of [-1,-Number.MAX_SAFE_INTEGER]){
+   check("negative revision before commit "+revision,prepare(store,{...req,expectedRevision:revision},bump).reason==="invalid"&&calls===0);
+  }
+  const plan=prepare(store,req,bump);
+  const initial=JSON.stringify(store);
+  for(const fault of ["unknown","",null,0,false,{},[]]){
+   check("invalid fault on new operation "+JSON.stringify(fault),commit(store,plan,fault).reason==="invalid_fault"&&JSON.stringify(store)===initial);
+  }
+  check("valid retry after invalid faults",commit(store,plan).ok&&calls===1&&store.state.counter===1);
+  const committed=JSON.stringify(store);
+  for(const revision of [-1,-Number.MAX_SAFE_INTEGER]){
+   check("negative historical revision "+revision,prepare(store,{...req,expectedRevision:revision},bump).reason==="invalid"&&calls===1&&JSON.stringify(store)===committed);
+  }
+  for(const fault of ["unknown","",null,0,false,{},[]]){
+   check("invalid fault on historical operation "+JSON.stringify(fault),commit(store,plan,fault).reason==="invalid_fault"&&JSON.stringify(store)===committed);
+  }
+  check("valid historical replay after refusals",prepare(store,req,bump).replayed===true&&commit(store,plan).replayed===true&&calls===1&&JSON.stringify(store)===committed);
+ }
  return tests;
 }
 
