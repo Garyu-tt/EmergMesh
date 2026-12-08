@@ -163,3 +163,48 @@ test('CLI refuses a regular file substituted after pathname inspection',t=>{
  assert.equal(readFileSync(file,'utf8'),valid);
  assert.equal(readFileSync(file+'.old','utf8'),'not a report');
 });
+
+test('CLI compares evidence identity without rounding large inode numbers',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-bigint-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'), preload=join(dir,'identity.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);
+ writeFileSync(preload,[
+  "const fs=require('node:fs');",
+  "const {syncBuiltinESMExports}=require('node:module');",
+  "const lstat=fs.lstatSync, fstat=fs.fstatSync;",
+  "let inspected=false;",
+  "fs.lstatSync=function(path,...args){",
+  " const stat=lstat.call(this,path,...args);",
+  " if(path===process.env.EVIDENCE_IDENTITY_PATH){",
+  "  inspected=true;",
+  "  stat.dev=typeof stat.dev==='bigint'?7n:7;",
+  "  stat.ino=typeof stat.ino==='bigint'?2n**60n:2**60;",
+  " }",
+  " return stat;",
+  "};",
+  "fs.fstatSync=function(fd,...args){",
+  " const stat=fstat.call(this,fd,...args);",
+  " if(inspected){",
+  "  inspected=false;",
+  "  const changed=process.env.EVIDENCE_IDENTITY_CHANGED==='1';",
+  "  stat.dev=typeof stat.dev==='bigint'?7n:7;",
+  "  const ino=2n**60n+(changed?1n:0n);",
+  "  stat.ino=typeof stat.ino==='bigint'?ino:Number(ino);",
+  " }",
+  " return stat;",
+  "};",
+  "syncBuiltinESMExports();"
+ ].join('\n'));
+ for(const changed of [false,true]){
+  const result=spawnSync(process.execPath,['--require',preload,cli,file],{
+   encoding:'utf8',windowsHide:true,timeout:5000,
+   env:{...process.env,EVIDENCE_IDENTITY_PATH:file,EVIDENCE_IDENTITY_CHANGED:changed?'1':'0'}
+  });
+  assert.equal(result.status,changed?1:0,result.stderr);
+  if(changed){assert.equal(result.stdout,'');assert.match(result.stderr,/inode mismatch/);}
+  else assert.equal(JSON.parse(result.stdout).passedStages,7);
+  assert.equal(readFileSync(file,'utf8'),valid);
+ }
+});
