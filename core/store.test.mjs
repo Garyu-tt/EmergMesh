@@ -121,17 +121,19 @@ if(process.argv[2]==='race-child'){
   let db=inspect(t,path);
   const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
    db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
-  const command={id:'nonfinite',kind:'numeric',expectedRevision:0,args:{values:[null]}};
-  const invalid=[NaN,Infinity,-Infinity].flatMap(value=>[value,{values:[value]},{values:[{value}]}]);
+  const command={id:'nonfinite',kind:'numeric',expectedRevision:0,args:{values:[null,{value:null}]}};
+  const invalid=[NaN,Infinity,-Infinity].flatMap(value=>[value,{values:[value,{value:null}]},{values:[null,{value}]}]);
   const refuse=(store)=>{
    const before=rows(),counts=[policies,transitions];
-   for(const args of invalid)
+   for(const args of invalid){
+    if(typeof args==='object')assert.equal(JSON.stringify(args),JSON.stringify(command.args));
     assert.deepEqual(store.execute(actor,{...command,args}),{ok:false,reason:'invalid_payload'});
-   assert.deepEqual(rows(),before);
-   assert.deepEqual([policies,transitions],counts);
+    assert.deepEqual(rows(),before);
+    assert.deepEqual([policies,transitions],counts);
+   }
   };
   refuse(s);
-  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values:[null]},revision:1});
+  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values:[null,{value:null}]},revision:1});
   refuse(s);
   const [pending]=s.pending();
   assert.deepEqual(s.reserveDelivery(pending,'worker'),{ok:true,state:'reserved'});
@@ -142,10 +144,12 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   db=inspect(t,path);
   refuse(reopened);
-  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,values:[null]},revision:1});
-  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:[null]}});
+  const beforeReplay=rows();
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,values:[null,{value:null}]},revision:1});
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:[null,{value:null}]}});
   assert.deepEqual(reopened.pending(),[]);
   assert.deepEqual(reopened.finishDelivery(pending,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(),beforeReplay);
   assert.deepEqual([policies,transitions],[2,1]);
  });
  test('dense nested arrays preserve canonical identity without calling custom map',t=>{
