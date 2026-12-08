@@ -286,3 +286,27 @@ test('recovery options reject misspellings, inheritance and accessors instead of
  }
  assert.equal(getterCalls,0);
 });
+
+test('two failed hosts and one process expose the last recovery path, independently opt-in',()=>{
+ const opts={includeHostPairGatewayFailures:true};
+ for(const n of [0,1,3,32]){
+  const f=fixture();
+  f.gateways=Array.from({length:n},(_,i)=>({id:'g'+String(i).padStart(2,'0'),host:'h'+(i%3+1),dependencies:['h'+(i%3+1),'isp'],operator:i%2===0,agent:true}));
+  const before=JSON.stringify(f),old=rehearseRecoveryAccess(f),rows=rehearseRecoveryAccess(f,opts),extra=rows.slice(old.length);
+  assert.deepEqual(rows.slice(0,old.length),old);
+  assert.equal(extra.length,3*n);
+  assert.equal(new Set(extra.map(x=>JSON.stringify([x.failed,x.failedGateway]))).size,extra.length);
+  for(const pair of extra){
+   assert.equal(pair.failed.filter(id=>/^h[123]$/.test(id)).length,2);
+   assert.ok(pair.failed.includes('core')&&pair.failed.includes('vault'));
+   const surviving=f.gateways.filter(g=>g.id!==pair.failedGateway&&g.dependencies.every(id=>!pair.failed.includes(id)));
+   assert.deepEqual(pair.operator,surviving.filter(g=>g.operator).map(g=>g.id));
+   assert.deepEqual(pair.agent,surviving.map(g=>g.id));
+  }
+  assert.equal(JSON.stringify(f),before);
+  f.domains.reverse();f.gateways.reverse();
+  assert.deepEqual(rehearseRecoveryAccess(f,opts),rows);
+  assert.deepEqual(rehearseRecoveryAccess(f,{includeHostPairGatewayFailures:false}),old);
+ }
+ for(const bad of [0,1,null,undefined,'true',{}])assert.throws(()=>rehearseRecoveryAccess(fixture(),{includeHostPairGatewayFailures:bad}),/invalid_fixture/);
+});
