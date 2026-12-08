@@ -42,7 +42,7 @@ function recommendPlacement(work,candidates,policy){
  }
  const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
+ const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -92,6 +92,17 @@ function runEconomyTests(){
  check("distinct candidates remain eligible",recommendPlacement(w,[n,b],p).node==="b");
  check("distinct running candidate preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
+ // Equal cost and latency must not make placement depend on inventory order or locale.
+ for(const [left,right] of [["\u00e9","e\u0301"],["a","A"],["z","\u00e4"],["10","2"],["\u{10000}","\ue000"]]){
+  const first={...n,id:left},second={...n,id:right};
+  const expected=left<right?left:right;
+  for(const candidates of [[first,second],[second,first]]){
+   check("exact ID tie break",recommendPlacement(w,candidates,p).node===expected);
+   check("cost precedes identity",recommendPlacement(w,candidates.map(x=>({...x,marginalCents:x.id===right?1:2})),p).node===right);
+   check("latency precedes identity",recommendPlacement(w,candidates.map(x=>({...x,latencyMs:x.id===left?1:2})),p).node===left);
+   check("healthy session precedes identity",recommendPlacement({...w,running:true,current:right},candidates,p).node===right);
+  }
+ }
  return tests;
 }
 
