@@ -1011,6 +1011,13 @@ if(process.argv[2]==='race-child'){
      ['outbox',"INSERT INTO delivery_receipts(id,consumer,receipt_digest) VALUES(NEW.id,'unexpected-worker','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')"],
      ['outbox','DELETE FROM outbox WHERE id=NEW.id'],
      ['outbox','DELETE FROM outbox WHERE id=NEW.id; DELETE FROM operations WHERE id=NEW.id'],
+     ['operations',"UPDATE operations SET tenant='other' WHERE id=NEW.id"],
+     ['operations',"UPDATE operations SET kind='other' WHERE id=NEW.id"],
+     ['operations',"UPDATE operations SET fingerprint='other' WHERE id=NEW.id"],
+     ['operations','UPDATE operations SET revision=NEW.revision+1 WHERE id=NEW.id'],
+     ['operations','UPDATE operations SET result=CAST(result AS BLOB) WHERE id=NEW.id'],
+     ['outbox',"UPDATE outbox SET kind='other' WHERE id=NEW.id"],
+     ['outbox','UPDATE outbox SET revision=NEW.revision+1 WHERE id=NEW.id'],
      ...['operations','outbox'].flatMap(table=>[
       [table,'UPDATE control_state SET payload=CAST(payload AS BLOB) WHERE id=1','command_state_inconsistent'],
       [table,'UPDATE control_state SET payload=payload||char(0) WHERE id=1','command_state_inconsistent']
