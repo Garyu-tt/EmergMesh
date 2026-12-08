@@ -67,11 +67,15 @@ test('completion refuses inconsistent persisted receipt or event after either UP
  const before=tables();
  const faults=[
   ['delivery_receipts',"UPDATE delivery_receipts SET receipt_digest='"+'b'.repeat(64)+"' WHERE id=NEW.id"],
+  ['delivery_receipts',"UPDATE delivery_receipts SET receipt_digest=CAST(receipt_digest AS BLOB) WHERE id=NEW.id"],
   ['delivery_receipts',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
   ['delivery_receipts',"UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id"],
+  ['delivery_receipts',"UPDATE delivery_receipts SET consumer=CAST(consumer AS BLOB) WHERE id=NEW.id"],
   ['delivery_receipts',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
   ['outbox',"UPDATE outbox SET delivered=0 WHERE id=NEW.id"],
   ['outbox',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"],
+  ['outbox',"UPDATE outbox SET tenant=CAST(tenant AS BLOB) WHERE id=NEW.id"],
+  ['outbox',"UPDATE outbox SET kind=CAST(kind AS BLOB) WHERE id=NEW.id"],
   ['outbox',"UPDATE delivery_receipts SET receipt_digest=NULL WHERE id=NEW.id"],
  ];
  for(const [table,statement] of faults){
@@ -95,9 +99,12 @@ test('reservation refuses inconsistent persisted claim or event after INSERT',t=
   ['AFTER',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
   ['AFTER',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
   ['AFTER',"UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id"],
+  ['AFTER',"UPDATE delivery_receipts SET consumer=CAST(consumer AS BLOB) WHERE id=NEW.id"],
   ['AFTER',"UPDATE delivery_receipts SET receipt_digest='"+digest+"' WHERE id=NEW.id"],
   ['AFTER',"UPDATE outbox SET delivered=1 WHERE id=NEW.id"],
   ['AFTER',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"],
+  ['AFTER',"UPDATE outbox SET tenant=CAST(tenant AS BLOB) WHERE id=NEW.id"],
+  ['AFTER',"UPDATE outbox SET kind=CAST(kind AS BLOB) WHERE id=NEW.id"],
  ];
  for(const [timing,statement] of faults){
   db.exec('CREATE TRIGGER inconsistent '+timing+" INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN "+statement+'; END');
