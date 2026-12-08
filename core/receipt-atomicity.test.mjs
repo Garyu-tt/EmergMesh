@@ -61,3 +61,56 @@ for(const [name,fault,expected] of [
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// A read-only WAL observer must never see a receipt without its delivery flag.
+// The trigger synchronizes at the exact midpoint, not via a timing race.
+for(const abort of [false,true])test(`WAL reader sees only committed receipt state (abort=${abort})`,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-visibility-'));
+ const path=join(dir,'fixture.sqlite');
+ const event={id:'first',tenant:'t1',kind:'freeze',revision:1};
+ const consumer='worker',digest='a'.repeat(64),verify=()=>true;
+ const pending={receipt_digest:null,delivered:0},completed={receipt_digest:digest,delivered:1};
+ let writer,reader,snapshot;
+ const read=db=>({...db.prepare('SELECT receipt_digest,delivered FROM delivery_receipts JOIN outbox USING(id) WHERE id=?').get(event.id)});
+ try{
+  writer=new DatabaseSync(path);
+  assert.equal(writer.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  writer.exec('CREATE TABLE outbox(id TEXT PRIMARY KEY,tenant TEXT,kind TEXT,revision INTEGER,delivered INTEGER DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.prepare('INSERT INTO outbox VALUES(?,?,?,?,0)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(writer,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=new DatabaseSync(path,{readOnly:true});
+  snapshot=new DatabaseSync(path,{readOnly:true});
+  snapshot.exec('BEGIN');
+  assert.deepEqual(read(snapshot),pending);
+  let observations=0;
+  writer.function('observe_receipt_midpoint',()=>{
+   observations++;
+   assert.deepEqual(read(reader),pending);
+   assert.deepEqual(read(snapshot),pending);
+   return 1;
+  });
+  writer.exec(`CREATE TEMP TRIGGER observe_delivery BEFORE UPDATE OF delivered ON outbox BEGIN
+   SELECT CASE WHEN (SELECT receipt_digest FROM delivery_receipts WHERE id=NEW.id) IS NOT '${digest}'
+    THEN RAISE(ABORT,'receipt_write_missing') END;
+   SELECT observe_receipt_midpoint();
+   ${abort?"SELECT RAISE(ABORT,'injected_delivery_abort');":''}
+  END`);
+  if(abort){
+   assert.throws(()=>finishDelivery(writer,verify,event,consumer,digest),/injected_delivery_abort/);
+   assert.deepEqual(read(reader),pending);
+   assert.deepEqual(read(writer),pending);
+   writer.exec('DROP TRIGGER observe_delivery');
+   assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:false});
+  }else assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.equal(observations,1);
+  assert.deepEqual(read(reader),completed);
+  assert.deepEqual(read(snapshot),pending);
+  snapshot.exec('COMMIT');
+  assert.deepEqual(read(snapshot),completed);
+  assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(read(reader),completed);
+ }finally{
+  try{snapshot?.close()}finally{try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}}
+ }
+});
