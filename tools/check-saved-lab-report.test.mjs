@@ -270,3 +270,37 @@ test('CLI assembles short reads and rejects premature EOF for either evidence fi
   }
  }
 });
+
+test('CLI rejects rounded header and noncanonical stage timing literals',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-literals-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const r=record();r.stages[0].durationMs=1;r.stages[0].timeoutMs=60000;
+ const valid=JSON.stringify(r);
+ for(const [key,value,tokens] of [
+  ['schemaVersion',1,['1.0000000000000001','1.0','1e0']],
+  ['exitCode',0,['1e-999','-1e-999','-0','0.0','0e0']],
+  ['durationMs',1,['1.0000000000000001','1.0','1e0','-0','1e-999']],
+  ['timeoutMs',60000,['60000.000000000001','6e4','60000.0']]
+ ])for(const token of tokens){
+  const raw=valid.replace('"'+key+'":'+value,'"'+key+'":'+token);
+  assert.notEqual(raw,valid);
+  writeFileSync(file,raw);
+  const refused=invoke();
+  assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,/literal|notation/);
+  assert.equal(readFileSync(file,'utf8'),raw);
+ }
+ const minimal=JSON.parse(valid);delete minimal.stages[0].durationMs;
+ for(const raw of [
+  valid,JSON.stringify(minimal),
+  valid.replace('"durationMs":1','"future":{"durationMs":0.5,"exitCode":0.1},"durationMs":1'),
+  valid.replace('"durationMs":1','"future":'+'['.repeat(4500)+'{"durationMs":0.5}'+']'.repeat(4500)+',"durationMs":1')
+ ]){
+  writeFileSync(file,raw);const accepted=invoke();
+  assert.ifError(accepted.error);assert.equal(accepted.status,0,accepted.stderr);
+  assert.equal(JSON.parse(accepted.stdout).passedStages,7);
+  assert.equal(readFileSync(file,'utf8'),raw);
+ }
+});
