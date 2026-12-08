@@ -450,3 +450,40 @@ test('revoked grant proxies deny cold replay without affecting durable counts',a
   assert.deepEqual(counts(),[1,1]);assert.deepEqual(outboxKinds(),[F]);
  }
 });
+
+test('malformed epoch values fail before verification on historical freeze and thaw replay',async t=>{
+ const {api,grants,counts,close,reopen,outboxKinds}=setup(t);
+ const T='workspace.thaw',valid=who('red','a',[G,F,T]);
+ const frozen={workspaceId:'a',epoch:8,active:false},active={workspaceId:'a',epoch:9,active:true};
+ const f=freeze(),thaw={...freeze('a','r2',8),kind:T};
+ grants.set(ctxA,valid);
+ assert.deepEqual(await api.handle(ctxA,f),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:active});
+ close(api);
+ const current=reopen();
+ let verified=0,coerced=0;
+ const lookup=grants.get.bind(grants);
+ grants.get=context=>{verified++;return lookup(context)};
+ const computed={valueOf(){coerced++;return 7}};
+ const bad=[-1,0.5,7.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,'7',null,undefined,true,7n,computed,Symbol('epoch')];
+ for(const request of [f,thaw]){
+  for(const expectedEpoch of bad){
+   assert.deepEqual(await current.handle(ctxA,{...request,expectedEpoch}),invalid);
+  }
+ }
+ assert.equal(verified,0);
+ assert.equal(coerced,0);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+ // Safe integer bounds are syntactically valid but cannot reuse an ID with altered arguments.
+ for(const expectedEpoch of [0,Number.MAX_SAFE_INTEGER]){
+  assert.deepEqual(await current.handle(ctxA,{...f,expectedEpoch}),conflict);
+ }
+ assert.equal(verified,2);
+ assert.deepEqual(await current.handle(ctxA,f),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await current.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+ assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.equal(verified,5);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+});
