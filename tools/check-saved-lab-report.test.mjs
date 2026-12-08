@@ -202,3 +202,39 @@ test('CLI refuses evidence observably modified while reading the opened descript
   assert.equal(readFileSync(file,'utf8'),expected);
  }
 });
+
+test('CLI refuses same-size evidence changes between inspection and open',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-preopen-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),preload=join(dir,'preopen.cjs');
+ const valid=JSON.stringify({...record(),diagnostics:{note:'a'}})+'\n';
+ const replacement=valid.replace('"note":"a"','"note":"b"');
+ assert.notEqual(replacement,valid);
+ assert.equal(Buffer.byteLength(replacement),Buffer.byteLength(valid));
+ writeFileSync(preload,[
+  "const fs=require('node:fs');",
+  "const {syncBuiltinESMExports}=require('node:module');",
+  "const open=fs.openSync;let changed=false;",
+  "fs.openSync=function(path,...args){",
+  " if(!changed&&path===process.env.EVIDENCE_PATH){",
+  "  changed=true;",
+  "  if(process.env.MUTATION==='rewrite')fs.writeFileSync(path,process.env.REPLACEMENT);",
+  "  if(process.env.MUTATION!=='none')fs.utimesSync(path,200000,200000);",
+  " }return open.call(this,path,...args);",
+  "};syncBuiltinESMExports();"
+ ].join('\n'));
+ for(const mutation of ['none','rewrite','mtime-only']){
+  writeFileSync(file,valid);utimesSync(file,100000,100000);
+  const result=spawnSync(process.execPath,['--require',preload,cli,file],{
+   encoding:'utf8',windowsHide:true,timeout:5000,
+   env:{...process.env,EVIDENCE_PATH:file,MUTATION:mutation,REPLACEMENT:replacement}
+  });
+  assert.equal(readFileSync(file,'utf8'),mutation==='rewrite'?replacement:valid);
+  assert.equal(result.status,mutation==='none'?0:1,mutation+': '+result.stderr);
+  if(mutation==='none')assert.equal(JSON.parse(result.stdout).passedStages,7);
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/evidence file changed before open/);
+  }
+ }
+});
