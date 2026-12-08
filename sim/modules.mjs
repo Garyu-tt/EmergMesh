@@ -55,13 +55,17 @@ function activate(s,id,version,e){
 function rollback(s,id,e){
  const cur=s.modules.find(x=>x.id===id&&x.state==="active");
  const prior=s.modules.filter(x=>x.id===id&&x.state==="previous").sort((a,b)=>b.version-a.version)[0];
- if(!cur||!prior||e?.approved!==true||e.previousArtifactVerified!==true||e.stateRestored!==true||e.activeOperationsSafe!==true||e.policyRechecked!==true)return false;
+ if(!cur||!prior)return false;
+ e=ownEvidence(e,["approved","previousArtifactVerified","stateRestored","activeOperationsSafe","policyRechecked"]);
+ if(!e||e.approved!==true||e.previousArtifactVerified!==true||e.stateRestored!==true||e.activeOperationsSafe!==true||e.policyRechecked!==true)return false;
  const others=s.modules.filter(x=>x.state==="active"&&x.id!==id),providers=new Set(others.flatMap(x=>x.provides));if(!prior.requires.every(c=>providers.has(c))||others.some(x=>x.requires.some(c=>cur.provides.includes(c)&&!prior.provides.includes(c)&&!providers.has(c))))return false;
  cur.state="failed";prior.state="active";s.journal.push({event:"rollback",id,version:prior.version});return true;
 }
 
 function remove(s,id,e){
- const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m||e?.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
+ const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m)return false;
+ e=ownEvidence(e,["approved","exitVerified","dataPreserved","activeOperationsSafe"]);
+ if(!e||e.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
  const rest=s.modules.filter(x=>x.id!==id&&x.state==="active"),caps=new Set(rest.flatMap(x=>x.provides));if(rest.some(x=>x.requires.some(c=>!caps.has(c))))return false;
  m.state="retired";s.journal.push({event:"retired",id,version:m.version});return true;
 }
@@ -130,6 +134,24 @@ function runModuleTests(){
   check("activation "+upgrade+" null-prototype evidence",activate(registry,m.id,version,Object.assign(Object.create(null),a))&&registry.modules.at(-1).state==="active"&&(!upgrade||registry.modules[0].state==="previous"));
  }
  check("no activation evidence accessors or proxy traps",activationCalls===0);
+ let exitCalls=0;
+ for(const [operation,fn,evidence] of [["rollback",rollback,{approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true}],["remove",remove,{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}]]){
+  const registry=createRegistry();
+  check(operation+" fixture active",stage(registry,m,p,e).ok&&activate(registry,m.id,1,a));
+  check(operation+" fixture upgraded",stage(registry,{...m,version:2},p,e).ok&&activate(registry,m.id,2,a));
+  const before=JSON.stringify(registry);
+  const deny=(kind,input)=>check(operation+" "+kind,!fn(registry,m.id,input)&&JSON.stringify(registry)===before);
+  for(const key of Object.keys(evidence)){
+   const getter={...evidence};Object.defineProperty(getter,key,{get(){exitCalls++;return true}});
+   const inherited=Object.assign(Object.create({[key]:true}),evidence);delete inherited[key];
+   const missing={...evidence};delete missing[key];
+   for(const [kind,input] of [["accessor",getter],["inherited",inherited],["missing",missing],["nonboolean",{...evidence,[key]:1}]])deny(kind+" "+key,input);
+  }
+  const rev=Proxy.revocable(evidence,{});rev.revoke();
+  for(const input of [null,[],new Proxy(evidence,{get(){exitCalls++;throw Error("get")},getPrototypeOf(){exitCalls++;throw Error("proto")},getOwnPropertyDescriptor(){exitCalls++;throw Error("descriptor")}}),rev.proxy])deny("malformed evidence",input);
+  check(operation+" null-prototype evidence",fn(registry,m.id,Object.assign(Object.create(null),evidence))&&registry.modules[1].state===(operation==="rollback"?"failed":"retired")&&registry.journal.length===JSON.parse(before).journal.length+1);
+ }
+ check("no rollback/remove evidence accessors or proxy traps",exitCalls===0);
  return tests;
 }
 
