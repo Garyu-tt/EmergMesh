@@ -28,7 +28,7 @@ function requestPower(s,subject,r,env){
  if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(!["pinned","movable"].includes(w.mode)||!["running","stopped"].includes(w.status))return deny("placement_state");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
- if(s.requests.some(q=>q.workspace===w.id&&["queued","reconcile_required"].includes(q.status)))return deny("busy");
+ if(s.requests.some(q=>q.workspace===w.id&&(!["queued","reconcile_required","succeeded","failed","already_satisfied"].includes(q.status)||["queued","reconcile_required"].includes(q.status))))return deny("busy");
  if((r.action==="start"&&w.status==="running")||(r.action==="shutdown"&&w.status==="stopped")){
   // Remember successful no-ops: a retry must not become a new power action.
   s.requests.push({id:r.id,tenant:subject.tenant,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"already_satisfied"});
@@ -276,6 +276,20 @@ function runPowerTests(){
   check("other workspace unaffected",requestPower(state,u2,r2,{...e2,now:200,currentOwnerGrant:true}).status==="queued");
   state.requests[0].time=100;
   check("valid timestamp retry",requestPower(state,u,next,later).status==="queued");
+ }
+
+ // Unknown history status is not evidence that an earlier operation settled.
+ for(const status of [undefined,null,false,0,"","unknown",{},[]]){
+  for(const action of ["start","shutdown","restart","force_restart"]){
+   const state=powerState();
+   check("history fixture admitted",requestPower(state,u,r,e).status==="queued");
+   state.requests[0].status=status;
+   const before=JSON.stringify(state),later={...e,now:200},next={...r,id:"next",action,confirmed:true};
+   check("unknown history blocks new work "+action,requestPower(state,u,next,later).reason==="busy"&&JSON.stringify(state)===before);
+   check("other workspace unaffected by unknown history",requestPower(state,u2,r2,{...e2,now:200,currentOwnerGrant:true}).status==="queued");
+   state.requests[0].status="failed";
+   check("resolved history allows retry "+action,requestPower(state,u,next,later).ok);
+  }
  }
  return tests;
 }
