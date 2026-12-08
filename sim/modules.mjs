@@ -211,6 +211,19 @@ function runModuleTests(){
  check("manifest null-prototype stage",stage(registry,input,p,e).ok);
  input.provides[0]="changed";input.id="changed";
  check("manifest staged snapshot",registry.modules[0].id===m.id&&registry.modules[0].provides[0]===m.provides[0]);
+ // Dense manifest lists must not use custom iteration or membership hooks.
+ for(const key of ["provides","requires","permissions"])for(const kind of ["method","accessor"]){
+  const list=[...m[key]],local=createRegistry();
+  for(const name of [Symbol.iterator,"includes","every","some"]){
+   const hook=()=>{manifestCalls++;throw Error("manifest list hook")};
+   Object.defineProperty(list,name,kind==="method"?{value:hook}:{get:hook});
+  }
+  const candidate={...m,[key]:list};
+  check("dense manifest "+key+" "+kind,validManifest(candidate)&&stage(local,candidate,p,e).ok);
+  check("manifest list exact snapshot "+key+" "+kind,JSON.stringify(local.modules[0][key])===JSON.stringify(m[key])&&local.modules[0][key]!==list);
+  list.push("changed");
+  check("manifest list detached "+key+" "+kind,JSON.stringify(local.modules[0][key])===JSON.stringify(m[key]));
+ }
  check("no manifest hooks",manifestCalls===0);
  let policyCalls=0;
  const policyRegistry=createRegistry(),policyBefore=JSON.stringify(policyRegistry);
