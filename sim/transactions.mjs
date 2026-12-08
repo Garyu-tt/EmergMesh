@@ -41,7 +41,7 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
+ if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<1)return false;
  const old=inbox.find(x=>x.id===event.id);
  if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
  inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
@@ -96,6 +96,16 @@ function runFaultTests(){
  first.kind="changed";
  check("consumer keeps detached receipt identity",consume(receipts,{id:"a",tenant:"t1",kind:"move",revision:1})&&JSON.stringify(receipts)===receiptSnapshot);
  check("consumer accepts repeat of later event",consume(receipts,second)&&JSON.stringify(receipts)===receiptSnapshot);
+ // Receipt identity must match the producer's nonempty string and positive revision contract.
+ const clean=[], valid={id:"fresh",tenant:"t1",kind:"move",revision:1};
+ for(const field of ["id","tenant","kind"]){
+  for(const value of [undefined,null,"",0,1,true,{},[]]){
+   check("consumer rejects malformed "+field+" "+String(value),!consume(clean,{...valid,[field]:value})&&clean.length===0);
+  }
+ }
+ for(const revision of [0,-1,Number.MIN_SAFE_INTEGER])
+  check("consumer rejects nonpositive revision "+revision,!consume(clean,{...valid,revision})&&clean.length===0);
+ check("valid receipt retry after refusals",consume(clean,valid)&&consume(clean,valid)&&clean.length===1);
  return tests;
 }
 
