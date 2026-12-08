@@ -2,16 +2,21 @@ function createStore(initial){return {revision:0, state:JSON.parse(canonical(ini
 
 function copy(value){return JSON.parse(JSON.stringify(value))}
 
-function canonical(v){
+function canonical(v,ancestors=new Set()){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
+ if(v!==null&&typeof v==="object"){
+  if(ancestors.has(v))throw Error("non_json_value");
+  ancestors.add(v);
+ }
+ try{
  if(Array.isArray(v)){
   const items=[];
   if(Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
   for(let i=0;i<v.length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   items.push(canonical(entry.value));
+   items.push(canonical(entry.value,ancestors));
   }
   return "["+items.join(",")+"]";
  }
@@ -21,10 +26,11 @@ function canonical(v){
   return "{"+keys.sort().map(k=>{
    const entry=Object.getOwnPropertyDescriptor(v,k);
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   return JSON.stringify(k)+":"+canonical(entry.value);
+   return JSON.stringify(k)+":"+canonical(entry.value,ancestors);
   }).join(",")+"}";
  }
  throw Error("non_json_value")
+ }finally{ancestors.delete(v)}
 }
 
 // Plans returned by prepare are immutable in memory; serialized or forged plans are not authenticated.
@@ -463,6 +469,30 @@ function runFaultTests(){
   check("prototype remains intact and replay result detached",Object.getPrototypeOf(reopened.state.record)===Object.prototype&&owns(prepare(reopened,req,()=>{throw Error("unexpected transition")}).result.record)&&reopened.revision===1&&reopened.operations.length===1&&reopened.outbox.length===1);
  }
 
+
+ {
+  // Reject ancestor cycles explicitly, but allow repeated references in a DAG.
+  const direct={};direct.self=direct;
+  const array=[];array.push(array);
+  const mutual={items:[]};mutual.items.push(mutual);
+  const shared={value:7}, repeated=[shared,shared];
+  const store=createStore({counter:0}),req=request("cycle-identity","test",repeated,0);
+  let calls=0;const apply=state=>{calls++;return {ok:true,count:++state.counter}};
+  for(const cyclic of [direct,array,mutual]){
+   let message="";try{createStore(cyclic)}catch(e){message=e.message}
+   check("initial cycle explicitly refused "+message,message==="non_json_value");
+   const before=JSON.stringify(store);
+   check("fresh cyclic request refused",prepare(store,{...req,args:cyclic},apply).reason==="invalid_payload"&&calls===0&&JSON.stringify(store)===before);
+   check("cyclic state refused",prepare(store,req,state=>{state.loop=cyclic;return {ok:true}}).reason==="transition_failed"&&JSON.stringify(store)===before);
+   check("cyclic result refused",prepare(store,req,()=>({ok:true,loop:cyclic})).reason==="transition_failed"&&JSON.stringify(store)===before);
+  }
+  check("shared references commit",commit(store,prepare(store,req,apply)).ok&&calls===1);
+  const recovered=copy(store),before=JSON.stringify(recovered);
+  for(const cyclic of [direct,array,mutual]){
+   check("historical cyclic request refused",prepare(recovered,{...req,args:cyclic},apply).reason==="invalid_payload"&&calls===1&&JSON.stringify(recovered)===before);
+  }
+  check("shared and independent equal data replay identically",prepare(recovered,{...req,args:[{value:7},{value:7}]},apply).replayed===true&&calls===1&&JSON.stringify(recovered)===before);
+ }
  return tests;
 }
 
