@@ -16,7 +16,7 @@ const denied=()=>({ok:false,reason:'denied'});
 const invalid=()=>({ok:false,reason:'invalid_request'});
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(x);
 const epoch=x=>Number.isSafeInteger(x)&&x>=0;
-const plain=value=>value!==null&&typeof value==='object'&&!isProxy(value)&&Object.getPrototypeOf(value)===Object.prototype;
+const plain=value=>value!==null&&typeof value==='object'&&!isProxy(value)&&!Array.isArray(value)&&Object.getPrototypeOf(value)===Object.prototype;
 function field(record,key){
  const d=Object.getOwnPropertyDescriptor(record,key);
  return d?.enumerable&&Object.hasOwn(d,'value')?d.value:undefined;
