@@ -438,3 +438,26 @@ test('two hosts and a non-host domain isolate the final independent path',()=>{
  assert.deepEqual(rehearseRecoveryAccess(f,{includeHostPairDomainFailures:false}),baseline);
  assert.throws(()=>rehearseRecoveryAccess(f,{includeHostPairDomainFailures:1}),/invalid_fixture/);
 });
+
+test('every recovery flag rejects nonboolean descriptors without invoking accessors',()=>{
+ const f=fixture(),baseline=rehearseRecoveryAccess(f);
+ const flags=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures','includeHostPairGatewayFailures','includeHostGatewayPairFailures','includeHostPairDomainFailures'];
+ let calls=0;
+ for(const key of flags)for(const proto of [Object.prototype,null]){
+  for(const value of [undefined,null,0,1,NaN,'false',[],{},new Boolean(false),Symbol('flag')]){
+   const options=Object.create(proto);
+   Object.defineProperty(options,key,{value,enumerable:false});
+   assert.throws(()=>rehearseRecoveryAccess(f,options),/invalid_fixture/);
+  }
+  const accessor=Object.create(proto);
+  Object.defineProperty(accessor,key,{get(){calls++;return true;}});
+  assert.throws(()=>rehearseRecoveryAccess(f,accessor),/invalid_fixture/);
+  const hidden=Object.create(proto);
+  Object.defineProperty(hidden,key,{value:false});
+  assert.deepEqual(rehearseRecoveryAccess(f,hidden),baseline);
+  const enabled=Object.create(proto);
+  Object.defineProperty(enabled,key,{value:true});
+  assert.deepEqual(rehearseRecoveryAccess(f,enabled),rehearseRecoveryAccess(f,{[key]:true}));
+ }
+ assert.equal(calls,0);
+});
