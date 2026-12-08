@@ -39,7 +39,7 @@ function power(s,subject,r,env){
  return Power.requestPower(s.power,subject,r,env)
 }
 
-function addSip(s,a,auth){const rec=active(s,a?.workspace);return !!rec&&rec.tenant===a.tenant&&rec.principal===a.principal&&Sip.addAccount(s.sip,a,auth)}
+function addSip(s,a,auth){a=Sip.accountData(a);if(!a)return false;const rec=active(s,a.workspace);return !!rec&&rec.tenant===a.tenant&&rec.principal===a.principal&&Sip.addAccount(s.sip,a,auth)}
 
 function observeSip(s,e){
  e=Sip.observationData(e);if(!e)return false;
@@ -119,6 +119,17 @@ function runIntegrationTests(){
  const actor={valid:true,id:"a",kind:"agent",tenant:"t1"},request={session:"ss",grant:"g",target:"w",task:"ticket",action:"diagnose"},env={now:11,policyFresh:true,targetVerified:true,epoch:1,agentIdentityVerified:true};
  check("agent session established",session(s,actor,request,env,true).ok);
  const account={id:"sip1",tenant:"t1",principal:"u",workspace:"w",provider:"p",secretRef:"ref",mode:"direct"};
+ const accountTrap=()=>{throw Error("unexpected integrated account hook")};
+ const revokedAccount=Proxy.revocable(account,{});revokedAccount.revoke();
+ const badAccounts=[null,42,Object.assign([],account),new Proxy(account,{get:accountTrap,ownKeys:accountTrap,getOwnPropertyDescriptor:accountTrap}),revokedAccount.proxy,{...account,extra:1},{...account,[Symbol("extra")]:1}];
+ for(const key of Object.keys(account)){
+  const missing={...account};delete missing[key];
+  badAccounts.push(missing,Object.assign(Object.create(account),missing),Object.defineProperty({...account},key,{get:accountTrap}),Object.defineProperty({...account},key,{enumerable:false}),{...account,[key]:null});
+ }
+ for(const [i,bad] of badAccounts.entries()){
+  const before=JSON.stringify(s);
+  check("malformed integrated account "+i,!addSip(s,bad,auth("t1"))&&JSON.stringify(s)===before);
+ }
  check("SIP assigned to correct owner",addSip(s,account,auth("t1")));
  check("incorrect SIP owner denied",!addSip(s,{...account,id:"bad",principal:"other"},auth("t1")));
  const obs={account:"sip1",tenant:"t1",workspace:"w",revision:1,verified:true,time:12,registration:"registered",media:"healthy",microphone:"ready",call:"idle",epoch:1,node:"n1"};
