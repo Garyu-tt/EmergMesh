@@ -405,7 +405,7 @@ test('gateway refuses malformed epochs before verification and accepts safe inte
  const invalidEpochs=[undefined,null,false,true,'0','7',-1,0.5,NaN,Infinity,-Infinity,
   Number.MAX_SAFE_INTEGER+1,0n,Symbol('epoch'),new Number(0),{valueOf(){coercions++;return 0}}];
  for(const kind of [F,T])for(const expectedEpoch of invalidEpochs)
-  assert.deepEqual(await api.handle(ctxA,{...freeze('a','epoch-boundary',expectedEpoch),kind}),invalid);
+  assert.deepEqual(await api.handle(ctxA,{...freeze('a','epoch-boundary',0),kind,expectedEpoch}),invalid);
  assert.equal(verifies,0);assert.equal(coercions,0);assert.deepEqual(counts(),[0,0]);
  const f=freeze('a','epoch-freeze',0);
  const thaw={...freeze('a','epoch-thaw',1),kind:T};
