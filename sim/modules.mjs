@@ -2,13 +2,46 @@ import {types} from "node:util";
 
 function createRegistry(){return {modules:[],journal:[]}}
 
+// Optional metadata is inert JSON data, not an executable or aliased object graph.
+// Bound copied values and nesting; repeated references are copied independently.
+function snapshotMetadata(value,budget,ancestors=new Set(),depth=0){
+ if(--budget.left<0||depth>32)throw Error("metadata limit");
+ if(value===null||typeof value==="string"||typeof value==="boolean"||Number.isFinite(value))return value;
+ if(typeof value!=="object"||types.isProxy(value)||ancestors.has(value))throw Error("metadata value");
+ const array=Array.isArray(value),proto=Object.getPrototypeOf(value);
+ if(array?proto!==Array.prototype:proto!==null&&proto!==Object.prototype)throw Error("metadata prototype");
+ const ds=Object.getOwnPropertyDescriptors(value),out=array?[]:Object.create(null);
+ ancestors.add(value);
+ try{
+  if(array){
+   const n=ds.length.value;
+   if(n>budget.left||Reflect.ownKeys(ds).length!==n+1)throw Error("metadata array");
+   for(let i=0;i<n;i++){
+    const d=Object.getOwnPropertyDescriptor(ds,String(i))?.value;
+    if(!d||!Object.hasOwn(d,"value"))throw Error("metadata element");
+    out.push(snapshotMetadata(d.value,budget,ancestors,depth+1));
+   }
+  }else{
+   for(const key of Reflect.ownKeys(ds)){
+    const d=ds[key];if(typeof key!=="string"||!Object.hasOwn(d,"value"))throw Error("metadata property");
+    if(d.enumerable)out[key]=snapshotMetadata(d.value,budget,ancestors,depth+1);
+   }
+  }
+  return out;
+ }finally{ancestors.delete(value)}
+}
+
 function snapshotManifest(m){
  if(!m||typeof m!=="object"||types.isProxy(m)||Array.isArray(m))return null;
  const proto=Object.getPrototypeOf(m);if(proto!==null&&proto!==Object.prototype)return null;
- const out=Object.create(null),descriptors=Object.getOwnPropertyDescriptors(m);
+ const out=Object.create(null),descriptors=Object.getOwnPropertyDescriptors(m),budget={left:4096};
+ const fields=new Set(["id","version","api","digest","provides","requires","permissions"]);
  for(const key of Reflect.ownKeys(descriptors)){
-  const d=descriptors[key];if(!Object.hasOwn(d,"value"))return null;
-  if(d.enumerable)out[key]=d.value;
+  const d=descriptors[key];if(typeof key!=="string"||!Object.hasOwn(d,"value"))return null;
+  if(d.enumerable){
+   if(fields.has(key))out[key]=d.value;
+   else{try{out[key]=snapshotMetadata(d.value,budget)}catch{return null}}
+  }
  }
  for(const key of ["provides","requires","permissions"]){
   const a=out[key];if(!a||types.isProxy(a)||!Array.isArray(a)||Object.getPrototypeOf(a)!==Array.prototype)return null;
@@ -228,6 +261,23 @@ function runModuleTests(){
  rejectPolicy(policyRev.proxy);rejectPolicy(new Proxy(p,{get(){policyCalls++;throw Error("get")}}));
  check("null prototype policy",stage(policyRegistry,m,Object.assign(Object.create(null),p),e).ok);
  check("no policy hooks",policyCalls===0);
+ let metadataCalls=0;
+ const metadataRegistry=createRegistry(),metadataBefore=JSON.stringify(metadataRegistry);
+ const nestedGetter={};Object.defineProperty(nestedGetter,"x",{get(){metadataCalls++;throw Error("getter")},enumerable:true});
+ const cyclic={};cyclic.self=cyclic;
+ const deep={};let cursor=deep;for(let i=0;i<34;i++){cursor.next={};cursor=cursor.next}
+ const metadataRev=Proxy.revocable({},{});metadataRev.revoke();
+ for(const value of [undefined,NaN,Infinity,1n,()=>true,new Date(),nestedGetter,cyclic,deep,new Array(1),Array(4097).fill(0),metadataRev.proxy,new Proxy({},{ownKeys(){metadataCalls++;throw Error("proxy")}}),{toJSON(){metadataCalls++;return {}}}]){
+  check("unsafe metadata denied",!stage(metadataRegistry,{...m,metadata:value},p,e).ok&&JSON.stringify(metadataRegistry)===metadataBefore);
+ }
+ check("manifest toJSON denied",!stage(metadataRegistry,{...m,toJSON(){metadataCalls++;return {}}},p,e).ok&&JSON.stringify(metadataRegistry)===metadataBefore);
+ const shared={label:"original"},metadata={first:shared,second:shared,items:[null,true,2,"text"]};
+ check("inert metadata accepted",stage(metadataRegistry,{...m,metadata},p,e).ok);
+ const saved=JSON.stringify(metadataRegistry);
+ shared.label="mutated";metadata.items.push("new");
+ check("metadata detached from input",JSON.stringify(metadataRegistry)===saved&&metadataRegistry.modules[0].metadata.first.label==="original");
+ check("no metadata hooks",metadataCalls===0);
+
  return tests;
 }
 
