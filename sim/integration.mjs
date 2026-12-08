@@ -80,8 +80,8 @@ function confirmBoot(s,id,e){
  e=bootEvidence(e);if(!e)return false;
  const r=active(s,id),w=s.pool.workloads.find(x=>x.id===id),d=s.access.devices.find(x=>x.id===id),p=s.power.workspaces.find(x=>x.id===id);
  if(!r||!w||!d||!p||w.tenant!==r.tenant||d.tenant!==r.tenant||p.tenant!==r.tenant||d.epoch!==w.epoch||p.epoch!==w.epoch||p.owner!==w.node||e.node!==w.node||e.epoch!==w.epoch||e.tenant!==r.tenant)return false;
- if(d.online&&p.status==="running")return true;
- if(d.online||p.status!=="unknown")return false;
+ if(d.online===true&&p.status==="running")return true;
+ if(d.online!==false||p.status!=="unknown")return false;
  d.online=true;p.status="running";emit(s,"workspace.boot_verified",r);return true
 }
 
@@ -189,8 +189,18 @@ function runIntegrationTests(){
    record[key]=saved;
   }
  };
+ const malformedOnline=(phase)=>{
+  const saved=bootDevice.online;
+  for(const [i,bad] of [undefined,null,0,1,"","false",[],{}].entries()){
+   bootDevice.online=bad;const before=JSON.stringify(s);
+   check("boot "+phase+" rejects nonboolean online "+i,!confirmBoot(s,"w",boot)&&JSON.stringify(s)===before);
+  }
+  bootDevice.online=saved;
+ };
+ malformedOnline("initial");
  checkStaleBoot("initial");
  check("new boot confirmed",confirmBoot(s,"w",Object.assign(Object.create(null),boot)));
+ malformedOnline("replay");
  checkStaleBoot("replay");
  check("boot replay is idempotent",confirmBoot(s,"w",{verified:true,node:"n2",epoch:2,tenant:"t1"})&&s.events.filter(e=>e.type==="workspace.boot_verified").length===1);
  check("new SIP observation accepted",observeSip(s,{...obs,node:"n2",epoch:2,revision:2,time:14}));
