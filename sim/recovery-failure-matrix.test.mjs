@@ -370,3 +370,26 @@ test('each of the 128 recovery option subsets selects exactly its own ordered sc
   assert.deepEqual(f,before);
  }
 });
+
+test('all recovery options on zero or one process and non-host dependency have no self-pairs',()=>{
+ const options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true,includeGatewayPairFailures:true,includeDomainPairFailures:true,includeHostPairGatewayFailures:true};
+ const hosts=['h1','h2','h3'],pairs=[['h1','h2'],['h1','h3'],['h2','h3']];
+ for(const shared of [false,true])for(const gateway of [false,true])for(const blocked of [false,true])for(const role of [0,1,2,3]){
+  const domains=[...hosts.map(id=>({id,kind:'host'})),{id:'core',kind:'core'},{id:'vault',kind:'online-vault'},...(shared?[{id:'isp',kind:'network'}]:[])];
+  const dependencies=['h2',...(shared?['isp']:[]),...(blocked?['vault']:[])];
+  const gateways=gateway?[{id:'g1',host:'h2',operator:!!(role&1),agent:!!(role&2),dependencies}]:[];
+  const f={domains,gateways};
+  const expected=[];
+  const add=(failed,process=false)=>{
+   const reachable=gateway&&!blocked&&!process&&!failed.includes('h2')&&!(shared&&failed.includes('isp'));
+   expected.push({failed:['core','vault',...failed].sort(),operator:reachable&&(role&1)?['g1']:[],agent:reachable&&(role&2)?['g1']:[],...(process?{failedGateway:'g1'}:{})});
+  };
+  add([]);for(const h of hosts)add([h]);for(const pair of pairs)add(pair);add(hosts);
+  if(shared)add(['isp']);
+  if(gateway){add([],true);for(const h of hosts)add([h],true);}
+  if(shared){for(const h of hosts)add([h,'isp']);if(gateway)add(['isp'],true);}
+  if(gateway)for(const pair of pairs)add(pair,true);
+  assert.deepEqual(rehearseRecoveryAccess(f,options),expected);
+  assert.deepEqual(rehearseRecoveryAccess({domains:domains.slice().reverse(),gateways},options),expected);
+ }
+});
