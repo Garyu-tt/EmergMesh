@@ -96,7 +96,19 @@ if(process.argv[2]==='race-child'){
    ownKeys(){traps++;throw Error('unexpected_keys')}};
   const revoked=Proxy.revocable([],{});revoked.revoke();
   const opts={authorize:()=>true,transition:()=>({ok:true})};
-  for(const value of [new Proxy({},trap),new Proxy([1],trap),revoked.proxy]){
+  // Transparent proxies would otherwise serialize as legitimate JSON. Even
+  // forwarding traps must not be invoked, regardless of target shape.
+  const forwarding={
+   get(target,key,receiver){traps++;return Reflect.get(target,key,receiver)},
+   getPrototypeOf(target){traps++;return Reflect.getPrototypeOf(target)},
+   ownKeys(target){traps++;return Reflect.ownKeys(target)},
+   getOwnPropertyDescriptor(target,key){traps++;return Reflect.getOwnPropertyDescriptor(target,key)}
+  };
+  const transparent=[];
+  for(const target of [{value:1},[1,null],{nested:[2]}]){
+   transparent.push(new Proxy(target,{}),new Proxy(target,forwarding));
+  }
+  for(const value of [new Proxy({},trap),new Proxy([1],trap),revoked.proxy,...transparent]){
    assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
    const db=new DatabaseSync(path);try{
     assert.deepEqual(meta(db),[0,0]);
