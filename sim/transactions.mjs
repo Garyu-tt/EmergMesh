@@ -7,7 +7,7 @@ function canonical(v){
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
  if(Array.isArray(v)){
   const items=[];
-  if(Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
+  if(Object.getPrototypeOf(v)!==Array.prototype||Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
   for(let i=0;i<v.length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
@@ -315,6 +315,27 @@ function runFaultTests(){
   const plan=prepare(store,req,state=>({ok:true,count:++state.counter}));
   check("ordinary result commits after refusal",commit(store,plan).ok&&store.state.counter===1);
   check("ordinary result replays",prepare(store,req,()=>{throw Error("unexpected transition")}).replayed===true&&reads===0);
+ }
+
+ {
+  // A custom array prototype can supply inherited serialization hooks. Refuse
+  // it consistently before fingerprint, state or result copying.
+  const store=createStore({counter:0});
+  const req=request("array-prototype","test",{},0);
+  let reads=0,calls=0;
+  class CustomArray extends Array {toJSON(){reads++;return ["changed"]}}
+  const inputs=[new CustomArray(1,2),Object.setPrototypeOf([1,2],Object.create(Array.prototype,{toJSON:{get(){reads++;throw Error("unexpected hook")}}}))];
+  const snapshot=JSON.stringify(store);
+  for(const [i,input] of inputs.entries()){
+   check("custom array argument refused "+i,prepare(store,{...req,args:{input}},()=>{calls++;return {ok:true}}).reason==="invalid_payload"&&calls===0);
+   check("custom array state refused "+i,prepare(store,req,state=>{state.input=input;return {ok:true}}).reason==="transition_failed");
+   check("custom array result refused "+i,prepare(store,req,state=>{state.counter++;return {ok:true,input}}).reason==="transition_failed");
+   check("custom array refusal leaves store and hook untouched "+i,reads===0&&JSON.stringify(store)===snapshot);
+  }
+  const good={...req,args:{input:[1,2]}};
+  const plan=prepare(store,good,(state,args)=>{state.input=args.input;return {ok:true,input:args.input}});
+  check("ordinary dense arrays commit after prototype refusal",plan.ok&&commit(store,plan).ok&&store.state.input.join(",")==="1,2");
+  check("ordinary dense arrays replay without callback",prepare(store,good,()=>{throw Error("unexpected transition")}).replayed===true&&reads===0);
  }
  return tests;
 }
