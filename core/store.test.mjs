@@ -1033,6 +1033,10 @@ if(process.argv[2]==='race-child'){
      ['outbox',"INSERT INTO delivery_receipts(id,consumer,receipt_digest) VALUES(NEW.id,'unexpected-worker','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')"],
      ['outbox','DELETE FROM outbox WHERE id=NEW.id'],
      ['outbox','DELETE FROM outbox WHERE id=NEW.id; DELETE FROM operations WHERE id=NEW.id'],
+     ["operations","INSERT INTO operations VALUES('phantom','t1','u','freeze','hash','{\"ok\":true}',NEW.revision+1);"],
+     ["operations","INSERT INTO operations VALUES('phantom','t1','u','freeze','hash','{\"ok\":true}',NEW.revision+1); INSERT INTO outbox(id,tenant,kind,revision) VALUES('phantom','t1','freeze',NEW.revision+1);"],
+     ["outbox","INSERT INTO operations VALUES('phantom','t1','u','freeze','hash','{\"ok\":true}',NEW.revision+1);"],
+     ["outbox","INSERT INTO operations VALUES('phantom','t1','u','freeze','hash','{\"ok\":true}',NEW.revision+1); INSERT INTO outbox(id,tenant,kind,revision) VALUES('phantom','t1','freeze',NEW.revision+1);"],
      ...['operations','outbox'].flatMap(table=>[
       [table,'UPDATE control_state SET payload=CAST(payload AS BLOB) WHERE id=1','command_state_inconsistent'],
       [table,'UPDATE control_state SET payload=payload||char(0) WHERE id=1','command_state_inconsistent'],
@@ -1042,7 +1046,7 @@ if(process.argv[2]==='race-child'){
       [table,"UPDATE control_state SET payload=payload||' ' WHERE id=1",'command_state_inconsistent']
      ])
     ]){
-     db.exec('CREATE TRIGGER command_journal_fault AFTER INSERT ON '+table+' BEGIN '+sql+'; END;');
+     db.exec("CREATE TRIGGER command_journal_fault AFTER INSERT ON "+table+" WHEN NEW.id='freeze' BEGIN "+sql+"; END;");
      try{
       assert.throws(()=>s.execute(actor,next),new RegExp(reason));
       assert.deepEqual(rows(db),before);
