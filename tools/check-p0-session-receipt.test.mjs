@@ -168,3 +168,22 @@ test('failed rows still require every evidence field and exact session binding',
   }
  }
 });
+
+test('receipt identifiers obey ASCII grammar and exact length bounds in every field',()=>{
+ const fields=['environment','workspace','session','authorizationRef','operator','reviewer','ref','scopeApprovalRef'];
+ for(const field of fields){
+  for(const [value,valid] of [['A',true],['0',true],['a._-Z9',true],['a'.repeat(128),true],['a'.repeat(129),false],['',false],['-a',false],['.a',false],['_a',false],['a b',false],['a\n',false],['a\r',false],['a\t',false],['a\u0000',false],['aé',false],['а',false],['a/1',false],['a:1',false],['a😀',false], [1,false],[null,false]]){
+   const r=make();
+   if(field==='ref')r.rows.F.evidence[0].ref=value;
+   else if(field==='scopeApprovalRef')r.sip.scopeApprovalRef=value;
+   else {
+    r[field]=value;
+    if(['environment','workspace','session'].includes(field))
+     for(const row of Object.values(r.rows))for(const item of row.evidence)item[field]=value;
+   }
+   const result=check(r);
+   assert.equal(result.consistent,valid,field+': '+JSON.stringify(value));
+   assert.equal(result.allRowsReportedPass,valid,field+': '+JSON.stringify(value));
+  }
+ }
+});
