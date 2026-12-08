@@ -49,7 +49,7 @@ function prepare(store,req,apply){
   }
  }catch{return {ok:false,reason:"invalid"}}
  const {id,tenant,actor,kind,expectedRevision}=fields;
- if(typeof id!=="string"||!id||typeof tenant!=="string"||!tenant||typeof actor!=="string"||!actor||typeof kind!=="string"||!kind||!Number.isSafeInteger(expectedRevision))return {ok:false,reason:"invalid"};
+ if(typeof id!=="string"||!id||typeof tenant!=="string"||!tenant||typeof actor!=="string"||!actor||typeof kind!=="string"||!kind||(!Number.isSafeInteger(expectedRevision)||expectedRevision<0))return {ok:false,reason:"invalid"};
  let fingerprint,args;try{const encoded=canonical({tenant,actor,kind,args:fields.args});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
  const prior=store.operations.find(x=>x.id===id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
@@ -61,6 +61,7 @@ function prepare(store,req,apply){
 }
 
 function commit(store,p,fault="none"){
+ if(fault!=="none"&&fault!=="before_commit"&&fault!=="after_commit")return {ok:false,reason:"invalid_fault_mode"};
  if(!p?.ok||p.replayed)return {ok:false,reason:"invalid_plan"};
  const prior=store.operations.find(x=>x.id===p.id);
  if(prior)return prior.fingerprint===p.fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
@@ -461,6 +462,30 @@ function runFaultTests(){
    check("opaque identity rejects changed key "+JSON.stringify(key),prepare(reopened,{...req,args:changed},()=>{throw Error("unexpected transition")}).reason==="id_conflict"&&JSON.stringify(reopened)===snapshot);
   }
   check("prototype remains intact and replay result detached",Object.getPrototypeOf(reopened.state.record)===Object.prototype&&owns(prepare(reopened,req,()=>{throw Error("unexpected transition")}).result.record)&&reopened.revision===1&&reopened.operations.length===1&&reopened.outbox.length===1);
+ }
+
+ {
+ const probe=createStore({counter:0}),planned=prepare(probe,request("probe","test",{},0),state=>{state.counter++;return {ok:true}});
+ const untouched=copy(probe);
+ for(const fault of ["before-commit","after_comit","",null,false,0,{},[]]){
+  check("invalid simulated fault mode refused "+tests.length,commit(probe,planned,fault).reason==="invalid_fault_mode"&&canonical(probe)===canonical(untouched));
+ }
+ check("valid retry after invalid fault mode",commit(probe,planned).ok&&probe.revision===1&&probe.state.counter===1&&probe.operations.length===1&&probe.outbox.length===1);
+ check("invalid fault mode cannot be treated as successful replay",commit(probe,planned,"unknown").reason==="invalid_fault_mode"&&probe.revision===1);
+ }
+ {
+ const probe=createStore({counter:0});
+ const req=request("negative-revision","test",{},0);
+ let calls=0;
+ const apply=state=>{calls++;state.counter++;return {ok:true}};
+ for(const revision of [-1,-Number.MAX_SAFE_INTEGER]){
+  check("fresh negative revision refused "+revision,prepare(probe,{...req,expectedRevision:revision},apply).reason==="invalid"&&calls===0&&probe.revision===0);
+ }
+ check("valid revision commits",commit(probe,prepare(probe,req,apply)).ok&&calls===1);
+ for(const revision of [-1,-Number.MAX_SAFE_INTEGER]){
+  check("negative revision cannot replay "+revision,prepare(probe,{...req,expectedRevision:revision},apply).reason==="invalid"&&calls===1&&probe.revision===1&&probe.outbox.length===1);
+ }
+ check("valid historical revision replays",prepare(probe,req,apply).replayed&&calls===1);
  }
 
  return tests;
