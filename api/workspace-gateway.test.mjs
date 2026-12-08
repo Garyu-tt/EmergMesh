@@ -396,3 +396,28 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('verifier identifier bounds apply to the whole principal even for historical replay',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const valid={id:'A'+'z'.repeat(95),tenant:'red',grants:[...who('red','a').grants,{kind:G,workspaceId:'B'+'0'.repeat(95)}]};
+ const bad=['','a'.repeat(97),'.a','-a','_a','a/b','a b','a\n','a\r','a\0','a\u2028','é','😀',null,42];
+ const initial={workspaceId:'a',epoch:7,active:true},frozen={workspaceId:'a',epoch:8,active:false};
+ grants.set(ctxA,valid);
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[initial]});
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ close(api);const next=reopen();
+ for(const value of bad){
+  for(const malformed of [{...valid,id:value},{...valid,tenant:value},{...valid,grants:[...valid.grants,{kind:G,workspaceId:value}]}]){
+   grants.set(ctxA,malformed);
+   for(const request of [get(),list,freeze()])assert.deepEqual(await next.handle(ctxA,request),denial);
+   assert.deepEqual(counts(),[1,1]);
+  }
+ }
+ grants.set(ctxA,valid);
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
