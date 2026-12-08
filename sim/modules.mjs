@@ -224,6 +224,17 @@ function runModuleTests(){
   const spoof=[];Object.defineProperty(spoof,"includes",{get(){policyCalls++;return ()=>true}});
   rejectPolicy({...p,[key]:spoof});
  }
+ // Nonempty spoofed membership lists must use their own data, not custom methods.
+ for(const key of Object.keys(p))for(const kind of ["method","getter"])for(const allowed of [false,true]){
+  const list=allowed?[...p[key]]:key==="apiVersions"?[2]:["other"];
+  const spoof=()=>{policyCalls++;return !allowed};
+  Object.defineProperty(list,"includes",kind==="getter"?{get(){policyCalls++;return spoof}}:{value:spoof});
+  const candidate=createRegistry(),before=JSON.stringify(candidate);
+  const result=stage(candidate,m,{...p,[key]:list},e);
+  check("policy "+key+" "+kind+" "+allowed,allowed?
+   result.ok&&candidate.modules.length===1&&candidate.journal.length===1:
+   result.reason==="incompatible_or_permission"&&JSON.stringify(candidate)===before);
+ }
  const policyRev=Proxy.revocable(p,{});policyRev.revoke();
  rejectPolicy(policyRev.proxy);rejectPolicy(new Proxy(p,{get(){policyCalls++;throw Error("get")}}));
  check("null prototype policy",stage(policyRegistry,m,Object.assign(Object.create(null),p),e).ok);
