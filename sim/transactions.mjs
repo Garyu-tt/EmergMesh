@@ -42,7 +42,13 @@ function acknowledge(store,id,revision){
 
 function consume(inbox,event){
  if(!event||typeof event!=="object"||Array.isArray(event))return false;
- const {id,tenant,kind,revision}=event;
+ const fields=Object.create(null);
+ for(const key of ["id","tenant","kind","revision"]){
+  const d=Object.getOwnPropertyDescriptor(event,key);
+  if(!d||!d.enumerable||!Object.hasOwn(d,"value"))return false;
+  fields[key]=d.value;
+ }
+ const {id,tenant,kind,revision}=fields;
  if([id,tenant,kind].some(v=>typeof v!=="string"||!v)||!Number.isSafeInteger(revision)||revision<1)return false;
  const old=inbox.find(x=>x.id===id);
  if(old)return old.revision===revision&&old.tenant===tenant&&old.kind===kind;
@@ -96,6 +102,22 @@ function runFaultTests(){
  for(const [i,event] of invalidEvents.entries())
   check("malformed consumer identity after receipt "+i,!consume(typed,event)&&JSON.stringify(typed)===snapshot);
  check("valid consumer duplicate",consume(typed,valid)&&JSON.stringify(typed)===snapshot);
+ // Receipt identities are serialized own enumerable data, not prototype/accessor values.
+ let reads=0;
+ const badFields=[Object.create(valid)];
+ for(const key of ["id","tenant","kind","revision"]){
+  const inherited=Object.create({[key]:valid[key]});Object.assign(inherited,valid);delete inherited[key];
+  badFields.push(inherited);
+  badFields.push(Object.defineProperty({...valid},key,{enumerable:false}));
+  badFields.push(Object.defineProperty({...valid},key,{get(){reads++;return valid[key]}}));
+ }
+ for(const [i,event] of badFields.entries()){
+  const empty=[];
+  check("non-data receipt before insertion "+i,!consume(empty,event)&&empty.length===0);
+  check("non-data receipt after insertion "+i,!consume(typed,event)&&JSON.stringify(typed)===snapshot);
+ }
+ check("receipt getters not invoked",reads===0);
+ check("null-prototype own receipt accepted",consume([],Object.assign(Object.create(null),valid)));
  return tests;
 }
 
