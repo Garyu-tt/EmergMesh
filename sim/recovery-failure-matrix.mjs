@@ -5,14 +5,14 @@ export function rehearseRecoveryAccess({domains,gateways}, options={}) {
  // Options are a trusted fixture record, but a misspelled option must not silently
  // omit a requested failure scenario. Do not accept inherited or accessor flags.
  if(!options||typeof options!=='object'||(Object.getPrototypeOf(options)!==Object.prototype&&Object.getPrototypeOf(options)!==null))throw Error('invalid_fixture');
- const allowed=new Set(['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures','includeHostPairGatewayFailures','includeHostGatewayPairFailures']);
+ const allowed=new Set(['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures','includeHostPairGatewayFailures','includeHostGatewayPairFailures','includeHostPairDomainFailures']);
  const flags=Object.create(null);
  for(const key of Reflect.ownKeys(options)){
   const descriptor=Object.getOwnPropertyDescriptor(options,key);
   if(!allowed.has(key)||!descriptor||!Object.hasOwn(descriptor,'value')||typeof descriptor.value!=='boolean')throw Error('invalid_fixture');
   flags[key]=descriptor.value;
  }
- const {includeGatewayFailures=false,includeHostGatewayFailures=false,includeHostDomainFailures=false,includeDomainGatewayFailures=false,includeGatewayPairFailures=false,includeDomainPairFailures=false,includeHostPairGatewayFailures=false,includeHostGatewayPairFailures=false}=flags;
+ const {includeGatewayFailures=false,includeHostGatewayFailures=false,includeHostDomainFailures=false,includeDomainGatewayFailures=false,includeGatewayPairFailures=false,includeDomainPairFailures=false,includeHostPairGatewayFailures=false,includeHostGatewayPairFailures=false,includeHostPairDomainFailures=false}=flags;
  if(typeof includeGatewayFailures!=='boolean'||typeof includeHostGatewayFailures!=='boolean'||typeof includeHostDomainFailures!=='boolean'||typeof includeDomainGatewayFailures!=='boolean'||typeof includeGatewayPairFailures!=='boolean'||typeof includeDomainPairFailures!=='boolean')throw Error('invalid_fixture');
  const kinds=new Set(['host','network','power','dns','identity','storage','core','online-vault','other']);
  const validId=x=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(x);
@@ -68,5 +68,7 @@ export function rehearseRecoveryAccess({domains,gateways}, options={}) {
  if(includeHostPairGatewayFailures)for(let i=0;i<hosts.length;i++)for(let j=i+1;j<hosts.length;j++)for(const g of paths)rows.push(evaluate([hosts[i],hosts[j]],g.id));
  // One host and two distinct failed processes: at most 3 x 496 = 1488 rows.
  if(includeHostGatewayPairFailures)for(const host of hosts)for(let i=0;i<paths.length;i++)for(let j=i+1;j<paths.length;j++)rows.push(evaluate([host],undefined,[paths[i].id,paths[j].id]));
+ // Optional two hosts plus one non-host domain: at most 3 x 61 rows.
+ if(includeHostPairDomainFailures)for(let i=0;i<hosts.length;i++)for(let j=i+1;j<hosts.length;j++)for(const domain of otherDomains)rows.push(evaluate([hosts[i],hosts[j],domain]));
  return rows;
 }
