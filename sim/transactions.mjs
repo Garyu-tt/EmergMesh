@@ -45,7 +45,7 @@ function prepare(store,req,apply){
  // Snapshot the required own data fields once, without evaluating accessors.
  let fields;
  try{
-  if(!req||typeof req!=="object")return {ok:false,reason:"invalid"};
+  if(!req||typeof req!=="object"||Array.isArray(req))return {ok:false,reason:"invalid"};
   fields=Object.create(null);
   for(const key of ["id","tenant","actor","kind","expectedRevision","args"]){
    const entry=Object.getOwnPropertyDescriptor(req,key);
@@ -549,6 +549,23 @@ function runFaultTests(){
     if(previous)Object.defineProperty(proto,"toJSON",previous);else delete proto.toJSON;
    }
   }
+ }
+
+ // A JSON request envelope is a record, not an array carrying named properties.
+ {
+  const store=createStore({counter:0});
+  const req={id:"record-envelope",tenant:"t1",actor:"operator",kind:"set",expectedRevision:0,args:{value:1}};
+  let calls=0;
+  const apply=(state,args)=>{calls++;state.counter=args.value;return {ok:true}};
+  const malformed=[Object.assign([],req),Object.assign([0],req),Object.freeze(Object.assign([],req)),new Proxy(Object.assign([],req),{})];
+  const before=JSON.stringify(store);
+  for(const [i,entry] of malformed.entries())
+   check("array envelope rejected before commit "+i,prepare(store,entry,apply).reason==="invalid"&&calls===0&&JSON.stringify(store)===before);
+  check("ordinary record commits",commit(store,prepare(store,req,apply)).ok&&calls===1);
+  const reopened=copy(store),snapshot=JSON.stringify(reopened);
+  for(const [i,entry] of malformed.entries())
+   check("array envelope rejected on replay "+i,prepare(reopened,entry,apply).reason==="invalid"&&calls===1&&JSON.stringify(reopened)===snapshot);
+  check("ordinary record replays",prepare(reopened,req,apply).replayed===true&&calls===1&&JSON.stringify(reopened)===snapshot);
  }
 
  return tests;
