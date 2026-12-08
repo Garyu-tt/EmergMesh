@@ -137,3 +137,15 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks unescaped no-substitution template arguments in import and require',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const prefix of ['import(','require(','import /*a*/ ( /*b*/ ','require // a\n( // b\n ']){
+  for(const spec of ['../sim/model.mjs','../%73im/model.mjs','./helper.test.mjs?cache=1','../lab/fixture.js']){
+   f.source('core/store.mjs',prefix+'`'+spec+'`);');
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  f.source('core/store.mjs',prefix+'`./helper.mjs`);');
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
