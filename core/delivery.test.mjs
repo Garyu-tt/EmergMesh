@@ -113,3 +113,18 @@ test('reservation refuses inconsistent persisted claim or event after INSERT',t=
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
  assert.equal(db.prepare("SELECT count(*) AS n FROM delivery_receipts WHERE id='second'").get().n,0);
 });
+
+for(const action of ['ABORT','FAIL','ROLLBACK'])test(`reservation ${action} rolls back a partially executed trigger`,t=>{
+ const db=fixture(t);
+ const tables=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ const before=tables();
+ db.exec(`CREATE TRIGGER refused AFTER INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN UPDATE outbox SET delivered=1 WHERE id='second'; SELECT RAISE(${action}, 'synthetic refusal'); END`);
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/synthetic refusal/);
+ assert.deepEqual(tables(),before);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK; DROP TRIGGER refused');
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
