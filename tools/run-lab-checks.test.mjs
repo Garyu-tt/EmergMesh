@@ -18,7 +18,7 @@ test('local lab runner includes every gate and reports success only at the end',
    'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],
   ['tools/verify-workspace-walkthrough.mjs'],
   ['tools/verify-lab-recovery.mjs'],
-  ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs']
+  ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs']
  ]);
  assert.equal(logs.at(-1),'PASS: all 7 offline gates');
 });
@@ -221,4 +221,17 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+// A P0 shape-test failure is still an offline candidate evidence failure;
+// it must never turn into a real-session or deployment decision.
+test('P0 receipt regression failure blocks offline acceptance',()=>{
+ const calls=[],errors=[];let report;
+ const code=runAcceptance({runStage:args=>{calls.push(args);return {status:args.includes('tools/check-p0-session-receipt.test.mjs')?1:0}},log:()=>{},error:s=>errors.push(s),report:r=>{report=r}});
+ assert.equal(code,1);
+ assert.equal(calls.length,7);
+ assert.equal(report.stages.at(-1).name,'candidate evidence');
+ assert.equal(report.stages.at(-1).status,'fail');
+ assert.equal(report.stages.at(-1).failureKind,'exit');
+ assert.match(errors[0],/^FAILED: candidate evidence/);
 });
