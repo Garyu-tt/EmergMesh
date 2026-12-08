@@ -166,3 +166,52 @@ test('delivery postconditions reject invalid UTF-8 TEXT aliases of replacement c
  assert.deepEqual(finishDelivery(db,verify,input,alias,digest),{ok:true,replayed:true});
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('completion refuses NUL-suffixed persisted consumer and digest identities',t=>{
+ const db=fixture(t);
+ const snapshot=()=>db.prepare("SELECT hex(consumer) AS consumer,hex(receipt_digest) AS digest FROM delivery_receipts WHERE id='first'").get();
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ db.exec("UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id='first'");
+ let before=snapshot(),calls=0;
+ const check=()=>{calls++;return true};
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected);
+ assert.equal(calls,0);
+ assert.deepEqual(snapshot(),before);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='first'").get().delivered,0);
+ db.exec("UPDATE delivery_receipts SET consumer='worker' WHERE id='first'");
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+ db.exec("UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id='first'");
+ before=snapshot();
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ db.exec("UPDATE delivery_receipts SET consumer='worker',receipt_digest=receipt_digest||char(0)||'suffix' WHERE id='first'");
+ before=snapshot();
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:false,reason:'receipt_conflict'});
+ assert.deepEqual(snapshot(),before);
+ db.prepare("UPDATE delivery_receipts SET receipt_digest=? WHERE id='first'").run(digest);
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,3);
+});
+
+
+test('completion refuses malformed UTF-8 stored claimant before verification',t=>{
+ const db=fixture(t);
+ for(const delivered of [0,1])for(const bytes of ['80','FF','EDA080']){
+  db.exec("DELETE FROM delivery_receipts; UPDATE outbox SET delivered=0");
+  const consumer=bytes==='EDA080'? '\ufffd\ufffd\ufffd':'\ufffd';
+  let calls=0;const check=()=>{calls++;return true};
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  if(delivered)assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  db.exec(`UPDATE delivery_receipts SET consumer=CAST(X'${bytes}' AS TEXT) WHERE id='first'`);
+  const snapshot=()=>[db.prepare('SELECT hex(id),hex(consumer),hex(receipt_digest) FROM delivery_receipts ORDER BY id').all(),db.prepare('SELECT * FROM outbox ORDER BY id').all()];
+  const before=snapshot();
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),rejected);
+  assert.equal(calls,0);assert.deepEqual(snapshot(),before);
+  db.prepare("UPDATE delivery_receipts SET consumer=? WHERE id='first'").run(consumer);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:!!delivered});
+  assert.equal(calls,1);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ }
+});
