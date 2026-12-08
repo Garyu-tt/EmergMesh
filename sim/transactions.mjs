@@ -27,6 +27,15 @@ function canonical(v){
  throw Error("non_json_value")
 }
 
+// Plans returned by prepare are immutable in memory; serialized or forged plans are not authenticated.
+function freezePlan(value){
+ if(value!==null&&typeof value==="object"){
+  for(const child of Object.values(value))freezePlan(child);
+  Object.freeze(value);
+ }
+ return value;
+}
+
 function prepare(store,req,apply){
  // Snapshot the required own data fields once, without evaluating accessors.
  let fields;
@@ -48,7 +57,7 @@ function prepare(store,req,apply){
  const baseRevision=store.revision;
  const state=copy(store.state);let output,detachedState;
  try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};const status=Object.getOwnPropertyDescriptor(output,"ok");if(!status||!Object.hasOwn(status,"value")||status.value!==true)return {ok:false,reason:"rejected"};output=JSON.parse(canonical(output));detachedState=JSON.parse(canonical(state))}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:detachedState,result:output}
+ return freezePlan({ok:true,baseRevision,id,fingerprint,tenant,kind,state:detachedState,result:output})
 }
 
 function commit(store,p,fault="none"){
@@ -411,6 +420,23 @@ function runFaultTests(){
  check('initial canonical snapshot is isolated',isolated.state.z[0]===1&&isolated.state.a.x==='ok'&&isolated.revision===0&&!isolated.operations.length&&!isolated.outbox.length);
 
  }
+ {
+  // Prepared plans are detached immutable in-memory artifacts, not an authentication boundary.
+  const store=createStore({nested:{items:[0]}});
+  const req=request("immutable-plan","test",{},0);
+  const plan=prepare(store,req,state=>{state.nested.items[0]=1;return {ok:true,nested:{count:1}}});
+  check("prepared plan exists",plan.ok);
+  check("plan identity cannot be reassigned",!Reflect.set(plan,"id","other")&&!Reflect.set(plan,"tenant","other")&&!Reflect.set(plan,"baseRevision",9));
+  check("prepared state cannot be reassigned",!Reflect.set(plan.state.nested.items,"0",99)&&!Reflect.set(plan.state.nested,"items",[]));
+  check("prepared result cannot be reassigned",!Reflect.set(plan.result.nested,"count",99)&&!Reflect.deleteProperty(plan.result,"ok"));
+  check("plan cannot acquire new fields",!Reflect.set(plan,"extra",true));
+  const done=commit(store,plan);
+  check("immutable plan commits original identity and values",done.ok&&store.state.nested.items[0]===1&&store.operations[0].id===req.id&&done.result.nested.count===1);
+  done.result.nested.count=8;
+  check("returned result stays mutable and detached",done.result.nested.count===8&&prepare(store,req,()=>{throw Error("unexpected transition")}).result.nested.count===1);
+  check("frozen plan still replays after recovery",commit(copy(store),plan).replayed===true);
+ }
+
  return tests;
 }
 
