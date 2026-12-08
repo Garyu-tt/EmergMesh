@@ -433,3 +433,32 @@ test('a delayed thaw does not activate a workspace after a different thaw and re
  assert.deepEqual(counts(),[4,4]);
  assert.deepEqual(outboxKinds(),[F,T,F,T]);
 });
+
+test('overlapping same-actor request IDs cannot target two independent workspaces',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ const principal={...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]};
+ const first=freeze('a','collision'),other=freeze('c','collision');
+ const a={workspaceId:'a',epoch:7,active:true},c={workspaceId:'c',epoch:8,active:false};
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,first);
+ try{
+  grants.set(ctxA,principal);
+  assert.deepEqual(await second.handle(ctxA,other),{ok:true,replayed:false,workspace:c});
+ }finally{release(principal)}
+ assert.deepEqual(await pending,conflict);
+ assert.deepEqual(await api.handle(ctxA,get('a')),{ok:true,workspace:a});
+ assert.deepEqual(counts(),[1,1]);
+ close(second);close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,first),conflict);
+ assert.deepEqual(await restored.handle(ctxA,other),{ok:true,replayed:true,workspace:c});
+ assert.deepEqual(await restored.handle(ctxA,get('a')),{ok:true,workspace:a});
+ assert.deepEqual(await restored.handle(ctxA,get('c')),{ok:true,workspace:c});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ assert.deepEqual(await restored.handle(ctxA,{...first,requestId:'new-id'}),{ok:true,replayed:false,workspace:{...a,epoch:8,active:false}});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+});
