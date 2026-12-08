@@ -25,8 +25,11 @@ function decodeEvent(input){
  return isDeliveryId(e.id)&&isDeliveryId(e.tenant)&&isDeliveryId(e.kind)&&Number.isSafeInteger(e.revision)&&e.revision>0?e:null;
 }
 function eventRow(db,e){
- return db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox WHERE id=? AND tenant=? AND kind=? AND revision=?')
+ const row=db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox WHERE id=? AND tenant=? AND kind=? AND revision=?')
   .get(e.id,e.tenant,e.kind,e.revision);
+ // Recheck the flag within the delivery transaction, not only at open.
+ if(row&&row.delivered!==0&&row.delivered!==1)throw Error('invalid_outbox_delivery_flag');
+ return row;
 }
 function claimRow(db,id){
  return db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(id);
