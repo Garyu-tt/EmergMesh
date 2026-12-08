@@ -58,7 +58,7 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
+ if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<=0)return false;
  const old=inbox.find(x=>x.id===event.id);
  if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
  inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
@@ -194,6 +194,17 @@ function runFaultTests(){
   first.kind="changed";
   check("consumer keeps detached receipt identity",consume(receipts,{id:"a",tenant:"t1",kind:"move",revision:1})&&JSON.stringify(receipts)===receiptSnapshot);
   check("consumer accepts repeat of later event",consume(receipts,second)&&JSON.stringify(receipts)===receiptSnapshot);
+  // Malformed first deliveries must not reserve a receipt or poison a later valid delivery.
+  const invalidReceipt={id:"fresh",tenant:"t1",kind:"move",revision:3};
+  for(const field of ["id","tenant","kind"]){
+   for(const value of [undefined,null,"",0,1,true,{},[]]){
+    check("consumer refuses "+field+" type "+String(value),!consume(receipts,{...invalidReceipt,[field]:value})&&JSON.stringify(receipts)===receiptSnapshot);
+   }
+  }
+  for(const revision of [0,-1,Number.MIN_SAFE_INTEGER,"3"]){
+   check("consumer refuses nonpositive or nonnumeric revision "+revision,!consume(receipts,{...invalidReceipt,revision})&&JSON.stringify(receipts)===receiptSnapshot);
+  }
+  check("valid first delivery still succeeds",consume(receipts,invalidReceipt)&&receipts.length===3&&Object.keys(invalidReceipt).every(k=>receipts[2][k]===invalidReceipt[k])&&consume(receipts,invalidReceipt)&&receipts.length===3);
  }
 
  // The transition consumes the same canonical JSON data that was fingerprinted.
