@@ -12,6 +12,8 @@ function isRecordList(items){
 
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
+ if(s===null||typeof s!=="object"||Array.isArray(s))return no("invalid_local_state");
+ if(req===null||typeof req!=="object"||Array.isArray(req))return no("local_auth_or_core");
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  if(typeof req.vm!=="string"||!req.vm||!Number.isSafeInteger(req.epoch)||req.epoch<0||typeof s.node!=="string"||!s.node)return no("ownership");
  if(!isRecordList(s.workspaces)||!isRecordList(s.journal))return no("invalid_local_state");
@@ -146,6 +148,15 @@ function runAutonomyTests(){
     check("malformed trailing record refused / "+field+" / "+action,!result.ok&&result.reason==="invalid_local_state"&&JSON.stringify(state)===before);
    }
   }
+ }
+ // Top-level records must be present and must not be arrays or primitives.
+ for(const bad of [null,undefined,1,true,"state",[],Object.assign([],localState())]){
+  const before=JSON.stringify(bad),result=localAction(bad,r);
+  check("invalid top-level state refused",!result.ok&&result.reason==="invalid_local_state"&&JSON.stringify(bad)===before);
+ }
+ for(const bad of [null,undefined,1,true,"request",[],Object.assign([],r),Object.assign(()=>{},r)]){
+  const state=localState(),before=JSON.stringify(state),result=localAction(state,bad);
+  check("invalid top-level request refused",!result.ok&&result.reason==="local_auth_or_core"&&JSON.stringify(state)===before);
  }
  return tests;
 }
