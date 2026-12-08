@@ -2,7 +2,16 @@ function createAccessState(){
 return {devices:[{id:"vm-1",tenant:"t1",kind:"workspace",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"laptop-1",tenant:"t1",kind:"corporate",owner:"u1",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]},{id:"personal-1",tenant:"t1",kind:"personal",owner:"u1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"agent-vm",tenant:"t1",kind:"agent_workspace",owner:"a1",epoch:1,online:true,capabilities:["diagnose","screen","input"]},{id:"vm-2",tenant:"t2",kind:"workspace",owner:"u2",epoch:1,online:true,capabilities:["diagnose","repair","screen","input"]}],grants:[],sessions:[],journal:[]}}
 
 // A scope is a list of exact values, never a substring or a custom includes method.
-function scopeHas(scope,value){return Array.isArray(scope)&&Array.prototype.includes.call(scope,value)}
+function scopeHas(scope,value){
+ if(!Array.isArray(scope))return false;
+ let found=false;
+ for(let i=0;i<scope.length;i++){
+  const entry=Object.getOwnPropertyDescriptor(scope,String(i));
+  if(!entry||!Object.hasOwn(entry,"value"))return false;
+  if(entry.value===value)found=true;
+ }
+ return found
+}
 
 function issueGrant(s,issuer,g,now){
 const d=s.devices.find(x=>x.id===g?.target);
@@ -54,6 +63,16 @@ const s=createAccessState(),issuer={valid:true,tenant:"t1",canDelegate:true,targ
 for(const bad of ["vm-1-other",{includes:()=>true},42,null])check("malformed delegation target refused",!issueGrant(s,{...issuer,targets:bad},g,10));
 for(const bad of ["diagnose screen input repair extra",{includes:()=>true},42,null])check("malformed delegation actions refused",!issueGrant(s,{...issuer,actions:bad},g,10));
 check("malformed delegation creates no grants",s.grants.length===0);
+let scopeGetterCalls=0;
+const getterScope=["vm-1"];Object.defineProperty(getterScope,"0",{get(){scopeGetterCalls++;return "vm-1"}});
+const inheritedScope=Array(1);Object.setPrototypeOf(inheritedScope,Object.assign(Object.create(Array.prototype),{"0":"vm-1"}));
+const lateGetter=["vm-1","other"];Object.defineProperty(lateGetter,"1",{get(){scopeGetterCalls++;return "other"}});
+for(const targets of [getterScope,inheritedScope,lateGetter,["vm-1",,]])check("malformed authority target scope refused",!issueGrant(s,{...issuer,targets},g,10));
+const actionGetter=["diagnose"];Object.defineProperty(actionGetter,"0",{get(){scopeGetterCalls++;return "diagnose"}});
+for(const actions of [actionGetter,["diagnose",,]])check("malformed authority action scope refused",!issueGrant(s,{...issuer,actions},{...g,actions:["diagnose"]},10));
+check("authority getters never invoked",scopeGetterCalls===0);
+check("invalid authority scopes create no grants",s.grants.length===0);
+
 const limited={...issuer,actions:["diagnose"]};
 const denied={...g,id:"snapshot-denied",actions:["repair"]};
 denied.actions.every=()=>true;
