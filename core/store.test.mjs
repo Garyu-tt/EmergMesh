@@ -966,6 +966,36 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(r.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
   assert.deepEqual(r.pending(),[]);
  });
+ test('live invalid delivery flags cannot reserve or verify a receipt',t=>{
+  const path=fixture(t);let calls=0;
+  const s=new ControlStore(path,{...handlers,verifyReceipt:e=>{calls++;return handlers.verifyReceipt(e)}});
+  cleanup.get(t).push(s);
+  assert.equal(s.execute(actor,req()).ok,true);
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA ignore_check_constraints=ON');
+   const set=flag=>db.prepare('UPDATE outbox SET delivered=? WHERE id=?').run(flag,event.id);
+   const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+   const invalid=[-1,2,0.5,Buffer.from([0]),'bad'];
+   for(const flag of invalid){
+    set(flag);const before=rows();
+    assert.throws(()=>s.reserveDelivery(event,'worker'),/invalid_outbox_delivery_flag/);
+    assert.deepEqual(rows(),before);
+   }
+   set(0);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   for(const flag of invalid){
+    set(flag);const before=rows();
+    assert.throws(()=>s.reserveDelivery(event,'worker'),/invalid_outbox_delivery_flag/);
+    assert.throws(()=>s.finishDelivery(event,'worker',receipt),/invalid_outbox_delivery_flag/);
+    assert.deepEqual(rows(),before);assert.equal(calls,0);
+   }
+   set(0);
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   assert.equal(calls,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+  }finally{db.close()}
+ });
  test('wrong scope, unverified, no claim and wrong worker cannot mark delivered',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());
   assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
