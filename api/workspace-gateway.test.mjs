@@ -396,3 +396,34 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('grant array indices must be enumerable own data even on historical replay',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const valid=who('red','a'),list={version:1,kind:'workspace.list'};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ close(api);const current=reopen();
+ let reads=0;
+ for(const index of [0,1,255]){
+  const dense=Array(256).fill(valid.grants[0]);dense[index]=valid.grants[1];
+  const getter=[...dense],hidden=[...dense],inherited=[...dense];
+  Object.defineProperty(getter,String(index),{enumerable:true,get(){reads++;return dense[index]}});
+  Object.defineProperty(hidden,String(index),{enumerable:false,value:dense[index]});
+  delete inherited[index];
+  const proto=Object.create(Array.prototype);
+  Object.defineProperty(proto,String(index),{value:dense[index]});
+  Object.setPrototypeOf(inherited,proto);
+  for(const malformed of [getter,hidden,inherited]){
+   grants.set(ctxA,{...valid,grants:malformed});
+   for(const request of [get(),list,freeze()])assert.deepEqual(await current.handle(ctxA,request),denial);
+   assert.deepEqual(counts(),[1,1]);
+   assert.deepEqual(outboxKinds(),[F]);
+  }
+  assert.equal(reads,0);
+  grants.set(ctxA,{...valid,grants:Object.freeze(dense)});
+  assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:frozen});
+  assert.deepEqual(await current.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+  assert.deepEqual(await current.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+  assert.deepEqual(counts(),[1,1]);
+ }
+});
