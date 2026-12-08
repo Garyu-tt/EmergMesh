@@ -479,6 +479,24 @@ function runFaultTests(){
   refuse();
   check("plain record receipt replay",consume(receipts,event)&&receipts.length===1);
  }
+
+ {
+  // A recovered receipt must use exact, opaque identity fields, with no normalization.
+  const receipts=[], ids=["é","e\u0301","a\u0000b","a","\ud800","\udc00","__proto__","constructor"];
+  const events=ids.map(id=>Object.assign(Object.create(null),{id,tenant:"t\u0000x",kind:"move",revision:Number.MAX_SAFE_INTEGER}));
+  for(const event of events)
+   check("opaque receipt accepted "+JSON.stringify(event.id),consume(receipts,event));
+  check("opaque receipts remain distinct",receipts.length===ids.length&&receipts.every((r,i)=>r.id===ids[i]&&r.revision===Number.MAX_SAFE_INTEGER));
+  const recovered=copy(receipts), snapshot=JSON.stringify(recovered);
+  for(const event of events){
+   check("recovered exact receipt replay "+JSON.stringify(event.id),consume(recovered,event)&&JSON.stringify(recovered)===snapshot);
+   for(const patch of [{revision:0},{revision:-0},{revision:Number.MAX_SAFE_INTEGER+1},{revision:"9007199254740991"},{revision:1},{tenant:"tx"},{kind:"MOVE"},{kind:null}]){
+    check("recovered opaque receipt refuses mutation "+JSON.stringify([event.id,patch]),!consume(recovered,{...event,...patch})&&JSON.stringify(recovered)===snapshot);
+   }
+  }
+  const later={id:"later",tenant:"t\u0000x",kind:"move",revision:1};
+  check("valid new receipt after recovered refusals",consume(recovered,later)&&recovered.length===ids.length+1&&consume(recovered,later)&&recovered.length===ids.length+1&&JSON.stringify(receipts)===snapshot);
+ }
  return tests;
 }
 
