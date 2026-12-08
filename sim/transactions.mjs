@@ -28,12 +28,24 @@ function canonical(v){
 }
 
 function prepare(store,req,apply){
- if(!req||typeof req.id!=="string"||!req.id||typeof req.tenant!=="string"||!req.tenant||typeof req.actor!=="string"||!req.actor||typeof req.kind!=="string"||!req.kind||!Number.isSafeInteger(req.expectedRevision))return {ok:false,reason:"invalid"};
- let fingerprint,args;try{const encoded=canonical({tenant:req.tenant,actor:req.actor,kind:req.kind,args:req.args});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
- const prior=store.operations.find(x=>x.id===req.id);
+ // Read the request envelope once, without invoking ordinary property getters.
+ let id,tenant,actor,kind,expectedRevision,payload;
+ try{
+  if(!req||Object.getPrototypeOf(req)!==Object.prototype)return {ok:false,reason:"invalid"};
+  const field=key=>{
+   const d=Object.getOwnPropertyDescriptor(req,key);
+   if(!d||!d.enumerable||!Object.hasOwn(d,"value"))throw Error("invalid_request_field");
+   return d.value;
+  };
+  id=field("id");tenant=field("tenant");actor=field("actor");kind=field("kind");
+  expectedRevision=field("expectedRevision");payload=field("args");
+ }catch{return {ok:false,reason:"invalid"}}
+ if(typeof id!=="string"||!id||typeof tenant!=="string"||!tenant||typeof actor!=="string"||!actor||typeof kind!=="string"||!kind||!Number.isSafeInteger(expectedRevision))return {ok:false,reason:"invalid"};
+ let fingerprint,args;try{const encoded=canonical({tenant,actor,kind,args:payload});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
+ const prior=store.operations.find(x=>x.id===id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
- if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
- const baseRevision=store.revision,id=req.id,tenant=req.tenant,kind=req.kind;
+ if(expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ const baseRevision=store.revision;
  const state=copy(store.state);let output;
  try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
  return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
@@ -295,6 +307,33 @@ function runFaultTests(){
   const restored=copy(store);
   check("last safe revision replays after restart",prepare(restored,last,()=>{throw Error("unexpected transition")}).replayed===true&&commit(restored,plan).replayed===true&&JSON.stringify(restored)===snapshot);
   check("last safe revision remains deliverable",consume([],restored.outbox[0])&&acknowledge(restored,last.id,Number.MAX_SAFE_INTEGER));
+ }
+
+ {
+  // Request envelope fields must be own enumerable data, not executable accessors.
+  const store=createStore({counter:0});
+  const original=request("envelope-data","increment",{delta:1},0);
+  const fields=["id","tenant","actor","kind","expectedRevision","args"];
+  let reads=0,calls=0;
+  const bump=(state,args)=>{calls++;return {ok:true,count:state.counter+=args.delta}};
+  const malformed=[];
+  for(const key of fields){
+   const getter={...original};
+   Object.defineProperty(getter,key,{enumerable:true,get(){reads++;return original[key]}});
+   malformed.push(["getter "+key,getter]);
+   const hidden={...original};Object.defineProperty(hidden,key,{enumerable:false});
+   malformed.push(["hidden "+key,hidden]);
+   const missing={...original};delete missing[key];malformed.push(["missing "+key,missing]);
+   const inherited=Object.create({[key]:original[key]});Object.assign(inherited,missing);
+   malformed.push(["inherited "+key,inherited]);
+  }
+  const empty=JSON.stringify(store);
+  for(const [name,req] of malformed)check("fresh envelope refuses "+name,prepare(store,req,bump).reason==="invalid");
+  check("malformed envelope has no effects",reads===0&&calls===0&&JSON.stringify(store)===empty);
+  check("ordinary envelope commits",commit(store,prepare(store,original,bump)).ok&&store.state.counter===1);
+  const saved=JSON.stringify(store);
+  for(const [name,req] of malformed)check("historical envelope refuses "+name,prepare(store,req,bump).reason==="invalid");
+  check("ordinary envelope replays with no effects",prepare(store,original,bump).replayed===true&&reads===0&&calls===1&&JSON.stringify(store)===saved);
  }
  return tests;
 }
