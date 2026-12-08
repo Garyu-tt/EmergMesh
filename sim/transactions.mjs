@@ -41,7 +41,7 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
+ if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<=0)return false;
  const old=inbox.find(x=>x.id===event.id);
  if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
  inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
@@ -81,6 +81,16 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // Consumer accepts only the identity and positive revision produced by commit().
+ const validated=[], valid={id:"valid",tenant:"t1",kind:"move",revision:1};
+ check("consumer accepts first valid event",consume(validated,valid));
+ const stable=JSON.stringify(validated);
+ for(const [key,value] of [["id",null],["id",1],["id",{}],["id",""],["tenant",null],["tenant",true],["tenant",{}],["tenant",""],["kind",undefined],["kind",null],["kind",1],["kind",{}],["kind",""],["revision",-1],["revision",0],["revision",1.5],["revision",NaN],["revision",Infinity],["revision",Number.MAX_SAFE_INTEGER+1],["revision","1"]]){
+  check("consumer refuses malformed "+key+" ("+String(value)+")",!consume(validated,{...valid,id:"new",[key]:value})&&JSON.stringify(validated)===stable);
+ }
+ check("consumer accepts valid event after malformed deliveries",consume(validated,{...valid,id:"new",revision:Number.MAX_SAFE_INTEGER})&&validated.length===2);
+ check("consumer replays valid event unchanged",consume(validated,valid)&&validated.length===2);
  return tests;
 }
 
