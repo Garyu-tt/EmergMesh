@@ -13,7 +13,7 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs||typeof costs!=="object"||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ if(!costs||typeof costs!=="object"||Array.isArray(costs)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
  const fields=["ok","knownCents","complete"].map(k=>Object.getOwnPropertyDescriptor(costs,k));
  if(fields.some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false};
  const [ok,knownCents,complete]=fields.map(d=>d.value);
@@ -58,6 +58,11 @@ function runEconomyTests(){
   check("summary nonboolean completeness refused",economics({...l,complete:value},20000,4).ok===false);
  }
  check("summary never invokes getters",summaryReads===0);
+ for(const complete of [true,false]){
+  const arraySummary=Object.assign([],l,{complete});
+  check("array summary refused",economics(arraySummary,20000,4).ok===false);
+  check("ordinary summary accepted",economics({...l,complete},20000,4).ok===true);
+ }
  const frozen=Object.freeze(Object.assign(Object.create(null),l));
  check("frozen null-prototype summary accepted",economics(frozen,20000,4).marginCents===8000);
  check("explicit incomplete summary hides economics",economics({...l,complete:false},20000,4).marginCents===null);
