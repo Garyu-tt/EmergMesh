@@ -52,7 +52,7 @@ function recommendPlacement(work,candidates,policy){
  }
  const running=ownData(work,"running"),current=ownData(work,"current");
  // Explicit running evidence must be typed; a running session must name its current node.
- if((running!==undefined&&typeof running!=="boolean")||(running===true&&(typeof current!=="string"||!current)))return {ok:false,reason:"invalid"};
+ if((Object.hasOwn(work,"running")&&typeof running!=="boolean")||(running===true&&(typeof current!=="string"||!current)))return {ok:false,reason:"invalid"};
  // A node identity must name one evidence record, even if one record is ineligible.
  const seen=new Set(), records=[];
  for(let i=0;i<candidates.length;i++){
@@ -391,6 +391,18 @@ function runEconomyTests(){
  }
  for(const current of [undefined,null,"",0,1,true,{},[]]){
   for(const order of [[n,b],[b,n]])check("running session without exact current identity refused",recommendPlacement({...w,running:true,current},order,p).reason==="invalid");
+ }
+ // Absence is optional; an explicitly supplied undefined flag is malformed.
+ for(const order of [[n,b],[b,n]]){
+  const absent={...w};delete absent.running;delete absent.current;
+  check("absent running flag permits placement",recommendPlacement(absent,order,p).node==="b");
+  for(const descriptor of [{value:undefined,enumerable:true},{value:undefined,enumerable:false}]){
+   const bad=Object.assign(Object.create(null),absent);
+   Object.defineProperty(bad,"running",descriptor);
+   check("own undefined running refused",recommendPlacement(Object.freeze(bad),order,p).reason==="invalid");
+  }
+  check("inherited running remains absent",recommendPlacement(Object.assign(Object.create({running:undefined}),absent),order,p).node==="b");
+  check("explicit false permits placement",recommendPlacement({...absent,running:false},order,p).node==="b");
  }
  check("missing current while running refused",recommendPlacement({...w,running:true},[n,b],p).reason==="invalid");
  check("known running session preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
