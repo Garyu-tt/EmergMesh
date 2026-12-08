@@ -33,6 +33,7 @@ function prepare(store,req,apply){
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ if(store.revision===Number.MAX_SAFE_INTEGER)return {ok:false,reason:"revision_exhausted"};
  const baseRevision=store.revision,id=req.id,tenant=req.tenant,kind=req.kind;
  const state=copy(store.state);let output;
  try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
@@ -41,9 +42,11 @@ function prepare(store,req,apply){
 
 function commit(store,p,fault="none"){
  if(!p?.ok||p.replayed)return {ok:false,reason:"invalid_plan"};
+ if(fault!=="none"&&fault!=="before_commit"&&fault!=="after_commit")return {ok:false,reason:"invalid_fault_mode"};
  const prior=store.operations.find(x=>x.id===p.id);
  if(prior)return prior.fingerprint===p.fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(p.baseRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ if(store.revision===Number.MAX_SAFE_INTEGER)return {ok:false,reason:"revision_exhausted"};
  if(fault==="before_commit")return {ok:false,reason:"crash_before_commit"};
  const revision=store.revision+1;
  const next={revision,state:copy(p.state),operations:[...store.operations,{id:p.id,fingerprint:p.fingerprint,result:copy(p.result),revision}],outbox:[...store.outbox,{id:p.id,tenant:p.tenant,kind:p.kind,revision,delivered:false}]};
@@ -277,6 +280,47 @@ function runFaultTests(){
   const snapshot=copy(store);
   check("original request replays without transition",prepare(store,original,()=>{throw Error("unexpected transition")}).replayed===true);
   check("mutated request does not alias original operation",prepare(store,req,()=>{throw Error("unexpected transition")}).reason==="revision_conflict"&&JSON.stringify(store)===JSON.stringify(snapshot));
+ }
+ {
+ const probe=createStore({counter:0}),planned=prepare(probe,request("probe","test",{},0),state=>{state.counter++;return {ok:true}});
+ const untouched=copy(probe);
+ for(const fault of ["before-commit","after_comit","",null,false,0,{},[]]){
+  check("invalid simulated fault mode refused "+tests.length,commit(probe,planned,fault).reason==="invalid_fault_mode"&&canonical(probe)===canonical(untouched));
+ }
+ check("valid retry after invalid fault mode",commit(probe,planned).ok&&probe.revision===1&&probe.state.counter===1&&probe.operations.length===1&&probe.outbox.length===1);
+ check("invalid fault mode cannot be treated as successful replay",commit(probe,planned,"unknown").reason==="invalid_fault_mode"&&probe.revision===1);
+
+ }
+ {
+ const exhausted=createStore({counter:0});exhausted.revision=Number.MAX_SAFE_INTEGER-1;
+ let applied=0;
+ const last=request("last-revision","test",{},exhausted.revision);
+ const increment=state=>{applied++;state.counter++;return {ok:true,counter:state.counter}};
+ const lastPlan=prepare(exhausted,last,increment);
+ check("last safe revision can be prepared",lastPlan.ok&&applied===1);
+ check("last safe revision can commit",commit(exhausted,lastPlan).revision===Number.MAX_SAFE_INTEGER);
+ const before=JSON.stringify(exhausted);
+ const next=request("overflow","test",{},exhausted.revision);
+ check("exhausted revision refuses prepare before handler",prepare(exhausted,next,increment).reason==="revision_exhausted"&&applied===1);
+ check("exhausted revision refuses commit even with a matching plan",commit(exhausted,{...lastPlan,id:next.id,baseRevision:exhausted.revision}).reason==="revision_exhausted");
+ check("historical prepare replays at exhaustion",prepare(exhausted,last,increment).replayed===true&&applied===1);
+ check("historical commit replays at exhaustion",commit(exhausted,lastPlan).replayed===true);
+ check("changed historical request still conflicts at exhaustion",prepare(exhausted,{...last,args:{other:true}},increment).reason==="id_conflict");
+ check("exhaustion leaves all simulated durable fields unchanged",JSON.stringify(exhausted)===before);
+
+ }
+
+ // Revision limit, lost response, and receipt identity must agree across a restart.
+ {
+  const edge=createStore({counter:0});edge.revision=Number.MAX_SAFE_INTEGER-1;
+  const req=request("last-receipt","test",{},edge.revision);
+  const plan=prepare(edge,req,state=>({ok:true,count:++state.counter}));
+  check("last revision survives a lost response",commit(edge,plan,"after_commit").reason==="response_lost");
+  const restored=copy(edge), inbox=[], event=restored.outbox[0];
+  check("last safe outbox revision accepted and deduplicated",event.revision===Number.MAX_SAFE_INTEGER&&consume(inbox,event)&&consume(inbox,event)&&inbox.length===1);
+  check("unsafe successor cannot change receipt",!consume(inbox,{...event,revision:event.revision+1})&&inbox.length===1);
+  check("last revision can be acknowledged",acknowledge(restored,event.id,event.revision)&&restored.outbox[0].delivered);
+  check("last revision replays original result",prepare(restored,req,()=>{throw Error("unexpected transition")}).result.count===1&&restored.outbox.length===1);
  }
  return tests;
 }
