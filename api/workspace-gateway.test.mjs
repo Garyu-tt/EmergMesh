@@ -15,14 +15,14 @@ const ctxA=Object.freeze({}),ctxB=Object.freeze({}),viewer=Object.freeze({});
 function who(tenant,workspaceId,kind=[G,F]){
  return {id:'operator',tenant,grants:kind.map(kind=>({kind,workspaceId}))};
 }
-function setup(t,initialEpoch=7){
+function setup(t,initialEpoch=7,onVerify=()=>{}){
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-'));const path=join(dir,'db');
  const grants=new Map([[ctxA,who('red','a')],[ctxB,who('blue','b')],[viewer,who('red','a',[G])]]);
  const cfg={initial:{workspaces:{
   a:{tenant:'red',active:true,epoch:initialEpoch,owner:'host-a',secretRef:'fixture-only'},
   b:{tenant:'blue',active:true,epoch:7,owner:'host-b'},
   c:{tenant:'red',active:true,epoch:7}
- }},verifyPrincipal:async c=>grants.get(c)};
+ }},verifyPrincipal:async c=>{onVerify();return grants.get(c)}};
  const instances=new Set();
  const reopen=()=>{const api=openWorkspaceGateway(path,cfg);instances.add(api);return api};
  const close=api=>{instances.delete(api);api.close()};
@@ -395,4 +395,31 @@ test('closing a gateway during identity verification prevents a late write even 
  const final=reopen();
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
+});
+
+test('gateway refuses malformed epochs before verification and accepts safe integer boundaries',async t=>{
+ let verifies=0,coercions=0;
+ const {api,grants,counts,outboxKinds,close,reopen}=setup(t,0,()=>{verifies++});
+ const T='workspace.thaw';
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ const invalidEpochs=[undefined,null,false,true,'0','7',-1,0.5,NaN,Infinity,-Infinity,
+  Number.MAX_SAFE_INTEGER+1,0n,Symbol('epoch'),new Number(0),{valueOf(){coercions++;return 0}}];
+ for(const kind of [F,T])for(const expectedEpoch of invalidEpochs)
+  assert.deepEqual(await api.handle(ctxA,{...freeze('a','epoch-boundary',expectedEpoch),kind}),invalid);
+ assert.equal(verifies,0);assert.equal(coercions,0);assert.deepEqual(counts(),[0,0]);
+ const f=freeze('a','epoch-freeze',0);
+ const thaw={...freeze('a','epoch-thaw',1),kind:T};
+ const frozen={workspaceId:'a',epoch:1,active:false},active={workspaceId:'a',epoch:2,active:true};
+ assert.deepEqual(await api.handle(ctxA,f),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,f),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:active});
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+ for(const kind of [F,T])
+  assert.deepEqual(await api.handle(ctxA,{...freeze('a','epoch-max',Number.MAX_SAFE_INTEGER),kind}),conflict);
+ assert.equal(verifies,6);assert.deepEqual(counts(),[2,2]);assert.deepEqual(outboxKinds(),[F,T]);
+ close(api);const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,f),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);assert.deepEqual(outboxKinds(),[F,T]);
 });
