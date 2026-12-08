@@ -348,3 +348,25 @@ test('all recovery failure options compose at maximum fixture size with exact in
  assert.equal(expected.size,0);
  assert.deepEqual(rehearseRecoveryAccess({domains:domains.slice().reverse(),gateways:gateways.slice().reverse()},options),rows);
 });
+
+test('each of the 128 recovery option subsets selects exactly its own ordered scenario families',()=>{
+ const f=fixture();f.domains.push({id:'power',kind:'power'});
+ f.gateways[1].dependencies.push('power');
+ const names=['includeGatewayFailures','includeHostGatewayFailures','includeHostDomainFailures','includeDomainGatewayFailures','includeGatewayPairFailures','includeDomainPairFailures','includeHostPairGatewayFailures'];
+ const baseline=rehearseRecoveryAccess(f);
+ const families=names.map(name=>{
+  const rows=rehearseRecoveryAccess(f,{[name]:true});
+  assert.deepEqual(rows.slice(0,baseline.length),baseline);
+  return rows.slice(baseline.length);
+ });
+ assert.deepEqual(families.map(rows=>rows.length),[3,9,6,6,3,1,9]);
+ const before=structuredClone(f);
+ for(let mask=0;mask<128;mask++){
+  const expected=[...baseline,...families.flatMap((rows,i)=>mask&(1<<i)?rows:[])];
+  const explicit=Object.fromEntries(names.map((name,i)=>[name,!!(mask&(1<<i))]));
+  const sparse=Object.assign(Object.create(null),Object.fromEntries(Object.entries(explicit).filter(([,value])=>value)));
+  assert.deepEqual(rehearseRecoveryAccess(f,explicit),expected);
+  assert.deepEqual(rehearseRecoveryAccess(f,sparse),expected);
+  assert.deepEqual(f,before);
+ }
+});
