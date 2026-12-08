@@ -187,3 +187,20 @@ test('receipt identifiers obey ASCII grammar and exact length bounds in every fi
   }
  }
 });
+
+test('candidate SHA is exactly 40 lowercase hexadecimal characters, even when all bindings agree',()=>{
+ for(const [value,valid] of [
+  ['0'.repeat(40),true],['0123456789abcdef'.repeat(2)+'01234567',true],
+  ['a'.repeat(39),false],['a'.repeat(41),false],['A'.repeat(40),false],
+  ['a'.repeat(39)+'F',false],['a'.repeat(39)+'g',false],['a'.repeat(39)+'\n',false],
+  ['a'.repeat(39)+'é',false],['a'.repeat(39)+' ',false],['',false],[null,false],[0,false]
+ ]){
+  const [r]=receiptWithRow('SIP');
+  r.candidate=value;
+  for(const row of [...Object.values(r.rows),r.sip])for(const item of row.evidence)item.candidate=value;
+  const result=check(r);
+  assert.equal(result.consistent,valid,JSON.stringify(value));
+  assert.equal(result.allRowsReportedPass,valid,JSON.stringify(value));
+  if(!valid)assert.ok(result.errors.includes('invalid version or candidate'));
+ }
+});
