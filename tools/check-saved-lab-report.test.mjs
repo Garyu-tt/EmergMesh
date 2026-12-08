@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -137,8 +137,11 @@ test('CLI refuses a regular file substituted after pathname inspection',t=>{
  const file=join(dir,'gates.json'), replacement=join(dir,'replacement.json');
  const preload=join(dir,'swap.cjs');
  const valid=JSON.stringify(record())+'\n';
- writeFileSync(file,'not a report');
+ const original=' '.repeat(Buffer.byteLength(valid));
+ writeFileSync(file,original);
  writeFileSync(replacement,valid);
+ utimesSync(file,100000,100000);
+ utimesSync(replacement,200000,200000);
  writeFileSync(preload,[
   "const fs=require('node:fs');",
   "const {syncBuiltinESMExports}=require('node:module');",
@@ -161,7 +164,7 @@ test('CLI refuses a regular file substituted after pathname inspection',t=>{
  assert.equal(result.stdout,'');
  assert.match(result.stderr,/evidence file changed before open/);
  assert.equal(readFileSync(file,'utf8'),valid);
- assert.equal(readFileSync(file+'.old','utf8'),'not a report');
+ assert.equal(readFileSync(file+'.old','utf8'),original);
 });
 
 test('CLI refuses evidence observably modified while reading the opened descriptor',t=>{
@@ -174,7 +177,7 @@ test('CLI refuses evidence observably modified while reading the opened descript
   "const {syncBuiltinESMExports}=require('node:module');",
   "const open=fs.openSync,read=fs.readSync;",
   "let target=-1,changed=false;",
-  "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path===process.env.EVIDENCE_PATH)target=fd;return fd;};",
+  "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(target===-1&&path===process.env.EVIDENCE_PATH)target=fd;return fd;};",
   "fs.readSync=function(fd,...args){",
   " const n=read.call(this,fd,...args);",
   " if(fd===target&&n>0&&!changed){",
@@ -191,7 +194,7 @@ test('CLI refuses evidence observably modified while reading the opened descript
    encoding:'utf8',windowsHide:true,timeout:5000,
    env:{...process.env,EVIDENCE_PATH:file,MUTATION:mutation}
   });
-  assert.equal(result.status,mutation==='none'?0:1,result.stderr);
+  assert.equal(result.status,mutation==='none'?0:1,mutation+': '+result.stderr);
   if(mutation!=='none'){
    assert.equal(result.stdout,'');
    assert.match(result.stderr,/evidence file changed during read/);
