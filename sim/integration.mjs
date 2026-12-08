@@ -42,8 +42,9 @@ function power(s,subject,r,env){
 function addSip(s,a,auth){const rec=active(s,a?.workspace);return !!rec&&rec.tenant===a.tenant&&rec.principal===a.principal&&Sip.addAccount(s.sip,a,auth)}
 
 function observeSip(s,e){
+ e=Sip.observationData(e);if(!e)return false;
  const a=s.sip.accounts.find(x=>x.id===e?.account),w=s.pool.workloads.find(x=>x.id===a?.workspace);
- return !!a&&a.enabled&&!!active(s,a.workspace)&&!!w&&s.access.devices.some(d=>d.id===a.workspace&&d.online&&d.epoch===w.epoch)&&e.epoch===w.epoch&&e.node===w.node&&Sip.observe(s.sip,e)
+ return !!a&&a.enabled===true&&!!active(s,a.workspace)&&!!w&&s.access.devices.some(d=>d.id===a.workspace&&d.online===true&&d.epoch===w.epoch)&&e.epoch===w.epoch&&e.node===w.node&&Sip.observe(s.sip,e)
 }
 
 function invalidate(s,id){
@@ -121,6 +122,18 @@ function runIntegrationTests(){
  check("SIP assigned to correct owner",addSip(s,account,auth("t1")));
  check("incorrect SIP owner denied",!addSip(s,{...account,id:"bad",principal:"other"},auth("t1")));
  const obs={account:"sip1",tenant:"t1",workspace:"w",revision:1,verified:true,time:12,registration:"registered",media:"healthy",microphone:"ready",call:"idle",epoch:1,node:"n1"};
+ // No placement check may access an observation hook before taking the snapshot.
+ const trap=()=>{throw Error("unexpected placement observation hook")};
+ const revoked=Proxy.revocable(obs,{});revoked.revoke();
+ const malformed=[new Proxy(obs,{get:trap,ownKeys:trap,getOwnPropertyDescriptor:trap}),revoked.proxy,{...obs,epoch:2},{...obs,node:"n2"},{...obs,epoch:undefined}];
+ for(const key of Object.keys(obs)){
+  const missing={...obs};delete missing[key];
+  malformed.push(missing,Object.assign(Object.create(obs),missing),Object.defineProperty({...obs},key,{get:trap}),Object.defineProperty({...obs},key,{enumerable:false}),{...obs,[key]:null});
+ }
+ for(const [i,bad] of malformed.entries()){
+  const before=JSON.stringify(s);
+  check("malformed integrated observation "+i,!observeSip(s,bad)&&JSON.stringify(s)===before);
+ }
  check("current telephony observation",observeSip(s,obs)&&Sip.health(s.sip,"sip1",12)==="healthy");
  const manifest={workspace:"w",tenant:"t1",generation:1,ownerEpoch:1,baseDigest:"base",objects:[{digest:"delta",bytes:100},{digest:"machine",bytes:5}]},cache={node:"n2",tenant:"t1",baseDigests:["base"],verifiedObjects:["delta"]},proof={workload:"w",source:"n1",destination:"n2",epoch:1,ownerEpoch:1,sourceStopped:true,stateVerified:true,manifestVerified:true,consistentCheckpoint:true,generation:1,keysAvailable:true,machineStateVerified:true,sourceFenced:true,destinationGrant:true};
  check("missing fence blocks move",!relocate(s,"w","n2",manifest,cache,{...proof,sourceFenced:false}).ok);
