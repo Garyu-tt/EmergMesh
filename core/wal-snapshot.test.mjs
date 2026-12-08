@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -76,7 +76,21 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
   assert.equal(existsSync(artifact+'-wal'),false);
   assert.equal(existsSync(laterArtifact+'-wal'),false);
   assert.deepEqual(readFileSync(artifact),firstImage,'later commit and snapshot cannot change the first image');
-  withDb(artifact,{readOnly:true},db => {
+  // Restore only the standalone database bytes in separate empty directories.
+  // Opening the restored gateway must not mutate the retained backup artifact.
+  const laterImage=readFileSync(laterArtifact);
+  const restoreCopy=(file,label)=>{
+   const dir=join(root,label);
+   mkdirSync(dir);
+   const copy=join(dir,'control.sqlite');
+   copyFileSync(file,copy);
+   for(const suffix of ['-wal','-shm','-journal'])
+    assert.equal(existsSync(copy+suffix),false);
+   return copy;
+  };
+  const firstCopy=restoreCopy(artifact,'first-restore');
+  const laterCopy=restoreCopy(laterArtifact,'later-restore');
+  withDb(firstCopy,{readOnly:true},db => {
    assert.equal(revision(db),1);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
@@ -86,25 +100,27 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
     assert.notEqual(rows[0].id,'uncommitted');
    }
   });
-  const restored = openWorkspaceGateway(artifact,{verifyPrincipal});
+  const restored = openWorkspaceGateway(firstCopy,{verifyPrincipal});
   try {
    assert.deepEqual(await restored.handle(context,get),{ok:true,workspace:committed});
    assert.deepEqual(await restored.handle(context,freeze),{ok:true,replayed:true,workspace:committed});
   } finally {restored.close()}
-  withDb(laterArtifact,{readOnly:true},db => {
+  withDb(laterCopy,{readOnly:true},db => {
    assert.equal(revision(db),2);
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
    assert.deepEqual(journal(db),laterJournal);
   });
-  const later = openWorkspaceGateway(laterArtifact,{verifyPrincipal});
+  const later = openWorkspaceGateway(laterCopy,{verifyPrincipal});
   try {
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
    assert.deepEqual(await later.handle(context,freeze),{ok:true,replayed:true,workspace:committed});
    assert.deepEqual(await later.handle(context,thaw),{ok:true,replayed:true,workspace:thawed});
    assert.deepEqual(await later.handle(context,get),{ok:true,workspace:thawed});
   } finally {later.close()}
-  withDb(laterArtifact,{readOnly:true},db => assert.deepEqual(journal(db),laterJournal));
+  withDb(laterCopy,{readOnly:true},db => assert.deepEqual(journal(db),laterJournal));
+  assert.deepEqual(readFileSync(artifact),firstImage,'first retained artifact must not change during restore');
+  assert.deepEqual(readFileSync(laterArtifact),laterImage,'later retained artifact must not change during restore');
  } finally {
   rmSync(root,{recursive:true,force:true});
  }
