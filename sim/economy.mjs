@@ -4,10 +4,18 @@ function ledger(entries,currency){
  if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
  for(const e of entries){
- if(!e||typeof e.id!=="string"||!e.id||ids.has(e.id)||typeof e.category!=="string"||!e.category||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
- ids.add(e.id);if(e.cents===null){unknown.push(e.id);continue}
- if(!money(e.cents)||!Number.isSafeInteger(total+e.cents))return {ok:false,reason:"invalid_cost"};
- total+=e.cents;totals[e.category]=(totals[e.category]||0)+e.cents;
+ // Ledger entries are records with own data fields, not inherited or computed identities.
+ if(!e||typeof e!=="object"||Array.isArray(e))return {ok:false,reason:"invalid_or_duplicate"};
+ const fields=["id","category","currency","cents"].map(k=>Object.getOwnPropertyDescriptor(e,k));
+ if(fields.slice(0,3).some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false,reason:"invalid_or_duplicate"};
+ const [id,category,entryCurrency]=fields.slice(0,3).map(d=>d.value);
+ if(typeof id!=="string"||!id||ids.has(id)||typeof category!=="string"||!category||entryCurrency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
+ const cost=fields[3];
+ if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
+ const cents=cost.value;
+ ids.add(id);if(cents===null){unknown.push(id);continue}
+ if(!money(cents)||!Number.isSafeInteger(total+cents))return {ok:false,reason:"invalid_cost"};
+ total+=cents;totals[category]=(totals[category]||0)+cents;
  }
  return {ok:true,currency,knownCents:total,complete:unknown.length===0,unknown,totals};
 }
@@ -49,6 +57,25 @@ function runEconomyTests(){
   }
  }
  check("category conversion never called",coercions===0);
+ // Missing own fields and accessors are invalid, even if their apparent values are correct.
+ let getterCalls=0;
+ for(const key of ["id","category","currency","cents"]){
+  const reason=key==="cents"?"invalid_cost":"invalid_or_duplicate";
+  for(const cents of [1,null]){
+   const good={...e[0],cents};
+   const inherited=Object.assign(Object.create({[key]:good[key]}),good);
+   delete inherited[key];
+   const computed={...good};
+   Object.defineProperty(computed,key,{get(){getterCalls++;return good[key]},enumerable:true});
+   for(const entry of [inherited,computed]){
+    const result=ledger([e[1],entry],"USD");
+    check("non-own-data ledger field refused",!result.ok&&result.reason===reason);
+    check("valid retry remains accepted",ledger([e[1],good],"USD").ok);
+   }
+  }
+ }
+ check("no ledger getters invoked",getterCalls===0);
+ check("null prototype ledger entry accepted",ledger([Object.assign(Object.create(null),e[0])],"USD").knownCents===10000);
  const exact=ledger([{...e[0],id:"01",category:"__proto__"},{...e[1],id:"1",category:"__proto__"}],"USD");
  check("distinct string IDs and literal category retained",exact.ok&&exact.knownCents===12000&&Object.getPrototypeOf(exact.totals)===null&&exact.totals.__proto__===12000);
  check("unknown invoice identity stays exact",ledger([{...e[0],id:"01",cents:null}],"USD").unknown[0]==="01");
