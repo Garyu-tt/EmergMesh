@@ -81,6 +81,26 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // A rejected transition may mutate its private draft, but never the stored record.
+ const rejected=createStore({counter:0,nested:{value:1}});
+ const rr=request("rejection","test",{},0), snapshot=JSON.stringify(rejected);
+ const cases=[
+  ["explicit refusal",s=>{s.counter=9;s.nested.value=7;return {ok:false}}],
+  ["missing result",s=>{s.counter=9;return undefined}],
+  ["nonboolean success",s=>{s.counter=9;return {ok:1}}],
+  ["invalid successful result",s=>{s.counter=9;return {ok:true,value:Infinity}}],
+  ["invalid draft state",s=>{s.nested.value=undefined;return {ok:true}}]
+ ];
+ for(const [name,apply] of cases){
+  const plan=prepare(rejected,rr,apply);
+  check(name+" cannot prepare",!plan.ok&&JSON.stringify(rejected)===snapshot);
+  check(name+" cannot commit",!commit(rejected,plan).ok&&JSON.stringify(rejected)===snapshot);
+ }
+ const valid=prepare(rejected,rr,s=>{s.counter++;return {ok:true,count:s.counter}});
+ check("valid retry after rejected transitions",valid.ok&&commit(rejected,valid).ok&&rejected.revision===1&&rejected.state.counter===1&&rejected.state.nested.value===1&&rejected.operations.length===1&&rejected.outbox.length===1);
+ const accepted=JSON.stringify(rejected);
+ check("historical retry does not execute transition",prepare(rejected,rr,()=>{throw Error("unexpected transition")}).replayed===true&&JSON.stringify(rejected)===accepted);
  return tests;
 }
 
