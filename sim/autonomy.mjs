@@ -8,11 +8,11 @@ function localAction(s,req){
  if(matches.length!==1)return no("ownership");
  const w=matches[0];
  if(w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
+ if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
  const receipts=s.journal.filter(x=>x.id===req.operationId);
  if(receipts.length>1)return no("operation_id_conflict");
  const prev=receipts[0];
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
- if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
  if(req.action!=="inspect"&&req.action!=="stop"){
   if(s.policyFresh!==true||s.storageAvailable!==true||s.bootGuardValid!==true||w.transferPending!==false||w.exclusiveLocalStorage!==true||!["pinned","movable"].includes(w.mode))return no("unsafe_local_start");
   if(w.mode!=="pinned"&&s.globalAvailable!==true)return no("movable_requires_authority");
@@ -106,6 +106,21 @@ function runAutonomyTests(){
  check("zero epoch remains legal",localAction(zero,{...r,epoch:0}).ok);
  const max=localState();max.workspaces[0].epoch=Number.MAX_SAFE_INTEGER;
  check("maximum safe epoch remains legal",localAction(max,{...r,epoch:Number.MAX_SAFE_INTEGER}).ok);
+ // A stored matching receipt cannot make an unsupported local action successful.
+ for(const action of ["migrate","delete","",undefined,null,1,true]){
+  for(const stored of [false,true]){
+   const state=localState(),request={...r,action};
+   if(stored)state.journal.push({id:r.operationId,vm:r.vm,epoch:r.epoch,action});
+   const before=JSON.stringify(state),result=localAction(state,request);
+   check("unsupported action refused even with receipt / "+String(action)+" / "+stored,!result.ok&&result.reason==="global_or_unsupported"&&JSON.stringify(state)===before);
+  }
+ }
+ for(const action of ["inspect","stop","start","restart"]){
+  const state=localState(),request={...r,action};
+  check("supported action still succeeds / "+action,localAction(state,request).ok);
+  const before=JSON.stringify(state);
+  check("supported replay still succeeds / "+action,localAction(state,request).replayed===true&&JSON.stringify(state)===before);
+ }
  return tests;
 }
 
