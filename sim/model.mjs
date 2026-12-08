@@ -29,6 +29,7 @@ function planPlacement(s,id,target,evidence){
  const deny=reason=>({ok:false,reason});
  if(!w||!h||w.host===h.id)return deny("invalid_target");
  if(!s.controlPlane||!s.quorum)return deny("no_control_or_quorum");
+ if(!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch===Number.MAX_SAFE_INTEGER)return deny("invalid_or_exhausted_epoch");
  if(!evidence||evidence.vm!==w.id||evidence.source!==w.host||evidence.epoch!==w.epoch||evidence.fenced!==true)return deny("missing_current_fence");
  if(!w.replicaVerified||!w.keysAvailable)return deny("restore_not_verified");
  if(!available(s,h))return deny("target_unavailable");
@@ -96,6 +97,19 @@ function runTests(){
  for(const w of s.workspaces.filter(w=>w.host==="host-0")){const e={vm:w.id,source:w.host,epoch:w.epoch,fenced:true};const target=["host-1","host-2"].find(h=>planPlacement(s,w.id,h,e).ok);if(!target||!commitPlacement(s,planPlacement(s,w.id,target,e),e).ok)throw Error("N-1 evacuation")}
  check("40 desks fit in two synthetic hosts",s.workspaces.every(w=>w.host!=="host-0")&&["host-1","host-2"].every(h=>usage(s,h).slots===20));
  check("capacity blocks further allocation",!planPlacement(s,"vm-0","host-2",{vm:"vm-0",source:"host-1",epoch:2,fenced:true}).ok);
+ // Fencing epochs must never wrap, round, or advance an invalid value.
+ for(const epoch of [0,-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER+1,"1"]){
+  const f=fixture({workspaceCount:1});f.workspaces[0].epoch=epoch;
+  const evidence={vm:"vm-0",source:"host-0",epoch,fenced:true};
+  const before=JSON.stringify(f);
+  check("invalid/exhausted epoch refuses "+String(epoch),!planPlacement(f,"vm-0","host-1",evidence).ok&&
+   !commitPlacement(f,{ok:true,vm:"vm-0",source:"host-0",target:"host-1",epoch},evidence).ok&&JSON.stringify(f)===before);
+ }
+ const limit=fixture({workspaceCount:1});limit.workspaces[0].epoch=Number.MAX_SAFE_INTEGER-1;
+ const near={vm:"vm-0",source:"host-0",epoch:Number.MAX_SAFE_INTEGER-1,fenced:true};
+ check("last safe epoch accepted",commitPlacement(limit,planPlacement(limit,"vm-0","host-1",near),near).epoch===Number.MAX_SAFE_INTEGER);
+ const exhausted={vm:"vm-0",source:"host-1",epoch:Number.MAX_SAFE_INTEGER,fenced:true},snapshot=JSON.stringify(limit);
+ check("second move refuses exhausted epoch",!planPlacement(limit,"vm-0","host-2",exhausted).ok&&JSON.stringify(limit)===snapshot);
  return tests;
 }
 
