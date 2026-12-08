@@ -59,3 +59,33 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('mixed delivery identities cannot reserve or finish either real event',t=>{
+ const db=fixture(t);
+ db.prepare("UPDATE outbox SET kind=? WHERE id=?").run('freeze','second');
+ const other={id:'second',tenant:'t2',kind:'freeze',revision:2};
+ const keys=['id','tenant','kind','revision'];
+ const mixed=Array.from({length:14},(_,i)=>Object.fromEntries(keys.map((k,j)=>[k,((i+1)>>j)&1?other[k]:event[k]])));
+ const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ let calls=0;
+ const unexpected=()=>{calls++;throw Error('unexpected verifier')};
+ const refuseMixed=()=>{
+  const before=rows();
+  for(const candidate of mixed)for(const consumer of ['worker','other-worker']){
+   assert.deepEqual(reserveDelivery(db,unexpected,candidate,consumer),rejected);
+   assert.deepEqual(finishDelivery(db,unexpected,candidate,consumer,digest),rejected);
+   assert.deepEqual(rows(),before);
+  }
+ };
+ refuseMixed();
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+ refuseMixed();
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ refuseMixed();
+ assert.deepEqual(finishDelivery(db,verify,other,'other-worker','b'.repeat(64)),{ok:true,replayed:false});
+ refuseMixed();
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(finishDelivery(db,verify,other,'other-worker','b'.repeat(64)),{ok:true,replayed:true});
+ assert.equal(calls,0);
+});
