@@ -187,3 +187,42 @@ test('receipt identifiers obey ASCII grammar and exact length bounds in every fi
   }
  }
 });
+
+test('every gate and required SIP reject malformed row and evidence shapes',()=>{
+ for(const name of rowNames){
+  for(const invalid of [null,false,0,'PASS',[],{}, {status:'PASS'}]){
+   const [r]=receiptWithRow(name);
+   if(name==='SIP')r.sip=invalid;else r.rows[name]=invalid;
+   const result=check(r);
+   assert.equal(result.consistent,false,name+': malformed row');
+   assert.equal(result.allRowsReportedPass,false);
+  }
+  for(const change of [
+   row=>row.extra=true,row=>delete row.status,row=>delete row.evidence,
+   row=>row.status=['PASS'],row=>row.status='pass',row=>row.status=null,
+   row=>row.evidence={},row=>row.evidence='evidence',row=>row.evidence=null,
+   row=>row.evidence[0]=null,row=>row.evidence[0]=[],
+   row=>row.evidence[0].extra=true
+  ]){
+   const [r,row]=receiptWithRow(name);change(row);
+   const result=check(r);
+   assert.equal(result.consistent,false,name+': malformed member');
+   assert.equal(result.allRowsReportedPass,false);
+   assert.ok(result.errors.some(e=>e.startsWith(name+':')));
+  }
+ }
+});
+test('top-level, gate map and SIP scope decision have exact own fields',()=>{
+ for(const change of [
+  r=>r.extra=true,r=>delete r.operator,r=>r.rows.extra=r.rows.F,
+  r=>r.rows=null,r=>r.rows=[],r=>r.sip.extra=true,
+  r=>r.sip.required=0,r=>r.sip.required='false',r=>r.sip.required=null,
+  r=>r.sip.evidence=[],r=>r.sip.status='PASS',r=>delete r.sip.required
+ ]){
+  const r=make();change(r);
+  const result=check(r);
+  assert.equal(result.consistent,false);
+  assert.equal(result.allRowsReportedPass,false);
+ }
+ assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]});
+});
