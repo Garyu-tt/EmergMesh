@@ -912,6 +912,35 @@ if(process.argv[2]==='race-child'){
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
+ // Exceptions raised by a synchronous observer must not reverse a durable commit
+ // or cause a second transition on a retry after the connection is closed.
+ for(const phase of ['before_commit','after_commit'])test('throwing '+phase+' hook preserves its durable commit boundary',t=>{
+  const path=fixture(t),s=use(t,path),failure=new Error('injected '+phase);
+  const observed=[];
+  assert.throws(()=>s.execute(actor,req(),{faultHook:stage=>{
+   observed.push(stage);if(stage===phase)throw failure;
+  }}),error=>error===failure);
+  const committed=phase==='after_commit';
+  assert.deepEqual(observed,committed?['before_commit','after_commit']:['before_commit']);
+  assert.equal(s.snapshot().revision,committed?1:0);
+  assert.equal(s.pending().length,committed?1:0);
+  cleanup.get(t).pop();s.close();
+  const next=use(t,path),db=inspect(t,path);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(name=>db.prepare('SELECT * FROM '+name).all());
+  const before=rows();
+  assert.deepEqual(before.map(x=>x.length),[1,committed?1:0,committed?1:0,0]);
+  assert.deepEqual(next.snapshot().state.workspaces.w,{tenant:'t1',owner:committed?'n2':'n1',epoch:committed?2:1,active:true});
+  assert.deepEqual(next.execute({...actor,allowed:false},req()),{ok:false,reason:'authorization'});
+  assert.deepEqual(rows(),before);
+  const retry=next.execute(actor,req());
+  assert.deepEqual(retry,{ok:true,...(committed?{replayed:true}:{}),result:{ok:true,epoch:2},revision:1});
+  const durable=rows();
+  if(committed)assert.deepEqual(durable,before);
+  assert.deepEqual(durable.map(x=>x.length),[1,1,1,0]);
+  assert.deepEqual(next.execute(actor,req()),{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1});
+  assert.deepEqual(rows(),durable);
+ });
  test('exception rolls back all records',t=>{
   const s=use(t,fixture(t));assert.throws(()=>s.execute(actor,{...req(),kind:'fault'}),/injected/);assert.equal(s.snapshot().state.workspaces.w.owner,'n1');assert.equal(s.snapshot().revision,0);assert.equal(s.pending().length,0);
  });
