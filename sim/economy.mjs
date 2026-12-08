@@ -397,6 +397,27 @@ function runEconomyTests(){
  check("known unhealthy current can be replanned",recommendPlacement({...w,running:true,current:"a"},[{...n,ready:false},b],p).node==="b");
  check("explicit inactive workload can be placed",recommendPlacement({...w,running:false,current:null},[n,b],p).node==="b");
  }
+ {
+ // Integer oracle: check exact cent rounding and margin independently of floating division.
+ const max=BigInt(Number.MAX_SAFE_INTEGER);
+ for(const d of [1n,2n,3n,7n,127n,1024n,65537n,max-1n,max]){
+  for(const c of new Set([0n,1n,d-1n,d,d+1n,max-1n,max].filter(c=>c>=0n&&c<=max))){
+   for(const revenue of [0n,1n,c,max]){
+    const summary={ok:true,complete:true,knownCents:Number(c)};
+    const metric=economics(summary,Number(revenue),Number(d));
+    check("exact cent metric oracle "+tests.length,metric.ok&&metric.averageCostCents===Number((c+d-1n)/d)&&metric.marginCents===Number(revenue-c));
+    const incomplete=economics({...summary,complete:false},Number(revenue),Number(d));
+    check("incomplete cost hides computed metrics "+tests.length,incomplete.ok&&incomplete.averageCostCents===null&&incomplete.marginCents===null&&incomplete.marginPct===null);
+   }
+  }
+ }
+ for(const value of [-1,0.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,"1",true,undefined]){
+  check("invalid desk count refused",!economics(l,20000,value).ok);
+  check("invalid revenue refused",!economics(l,value,4).ok);
+ }
+ check("unknown revenue preserves average but hides margin",economics(l,null,4).averageCostCents===3000&&economics(l,null,4).marginCents===null&&economics(l,null,4).marginPct===null);
+ check("zero desk count preserves known margin",economics(l,20000,0).averageCostCents===null&&economics(l,20000,0).marginCents===8000);
+ }
  return tests;
 }
 
