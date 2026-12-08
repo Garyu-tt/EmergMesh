@@ -163,3 +163,44 @@ test('CLI refuses a regular file substituted after pathname inspection',t=>{
  assert.equal(readFileSync(file,'utf8'),valid);
  assert.equal(readFileSync(file+'.old','utf8'),'not a report');
 });
+
+test('CLI refuses a substituted exit-code sidecar even if both files contain valid zero',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-sidecar-swap-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'), side=join(dir,'exit-code.txt'), replacement=join(dir,'replacement.txt');
+ const preload=join(dir,'swap.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);
+ writeFileSync(preload,[
+  "const fs=require('node:fs');",
+  "const {syncBuiltinESMExports}=require('node:module');",
+  "const original=fs.lstatSync;",
+  "fs.lstatSync=function(path,...args){",
+  " const stat=original.call(this,path,...args);",
+  " if(path===process.env.EVIDENCE_SWAP_PATH){",
+  "  fs.renameSync(path,path+'.old');",
+  "  fs.renameSync(process.env.EVIDENCE_SWAP_REPLACEMENT,path);",
+  " }",
+  " return stat;",
+  "};",
+  "syncBuiltinESMExports();"
+ ].join('\n'));
+ for(const zero of ['0','0\n','0\r\n']){
+  writeFileSync(side,zero);
+  const control=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(control.status,0,control.stderr);
+  assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  writeFileSync(replacement,zero);
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{
+   encoding:'utf8',windowsHide:true,timeout:5000,
+   env:{...process.env,EVIDENCE_SWAP_PATH:side,EVIDENCE_SWAP_REPLACEMENT:replacement}
+  });
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/evidence file changed before open/);
+  assert.equal(readFileSync(file,'utf8'),valid);
+  assert.equal(readFileSync(side,'utf8'),zero);
+  assert.equal(readFileSync(side+'.old','utf8'),zero);
+  rmSync(side+'.old');
+ }
+});
