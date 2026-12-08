@@ -67,6 +67,12 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
     laterJournal=journal(reader);
     assert.deepEqual(laterJournal.map(rows => rows.map(({kind,revision}) => [kind,revision])),
      Array.from({length:2},() => [['workspace.freeze',1],['workspace.thaw',2]]));
+    // An accidental reuse of the earlier destination must fail without
+    // overwriting the recoverable generation or changing the live journal.
+    assert.throws(() => reader.prepare('VACUUM INTO ?').run(artifact),
+     /output file already exists/i);
+    assert.deepEqual(readFileSync(artifact),firstImage);
+    assert.deepEqual(journal(reader),laterJournal);
     reader.prepare('VACUUM INTO ?').run(laterArtifact);
    });
   } finally {gateway.close()}
