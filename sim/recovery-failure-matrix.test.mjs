@@ -461,3 +461,22 @@ test('every recovery flag rejects nonboolean descriptors without invoking access
  }
  assert.equal(calls,0);
 });
+
+test('recovery fixture cardinality limits reject excess inputs without truncation',()=>{
+ const domains=[...['h1','h2','h3'].map(id=>({id,kind:'host'})),...Array.from({length:61},(_,i)=>({id:'d'+i,kind:'network'}))];
+ const gateways=Array.from({length:32},(_,i)=>({id:'g'+String(i).padStart(2,'0'),host:'h1',operator:true,agent:i%2===0,dependencies:['h1']}));
+ const f={domains,gateways},before=structuredClone(f);
+ const rows=rehearseRecoveryAccess(f);
+ assert.equal(rows.length,69);
+ assert.deepEqual(rows[0].operator,gateways.map(g=>g.id));
+ assert.deepEqual(rows[0].agent,gateways.filter(g=>g.agent).map(g=>g.id));
+ assert.deepEqual(f,before);
+ assert.throws(()=>rehearseRecoveryAccess({...f,domains:[...domains,{id:'extra',kind:'network'}]}),/invalid_fixture/);
+ assert.throws(()=>rehearseRecoveryAccess({...f,gateways:[...gateways,{...gateways[0],id:'extra'}]}),/invalid_fixture/);
+ const full={...gateways[0],dependencies:domains.map(d=>d.id)};
+ const single={domains,gateways:[full]};
+ const fullRows=rehearseRecoveryAccess(single);
+ assert.deepEqual(fullRows[0].operator,['g00']);
+ for(const r of fullRows.slice(1))assert.deepEqual(r.operator,[]);
+ assert.throws(()=>rehearseRecoveryAccess({domains,gateways:[{...full,dependencies:[...full.dependencies,'h1']}]}),/invalid_gateway/);
+});
