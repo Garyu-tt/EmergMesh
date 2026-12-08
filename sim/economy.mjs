@@ -42,7 +42,7 @@ function recommendPlacement(work,candidates,policy){
  }
  const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
+ const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -92,6 +92,16 @@ function runEconomyTests(){
  check("distinct candidates remain eligible",recommendPlacement(w,[n,b],p).node==="b");
  check("distinct running candidate preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
+ // IDs are opaque exact strings; equal cost/latency must have a total, locale-independent order.
+ for(const [first,second] of [["e\u0301","\u00e9"],["A","a"],["z","\u00e4"],["node-10","node-2"]]){
+  const a={...n,id:first},b={...n,id:second};
+  for(const candidates of [[a,b],[b,a]]){
+   check("equal cost/latency uses stable code-unit identity order",recommendPlacement(w,candidates,p).node===first);
+   check("running node still takes precedence",recommendPlacement({...w,running:true,current:second},candidates,p).node===second);
+  }
+  check("cost still takes precedence",recommendPlacement(w,[a,{...b,marginalCents:a.marginalCents-1}],p).node===second);
+  check("latency still takes precedence",recommendPlacement(w,[a,{...b,latencyMs:a.latencyMs-1}],p).node===second);
+ }
  return tests;
 }
 
