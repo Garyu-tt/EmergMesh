@@ -2,13 +2,46 @@ import {types} from "node:util";
 
 function createRegistry(){return {modules:[],journal:[]}}
 
+// Extension metadata is inert JSON data, not an executable or mutable alias.
+function copyMetadata(v,active=new Set()){
+ if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return v;
+ if(!v||typeof v!=='object'||types.isProxy(v)||active.has(v))throw Error('invalid metadata');
+ const array=Array.isArray(v),proto=Object.getPrototypeOf(v);
+ if(array?proto!==Array.prototype:proto!==null&&proto!==Object.prototype)throw Error('invalid metadata');
+ active.add(v);
+ try{
+  const ds=Object.getOwnPropertyDescriptors(v),keys=Reflect.ownKeys(ds);
+  if(array){
+   const n=ds.length.value,out=[];
+   if(keys.length!==n+1)throw Error('invalid metadata');
+   for(let i=0;i<n;i++){
+    const d=Object.getOwnPropertyDescriptor(ds,String(i))?.value;
+    if(!d||!d.enumerable||!Object.hasOwn(d,'value'))throw Error('invalid metadata');
+    out.push(copyMetadata(d.value,active));
+   }
+   return out;
+  }
+  const out=Object.create(null);
+  for(const k of keys){
+   const d=ds[k];
+   if(typeof k!=='string'||!d.enumerable||!Object.hasOwn(d,'value'))throw Error('invalid metadata');
+   out[k]=copyMetadata(d.value,active);
+  }
+  return out;
+ }finally{active.delete(v)}
+}
+
 function snapshotManifest(m){
  if(!m||typeof m!=="object"||types.isProxy(m)||Array.isArray(m))return null;
  const proto=Object.getPrototypeOf(m);if(proto!==null&&proto!==Object.prototype)return null;
  const out=Object.create(null),descriptors=Object.getOwnPropertyDescriptors(m);
  for(const key of Reflect.ownKeys(descriptors)){
   const d=descriptors[key];if(!Object.hasOwn(d,"value"))return null;
-  if(d.enumerable)out[key]=d.value;
+  if(d.enumerable){
+   if(typeof key!=="string")return null;
+   if(["provides","requires","permissions"].includes(key))out[key]=d.value;
+   else try{out[key]=copyMetadata(d.value)}catch{return null}
+  }
  }
  for(const key of ["provides","requires","permissions"]){
   const a=out[key];if(!a||types.isProxy(a)||!Array.isArray(a)||Object.getPrototypeOf(a)!==Array.prototype)return null;
@@ -228,6 +261,25 @@ function runModuleTests(){
  rejectPolicy(policyRev.proxy);rejectPolicy(new Proxy(p,{get(){policyCalls++;throw Error("get")}}));
  check("null prototype policy",stage(policyRegistry,m,Object.assign(Object.create(null),p),e).ok);
  check("no policy hooks",policyCalls===0);
+ let metadataCalls=0;
+ const hook=()=>{metadataCalls++;return "spoof"};
+ const getter={};Object.defineProperty(getter,"secret",{enumerable:true,get:hook});
+ const cycle={};cycle.self=cycle;
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const decorated=[1];decorated.extra=2;
+ const invalid=[{toJSON:hook},{metadata:{toJSON:hook}},{metadata:getter},
+  {metadata:new Proxy({},{ownKeys:hook})},{metadata:revoked.proxy},{metadata:cycle},
+  {metadata:new Date()},{metadata:[,1]},{metadata:decorated},{metadata:NaN},
+  {metadata:undefined},{metadata:1n},{metadata:Symbol("x")},{[Symbol("x")]:1}];
+ const metadataRegistry=createRegistry(),metadataBefore=JSON.stringify(metadataRegistry);
+ for(const extra of invalid)check("unsafe extension metadata refused",!validManifest({...m,...extra})&&
+  !stage(metadataRegistry,{...m,...extra},p,e).ok&&JSON.stringify(metadataRegistry)===metadataBefore);
+ const shared={label:"original"},metadata={nested:[shared,shared],enabled:true};
+ check("inert extension metadata accepted",stage(metadataRegistry,{...m,metadata},p,e).ok);
+ shared.label="changed";metadata.nested.push("extra");
+ check("extension metadata is detached",JSON.stringify(metadataRegistry.modules[0].metadata)===
+  '{"nested":[{"label":"original"},{"label":"original"}],"enabled":true}');
+ check("no extension metadata hooks",metadataCalls===0);
  return tests;
 }
 
