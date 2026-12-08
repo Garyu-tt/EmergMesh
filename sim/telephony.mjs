@@ -50,6 +50,10 @@ function health(s,id,now,maxAge=90){
 }
 
 function reconcile(s,id,r,auth){
+ // Snapshot only inert own request evidence before replay or authorization.
+ if(!r||typeof r!=="object"||types.isProxy(r)||Array.isArray(r))return {ok:false,reason:"authority_or_recovery"};
+ r=Object.fromEntries(["id","revision","targetVerified","secretAvailable","ownershipVerified","rollbackVerified","now"].map(k=>[k,ownData(r,k)]));
+ if(typeof r.id!=="string"||!r.id)return {ok:false,reason:"authority_or_recovery"};
  const a=s.accounts.find(x=>x.id===id),o=s.observations.find(x=>x.account===id);
  if(!a||!a.enabled||!r||!r.id||ownData(auth,"verified")!==true||ownData(auth,"tenant")!==a.tenant||!hasScope(auth,"workspaces",a.workspace)||!hasScope(auth,"actions","sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
@@ -103,6 +107,24 @@ function runSipTests(){
   check(`invalid authorization ${i} denies revoke`,!revoke(sample,"a1",bad)&&JSON.stringify(sample)===before);
  }
  check("no authorization hooks executed",traps===0);
+ const revokedRequest=Proxy.revocable({},{});revokedRequest.revoke();
+ const badRequests=[Object.create(r),Object.assign([],r),Object.assign(()=>{},r),new Proxy(r,{get:trap,getOwnPropertyDescriptor:trap}),revokedRequest.proxy,...[1,true,{},[],"",null].map(id=>({...r,id}))];
+ for(const key of Object.keys(r)){
+  const rest={...r};delete rest[key];
+  badRequests.push(Object.assign(Object.create({[key]:r[key]}),rest),Object.defineProperty({...r},key,{get:trap}));
+ }
+ for(const [i,bad] of badRequests.entries())for(const replay of [false,true]){
+  const sample=createSip();
+  if(!addAccount(sample,a,auth)||!observe(sample,o))throw Error("SIP setup failed");
+  if(replay&&!reconcile(sample,"a1",r,auth).ok)throw Error("SIP replay setup failed");
+  const before=JSON.stringify(sample),result=reconcile(sample,"a1",bad,auth);
+  check(`invalid request ${i} replay ${replay}`,!result.ok&&result.reason==="authority_or_recovery"&&JSON.stringify(sample)===before);
+ }
+ check("no request hooks executed",traps===0);
+ const fresh=createSip();
+ if(!addAccount(fresh,a,auth)||!observe(fresh,o))throw Error("SIP setup failed");
+ check("null prototype request accepted",reconcile(fresh,"a1",Object.assign(Object.create(null),r),auth).ok);
+ check("own request replay accepted",reconcile(fresh,"a1",r,auth).replayed===true);
  return tests
 }
 
