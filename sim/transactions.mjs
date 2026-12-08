@@ -1,8 +1,8 @@
 function createStore(initial){return {revision:0, state:JSON.parse(canonical(initial)), operations:[],outbox:[]}}
 
-function copy(value){return JSON.parse(JSON.stringify(value))}
+function copy(value){return JSON.parse(canonical(value,false))}
 
-function canonical(v){
+function canonical(v,sortKeys=true){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
  if(Array.isArray(v)){
@@ -11,17 +11,18 @@ function canonical(v){
   for(let i=0;i<v.length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   items.push(canonical(entry.value));
+   items.push(canonical(entry.value,sortKeys));
   }
   return "["+items.join(",")+"]";
  }
  if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype){
   const keys=Reflect.ownKeys(v);
   if(keys.some(k=>typeof k!=="string"))throw Error("non_json_value");
-  return "{"+keys.sort().map(k=>{
+  if(sortKeys)keys.sort();
+  return "{"+keys.map(k=>{
    const entry=Object.getOwnPropertyDescriptor(v,k);
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   return JSON.stringify(k)+":"+canonical(entry.value);
+   return JSON.stringify(k)+":"+canonical(entry.value,sortKeys);
   }).join(",")+"}";
  }
  throw Error("non_json_value")
@@ -435,6 +436,29 @@ function runFaultTests(){
   done.result.nested.count=8;
   check("returned result stays mutable and detached",done.result.nested.count===8&&prepare(store,req,()=>{throw Error("unexpected transition")}).result.nested.count===1);
   check("frozen plan still replays after recovery",commit(copy(store),plan).replayed===true);
+ }
+
+ {
+  // Even detached plain objects and arrays may inherit a serialization hook.
+  for(const proto of [Object.prototype,Array.prototype]){
+   const store=createStore({items:[1],counter:0});
+   const req=request("copy-hook","test",{},0);
+   let hooks=0,calls=0;
+   const previous=Object.getOwnPropertyDescriptor(proto,"toJSON");
+   try{
+    Object.defineProperty(proto,"toJSON",{configurable:true,value(){hooks++;return null}});
+    const plan=prepare(store,req,state=>{calls++;state.counter++;state.items.push(2);return {ok:true,items:[3,4]}});
+    check("inherited copy hook does not alter preparation",plan.ok&&plan.state.counter===1&&plan.state.items.join(",")==="1,2"&&hooks===0);
+    const done=commit(store,plan);
+    check("inherited copy hook does not alter commit",done.ok&&store.revision===1&&store.state.items.join(",")==="1,2"&&done.result.items.join(",")==="3,4"&&hooks===0);
+    done.result.items[0]=99;
+    const replay=prepare(store,req,()=>{throw Error("unexpected transition")});
+    check("inherited copy hook does not alter historical replay",replay.replayed&&replay.result.items.join(",")==="3,4"&&calls===1&&hooks===0);
+    check("inherited copy hook does not alter competing plan replay",commit(store,plan).result.items.join(",")==="3,4"&&hooks===0&&store.operations.length===1&&store.outbox.length===1);
+   }finally{
+    if(previous)Object.defineProperty(proto,"toJSON",previous);else delete proto.toJSON;
+   }
+  }
  }
 
  return tests;
