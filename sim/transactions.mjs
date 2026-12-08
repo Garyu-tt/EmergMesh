@@ -60,10 +60,17 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<=0)return false;
- const old=inbox.find(x=>x.id===event.id);
- if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
- inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
+ let id,tenant,kind,revision;
+ try{
+  if(!event||typeof event!=="object"||Array.isArray(event))return false;
+  const fields=["id","tenant","kind","revision"].map(key=>Object.getOwnPropertyDescriptor(event,key));
+  if(fields.some(d=>!d||!Object.hasOwn(d,"value")||!d.enumerable))return false;
+  [id,tenant,kind,revision]=fields.map(d=>d.value);
+ }catch{return false}
+ if([id,tenant,kind].some(v=>typeof v!=="string"||!v)||!Number.isSafeInteger(revision)||revision<1)return false;
+ const old=inbox.find(x=>x.id===id);
+ if(old)return old.revision===revision&&old.tenant===tenant&&old.kind===kind;
+ inbox.push({id,tenant,kind,revision});return true
 }
 
 function runFaultTests(){
@@ -295,6 +302,58 @@ function runFaultTests(){
   const restored=copy(store);
   check("last safe revision replays after restart",prepare(restored,last,()=>{throw Error("unexpected transition")}).replayed===true&&commit(restored,plan).replayed===true&&JSON.stringify(restored)===snapshot);
   check("last safe revision remains deliverable",consume([],restored.outbox[0])&&acknowledge(restored,last.id,Number.MAX_SAFE_INTEGER));
+ }
+ // Integrated receipt input and recovery coverage from #518–#520.
+ {
+ // A malformed primitive identity must never create or match a receipt.
+ const valid={id:"typed",tenant:"t1",kind:"move",revision:1}, typed=[];
+ const invalidEvents=[null,1,[],...["id","tenant","kind"].flatMap(key=>
+  [undefined,null,"",0,1,true,{},["x"]].map(value=>({...valid,[key]:value}))),
+  ...[0,-1,1.5,"1",NaN,Infinity,Number.MAX_SAFE_INTEGER+1].map(revision=>({...valid,revision}))];
+ for(const [i,event] of invalidEvents.entries())
+  check("malformed consumer identity before receipt "+i,!consume(typed,event)&&typed.length===0);
+ check("valid consumer receipt",consume(typed,valid)&&typed.length===1);
+ const snapshot=JSON.stringify(typed);
+ for(const [i,event] of invalidEvents.entries())
+  check("malformed consumer identity after receipt "+i,!consume(typed,event)&&JSON.stringify(typed)===snapshot);
+ check("valid consumer duplicate",consume(typed,valid)&&JSON.stringify(typed)===snapshot);
+
+ // Only own enumerable data fields are accepted; ordinary getters are not invoked.
+ let getterCalls=0;
+ for(const key of ["id","tenant","kind","revision"]){
+  const getter={...valid};Object.defineProperty(getter,key,{enumerable:true,get(){getterCalls++;throw Error("getter")}});
+  const hidden={...valid};Object.defineProperty(hidden,key,{enumerable:false});
+  const inherited=Object.create({[key]:valid[key]});for(const k of Object.keys(valid))if(k!==key)inherited[k]=valid[k];
+  for(const [i,event] of [getter,hidden,inherited].entries()){
+   const empty=[];
+   check("consumer own data before "+key+" "+i,!consume(empty,event)&&empty.length===0);
+   check("consumer own data after "+key+" "+i,!consume(typed,event)&&JSON.stringify(typed)===snapshot);
+  }
+ }
+ check("consumer never calls ordinary getter",getterCalls===0);
+ const revoked=Proxy.revocable({...valid},{});revoked.revoke();
+ check("consumer rejects revoked proxy",!consume(typed,revoked.proxy)&&JSON.stringify(typed)===snapshot);
+ const nullProto=Object.assign(Object.create(null),{...valid,id:"null-proto"});
+ check("consumer accepts own null-prototype data",consume(typed,nullProto)&&typed.length===2);
+ check("consumer accepts frozen duplicate",consume(typed,Object.freeze({...valid}))&&typed.length===2);
+
+ // Receipt strings are opaque, not normalized or used as object keys.
+ const opaque=[];
+ const identities=["__proto__","constructor","prototype","a\u0000b","\ud800","\u00e9","e\u0301","01","1"];
+ for(const id of identities){
+  const event={id,tenant:id,kind:id,revision:Number.MAX_SAFE_INTEGER};
+  check("opaque identity accepted "+JSON.stringify(id),consume(opaque,event));
+ }
+ check("all opaque IDs distinct",opaque.length===identities.length);
+ const restored=copy(opaque),before=JSON.stringify(restored);
+ for(const id of identities){
+  const event={id,tenant:id,kind:id,revision:Number.MAX_SAFE_INTEGER};
+  check("opaque identity replay "+JSON.stringify(id),consume(restored,event)&&JSON.stringify(restored)===before);
+  check("opaque tenant mismatch "+JSON.stringify(id),!consume(restored,{...event,tenant:id+"x"})&&JSON.stringify(restored)===before);
+  check("opaque kind mismatch "+JSON.stringify(id),!consume(restored,{...event,kind:id+"x"})&&JSON.stringify(restored)===before);
+  check("opaque revision mismatch "+JSON.stringify(id),!consume(restored,{...event,revision:Number.MAX_SAFE_INTEGER-1})&&JSON.stringify(restored)===before);
+ }
+
  }
  return tests;
 }
