@@ -2,15 +2,15 @@ function localState(){return {node:"n1",globalAvailable:false,localAvailable:tru
 
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
- if(!s.localAvailable||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
+ if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  const w=s.workspaces.find(w=>w.id===req.vm);
  if(!w||w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
  const prev=s.journal.find(x=>x.id===req.operationId);
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
  if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
  if(req.action!=="inspect"&&req.action!=="stop"){
-  if(!s.policyFresh||!s.storageAvailable||!s.bootGuardValid||w.transferPending||!w.exclusiveLocalStorage)return no("unsafe_local_start");
-  if(w.mode!=="pinned"&&!s.globalAvailable)return no("movable_requires_authority");
+  if(s.policyFresh!==true||s.storageAvailable!==true||s.bootGuardValid!==true||w.transferPending!==false||w.exclusiveLocalStorage!==true||!["pinned","movable"].includes(w.mode))return no("unsafe_local_start");
+  if(w.mode!=="pinned"&&s.globalAvailable!==true)return no("movable_requires_authority");
   if(w.mode!=="pinned"&&req.currentOwnerGrant!==true)return no("owner_grant_required");
  }
  if(req.action==="stop")w.running=false;
@@ -36,6 +36,31 @@ function runAutonomyTests(){
  s.storageAvailable=true;s.policyFresh=false;check("expired policy blocks restart",!localAction(s,{...r,operationId:"op10"}).ok);
  s.policyFresh=true;s.globalAvailable=true;check("movable VM needs live grant",!localAction(s,{...r,operationId:"op11",vm:"vm2",epoch:2}).ok);
  check("movable VM restarts with live grant",localAction(s,{...r,operationId:"op12",vm:"vm2",epoch:2,currentOwnerGrant:true}).ok);
+ // Only explicit evidence admits a local mutation; malformed evidence is not authority.
+ const malformed=[undefined,null,0,1,"false",{},[],false];
+ for(const field of ["localAvailable","policyFresh","storageAvailable","bootGuardValid","exclusiveLocalStorage","globalAvailable"]){
+  for(const value of malformed){
+   const state=localState(),movable=field==="globalAvailable",ws=state.workspaces[movable?1:0];
+   const target=field==="exclusiveLocalStorage"?ws:state;
+   target[field]=value;
+   const before=JSON.stringify(state),req={operationId:"strict",vm:ws.id,epoch:ws.epoch,authorized:true,action:"start",currentOwnerGrant:true};
+   const result=localAction(state,req);
+   check("explicit true required: "+field+" / "+String(value),!result.ok&&JSON.stringify(state)===before);
+  }
+ }
+ for(const value of [undefined,null,0,1,"false",{},[],true]){
+  const state=localState();state.workspaces[0].transferPending=value;
+  const before=JSON.stringify(state);
+  check("explicit false required: transferPending / "+String(value),!localAction(state,r).ok&&JSON.stringify(state)===before);
+ }
+ for(const mode of [undefined,null,"","unknown",1,{}]){
+  const state=localState();state.globalAvailable=true;state.workspaces[0].mode=mode;
+  const before=JSON.stringify(state);
+  check("unknown ownership mode denied / "+String(mode),!localAction(state,{...r,currentOwnerGrant:true}).ok&&JSON.stringify(state)===before);
+ }
+ const degraded=localState();degraded.policyFresh=undefined;degraded.bootGuardValid=undefined;degraded.storageAvailable=false;
+ check("degraded local stop still permitted",localAction(degraded,{...r,action:"stop"}).ok&&degraded.workspaces[0].running===false);
+ check("degraded stop replay is idempotent",localAction(degraded,{...r,action:"stop"}).replayed&&degraded.journal.length===1);
  return tests;
 }
 
