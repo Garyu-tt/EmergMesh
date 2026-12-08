@@ -44,8 +44,13 @@ function addAccount(s,a,auth){
 }
 
 function observe(s,e){
+ // Telemetry is a fixed, flat record; never retain unknown fields (including secrets).
+ const fields=["account","tenant","workspace","revision","verified","time","registration","media","microphone","call"];
+ if(!e||typeof e!=="object"||types.isProxy(e)||Object.getPrototypeOf(e)!==Object.prototype||Reflect.ownKeys(e).length!==fields.length)return false;
+ for(const key of fields){const d=Object.getOwnPropertyDescriptor(e,key);if(!d?.enumerable||!Object.hasOwn(d,"value"))return false}
+ if(!["account","tenant","workspace"].every(k=>typeof e[k]==="string"&&e[k].trim())||!Number.isSafeInteger(e.revision)||e.revision<1)return false;
  const a=s.accounts.find(x=>x.id===e?.account);
- if(!a||e.tenant!==a.tenant||e.workspace!==a.workspace||e.revision!==a.revision||e.verified!==true||!Number.isFinite(e.time)||!["registered","auth_failed","unreachable","unregistered","unknown"].includes(e.registration)||!["healthy","failed","unknown"].includes(e.media)||!["ready","failed","unknown"].includes(e.microphone)||!["idle","active","unknown"].includes(e.call))return false;
+ if(!a||a.enabled!==true||e.tenant!==a.tenant||e.workspace!==a.workspace||e.revision!==a.revision||e.verified!==true||!Number.isFinite(e.time)||!["registered","auth_failed","unreachable","unregistered","unknown"].includes(e.registration)||!["healthy","failed","unknown"].includes(e.media)||!["ready","failed","unknown"].includes(e.microphone)||!["idle","active","unknown"].includes(e.call))return false;
  const old=s.observations.find(x=>x.account===a.id);
  if(old&&old.time>=e.time)return false;
  s.observations=s.observations.filter(x=>x.account!==a.id);s.observations.push({...e});return true
@@ -63,6 +68,10 @@ function health(s,id,now,maxAge=90){
 }
 
 function reconcile(s,id,r,auth){
+ // Snapshot only inert own request evidence before replay or authorization.
+ if(!r||typeof r!=="object"||types.isProxy(r)||Array.isArray(r))return {ok:false,reason:"authority_or_recovery"};
+ r=Object.fromEntries(["id","revision","targetVerified","secretAvailable","ownershipVerified","rollbackVerified","now"].map(k=>[k,ownData(r,k)]));
+ if(typeof r.id!=="string"||!r.id)return {ok:false,reason:"authority_or_recovery"};
  const a=s.accounts.find(x=>x.id===id),o=s.observations.find(x=>x.account===id);
  if(!a||!a.enabled||!r||!r.id||ownData(auth,"verified")!==true||ownData(auth,"tenant")!==a.tenant||!hasScope(auth,"workspaces",a.workspace)||!hasScope(auth,"actions","sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
@@ -133,6 +142,57 @@ function runSipTests(){
  check("null-prototype own account accepted",addAccount(plain,Object.assign(Object.create(null),a),auth));
  check("duplicate account refused",!addAccount(plain,a,auth));
  check("no account hooks executed",traps===0&&reads===0);
+ const retained=JSON.stringify(s);
+ for(const revision of [1,2,3]){
+  for(const registration of ["registered","unregistered","unknown"]){
+   check("disabled account rejects telemetry "+revision+" "+registration,!observe(s,{...o,revision,registration,time:18})&&JSON.stringify(s)===retained);
+  }
+ }
+ check("disabled health remains disabled",health(s,"a1",18)==="disabled_or_missing");
+ check("other enabled account still accepts telemetry",observe(s,{...o,account:"a2",time:18,media:"healthy"})&&health(s,"a2",18)==="healthy");
+ const lab=createSip();
+ check("telemetry shape fixture",addAccount(lab,a,auth)&&observe(lab,o));
+ let telemetryTraps=0;
+ const newer={...o,time:20,media:"healthy"};
+ const accessor={...newer};Object.defineProperty(accessor,"time",{enumerable:true,get(){telemetryTraps++;return 20}});
+ const hidden={...newer};Object.defineProperty(hidden,"time",{enumerable:false});
+ const inherited=Object.assign(Object.create({time:20}),newer);delete inherited.time;
+ const missing={...newer};delete missing.call;
+ const proxy=new Proxy(newer,{getPrototypeOf(){telemetryTraps++;throw Error("unexpected trap")}});
+ const revoked=Proxy.revocable(newer,{});revoked.revoke();
+ const before=JSON.stringify(lab);
+ const malformedTelemetry=[
+  ["raw password",{...newer,password:"synthetic"}],
+  ["symbol",{...newer,[Symbol("extra")]:1}],
+  ["accessor",accessor],["hidden",hidden],["inherited",inherited],["missing",missing],
+  ["proxy",proxy],["revoked proxy",revoked.proxy],
+  ["object identity",{...newer,account:{id:"a1"}}],
+  ["unsafe revision",{...newer,revision:Number.MAX_SAFE_INTEGER+1}],
+  ["nested media",{...newer,media:{secret:"synthetic"}}]
+ ];
+ for(const [name,bad] of malformedTelemetry)
+  check("telemetry refuses "+name,!observe(lab,bad)&&JSON.stringify(lab)===before);
+ check("no telemetry accessor or proxy trap",telemetryTraps===0);
+ check("valid telemetry still replaces old record",observe(lab,newer)&&health(lab,"a1",20)==="healthy"&&lab.observations.length===1);
+ newer.media="failed";check("telemetry stored by value",health(lab,"a1",20)==="healthy");
+ const revokedRequest=Proxy.revocable({},{});revokedRequest.revoke();
+ const badRequests=[Object.create(r),Object.assign([],r),Object.assign(()=>{},r),new Proxy(r,{get:trap,getOwnPropertyDescriptor:trap}),revokedRequest.proxy,...[1,true,{},[],"",null].map(id=>({...r,id}))];
+ for(const key of Object.keys(r)){
+  const rest={...r};delete rest[key];
+  badRequests.push(Object.assign(Object.create({[key]:r[key]}),rest),Object.defineProperty({...r},key,{get:trap}));
+ }
+ for(const [i,bad] of badRequests.entries())for(const replay of [false,true]){
+  const sample=createSip();
+  if(!addAccount(sample,a,auth)||!observe(sample,o))throw Error("SIP setup failed");
+  if(replay&&!reconcile(sample,"a1",r,auth).ok)throw Error("SIP replay setup failed");
+  const before=JSON.stringify(sample),result=reconcile(sample,"a1",bad,auth);
+  check(`invalid request ${i} replay ${replay}`,!result.ok&&result.reason==="authority_or_recovery"&&JSON.stringify(sample)===before);
+ }
+ check("no request hooks executed",traps===0);
+ const fresh=createSip();
+ if(!addAccount(fresh,a,auth)||!observe(fresh,o))throw Error("SIP setup failed");
+ check("null prototype request accepted",reconcile(fresh,"a1",Object.assign(Object.create(null),r),auth).ok);
+ check("own request replay accepted",reconcile(fresh,"a1",r,auth).replayed===true);
  return tests
 }
 
