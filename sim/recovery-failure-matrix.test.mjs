@@ -393,3 +393,26 @@ test('all recovery options on zero or one process and non-host dependency have n
   assert.deepEqual(rehearseRecoveryAccess({domains:domains.slice().reverse(),gateways},options),expected);
  }
 });
+
+// Additional dependencies may only reduce recovery reachability, never change the scenario inventory.
+test('all recovery scenarios are monotone under added gateway dependency',()=>{
+ const options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true,includeGatewayPairFailures:true,includeDomainPairFailures:true,includeHostPairGatewayFailures:true};
+ const domains=[...['h1','h2','h3'].map(id=>({id,kind:'host'})),{id:'core',kind:'core'},{id:'vault',kind:'online-vault'},{id:'net',kind:'network'},{id:'power',kind:'power'},{id:'dns',kind:'dns'}];
+ const gateways=[
+  {id:'h1',host:'h1',operator:true,agent:true,dependencies:['h1','net']},
+  {id:'net',host:'h2',operator:true,agent:false,dependencies:['h2','power']},
+  {id:'g3',host:'h3',operator:false,agent:true,dependencies:['h3','dns']}
+ ];
+ const f={domains,gateways},before=JSON.parse(JSON.stringify(f)),baseline=rehearseRecoveryAccess(f,options);
+ for(const gateway of gateways)for(const domain of domains.filter(d=>!gateway.dependencies.includes(d.id))){
+  const changed={domains,gateways:gateways.map(g=>g.id===gateway.id?{...g,dependencies:[...g.dependencies,domain.id]}:g)};
+  const rows=rehearseRecoveryAccess(changed,options);
+  assert.equal(rows.length,baseline.length);
+  for(let i=0;i<rows.length;i++){
+   const old=baseline[i],next=rows[i];
+   const blocked=old.failed.includes(domain.id);
+   assert.deepEqual(next,{...old,operator:old.operator.filter(id=>!blocked||id!==gateway.id),agent:old.agent.filter(id=>!blocked||id!==gateway.id)});
+  }
+ }
+ assert.deepEqual(f,before);
+});
