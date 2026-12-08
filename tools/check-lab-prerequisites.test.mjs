@@ -158,6 +158,8 @@ test('preflight fails closed when only tar fails after Git capability succeeds',
   ['console.log("   ")','missing-version-output'],
   ['process.stdout.write("x".repeat(131072))','ENOBUFS'],
   ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+  ['process.stderr.write("x".repeat(131072))','ENOBUFS'],
+  ['process.on("SIGTERM",()=>{});setTimeout(()=>{},8000)','ETIMEDOUT'],
   ['console.log("synthetic tar version")',null]
  ]){
   if(body!==null)put('tar',body);
