@@ -212,15 +212,26 @@ export class ControlStore {
    identity=JSON.parse(subjectJson);
    if(!identity||Array.isArray(identity)||!isStoredIdentity(identity.id)||!isDeliveryId(identity.tenant))return deny('invalid');
   }catch{return deny('invalid')}
-  let command;
+  // Capture only own enumerable data fields; never execute getters or proxy
+  // traps on the envelope before validating the durable request.
+  let command,args;
   try{
-   const {id,kind,expectedRevision}=req??{};
+   if(!req||typeof req!=='object'||isProxy(req))return deny('invalid');
+   const proto=Object.getPrototypeOf(req);
+   if(proto!==Object.prototype&&proto!==null)return deny('invalid');
+   const fields=Object.getOwnPropertyDescriptors(req);
+   for(const key of ['id','kind','expectedRevision']){
+    if(!Object.hasOwn(fields,key)||!fields[key].enumerable||!Object.hasOwn(fields[key],'value'))return deny('invalid');
+   }
+   const {id:{value:id},kind:{value:kind},expectedRevision:{value:expectedRevision}}=fields;
    if(!isDeliveryId(id)||!isDeliveryId(kind)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)return deny('invalid');
    command={id,kind,expectedRevision};
+   if(!Object.hasOwn(fields,'args')||!fields.args.enumerable||!Object.hasOwn(fields.args,'value'))return deny('invalid_payload');
+   args=fields.args.value;
   }catch{return deny('invalid')}
   let fingerprint,argsJson;
   try{
-   argsJson=canonical(req.args);
+   argsJson=canonical(args);
    fingerprint=createHash('sha256').update(canonical({actor:identity.id,tenant:identity.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
   }catch{return deny('invalid_payload')}
   this.#db.exec('BEGIN IMMEDIATE');
