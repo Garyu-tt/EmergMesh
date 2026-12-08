@@ -35,7 +35,7 @@ function prepare(store,req,apply){
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const state=copy(store.state);let output;
  try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:copy(state),result:copy(output)}
 }
 
 function commit(store,p,fault="none"){
@@ -225,6 +225,22 @@ function runFaultTests(){
   const snapshot=JSON.stringify(store);
   for(const [name,args] of malformed)check("replay refuses "+name,prepare(store,{...req,args},apply).reason==="invalid_payload");
   check("valid replay and refusal leave exact snapshot",prepare(store,req,apply).replayed&&getters===0&&calls===1&&JSON.stringify(store)===snapshot);
+ }
+
+ {
+ // A transition may retain its working state; later mutation must not rewrite a prepared plan.
+ const detached=createStore({nested:{count:0}});
+ const detachReq=request("detach-state","test",{},0);
+ let retained;
+ const detachedPlan=prepare(detached,detachReq,state=>{retained=state;state.nested.count=1;return {ok:true,count:1}});
+ check("prepared state initially valid",detachedPlan.ok&&detachedPlan.state.nested.count===1&&detached.state.nested.count===0);
+ retained.nested.count=99;
+ retained.extra=true;
+ check("prepared state detached from transition working copy",detachedPlan.state.nested.count===1&&!Object.hasOwn(detachedPlan.state,"extra"));
+ check("commit preserves prepared state and matching result",commit(detached,detachedPlan).ok&&detached.state.nested.count===1&&detached.operations[0].result.count===1);
+ retained.nested.count=100;
+ check("historical replay preserves detached state",prepare(detached,detachReq,()=>{throw Error("unexpected transition")}).result.count===1&&detached.state.nested.count===1);
+
  }
  return tests;
 }
