@@ -61,3 +61,34 @@ for(const [name,fault,expected] of [
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+for(const [name,flag,claim] of [
+ ['delivered without claim',1,undefined],
+ ['delivered with pending claim',1,null],
+ ['pending with completed claim',0,digest]
+])test('delivery refuses '+name+' before verification',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox VALUES(?,?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision,flag);
+  if(claim!==undefined)db.prepare('INSERT INTO delivery_receipts VALUES(?,?,?)').run(event.id,consumer,claim);
+  const snapshot=()=>['outbox','delivery_receipts'].map(t=>db.prepare('SELECT * FROM '+t).all());
+  const before=snapshot();let calls=0;
+  const verify=()=>{calls++;return true};
+  for(const operation of [()=>reserveDelivery(db,verify,event,consumer),()=>finishDelivery(db,verify,event,consumer,digest)]){
+   assert.throws(operation,/outbox_receipt_invariant/);
+   assert.deepEqual(snapshot(),before);
+   assert.equal(calls,0);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK;');
+  }
+  // Repair the synthetic fixture explicitly; neither API repairs evidence.
+  db.exec('UPDATE outbox SET delivered=0; DELETE FROM delivery_receipts;');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'delivered'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(calls,2);
+ }finally{db.close()}
+});
