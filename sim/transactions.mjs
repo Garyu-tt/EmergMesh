@@ -16,13 +16,14 @@ function prepare(store,req,apply){
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
- const state=copy(store.state);let output;
- try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ const state=copy(store.state);let output,preparedState,preparedResult;
+ try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state);preparedState=copy(state);preparedResult=copy(output)}catch{return {ok:false,reason:"transition_failed"}}
+ return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:preparedState,result:preparedResult}
 }
 
 function commit(store,p,fault="none"){
  if(!p?.ok||p.replayed)return {ok:false,reason:"invalid_plan"};
+ if(fault!=="none"&&fault!=="before_commit"&&fault!=="after_commit")return {ok:false,reason:"invalid_fault_mode"};
  const prior=store.operations.find(x=>x.id===p.id);
  if(prior)return prior.fingerprint===p.fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(p.baseRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
@@ -78,9 +79,42 @@ function runFaultTests(){
  check("conflicting duplicate event rejected",!consume(inbox,{...event,tenant:"t2"}));
  check("wrong revision ack blocked",!acknowledge(recovered,event.id,99));
  check("ack idempotent",acknowledge(recovered,event.id,event.revision)&&acknowledge(recovered,event.id,event.revision)&&recovered.outbox[0].delivered);
+ const probe=createStore({counter:0}),planned=prepare(probe,request("probe","test",{},0),state=>{state.counter++;return {ok:true}});
+ const untouched=copy(probe);
+ for(const fault of ["before-commit","after_comit","",null,false,0,{},[]]){
+  check("invalid simulated fault mode refused "+tests.length,commit(probe,planned,fault).reason==="invalid_fault_mode"&&canonical(probe)===canonical(untouched));
+ }
+ check("valid retry after invalid fault mode",commit(probe,planned).ok&&probe.revision===1&&probe.state.counter===1&&probe.operations.length===1&&probe.outbox.length===1);
+ check("invalid fault mode cannot be treated as successful replay",commit(probe,planned,"unknown").reason==="invalid_fault_mode"&&probe.revision===1);
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // Prepared state must not alias transition-retained references.
+ {
+  const q=createStore({nested:{value:1},items:[]});
+  let retained,output;
+  const plan=prepare(q,request("retained","test",{},0),(state)=>{
+   retained=state;state.nested.value=2;state.items.push({value:3});
+   output={ok:true,nested:{value:4}};return output;
+  });
+  check("prepare succeeds",plan.ok);
+  retained.nested.value=90;retained.items[0].value=91;retained.items.push(92);output.nested.value=93;
+  check("prepared snapshot isolated from transition",plan.state.nested.value===2&&plan.state.items.length===1&&plan.state.items[0].value===3&&plan.result.nested.value===4);
+  check("commit uses prepared snapshot",commit(q,plan).ok&&q.state.nested.value===2&&q.state.items.length===1&&q.state.items[0].value===3&&q.operations[0].result.nested.value===4);
+  retained.nested.value=100;output.nested.value=100;
+  check("committed state and receipt remain isolated",q.state.nested.value===2&&q.operations[0].result.nested.value===4);
+ }
+
+ // Copy failure must be reported during preparation, not leak a partial plan.
+ {
+  const q=createStore({value:1});let reads=0;
+  const rejected=prepare(q,request("copy-failure","test",{},0),state=>{
+   Object.defineProperty(state,"value",{enumerable:true,get(){if(++reads>1)throw Error("snapshot unavailable");return 2}});
+   return {ok:true};
+  });
+  check("snapshot failure is a rejected transition",!rejected.ok&&rejected.reason==="transition_failed"&&q.revision===0&&q.state.value===1&&q.operations.length===0&&q.outbox.length===0);
+ }
  return tests;
 }
 
