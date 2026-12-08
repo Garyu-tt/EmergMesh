@@ -520,6 +520,11 @@ if(process.argv[2]==='race-child'){
   ['array','{"ok":true,"x":[{"😀":1,"\\ud83d\\ude00":2}]}',false],
   ['prototype','{"ok":true,"x":{"__proto__":1,"\\u005f_proto__":2}}',false],
   ['empty','{"ok":true,"x":{"":1,"":2}}',false],
+  ['key-whitespace','{"ok":true,"x":{"a" \t\r\n :1,"a":2}}',false],
+  ['escaped-quote',String.raw`{"ok":true,"x":{"a\"b":1,"a\u0022b":2}}`,false],
+  ['escaped-backslash',String.raw`{"ok":true,"x":{"a\\b":1,"a\u005cb":2}}`,false],
+  ['distinct-unicode',String.raw`{"ok":true,"x":{"é":1,"e\u0301":2}}`,true],
+  ['distinct-nested',String.raw`{"ok":true,"x":[{"a\"b":1},{"a\u0022b":2}],"note":"} { : \""}`,true],
   ['distinct','{"ok":true,"x":[{"a":1},{"a":2}],"a":{"a":3},"note":"{\\"a\\":1,\\"a\\":2}"}',true]
  ])test('v'+version+' durable '+target+' duplicate-key '+name,t=>{
   const path=fixture(t);
