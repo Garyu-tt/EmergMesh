@@ -7,6 +7,8 @@ function snapshotManifest(m){
  const proto=Object.getPrototypeOf(m);if(proto!==null&&proto!==Object.prototype)return null;
  const out=Object.create(null),descriptors=Object.getOwnPropertyDescriptors(m);
  for(const key of Reflect.ownKeys(descriptors)){
+  // The simulator stores only its supported manifest schema, never executable or opaque extensions.
+  if(!["id","version","api","digest","provides","requires","permissions"].includes(key))return null;
   const d=descriptors[key];if(!Object.hasOwn(d,"value"))return null;
   if(d.enumerable)out[key]=d.value;
  }
@@ -205,6 +207,13 @@ function runModuleTests(){
   const revoked=Proxy.revocable([],{});revoked.revoke();
   for(const input of [getter,new Array(1),new Proxy(["x"],{get(){manifestCalls++;throw Error("get")}}),revoked.proxy])denyManifest(key,{...m,[key]:input});
  }
+ const opaque={get value(){manifestCalls++;throw Error("extension getter")}};
+ for(const extra of [{toJSON(){manifestCalls++;throw Error("serialization hook")}},
+   {extra:opaque},{[Symbol("extension")]:1},{state:"active"},{unknown:1}]){
+  denyManifest("unsupported field",{...m,...extra});
+ }
+ const hiddenExtension={...m};Object.defineProperty(hiddenExtension,"extra",{value:opaque});
+ denyManifest("hidden unsupported field",hiddenExtension);
  const revokedManifest=Proxy.revocable(m,{});revokedManifest.revoke();
  for(const input of [new Proxy(m,{get(){manifestCalls++;throw Error("get")}}),revokedManifest.proxy])denyManifest("proxy",input);
  const input=Object.assign(Object.create(null),m,{provides:[...m.provides]});
