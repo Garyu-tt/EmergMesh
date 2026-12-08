@@ -137,6 +137,18 @@ function runFaultTests(){
   check("opaque kind mismatch "+JSON.stringify(id),!consume(restored,{...event,kind:id+"x"})&&JSON.stringify(restored)===before);
   check("opaque revision mismatch "+JSON.stringify(id),!consume(restored,{...event,revision:Number.MAX_SAFE_INTEGER-1})&&JSON.stringify(restored)===before);
  }
+
+ // Descriptor failures must not insert or match receipts, including late-field failures.
+ for(const key of ["id","tenant","kind","revision"]){
+  const trap=new Proxy({...valid},{getOwnPropertyDescriptor(target,k){
+   if(k===key)throw Error("descriptor unavailable");
+   return Reflect.getOwnPropertyDescriptor(target,k);
+  }});
+  const empty=[];
+  check("descriptor refusal empty "+key,!consume(empty,trap)&&empty.length===0);
+  check("descriptor refusal existing "+key,!consume(typed,trap)&&typed.length===2);
+  check("descriptor refusal retry "+key,consume(typed,valid)&&typed.length===2);
+ }
  return tests;
 }
 
