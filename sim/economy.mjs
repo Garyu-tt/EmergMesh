@@ -13,9 +13,12 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs?.ok||!money(costs.knownCents)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
- const complete=costs.complete===true;
- return {ok:true,knownCostCents:costs.knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(costs.knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-costs.knownCents:null,marginPct:complete&&revenue>0?100*(revenue-costs.knownCents)/revenue:null};
+ if(!costs||typeof costs!=="object"||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ const fields=["ok","knownCents","complete"].map(k=>Object.getOwnPropertyDescriptor(costs,k));
+ if(fields.some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false};
+ const [ok,knownCents,complete]=fields.map(d=>d.value);
+ if(ok!==true||!money(knownCents)||typeof complete!=="boolean")return {ok:false};
+ return {ok:true,knownCostCents:knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-knownCents:null,marginPct:complete&&revenue>0?100*(revenue-knownCents)/revenue:null};
 }
 
 function recommendPlacement(work,candidates,policy){
@@ -40,6 +43,25 @@ function runEconomyTests(){
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
  check("zero desks no division",economics(l,20000,0).averageCostCents===null);
+ // Summary accepts only explicit own data from the ledger; never read ordinary getters.
+ let summaryReads=0;
+ for(const key of ["ok","knownCents","complete"]){
+  const getter={...l};Object.defineProperty(getter,key,{get(){summaryReads++;return l[key]}});
+  check("summary accessor refused",economics(getter,20000,4).ok===false);
+  const inherited=Object.assign(Object.create(l),l);delete inherited[key];
+  check("summary inherited field refused",economics(inherited,20000,4).ok===false);
+  const missing={...l};delete missing[key];
+  check("summary missing field refused",economics(missing,20000,4).ok===false);
+ }
+ for(const value of [1,"true",{},[],null,undefined]){
+  check("summary nonboolean success refused",economics({...l,ok:value},20000,4).ok===false);
+  check("summary nonboolean completeness refused",economics({...l,complete:value},20000,4).ok===false);
+ }
+ check("summary never invokes getters",summaryReads===0);
+ const frozen=Object.freeze(Object.assign(Object.create(null),l));
+ check("frozen null-prototype summary accepted",economics(frozen,20000,4).marginCents===8000);
+ check("explicit incomplete summary hides economics",economics({...l,complete:false},20000,4).marginCents===null);
+
  const w={tenant:"t1",minimum:{ram:4,cpu:2,disk:10,gpu:0}};
  const n={id:"a",ready:true,fresh:true,policyVerified:true,tenants:["t1"],reserveVerified:true,recoveryVerified:true,compatible:true,latencyMs:20,free:{ram:8,cpu:4,disk:20,gpu:0},marginalCents:200},b={...n,id:"b",marginalCents:100},p={maxLatencyMs:60};
  check("lower cost safe node",recommendPlacement(w,[n,b],p).node==="b");
