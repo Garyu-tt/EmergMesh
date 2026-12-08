@@ -167,6 +167,23 @@ function runFaultTests(){
   check("consumer keeps detached receipt identity",consume(receipts,{id:"a",tenant:"t1",kind:"move",revision:1})&&JSON.stringify(receipts)===receiptSnapshot);
   check("consumer accepts repeat of later event",consume(receipts,second)&&JSON.stringify(receipts)===receiptSnapshot);
  }
+
+ // Different operation IDs must never deduplicate solely by equal payload.
+ {
+  const independent=createStore({counter:0});
+  const increment=state=>({ok:true,count:++state.counter});
+  const first=request("independent-a","increment",{},0),second=request("independent-b","increment",{},1);
+  const firstPlan=prepare(independent,first,increment);
+  check("first identical payload commits",commit(independent,firstPlan).ok);
+  const secondPlan=prepare(independent,second,increment);
+  check("different IDs have the same payload fingerprint",secondPlan.ok&&!secondPlan.replayed&&firstPlan.fingerprint===secondPlan.fingerprint);
+  check("second identical payload commits independently",commit(independent,secondPlan).ok&&independent.revision===2&&independent.state.counter===2);
+  const reopened=copy(independent);
+  check("both operation IDs preserve their own historical results",prepare(reopened,first,()=>{throw Error("unexpected transition")}).result.count===1&&prepare(reopened,second,()=>{throw Error("unexpected transition")}).result.count===2);
+  const receipts=[];
+  check("same payload events have distinct receipts",reopened.outbox.length===2&&reopened.outbox.every(e=>consume(receipts,e))&&receipts.length===2);
+  check("acknowledging one distinct ID leaves the other pending",acknowledge(reopened,second.id,2)&&!reopened.outbox[0].delivered&&reopened.outbox[1].delivered);
+ }
  return tests;
 }
 
