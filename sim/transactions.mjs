@@ -41,8 +41,13 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||typeof event!=="object"||Array.isArray(event))return false;
- const {id,tenant,kind,revision}=event;
+ let id,tenant,kind,revision;
+ try{
+  if(!event||typeof event!=="object"||Array.isArray(event))return false;
+  const fields=["id","tenant","kind","revision"].map(key=>Object.getOwnPropertyDescriptor(event,key));
+  if(fields.some(d=>!d||!Object.hasOwn(d,"value")||!d.enumerable))return false;
+  [id,tenant,kind,revision]=fields.map(d=>d.value);
+ }catch{return false}
  if([id,tenant,kind].some(v=>typeof v!=="string"||!v)||!Number.isSafeInteger(revision)||revision<1)return false;
  const old=inbox.find(x=>x.id===id);
  if(old)return old.revision===revision&&old.tenant===tenant&&old.kind===kind;
@@ -96,6 +101,25 @@ function runFaultTests(){
  for(const [i,event] of invalidEvents.entries())
   check("malformed consumer identity after receipt "+i,!consume(typed,event)&&JSON.stringify(typed)===snapshot);
  check("valid consumer duplicate",consume(typed,valid)&&JSON.stringify(typed)===snapshot);
+
+ // Only own enumerable data fields are accepted; ordinary getters are not invoked.
+ let getterCalls=0;
+ for(const key of ["id","tenant","kind","revision"]){
+  const getter={...valid};Object.defineProperty(getter,key,{enumerable:true,get(){getterCalls++;throw Error("getter")}});
+  const hidden={...valid};Object.defineProperty(hidden,key,{enumerable:false});
+  const inherited=Object.create({[key]:valid[key]});for(const k of Object.keys(valid))if(k!==key)inherited[k]=valid[k];
+  for(const [i,event] of [getter,hidden,inherited].entries()){
+   const empty=[];
+   check("consumer own data before "+key+" "+i,!consume(empty,event)&&empty.length===0);
+   check("consumer own data after "+key+" "+i,!consume(typed,event)&&JSON.stringify(typed)===snapshot);
+  }
+ }
+ check("consumer never calls ordinary getter",getterCalls===0);
+ const revoked=Proxy.revocable({...valid},{});revoked.revoke();
+ check("consumer rejects revoked proxy",!consume(typed,revoked.proxy)&&JSON.stringify(typed)===snapshot);
+ const nullProto=Object.assign(Object.create(null),{...valid,id:"null-proto"});
+ check("consumer accepts own null-prototype data",consume(typed,nullProto)&&typed.length===2);
+ check("consumer accepts frozen duplicate",consume(typed,Object.freeze({...valid}))&&typed.length===2);
  return tests;
 }
 
