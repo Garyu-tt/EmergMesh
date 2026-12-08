@@ -81,6 +81,27 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // Failed transitions and caller-owned values must not escape the simulated transaction.
+ const isolated=createStore({nested:{value:0}}), initial=copy(isolated);
+ const rejected=request("isolated","test",{nested:{value:7}},0);
+ for(const [name,transition,reason] of [
+  ["explicit rejection",st=>{st.nested.value=9;return {ok:false}},"rejected"],
+  ["invalid result",st=>{st.nested.value=9;return {ok:true,value:Infinity}},"transition_failed"],
+  ["invalid state",st=>{st.nested.value=undefined;return {ok:true}},"transition_failed"]
+ ]){
+  const plan=prepare(isolated,rejected,transition);
+  check(name+" leaves no durable effects",plan.reason===reason&&JSON.stringify(isolated)===JSON.stringify(initial));
+  check(name+" cannot commit",!commit(isolated,plan).ok&&JSON.stringify(isolated)===JSON.stringify(initial));
+ }
+ const plan=prepare(isolated,rejected,(st,args)=>{st.nested.value=args.nested.value;args.nested.value=88;return {ok:true,nested:st.nested}});
+ check("transition arguments are detached",plan.ok&&rejected.args.nested.value===7&&JSON.stringify(isolated)===JSON.stringify(initial));
+ const committed=commit(isolated,plan);
+ check("successful retry commits exactly once",committed.ok&&isolated.revision===1&&isolated.operations.length===1&&isolated.outbox.length===1&&isolated.state.nested.value===7);
+ const durable=copy(isolated);
+ plan.state.nested.value=100;plan.result.nested.value=101;committed.result.nested.value=102;
+ check("committed record is detached from plan and returned result",JSON.stringify(isolated)===JSON.stringify(durable));
+ check("historical replay retains original result",prepare(isolated,rejected,()=>{throw Error("unexpected transition")}).result.nested.value===7);
  return tests;
 }
 
