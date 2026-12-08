@@ -35,7 +35,7 @@ function prepare(store,req,apply){
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const baseRevision=store.revision,id=req.id,tenant=req.tenant,kind=req.kind;
  const state=copy(store.state);let output;
- try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
+ try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};canonical(output);const flag=Object.getOwnPropertyDescriptor(output,"ok");if(!flag||flag.value!==true)return {ok:false,reason:"rejected"};canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
  return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
 }
 
@@ -277,6 +277,23 @@ function runFaultTests(){
   const snapshot=copy(store);
   check("original request replays without transition",prepare(store,original,()=>{throw Error("unexpected transition")}).replayed===true);
   check("mutated request does not alias original operation",prepare(store,req,()=>{throw Error("unexpected transition")}).reason==="revision_conflict"&&JSON.stringify(store)===JSON.stringify(snapshot));
+ }
+
+ {
+  // Validate the result before observing its success flag; a getter is not data.
+  const store=createStore({counter:0}), req=request("result-flag","increment",{},0);
+  const initial=JSON.stringify(store);let reads=0;
+  for(const enumerable of [true,false]){
+   const result={};Object.defineProperty(result,"ok",{enumerable,get(){reads++;return true}});
+   const plan=prepare(store,req,state=>{state.counter++;return result});
+   check("result ok accessor refused "+enumerable,plan.reason==="transition_failed"&&reads===0&&JSON.stringify(store)===initial);
+  }
+  const missing=prepare(store,req,state=>{state.counter++;return {count:1}});
+  check("result without own success flag refused",missing.reason==="rejected"&&JSON.stringify(store)===initial);
+  const declined=prepare(store,req,state=>{state.counter++;return {ok:false}});
+  check("ordinary declined result remains refused",declined.reason==="rejected"&&JSON.stringify(store)===initial);
+  const accepted=prepare(store,req,state=>({ok:true,count:++state.counter}));
+  check("valid retry commits and replays",commit(store,accepted).ok&&store.state.counter===1&&prepare(store,req,()=>{throw Error("unexpected transition")}).replayed===true);
  }
  return tests;
 }
