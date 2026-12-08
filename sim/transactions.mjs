@@ -1,30 +1,35 @@
 function createStore(initial){return {revision:0, state:JSON.parse(canonical(initial)), operations:[],outbox:[]}}
 
-function copy(value){return JSON.parse(JSON.stringify(value))}
+function copy(value){return JSON.parse(canonical(value,false))}
 
-function canonical(v){
+function canonical(v,sortKeys=true,ancestors=new Set()){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
+ if(v===null||typeof v!=="object"||ancestors.has(v))throw Error("non_json_value");
+ ancestors.add(v);
+ try{
  if(Array.isArray(v)){
   const items=[];
   if(Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
   for(let i=0;i<v.length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   items.push(canonical(entry.value));
+   items.push(canonical(entry.value,sortKeys,ancestors));
   }
   return "["+items.join(",")+"]";
  }
  if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype){
   const keys=Reflect.ownKeys(v);
   if(keys.some(k=>typeof k!=="string"))throw Error("non_json_value");
-  return "{"+keys.sort().map(k=>{
+  if(sortKeys)keys.sort();
+  return "{"+keys.map(k=>{
    const entry=Object.getOwnPropertyDescriptor(v,k);
    if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
-   return JSON.stringify(k)+":"+canonical(entry.value);
+   return JSON.stringify(k)+":"+canonical(entry.value,sortKeys,ancestors);
   }).join(",")+"}";
  }
  throw Error("non_json_value")
+ }finally{ancestors.delete(v)}
 }
 
 // Plans returned by prepare are immutable in memory; serialized or forged plans are not authenticated.
@@ -484,6 +489,68 @@ function runFaultTests(){
  const invalidArray=Object.assign([], {id:"array-receipt",tenant:"t1",kind:"move",revision:1});
  check("array with named receipt fields rejected",!consume(opaque,invalidArray)&&opaque.length===identities.length);
  }
+ {
+  // Cycles are invalid, but repeated references on different paths are legal.
+  const self={};self.self=self;
+  const array=[];array.push(array);
+  const mixed={items:[]};mixed.items.push({back:mixed});
+  const cycles=[self,array,mixed];
+  const store=createStore({counter:0}),req=request("cycle-boundary","test",{},0);
+  let calls=0;
+  const bump=state=>{calls++;return {ok:true,count:++state.counter}};
+  function refuseArgs(){
+   const before=JSON.stringify(store),prior=calls;
+   for(const args of cycles){
+    check("cyclic request refused at revision "+store.revision,prepare(store,{...req,args},bump).reason==="invalid_payload");
+   }
+   check("cyclic requests preserve committed state and callback count",calls===prior&&JSON.stringify(store)===before);
+  }
+  for(const value of cycles){
+   let error;try{createStore(value)}catch(e){error=e}
+   check("initial cycle explicitly refused without stack exhaustion",error?.constructor===Error&&error.message==="non_json_value");
+  }
+  refuseArgs();
+  const before=JSON.stringify(store);
+  for(const value of cycles){
+   check("cyclic transition output refused",prepare(store,req,()=>({ok:true,value})).reason==="transition_failed");
+   check("cyclic transition state refused",prepare(store,req,state=>{state.value=value;return {ok:true}}).reason==="transition_failed");
+  }
+  check("cyclic transition leaves no partial state",JSON.stringify(store)===before);
+  check("valid retry after cycles commits",commit(store,prepare(store,req,bump)).ok&&calls===1);
+  refuseArgs();
+  check("historical replay after cycles bypasses transition",prepare(store,req,bump).replayed&&calls===1);
+  const child={value:1},shared={left:child,right:child,list:[child,child]};
+  const dagStore=createStore(shared),dagReq=request("shared-json","test",shared,0);
+  const plan=prepare(dagStore,dagReq,(state,args)=>({ok:true,record:args}));
+  check("shared acyclic JSON accepted and detached",plan.ok&&plan.result.record.left!==plan.result.record.right&&plan.result.record.list[0]!==plan.result.record.list[1]);
+  check("shared acyclic initial state preserved",dagStore.state.left.value===1&&dagStore.state.right.value===1&&dagStore.state.left!==dagStore.state.right);
+  check("shared acyclic plan commits",commit(dagStore,plan).ok);
+  check("duplicated JSON replays equivalent shared reference",prepare(dagStore,{...dagReq,args:copy(shared)},()=>{throw Error("unexpected transition")}).replayed===true);
+ }
+
+ {
+  // Even detached plain objects and arrays may inherit a serialization hook.
+  for(const proto of [Object.prototype,Array.prototype]){
+   const store=createStore({items:[1],counter:0});
+   const req=request("copy-hook","test",{},0);
+   let hooks=0,calls=0;
+   const previous=Object.getOwnPropertyDescriptor(proto,"toJSON");
+   try{
+    Object.defineProperty(proto,"toJSON",{configurable:true,value(){hooks++;return null}});
+    const plan=prepare(store,req,state=>{calls++;state.counter++;state.items.push(2);return {ok:true,items:[3,4]}});
+    check("inherited copy hook does not alter preparation",plan.ok&&plan.state.counter===1&&plan.state.items.join(",")==="1,2"&&hooks===0);
+    const done=commit(store,plan);
+    check("inherited copy hook does not alter commit",done.ok&&store.revision===1&&store.state.items.join(",")==="1,2"&&done.result.items.join(",")==="3,4"&&hooks===0);
+    done.result.items[0]=99;
+    const replay=prepare(store,req,()=>{throw Error("unexpected transition")});
+    check("inherited copy hook does not alter historical replay",replay.replayed&&replay.result.items.join(",")==="3,4"&&calls===1&&hooks===0);
+    check("inherited copy hook does not alter competing plan replay",commit(store,plan).result.items.join(",")==="3,4"&&hooks===0&&store.operations.length===1&&store.outbox.length===1);
+   }finally{
+    if(previous)Object.defineProperty(proto,"toJSON",previous);else delete proto.toJSON;
+   }
+  }
+ }
+
  return tests;
 }
 
