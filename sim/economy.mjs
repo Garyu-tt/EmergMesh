@@ -44,8 +44,7 @@ function recommendPlacement(work,candidates,policy){
  // A node identity must name one evidence record, even if one record is ineligible.
  const seen=new Set();
  for(const n of candidates){
-  if(!n)continue;
-  if(typeof n.id!=="string"||!n.id||seen.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
+  if(!n||typeof n.id!=="string"||!n.id||seen.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
   seen.add(n.id);
  }
  const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&hasTenant(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
@@ -189,6 +188,112 @@ function runEconomyTests(){
  const metricFrozen=Object.freeze(Object.assign(Object.create(null),l));
  check("frozen own metric evidence accepted",economics(metricFrozen,20000,4).marginCents===8000);
  check("incomplete own metric evidence remains unknown",economics({...metricFrozen,complete:false},20000,4).marginCents===null);
+ // Reconcile the stronger independent regression matrices from #549, #551 and #552.
+ {
+ let getterCalls=0, methodCalls=0;
+ const accessor=["t1"];Object.defineProperty(accessor,0,{get(){getterCalls++;return "t1"}});
+ const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"t1"}));
+ const overridden=["t2"];overridden.includes=()=>{methodCalls++;return true};
+ for(const [label,tenants] of [["substring","not-t1"],["object",{includes:()=>true}],["null",null],["hole",Array(1)],["inherited",inherited],["accessor",accessor],["override",overridden],["mixed",["t1",42]],["empty entry",["t1",""]]]){
+  const bad={...b,tenants};
+  check("tenant list refuses "+label,recommendPlacement(w,[bad],p).reason==="no_safe_capacity");
+  check("tenant fallback "+label,recommendPlacement(w,[n,bad],p).node==="a");
+  check("running session cannot bypass tenant "+label,recommendPlacement({...w,running:true,current:"b"},[n,bad],p).node==="a");
+ }
+ check("no tenant getter or includes calls",getterCalls===0&&methodCalls===0);
+ check("frozen exact tenant list accepted",recommendPlacement(w,[{...b,tenants:Object.freeze(["t2","t1"])}],p).node==="b");
+ for(const tenant of [1,true,{},["t1"],""])
+  check("invalid workload tenant rejected",recommendPlacement({...w,tenant},[n],p).reason==="invalid");
+ for(const bad of [{...b,id:"a"},{...b,id:"a",ready:false},{...b,id:"a",tenants:["t2"]},{...b,id:1},{...b,id:""},{...b,id:{}},null]){
+  for(const candidates of [[n,bad],[bad,n]])for(const work of [w,{...w,running:true,current:"a"}]){
+   const result=recommendPlacement(work,candidates,p);
+   check("ambiguous or malformed placement identity refused",!result.ok&&result.reason==="invalid_candidate_identity");
+  }
+ }
+ check("distinct candidates remain eligible",recommendPlacement(w,[n,b],p).node==="b");
+ check("distinct running candidate preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
+ check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
+ // Tie-break by exact UTF-16 code units, independent of input order and locale.
+ const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
+ for(const a of tied)for(const b of tied)if(a!==b){
+  const first={...n,id:a},second={...n,id:b},expected=a<b?a:b;
+  for(const candidates of [[first,second],[second,first]])
+   check("equal cost and latency use exact ordinal identity",recommendPlacement(w,candidates,p).node===expected);
+ }
+ check("latency still precedes identity",recommendPlacement(w,[{...n,id:"A",latencyMs:21},{...n,id:"z"}],p).node==="z");
+ check("cost still precedes identity",recommendPlacement(w,[{...n,id:"A"},{...n,id:"z",marginalCents:199}],p).node==="z");
+ // Unknown cost is a refusal, not a recommendation; report every eligible ID in ordinal order.
+ const unknownNodes=[{...n,id:"é",marginalCents:null},{...n,id:"e\u0301"},{...n,id:"A"}];
+ const expectedUnknown={ok:false,reason:"cost_unknown",eligible:["A","e\u0301","é"]};
+ for(let i=0;i<3;i++)for(let j=0;j<3;j++)if(i!==j){
+  const order=[unknownNodes[i],unknownNodes[j],unknownNodes[3-i-j]];
+  check("unknown cost report is ordinal for every permutation",JSON.stringify(recommendPlacement(w,order,p))===JSON.stringify(expectedUnknown));
+  check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
+  check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
+ }
+ }
+ {
+ // Invoice and category identities are exact nonempty strings; never coerce category keys.
+ let coercions=0;
+ const coercible={toString(){coercions++;return "compute"}};
+ for(const value of [0,1,true,false,{},[],["1"],coercible,Symbol("1"),null,undefined,""]){
+  for(const key of ["id","category"]){
+   const bad={...e[0],[key]:value};
+   for(const cents of [1,null]){
+    const result=ledger([e[1],{...bad,cents}],"USD");
+    check("malformed ledger identity refused",!result.ok&&result.reason==="invalid_or_duplicate");
+   }
+  }
+ }
+ check("category conversion never called",coercions===0);
+ const exact=ledger([{...e[0],id:"01",category:"__proto__"},{...e[1],id:"1",category:"__proto__"}],"USD");
+ check("distinct string IDs and literal category retained",exact.ok&&exact.knownCents===12000&&Object.getPrototypeOf(exact.totals)===null&&exact.totals.__proto__===12000);
+ check("unknown invoice identity stays exact",ledger([{...e[0],id:"01",cents:null}],"USD").unknown[0]==="01");
+ // Refuse non-data fields without invoking accessors or a custom iterator.
+ let reads=0;
+ const getter=()=>{reads++;throw Error("ledger getter invoked")};
+ for(const key of ["id","category","currency","cents"]){
+  const inherited={...e[0]},own={...e[0]};
+  delete own[key];
+  check("inherited ledger field refused",!ledger([Object.assign(Object.create(inherited),own)],"USD").ok);
+  Object.defineProperty(own,key,{get:getter});
+  check("ledger accessor refused",!ledger([own],"USD").ok);
+ }
+ const sparse=[e[0],,e[1]];
+ check("sparse ledger refused",!ledger(sparse,"USD").ok);
+ const inheritedSlot=[e[0],,e[1]];
+ Object.setPrototypeOf(inheritedSlot,Object.assign(Object.create(Array.prototype),{1:{...e[1],id:"3"}}));
+ check("inherited ledger slot refused",!ledger(inheritedSlot,"USD").ok);
+ const accessorSlot=[e[0]];Object.defineProperty(accessorSlot,"0",{get:getter});
+ check("ledger slot accessor refused",!ledger(accessorSlot,"USD").ok);
+ const custom=[e[0],e[1]];Object.defineProperty(custom,Symbol.iterator,{get:getter});
+ check("ledger ignores custom iterator",ledger(custom,"USD").knownCents===12000);
+ const frozen=Object.freeze(e.map(x=>Object.freeze(Object.assign(Object.create(null),x))));
+ check("frozen null-prototype records accepted",ledger(frozen,"USD").knownCents===12000);
+ check("no ledger getter ran",reads===0);
+ check("invalid ledger does not poison retry",ledger(e,"USD").knownCents===12000);
+ }
+ {
+ // Summary accepts only explicit own data from the ledger; never read ordinary getters.
+ let summaryReads=0;
+ for(const key of ["ok","knownCents","complete"]){
+  const getter={...l};Object.defineProperty(getter,key,{get(){summaryReads++;return l[key]}});
+  check("summary accessor refused",economics(getter,20000,4).ok===false);
+  const inherited=Object.assign(Object.create(l),l);delete inherited[key];
+  check("summary inherited field refused",economics(inherited,20000,4).ok===false);
+  const missing={...l};delete missing[key];
+  check("summary missing field refused",economics(missing,20000,4).ok===false);
+ }
+ for(const value of [1,"true",{},[],null,undefined]){
+  check("summary nonboolean success refused",economics({...l,ok:value},20000,4).ok===false);
+  check("summary nonboolean completeness refused",economics({...l,complete:value},20000,4).ok===false);
+ }
+ check("summary never invokes getters",summaryReads===0);
+ const frozen=Object.freeze(Object.assign(Object.create(null),l));
+ check("frozen null-prototype summary accepted",economics(frozen,20000,4).marginCents===8000);
+ check("explicit incomplete summary hides economics",economics({...l,complete:false},20000,4).marginCents===null);
+
+ }
  return tests;
 }
 
