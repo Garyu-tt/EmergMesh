@@ -112,17 +112,23 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
- test('nonfinite request values cannot alias a valid null command before or after replay',t=>{
+ for(const [name,shape] of [
+  ['root',value=>value],
+  ['array',value=>({values:[value]})],
+  ['nested object',value=>({values:[{value}]})]
+ ])test('nonfinite '+name+' values cannot alias their exact null command before or after replay',t=>{
   const path=fixture(t);let policies=0,transitions=0;
   const opts={initial:{},verifyReceipt:()=>true,authorize:()=>{policies++;return true},transition:(state,kind,args)=>{
-   transitions++;state.values=args.values;return {ok:true,values:args.values};
+   transitions++;state.args=args;return {ok:true,args};
   }};
   const s=new ControlStore(path,opts);cleanup.get(t).push(s);
   let db=inspect(t,path);
   const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
    db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
-  const command={id:'nonfinite',kind:'numeric',expectedRevision:0,args:{values:[null]}};
-  const invalid=[NaN,Infinity,-Infinity].flatMap(value=>[value,{values:[value]},{values:[{value}]}]);
+  const command={id:'nonfinite',kind:'numeric',expectedRevision:0,args:shape(null)};
+  const invalid=[NaN,Infinity,-Infinity].map(shape);
+  // Each malformed input would alias this exact command under JSON.stringify.
+  for(const args of invalid)assert.equal(JSON.stringify(args),JSON.stringify(command.args));
   const refuse=(store)=>{
    const before=rows(),counts=[policies,transitions];
    for(const args of invalid)
@@ -131,7 +137,7 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual([policies,transitions],counts);
   };
   refuse(s);
-  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values:[null]},revision:1});
+  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,args:command.args},revision:1});
   refuse(s);
   const [pending]=s.pending();
   assert.deepEqual(s.reserveDelivery(pending,'worker'),{ok:true,state:'reserved'});
@@ -142,8 +148,8 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   db=inspect(t,path);
   refuse(reopened);
-  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,values:[null]},revision:1});
-  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:[null]}});
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,args:command.args},revision:1});
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{args:command.args}});
   assert.deepEqual(reopened.pending(),[]);
   assert.deepEqual(reopened.finishDelivery(pending,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual([policies,transitions],[2,1]);
