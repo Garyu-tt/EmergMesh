@@ -84,7 +84,7 @@ function consume(inbox,event){
  // Bind receipt identity to the validated own data fields, never to getters.
  let fields;
  try{
-  if(!event||typeof event!=="object")return false;
+  if(!event||typeof event!=="object"||Array.isArray(event))return false;
   fields=Object.create(null);
   for(const key of ["id","tenant","kind","revision"]){
    const entry=Object.getOwnPropertyDescriptor(event,key);
@@ -463,6 +463,22 @@ function runFaultTests(){
   check("prototype remains intact and replay result detached",Object.getPrototypeOf(reopened.state.record)===Object.prototype&&owns(prepare(reopened,req,()=>{throw Error("unexpected transition")}).result.record)&&reopened.revision===1&&reopened.operations.length===1&&reopened.outbox.length===1);
  }
 
+
+ {
+  // Receipt envelopes are records, not arrays carrying decorated identity fields.
+  const event={id:"record-envelope",tenant:"t1",kind:"test",revision:1},receipts=[];
+  function refuse(){
+   const snapshot=JSON.stringify(receipts);
+   for(const array of [[],[0],new Array(2)]){
+    Object.assign(array,event);
+    check("decorated array receipt refused "+receipts.length+"/"+array.length,!consume(receipts,array)&&JSON.stringify(receipts)===snapshot);
+   }
+  }
+  refuse();
+  check("plain record receipt accepted",consume(receipts,event)&&receipts.length===1);
+  refuse();
+  check("plain record receipt replay",consume(receipts,event)&&receipts.length===1);
+ }
  return tests;
 }
 
