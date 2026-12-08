@@ -81,6 +81,25 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ // Opaque JSON keys must remain own data through identity, commit and replay.
+ const opaque=createStore({payload:null});
+ const keys=["__proto__","constructor","toString","",String.fromCharCode(0)];
+ const payload=Object.fromEntries(keys.map((key,i)=>[key,{value:i}]));
+ const samePayload=Object.fromEntries([...keys].reverse().map(key=>[key,payload[key]]));
+ const command=request("opaque","set",payload,0);
+ const setOpaque=(state,args)=>{state.payload=args;return {ok:true,payload:args}};
+ const plan=prepare(opaque,command,setOpaque);
+ check("opaque keys survive prepare",plan.ok&&canonical(plan.state.payload)===canonical(payload));
+ check("opaque keys survive lost response",commit(opaque,plan,"after_commit").reason==="response_lost");
+ const restored=copy(opaque),snapshot=JSON.stringify(restored);
+ const replay=prepare(restored,{...command,args:samePayload},()=>{throw Error("unexpected replay transition")});
+ check("opaque keys replay independent of insertion order",replay.replayed&&canonical(replay.result.payload)===canonical(payload));
+ for(const key of keys){
+  check("opaque own key retained "+JSON.stringify(key),Object.hasOwn(restored.state.payload,key)&&Object.hasOwn(replay.result.payload,key)&&restored.state.payload[key].value===payload[key].value&&replay.result.payload[key].value===payload[key].value);
+  const changed=Object.fromEntries(keys.map(k=>[k,k===key?{value:99}:payload[k]]));
+  check("opaque key value participates in identity "+JSON.stringify(key),prepare(restored,{...command,args:changed},setOpaque).reason==="id_conflict"&&JSON.stringify(restored)===snapshot);
+ }
+ check("opaque keys leave ordinary object prototypes intact",Object.getPrototypeOf(restored.state.payload)===Object.prototype&&Object.getPrototypeOf(replay.result.payload)===Object.prototype&&JSON.stringify(restored)===snapshot);
  return tests;
 }
 
