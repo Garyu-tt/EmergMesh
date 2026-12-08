@@ -357,6 +357,29 @@ function runEconomyTests(){
  const inherited=Object.assign(Object.create({running:true,current:"a"}),w);
  check("inherited optional session ignored",recommendPlacement(inherited,[n,b],p).node==="b");
  }
+ // Revoked and setter-only evidence must fail without evaluating user code.
+ {
+ const revoked=v=>{const r=Proxy.revocable(v,{});r.revoke();return r.proxy};
+ check("revoked work refused",recommendPlacement(revoked(w),[n,b],p).reason==="invalid");
+ check("revoked policy refused",recommendPlacement(w,[n,b],revoked(p)).reason==="invalid");
+ check("revoked floor refused",recommendPlacement({...w,minimum:revoked(w.minimum)},[n,b],p).reason==="invalid_floor");
+ let writes=0;const setter=()=>{writes++;throw Error("unexpected input write")};
+ for(const key of ["running","current"]){
+  const bad={...w,running:true,current:"a"};Object.defineProperty(bad,key,{set:setter});
+  check("setter-only session evidence refused "+key,recommendPlacement(bad,[n,b],p).reason==="invalid");
+ }
+ check("no input setters invoked",writes===0);
+ const bare=v=>Object.freeze(Object.assign(Object.create(null),v));
+ const exact=bare({...w,minimum:bare(w.minimum)}),policy=bare({maxLatencyMs:20});
+ const edge={...b,free:{...w.minimum}};
+ check("exact own floor and latency accepted",recommendPlacement(exact,[n,edge],policy).node==="b");
+ check("one unit beyond latency refused",recommendPlacement(exact,[n,{...edge,latencyMs:21}],policy).node==="a");
+ for(const key of ["ram","cpu","disk","gpu"]){
+  const below={...edge,free:{...edge.free,[key]:edge.free[key]-1}};
+  check("one unit below floor refused "+key,recommendPlacement(exact,[n,below],policy).node==="a");
+ }
+ check("valid retry still selects exact boundary",recommendPlacement(exact,[n,edge],policy).node==="b");
+ }
  return tests;
 }
 
