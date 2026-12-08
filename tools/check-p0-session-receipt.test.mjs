@@ -41,3 +41,34 @@ for(const sip of [false,true]){
   assert.deepEqual(check(fixture(sip),expected,scope),{readyForManualReview:true,pilotAuthorized:false});
  });
 }
+
+ // Every JSON object has a closed field set. In particular, a submitted
+ // authorization-looking property is not part of the manual-review receipt.
+for(const sip of [false,true])test('exact JSON object shape at every level, SIP='+sip,()=>{
+ const scope={required:sip,scopeRef:'owner-scope'};
+ const locations=[
+  [[], 'invalid-receipt'],[['binding'],'binding-mismatch'],
+  [['sip'],'sip-scope-mismatch'],[['rows'],'required-rows-missing'],
+  ...Object.keys(fields).flatMap(row=>[
+   [['rows',row],'row-not-pass:'+row],
+   [['rows',row,'binding'],'row-binding-mismatch:'+row],
+   [['rows',row,'evidence'],'missing-evidence-reference:'+row]
+  ])
+ ];
+ for(const [location,reason] of locations){
+  for(const key of ['pilotAuthorized','__proto__','constructor']){
+   for(const substitute of [false,true]){
+    const r=fixture(sip),target=location.reduce((o,k)=>o[k],r);
+    if(substitute)delete target[Object.keys(target)[0]];
+    Object.defineProperty(target,key,{value:true,enumerable:true,configurable:true});
+    const parsed=JSON.parse(JSON.stringify(r));
+    assert.deepEqual(check(parsed,expected,scope),{readyForManualReview:false,reason,pilotAuthorized:false});
+   }
+  }
+ }
+ for(const key of ['pilotAuthorized','__proto__','constructor']){
+  const binding=JSON.parse(JSON.stringify({...expected,[key]:true}));
+  assert.deepEqual(check(fixture(sip),binding,scope),{readyForManualReview:false,reason:'invalid-expected-binding',pilotAuthorized:false});
+ }
+ assert.deepEqual(check(fixture(sip),expected,scope),{readyForManualReview:true,pilotAuthorized:false});
+});
