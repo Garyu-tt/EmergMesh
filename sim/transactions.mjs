@@ -46,9 +46,9 @@ function prepare(store,req,apply){
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const baseRevision=store.revision;
- const state=copy(store.state);let output;
- try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};const status=Object.getOwnPropertyDescriptor(output,"ok");if(!status||!Object.hasOwn(status,"value")||status.value!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
+ const state=copy(store.state);let output,nextState,result;
+ try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};const status=Object.getOwnPropertyDescriptor(output,"ok");if(!status||!Object.hasOwn(status,"value")||status.value!==true)return {ok:false,reason:"rejected"};result=JSON.parse(canonical(output));nextState=JSON.parse(canonical(state))}catch{return {ok:false,reason:"transition_failed"}}
+ return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:nextState,result}
 }
 
 function commit(store,p,fault="none"){
@@ -389,6 +389,20 @@ function runFaultTests(){
   check("valid own receipt replays after refusals",consume(receipts,event)&&receipts.length===1&&reads===0);
  }
 
+
+ {
+  // Canonical validation and detachment must use the same data, not inherited serialization hooks.
+  const store=createStore({counter:0}),req=request("canonical-detach","test",{},0);
+  let calls=0;
+  const inherited=Object.create(Array.prototype);
+  Object.defineProperty(inherited,"toJSON",{value(){calls++;return [99]}});
+  const custom=()=>Object.setPrototypeOf([1,2],inherited);
+  const plan=prepare(store,req,state=>{state.values=custom();return {ok:true,values:custom()}});
+  check("canonical detach never invokes inherited toJSON",plan.ok&&calls===0);
+  check("canonical state and result preserve validated values",JSON.stringify(plan.state.values)==="[1,2]"&&JSON.stringify(plan.result.values)==="[1,2]");
+  check("canonical detached plan commits",commit(store,plan).ok&&JSON.stringify(store.state.values)==="[1,2]"&&calls===0);
+  check("canonical result survives replay",JSON.stringify(prepare(store,req,()=>{throw Error("unexpected transition")}).result.values)==="[1,2]"&&calls===0);
+ }
  return tests;
 }
 
