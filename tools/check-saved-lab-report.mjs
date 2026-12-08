@@ -1,4 +1,4 @@
-import {closeSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -33,8 +33,13 @@ export function checkReport(report,expectedNode) {
 function readText(path,limit,ignoreBOM=false) {
  const stat=lstatSync(path);
  if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- const fd=openSync(path,'r');
+ // Validate the descriptor, not only the pathname inspected before open.
+ // POSIX flags also avoid following a substituted link or blocking on a FIFO.
+ const fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
  try {
+  const opened=fstatSync(fd);
+  if(!opened.isFile() || opened.size>limit || opened.dev!==stat.dev || opened.ino!==stat.ino)
+   throw Error('evidence file changed before open or is not a bounded regular file');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
