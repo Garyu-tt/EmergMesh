@@ -120,6 +120,33 @@ function runAutonomyTests(){
    check("invalid replay identity "+key+" "+String(value)+" "+action,localAction(fresh,request).reason==="ownership"&&JSON.stringify(fresh)===historical);
   }
  }
+ {
+ // Only explicit evidence admits a local mutation; malformed evidence is not authority.
+ const malformed=[undefined,null,0,1,"false",{},[],false];
+ for(const field of ["localAvailable","policyFresh","storageAvailable","bootGuardValid","exclusiveLocalStorage","globalAvailable"]){
+  for(const value of malformed){
+   const state=localState(),movable=field==="globalAvailable",ws=state.workspaces[movable?1:0];
+   const target=field==="exclusiveLocalStorage"?ws:state;
+   target[field]=value;
+   const before=JSON.stringify(state),req={operationId:"strict",vm:ws.id,epoch:ws.epoch,authorized:true,action:"start",currentOwnerGrant:true};
+   const result=localAction(state,req);
+   check("explicit true required: "+field+" / "+String(value),!result.ok&&JSON.stringify(state)===before);
+  }
+ }
+ for(const value of [undefined,null,0,1,"false",{},[],true]){
+  const state=localState();state.workspaces[0].transferPending=value;
+  const before=JSON.stringify(state);
+  check("explicit false required: transferPending / "+String(value),!localAction(state,r).ok&&JSON.stringify(state)===before);
+ }
+ for(const mode of [undefined,null,"","unknown",1,{}]){
+  const state=localState();state.globalAvailable=true;state.workspaces[0].mode=mode;
+  const before=JSON.stringify(state);
+  check("unknown ownership mode denied / "+String(mode),!localAction(state,{...r,currentOwnerGrant:true}).ok&&JSON.stringify(state)===before);
+ }
+ const degraded=localState();degraded.policyFresh=undefined;degraded.bootGuardValid=undefined;degraded.storageAvailable=false;
+ check("degraded local stop still permitted",localAction(degraded,{...r,action:"stop"}).ok&&degraded.workspaces[0].running===false);
+ check("degraded stop replay is idempotent",localAction(degraded,{...r,action:"stop"}).replayed&&degraded.journal.length===1);
+ }
  return tests;
 }
 
