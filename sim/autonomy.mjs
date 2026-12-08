@@ -12,6 +12,8 @@ function isRecordList(items){
 
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
+ if(s===null||typeof s!=="object"||Array.isArray(s))return no("invalid_local_state");
+ if(req===null||typeof req!=="object"||Array.isArray(req))return no("local_auth_or_core");
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  if(typeof req.vm!=="string"||!req.vm||!Number.isSafeInteger(req.epoch)||req.epoch<0||typeof s.node!=="string"||!s.node)return no("ownership");
  if(!isRecordList(s.workspaces)||!isRecordList(s.journal))return no("invalid_local_state");
@@ -146,6 +148,15 @@ function runAutonomyTests(){
     check("malformed trailing record refused / "+field+" / "+action,!result.ok&&result.reason==="invalid_local_state"&&JSON.stringify(state)===before);
    }
   }
+ }
+ // Reject malformed roots before dereferencing state or accepting array-shaped requests.
+ for(const bad of [null,undefined,0,1,true,"state",[],()=>{}]){
+  check("malformed state root / "+String(bad),localAction(bad,r).reason==="invalid_local_state");
+ }
+ for(const bad of [null,undefined,0,1,true,"request",[],Object.assign([],r),Object.assign(()=>{},r)]){
+  const state=localState(),before=JSON.stringify(state);
+  const result=localAction(state,bad);
+  check("malformed request root / "+String(bad),!result.ok&&result.reason==="local_auth_or_core"&&JSON.stringify(state)===before);
  }
  return tests;
 }
