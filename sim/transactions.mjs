@@ -28,15 +28,17 @@ function canonical(v){
 }
 
 function prepare(store,req,apply){
- if(!req||typeof req.id!=="string"||!req.id||typeof req.tenant!=="string"||!req.tenant||typeof req.actor!=="string"||!req.actor||typeof req.kind!=="string"||!req.kind||!Number.isSafeInteger(req.expectedRevision))return {ok:false,reason:"invalid"};
- let fingerprint,args;try{const encoded=canonical({tenant:req.tenant,actor:req.actor,kind:req.kind,args:req.args});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
- const prior=store.operations.find(x=>x.id===req.id);
+ if(!req)return {ok:false,reason:"invalid"};
+ const {id,tenant,actor,kind,expectedRevision,args:rawArgs}=req;
+ if(typeof id!=="string"||!id||typeof tenant!=="string"||!tenant||typeof actor!=="string"||!actor||typeof kind!=="string"||!kind||!Number.isSafeInteger(expectedRevision))return {ok:false,reason:"invalid"};
+ let fingerprint,args;try{const encoded=canonical({tenant,actor,kind,args:rawArgs});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
+ const prior=store.operations.find(x=>x.id===id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
- if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ if(expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const baseRevision=store.revision;
  const state=copy(store.state);let output;
  try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:copy(state),result:copy(output)}
+ return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
 }
 
 function commit(store,p,fault="none"){
@@ -260,6 +262,23 @@ function runFaultTests(){
  const retry=prepare(race,req("outer",1),increment);
  check("fresh retry applies once",commit(race,retry).ok&&race.revision===2&&race.state.counter===2&&race.operations.length===2&&race.outbox.length===2);
  check("fresh retry is historically replayable",prepare(race,req("outer",0),()=>{throw Error("unexpected transition")}).replayed===true);
+ }
+
+ {
+ // The transition callback may mutate its caller's original request object.
+ const snapStore=createStore({counter:0});
+ const original={id:"snapshot",tenant:"t1",actor:"operator",kind:"increment",args:{delta:2},expectedRevision:0};
+ const mutable=copy(original);
+ const prepared=prepare(snapStore,mutable,(state,args)=>{
+  Object.assign(mutable,{id:"changed",tenant:"t2",actor:"other",kind:"changed",expectedRevision:99,args:{delta:99}});
+  state.counter+=args.delta;return {ok:true,value:state.counter}
+ });
+ check("callback cannot relabel prepared identity",prepared.ok&&prepared.id===original.id&&prepared.tenant===original.tenant&&prepared.kind===original.kind);
+ check("callback cannot change fingerprint",prepared.fingerprint===canonical({tenant:original.tenant,actor:original.actor,kind:original.kind,args:original.args}));
+ check("snapshot commit applies original argument",commit(snapStore,prepared).ok&&snapStore.state.counter===2&&snapStore.operations[0].id===original.id);
+ check("snapshot outbox preserves original identity",snapStore.outbox[0].id===original.id&&snapStore.outbox[0].tenant===original.tenant&&snapStore.outbox[0].kind===original.kind);
+ check("original request replays without applying",prepare(snapStore,original,()=>{throw Error("unexpected apply")}).replayed===true);
+ check("mutated request has no historical receipt",prepare(snapStore,mutable,()=>({ok:true})).reason==="revision_conflict");
  }
  return tests;
 }
