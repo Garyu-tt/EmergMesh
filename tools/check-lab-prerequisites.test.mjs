@@ -168,3 +168,26 @@ test('preflight fails closed when only tar fails after Git capability succeeds',
   assert.equal(checks.sqlite.ok,true);
  }
 });
+
+test('preflight bounds a stalled tar probe independently of successful Git capability',{skip:process.platform!=='linux'},t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-stalled-tar-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const started=join(bin,'started'),terminated=join(bin,'term');
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="rev-parse")console.log("sha256");');
+ put('tar',`const {writeFileSync}=require('node:fs');
+ process.on('SIGTERM',()=>writeFileSync(${JSON.stringify(terminated)},''));
+ writeFileSync(${JSON.stringify(started)},'');
+ console.log('not proof of a completed version probe');
+ setTimeout(()=>{},8000);`);
+ const run=fixture(t,process.versions.node),env={...process.env,PATH:bin};
+ const checks=report(run([],env),1);
+ assert.equal(existsSync(started),true);
+ assert.equal(existsSync(terminated),false);
+ assert.deepEqual(checks.tar,{ok:false,reason:'ETIMEDOUT'});
+ assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
+ assert.equal(checks.node.ok,true);
+ assert.equal(checks.sqlite.ok,true);
+ put('tar','console.log("synthetic tar version")');
+ assert.deepEqual(report(run([],env),0).tar,{ok:true,version:'synthetic tar version'});
+});
