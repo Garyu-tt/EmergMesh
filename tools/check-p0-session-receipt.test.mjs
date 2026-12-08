@@ -58,3 +58,31 @@ test('a shared evidence reference must describe the same observation time',()=>{
  distinct.rows.T.evidence.push({...distinct.rows.T.evidence[0],ref:'synthetic-T-after',observedAt:distinct.end});
  assert.equal(check(distinct).allRowsReportedPass,true);
 });
+
+test('every opaque identifier enforces the ASCII alphabet and exact length',()=>{
+ const fields=['environment','workspace','session','authorizationRef','operator','reviewer','scopeApprovalRef','ref'];
+ function set(r,key,value){
+  if(key==='scopeApprovalRef')r.sip.scopeApprovalRef=value;
+  else if(key==='ref')r.rows.F.evidence[0].ref=value;
+  else{
+   r[key]=value;
+   if(['environment','workspace','session'].includes(key))for(const row of Object.values(r.rows))for(const e of row.evidence)e[key]=value;
+  }
+ }
+ for(const field of fields){
+  for(const value of ['Z','a._-09'+'x'.repeat(122)]){
+   const r=make();set(r,field,value);
+   assert.equal(check(r).allRowsReportedPass,true,field+': accepted length '+value.length);
+  }
+  for(const value of ['', 'a'.repeat(129), '.a', '_a', '-a', 'a/b', 'a\\b', 'a b', 'a\n', 'a\r', 'a\t', 'a\0', 'é', 'a😀', 1, null, true]){
+   const r=make();set(r,field,value);
+   const result=check(r);
+   assert.equal(result.consistent,false,field+': '+JSON.stringify(value));
+   assert.equal(result.allRowsReportedPass,false);
+  }
+ }
+ const r=make();r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'a'.repeat(129)}]};
+ assert.equal(check(r).consistent,false);
+ r.sip.evidence[0].ref='a'.repeat(128);
+ assert.equal(check(r).allRowsReportedPass,true);
+});
