@@ -19,9 +19,10 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(costs?.ok!==true||typeof costs.complete!=="boolean"||!money(costs.knownCents)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
- const complete=costs.complete===true;
- return {ok:true,knownCostCents:costs.knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(costs.knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-costs.knownCents:null,marginPct:complete&&revenue>0?100*(revenue-costs.knownCents)/revenue:null};
+ if(!costs||typeof costs!=="object"||isProxy(costs)||Array.isArray(costs))return {ok:false};
+ const ok=ownData(costs,"ok"),complete=ownData(costs,"complete"),knownCents=ownData(costs,"knownCents");
+ if(ok!==true||typeof complete!=="boolean"||!money(knownCents)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ return {ok:true,knownCostCents:knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-knownCents:null,marginPct:complete&&revenue>0?100*(revenue-knownCents)/revenue:null};
 }
 
 // Treat scope as a dense array of own string data, not an executable membership method.
@@ -172,6 +173,22 @@ function runEconomyTests(){
  const frozen=Object.freeze(Object.assign(Object.create(null),valid));
  const positive=ledger(Object.freeze([earlier,frozen,{...valid,id:"unknown",cents:null}]),"USD");
  check("frozen own data preserves known and unknown costs",positive.ok&&!positive.complete&&positive.knownCents===20&&positive.totals.compute===20&&positive.unknown[0]==="unknown");
+ // Derived metrics consume a snapshot of the ledger's own inert data.
+ let metricReads=0;
+ const metricTrap=()=>{metricReads++;throw Error("unexpected metric read")};
+ const metricBad=costs=>{const result=economics(costs,20000,4);check("invalid metric evidence "+tests.length,!result.ok&&Object.keys(result).length===1)};
+ for(const field of ["ok","complete","knownCents"]){
+  const accessor={...l};Object.defineProperty(accessor,field,{get:metricTrap});
+  const inherited=Object.create(l);for(const key of Object.keys(l))if(key!==field)inherited[key]=l[key];
+  metricBad(accessor);metricBad(inherited);
+ }
+ const metricProxy=new Proxy(l,{get:metricTrap,getOwnPropertyDescriptor:metricTrap});
+ const metricRevoked=Proxy.revocable(l,{});metricRevoked.revoke();
+ for(const malformed of [metricProxy,metricRevoked.proxy,Object.assign([],l),Object.assign(()=>{},l),null])metricBad(malformed);
+ check("metric evidence never invokes caller behavior",metricReads===0);
+ const metricFrozen=Object.freeze(Object.assign(Object.create(null),l));
+ check("frozen own metric evidence accepted",economics(metricFrozen,20000,4).marginCents===8000);
+ check("incomplete own metric evidence remains unknown",economics({...metricFrozen,complete:false},20000,4).marginCents===null);
  return tests;
 }
 
