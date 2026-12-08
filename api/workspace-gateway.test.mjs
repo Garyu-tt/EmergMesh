@@ -450,3 +450,32 @@ test('revoked grant proxies deny cold replay without affecting durable counts',a
   assert.deepEqual(counts(),[1,1]);assert.deepEqual(outboxKinds(),[F]);
  }
 });
+
+test('opaque live grant proxies cannot trigger handler lookup on freeze or thaw replay',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const T='workspace.thaw',valid=who('red','a',[G,F,T]),list={version:1,kind:'workspace.list'};
+ const thaw={...freeze('a','r2',8),kind:T};
+ const frozen={workspaceId:'a',epoch:8,active:false},active={workspaceId:'a',epoch:9,active:true};
+ grants.set(ctxA,valid);
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:active});
+ close(api);const current=reopen();
+ let traps=0;
+ const opaque=target=>new Proxy(target,new Proxy({}, {get(){traps++;throw Error('trap lookup')}}));
+ for(const index of [0,1,2,255]){
+  const dense=[...valid.grants,...Array(253).fill(valid.grants[0])];
+  const bad=[...dense];bad[index]=opaque(dense[index]);
+  for(const candidate of [{...valid,grants:bad},{...valid,grants:opaque(dense)}]){
+   grants.set(ctxA,candidate);
+   for(const request of [get(),list,freeze(),thaw])assert.deepEqual(await current.handle(ctxA,request),denial);
+   assert.equal(traps,0);
+   assert.deepEqual(counts(),[2,2]);assert.deepEqual(outboxKinds(),[F,T]);
+  }
+  grants.set(ctxA,{...valid,grants:dense});
+  assert.deepEqual(await current.handle(ctxA,get()),{ok:true,workspace:active});
+  assert.deepEqual(await current.handle(ctxA,list),{ok:true,workspaces:[active]});
+  assert.deepEqual(await current.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+  assert.deepEqual(await current.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+  assert.deepEqual(counts(),[2,2]);assert.deepEqual(outboxKinds(),[F,T]);
+ }
+});
