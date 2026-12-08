@@ -89,6 +89,44 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('literal special JSON keys remain inert across durable replay',t=>{
+  const path=fixture(t);
+  const value=JSON.parse('{"__proto__":{"emergmeshPolluted":true},"constructor":{"prototype":{"emergmeshPolluted":true}},"toJSON":"literal","hasOwnProperty":false}');
+  const reversed=Object.fromEntries(Object.entries(value).reverse());
+  let calls=0;
+  const opts={initial:{value:[value]},authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;state.value=args.value;return {ok:true,value:args.value};
+  }};
+  const command={id:'special-keys',kind:'literal',expectedRevision:0,args:{value:[value]}};
+  const verify=s=>{
+   const stored=s.snapshot().state.value[0];
+   assert.deepEqual(stored,value);
+   assert.equal(Object.getPrototypeOf(stored),Object.prototype);
+   assert.equal(Object.hasOwn(stored,'__proto__'),true);
+   assert.equal({}.emergmeshPolluted,undefined);
+  };
+  const retry={...command,args:{value:[reversed]}};
+  const rejectChanged=s=>{
+   for(const key of Object.keys(value)){
+    const changed={...value};delete changed[key];
+    assert.deepEqual(s.execute(actor,{...command,args:{value:[changed]}}),{ok:false,reason:'id_conflict'});
+   }
+  };
+  let s=new ControlStore(path,opts);
+  try{
+   verify(s);
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,value:[value]},revision:1});
+   assert.deepEqual(s.execute(actor,retry),{ok:true,replayed:true,result:{ok:true,value:[value]},revision:1});
+   rejectChanged(s);verify(s);
+   assert.equal(calls,1);assert.equal(s.pending().length,1);
+  }finally{s.close()}
+  s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(actor,retry),{ok:true,replayed:true,result:{ok:true,value:[value]},revision:1});
+   rejectChanged(s);verify(s);
+   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+  }finally{s.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
