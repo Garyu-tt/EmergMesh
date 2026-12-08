@@ -44,7 +44,7 @@ function recommendPlacement(work,candidates,policy){
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
- if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
+ if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
 }
 
@@ -101,6 +101,15 @@ function runEconomyTests(){
  }
  check("latency still precedes identity",recommendPlacement(w,[{...n,id:"A",latencyMs:21},{...n,id:"z"}],p).node==="z");
  check("cost still precedes identity",recommendPlacement(w,[{...n,id:"A"},{...n,id:"z",marginalCents:199}],p).node==="z");
+ // Unknown cost is a refusal, not a recommendation; report every eligible ID in ordinal order.
+ const unknownNodes=[{...n,id:"é",marginalCents:null},{...n,id:"e\u0301"},{...n,id:"A"}];
+ const expectedUnknown={ok:false,reason:"cost_unknown",eligible:["A","e\u0301","é"]};
+ for(let i=0;i<3;i++)for(let j=0;j<3;j++)if(i!==j){
+  const order=[unknownNodes[i],unknownNodes[j],unknownNodes[3-i-j]];
+  check("unknown cost report is ordinal for every permutation",JSON.stringify(recommendPlacement(w,order,p))===JSON.stringify(expectedUnknown));
+  check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
+  check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
+ }
  return tests;
 }
 
