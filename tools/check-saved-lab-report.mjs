@@ -31,15 +31,16 @@ export function checkReport(report,expectedNode) {
 }
 
 function readText(path,limit,ignoreBOM=false) {
- const stat=lstatSync(path);
- if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
+ const stat=lstatSync(path,{bigint:true});
+ if (!stat.isFile() || stat.size>BigInt(limit)) throw Error('expected a regular evidence file within '+limit+' bytes');
  // Validate the descriptor, not only the pathname inspected before open.
  // POSIX flags also avoid following a substituted link or blocking on a FIFO.
  const fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
  try {
-  const opened=fstatSync(fd);
-  if(!opened.isFile() || opened.size>limit || opened.dev!==stat.dev || opened.ino!==stat.ino)
-   throw Error('evidence file changed before open or is not a bounded regular file');
+  const opened=fstatSync(fd,{bigint:true});
+  if(!opened.isFile() || opened.size>BigInt(limit)) throw Error('opened evidence descriptor is not a bounded regular file');
+  if(opened.dev!==stat.dev) throw Error('evidence file changed before open (device mismatch)');
+  if(opened.ino!==stat.ino) throw Error('evidence file changed before open (inode mismatch)');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
