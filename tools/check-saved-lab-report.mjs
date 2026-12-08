@@ -38,8 +38,29 @@ function readText(path,limit,ignoreBOM=false) {
  const fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
  try {
   const opened=fstatSync(fd);
-  if(!opened.isFile() || opened.size>limit || opened.dev!==stat.dev || opened.ino!==stat.ino)
+  if(!opened.isFile() || opened.size>limit || opened.size!==stat.size)
    throw Error('evidence file changed before open or is not a bounded regular file');
+  if(opened.dev!==stat.dev || opened.ino!==stat.ino){
+   // Windows pathname and descriptor stat implementations may report different
+   // device/file identifiers. Compare like with like and verify a second handle.
+   // This is an observable-change check, not an atomic pathname snapshot.
+   if(process.platform!=='win32' ||
+      opened.mtimeMs!==stat.mtimeMs)
+    throw Error('evidence file changed before open or is not a bounded regular file');
+   const current=lstatSync(path);
+   if(!current.isFile() || current.dev!==stat.dev || current.ino!==stat.ino ||
+      current.size!==stat.size || current.mtimeMs!==stat.mtimeMs ||
+      current.ctimeMs!==stat.ctimeMs || current.birthtimeMs!==stat.birthtimeMs)
+    throw Error('evidence file changed before open or is not a bounded regular file');
+   const confirm=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+   try {
+    const checked=fstatSync(confirm);
+    if(!checked.isFile() || checked.dev!==opened.dev || checked.ino!==opened.ino ||
+       checked.size!==opened.size || checked.mtimeMs!==opened.mtimeMs ||
+       checked.ctimeMs!==opened.ctimeMs)
+     throw Error('evidence file changed before open or is not a bounded regular file');
+   } finally {closeSync(confirm)}
+  }
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
