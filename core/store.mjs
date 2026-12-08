@@ -17,29 +17,31 @@ function ownData(record,key){
  if(!field||!Object.hasOwn(field,'value'))throw Error('invalid_request');
  return field.value;
 }
-function canonical(v){
+function canonical(v,active=new Set()){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
- // Reject proxies before inspecting shape, including revoked array proxies.
  if(isProxy(v))throw Error('invalid_json');
- if(Array.isArray(v)){
-  // JSON arrays must have an own data value at every index. Never call map
-  // on caller-owned arrays; it can skip holes or be overridden.
-  const length=v.length,items=[];
-  // A dense JSON array has exactly its indexed elements and length. Refuse
-  // extra own fields instead of silently dropping them from replay identity.
-  if(Reflect.ownKeys(v).length!==length+1)throw Error('invalid_json');
-  for(let i=0;i<length;i++){
-   const entry=Object.getOwnPropertyDescriptor(v,String(i));
-   if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
-   items.push(canonical(entry.value));
-  }
-  return '['+items.join(',')+']';
- }
- if(v&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype){
-  const fields=Reflect.ownKeys(v);
-  const descriptors=Object.getOwnPropertyDescriptors(v);
-  if(fields.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
-  return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value)).join(',')+'}';
+ // Only ancestors are active: shared acyclic objects still encode normally.
+ if(v&&typeof v==='object'){
+  if(active.has(v))throw Error('invalid_json');
+  active.add(v);
+  try{
+   if(Array.isArray(v)){
+    const length=v.length,items=[];
+    if(Reflect.ownKeys(v).length!==length+1)throw Error('invalid_json');
+    for(let i=0;i<length;i++){
+     const entry=Object.getOwnPropertyDescriptor(v,String(i));
+     if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
+     items.push(canonical(entry.value,active));
+    }
+    return '['+items.join(',')+']';
+   }
+   if(Object.getPrototypeOf(v)===Object.prototype){
+    const fields=Reflect.ownKeys(v);
+    const descriptors=Object.getOwnPropertyDescriptors(v);
+    if(fields.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
+    return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value,active)).join(',')+'}';
+   }
+  }finally{active.delete(v);}
  }
  throw Error('invalid_json');
 }
