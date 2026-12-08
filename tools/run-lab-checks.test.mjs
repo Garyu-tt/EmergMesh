@@ -18,7 +18,7 @@ test('local lab runner includes every gate and reports success only at the end',
    'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],
   ['tools/verify-workspace-walkthrough.mjs'],
   ['tools/verify-lab-recovery.mjs'],
-  ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs']
+  ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs']
  ]);
  assert.equal(logs.at(-1),'PASS: all 7 offline gates');
 });
@@ -221,4 +221,13 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('P0 session receipt regression failure blocks offline success',()=>{
+ let report;
+ const status=runAcceptance({runStage:args=>({status:args.includes('tools/check-p0-session-receipt.test.mjs')?7:0}),log:()=>{},error:()=>{},report:r=>{report=r}});
+ assert.equal(status,7);
+ assert.equal(report.exitCode,7);
+ assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','pass','pass','pass','pass','fail']);
+ assert.equal(report.stages.at(-1).name,'candidate evidence');
 });
