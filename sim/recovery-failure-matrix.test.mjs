@@ -393,3 +393,29 @@ test('all recovery options on zero or one process and non-host dependency have n
   assert.deepEqual(rehearseRecoveryAccess({domains:domains.slice().reverse(),gateways},options),expected);
  }
 });
+
+
+test('all online authorities remain unavailable without reserving their gateway names',()=>{
+ const authorities=['core-a','core-b','vault-a','vault-b'];
+ const f={domains:[...['h1','h2','h3'].map(id=>({id,kind:'host'})),...authorities.map(id=>({id,kind:id.startsWith('core')?'core':'online-vault'})),{id:'dns',kind:'dns'},{id:'power',kind:'power'}],gateways:[
+  {id:'core-a',host:'h1',operator:true,agent:false,dependencies:['h1','dns']},
+  {id:'vault-a',host:'h2',operator:false,agent:true,dependencies:['h2','power']},
+  ...authorities.map((id,i)=>({id:'blocked-'+i,host:'h3',operator:true,agent:true,dependencies:['h3',id]}))
+ ]};
+ const before=structuredClone(f);
+ for(let mask=0;mask<128;mask++){
+  const options={includeGatewayFailures:!!(mask&1),includeHostGatewayFailures:!!(mask&2),includeHostDomainFailures:!!(mask&4),includeDomainGatewayFailures:!!(mask&8),includeGatewayPairFailures:!!(mask&16),includeDomainPairFailures:!!(mask&32),includeHostPairGatewayFailures:!!(mask&64)};
+  const rows=rehearseRecoveryAccess(f,options);
+  assert.equal(rows.length,10+(mask&1?6:0)+(mask&2?18:0)+(mask&4?6:0)+(mask&8?12:0)+(mask&16?15:0)+(mask&32?1:0)+(mask&64?18:0));
+  assert.equal(new Set(rows.map(x=>JSON.stringify([x.failed,x.failedGateways??(x.failedGateway===undefined?[]:[x.failedGateway])]))).size,rows.length);
+  for(const r of rows){
+   assert.ok(authorities.every(id=>r.failed.includes(id)));
+   const failedProcesses=r.failedGateways??(r.failedGateway===undefined?[]:[r.failedGateway]);
+   assert.deepEqual(r.operator,r.failed.includes('h1')||r.failed.includes('dns')||failedProcesses.includes('core-a')?[]:['core-a']);
+   assert.deepEqual(r.agent,r.failed.includes('h2')||r.failed.includes('power')||failedProcesses.includes('vault-a')?[]:['vault-a']);
+  }
+  const reversed={domains:[...f.domains].reverse(),gateways:[...f.gateways].reverse()};
+  assert.deepEqual(rehearseRecoveryAccess(reversed,options),rows);
+  assert.deepEqual(f,before);
+ }
+});
