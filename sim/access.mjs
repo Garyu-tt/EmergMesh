@@ -151,6 +151,20 @@ for(const invalidIssuedAt of [undefined,null,"10",NaN,20,21]){
 combined.grants[0].issuedAt=10;
 check("valid handoff at authoritative issuance boundary",openSession(combined,agent,next,{...env,now:25}).ok&&!combined.sessions[0].active&&combined.sessions[1].active);
 check("old clock cannot restore old controller",!execute(combined,agent,old,{...env,now:19}).ok);
+
+// Expired input evidence is valid only for the exact session scope.
+for(const [field,wrong] of [["target","vm-2"],["subject","u1"],["task","other-ticket"],["id","unrelated"]]){
+ const fixture=createAccessState(), old={...r,session:"scope-old"}, next={...r,session:"scope-next",grant:"scope-replacement"};
+ check("scope fixture old "+field,issueGrant(fixture,issuer,{...g,expires:20},10)&&openSession(fixture,agent,old,env).ok);
+ check("scope fixture replacement "+field,issueGrant(fixture,issuer,{...g,id:next.grant,expires:60},10));
+ const original=fixture.grants[0][field];
+ fixture.grants[0][field]=wrong;
+ const before=JSON.stringify(fixture);
+ check("mismatched expiry cannot release input "+field,openSession(fixture,agent,next,{...env,now:20}).reason==="input_busy"&&JSON.stringify(fixture)===before);
+ fixture.grants[0][field]=original;
+ check("restored expiry permits exact replacement "+field,openSession(fixture,agent,next,{...env,now:20}).ok&&!fixture.sessions[0].active&&fixture.sessions[1].active);
+ check("audit records exact expired session "+field,fixture.journal.at(-2).event==="expired"&&fixture.journal.at(-2).session===old.session&&fixture.journal.at(-1).session===next.session);
+}
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
