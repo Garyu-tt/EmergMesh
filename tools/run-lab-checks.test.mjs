@@ -242,3 +242,27 @@ test('a thrown stage runner failure records one failed gate and leaves the rest 
   assert.ok(!logs.some(s=>s.startsWith('PASS:')));
  }
 });
+
+test('malformed stage results fail closed and preserve structured evidence',()=>{
+ const invalid=[null,undefined,0,'',{}, {status:'0'}, {status:NaN},
+  {status:-1}, {status:0.5}, Object.assign([],{status:0}),
+  Object.create({status:0}), Promise.resolve({status:0})];
+ for(let index=0;index<7;index++)for(const value of invalid){
+  let calls=0,ticks=0;
+  const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({
+   runStage:()=>calls++===index?value:{status:0},
+   log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r),now:()=>++ticks
+  }),1);
+  assert.equal(calls,index+1);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),Array.from({length:7},(_,j)=>j<index?'pass':j===index?'fail':'not_run'));
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.equal(reports[0].stages[index].durationMs,1);
+  assert.ok(reports[0].stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.equal(errors.length,1);
+  assert.match(errors[0],/stage runner returned an invalid result/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+});
