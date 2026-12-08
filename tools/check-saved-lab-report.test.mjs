@@ -129,3 +129,27 @@ test('rejects contradictory successful-stage diagnostics while preserving option
   assert.equal(checkReport(valid,pin).passedStages,7);
  }
 });
+
+test('CLI rejects rounded or noncanonical v1 numeric tokens without changing evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-literals-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const r=record();r.stages[0].durationMs=1;
+ const valid=JSON.stringify(r);
+ const cases=[["schemaVersion",1,["1.0000000000000001","1.0","1e0"]],["exitCode",0,["1e-999","-1e-999","-0","0.0","0e0"]],["durationMs",1,["1.0000000000000001","1e-999","1.0","1e0","-0"]],["timeoutMs",60000,["60000.000000000000001","60000.0","6e4"]]];
+ for(const [key,value,raws] of cases)for(const raw of raws){
+  const source=valid.replace('"'+key+'":'+value,'"'+key+'":'+raw);
+  assert.notEqual(source,valid);
+  writeFileSync(file,source);
+  const result=invoke();assert.ifError(result.error);
+  assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,/invalid (report header|stage timing) literal/);
+  assert.equal(readFileSync(file,'utf8'),source);
+ }
+ r.stages[0].futureDiagnostic={durationMs:1.5,timeoutMs:2.5,exitCode:1.5,schemaVersion:2};
+ for(const source of [valid,JSON.stringify(r),JSON.stringify({...r,stages:r.stages.map(({name,status})=>({name,status}))})]){
+  writeFileSync(file,source);const result=invoke();assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr);assert.equal(readFileSync(file,'utf8'),source);
+ }
+});
