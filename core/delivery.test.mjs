@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -58,4 +61,38 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.deepEqual(finishDelivery(db,check,row,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
+
+test('receipt verification owns the write lock and releases it on refusal or completion',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-delivery-lock-'));
+ const path=join(dir,'fixture.sqlite');
+ let first,second;
+ try{
+  first=new DatabaseSync(path);
+  first.exec('PRAGMA journal_mode=WAL; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  first.exec(deliverySql);
+  first.prepare('INSERT INTO outbox VALUES (?,?,?,?,0)').run(event.id,event.tenant,event.kind,event.revision);
+  second=new DatabaseSync(path);
+  second.exec('PRAGMA busy_timeout=0');
+  assert.deepEqual(reserveDelivery(first,verify,event,'worker'),{ok:true,state:'reserved'});
+  const rows=db=>[db.prepare('SELECT receipt_digest FROM delivery_receipts').get().receipt_digest,db.prepare('SELECT delivered FROM outbox').get().delivered];
+  let calls=0;
+  for(const decision of [false,true]){
+   const result=finishDelivery(first,e=>{
+    calls++;
+    assert.deepEqual(e,{...event,consumer:'worker',digest});
+    assert.deepEqual(rows(second),[null,0]);
+    assert.throws(()=>finishDelivery(second,()=>{throw Error('unexpected second verifier')},event,'worker',digest),/locked/i);
+    return decision;
+   },event,'worker',digest);
+   assert.deepEqual(result,decision?{ok:true,replayed:false}:{ok:false,reason:'unverified'});
+   assert.deepEqual(rows(second),decision?[digest,1]:[null,0]);
+   assert.deepEqual(reserveDelivery(second,verify,event,'worker'),{ok:true,state:decision?'delivered':'reconcile'});
+  }
+  assert.equal(calls,2);
+  assert.deepEqual(finishDelivery(second,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(rows(first),[digest,1]);
+ }finally{
+  try{second?.close()}finally{try{first?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
 });
