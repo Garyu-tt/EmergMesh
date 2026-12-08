@@ -430,3 +430,22 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('shared delayed list envelope cannot become a write or cross tenant scopes',async t=>{
+ const {api,grants,counts,outboxKinds}=setup(t);
+ let releaseA,releaseB;
+ grants.set(ctxA,new Promise(resolve=>{releaseA=resolve}));
+ grants.set(ctxB,new Promise(resolve=>{releaseB=resolve}));
+ const request={version:1,kind:'workspace.list'};
+ const pendingA=api.handle(ctxA,request),pendingB=api.handle(ctxB,request);
+ Object.assign(request,freeze('a','mutated-list'));
+ const a=who('red','a'),b=who('blue','b');
+ try{
+  releaseB(b);
+  assert.deepEqual(await pendingB,{ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
+  assert.deepEqual(counts(),[0,0]);
+ }finally{releaseA(a)}
+ assert.deepEqual(await pendingA,{ok:true,workspaces:[{workspaceId:'a',epoch:7,active:true}]});
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(outboxKinds(),[]);
+});
