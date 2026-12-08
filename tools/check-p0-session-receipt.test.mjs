@@ -187,3 +187,23 @@ test('receipt identifiers obey ASCII grammar and exact length bounds in every fi
   }
  }
 });
+
+test('duplicate nested keys with identical last values cannot hide in compact receipts',()=>{
+ const [r]=receiptWithRow('SIP');
+ const json=JSON.stringify(r);
+ const cases=[
+  ['"F":','"F":null,"F":'],
+  ['"status":"PASS"','"status":"FAIL","status":"PASS"'],
+  ['"ref":"synthetic-F"','"ref":"ignored","ref":"synthetic-F"'],
+  ['"observedAt":"'+r.start+'"','"observedAt":null,"observedAt":"'+r.start+'"'],
+  ['"required":true','"required":false,"required":true'],
+  ['"ref":"synthetic-SIP"','"ref":null,"ref":"synthetic-SIP"'],
+ ];
+ for(const [needle,replacement] of cases){
+  assert.ok(json.includes(needle));
+  const altered=json.replace(needle,replacement);
+  assert.equal(JSON.stringify(JSON.parse(altered)),json);
+  assert.deepEqual(checkSessionReceipt(altered),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']});
+ }
+ assert.equal(checkSessionReceipt(json).allRowsReportedPass,true);
+});
