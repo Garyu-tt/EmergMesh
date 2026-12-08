@@ -314,7 +314,7 @@ test('two failed hosts and one process expose the last recovery path, independen
 test('all recovery failure options compose at maximum fixture size with exact independent oracle',()=>{
  const hosts=['h1','h2','h3'],other=Array.from({length:59},(_,i)=>'d'+String(i).padStart(2,'0'));
  const domains=[...hosts.map(id=>({id,kind:'host'})),...other.map(id=>({id,kind:'network'})),{id:'core',kind:'core'},{id:'vault',kind:'online-vault'}];
- const gateways=Array.from({length:32},(_,i)=>({id:i===0?'h1':'g'+String(i).padStart(2,'0'),host:hosts[i%3],operator:i%2===0,agent:i%3!==0,
+ const gateways=Array.from({length:32},(_,i)=>({id:i===1?'h1':'g'+String(i).padStart(2,'0'),host:hosts[i%3],operator:i%2===0,agent:i%3!==0,
   dependencies:[hosts[i%3],other[i],...(i%5===0?['core']:i%7===0?['vault']:[])]}));
  const f={domains,gateways},options={includeGatewayFailures:true,includeHostGatewayFailures:true,includeHostDomainFailures:true,includeDomainGatewayFailures:true,includeGatewayPairFailures:true,includeDomainPairFailures:true,includeHostPairGatewayFailures:true};
  const pairs=xs=>xs.flatMap((x,i)=>xs.slice(i+1).map(y=>[x,y]));
