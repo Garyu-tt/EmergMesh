@@ -81,6 +81,22 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // A crash before committing must not reserve the operation ID.
+ const aborted=createStore({counter:0});
+ const initial=copy(aborted);
+ const first=request("retry-id","increment",{delta:1},0);
+ const second=request("retry-id","increment",{delta:2},0);
+ const bump=(state,args)=>({ok:true,count:state.counter+=args.delta});
+ const firstPlan=prepare(aborted,first,bump), secondPlan=prepare(aborted,second,bump);
+ check("two competing plans prepared before crash",firstPlan.ok&&secondPlan.ok);
+ check("precommit crash does not reserve ID",commit(aborted,firstPlan,"before_commit").reason==="crash_before_commit"&&JSON.stringify(aborted)===JSON.stringify(initial));
+ const reopened=copy(aborted);
+ check("different prepared payload can win after precommit crash",commit(reopened,secondPlan).ok&&reopened.state.counter===2&&reopened.revision===1&&reopened.operations.length===1&&reopened.outbox.length===1);
+ const won=copy(reopened);
+ check("aborted contender conflicts with actual winner",commit(reopened,firstPlan).reason==="id_conflict"&&JSON.stringify(reopened)===JSON.stringify(won));
+ const replay=prepare(reopened,second,()=>{throw Error("unexpected transition")});
+ check("winning payload replays without execution",replay.replayed===true&&replay.result.count===2&&JSON.stringify(reopened)===JSON.stringify(won));
  return tests;
 }
 
