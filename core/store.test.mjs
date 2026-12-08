@@ -1204,6 +1204,35 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending()[0].id,ids[winner]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
+ test('shared arrays and records serialize as independent JSON values through cold replay',t=>{
+  const path=fixture(t);
+  const graph=n=>{const leaf={value:n};const shared=[leaf,leaf];return {left:shared,right:{leaf,shared}}};
+  const expected=n=>({left:[{value:n},{value:n}],right:{leaf:{value:n},shared:[{value:n},{value:n}]}});
+  let calls=0;
+  const opts={authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;state.graph=graph(args.n);return {ok:true,graph:graph(args.n)};
+  }};
+  const s=new ControlStore(path,{...opts,initial:{graph:graph(0)}});
+  const command={id:'shared-dag',kind:'check',expectedRevision:0,args:{n:7,graph:graph(7)}};
+  try{
+   assert.deepEqual(s.snapshot(),{revision:0,state:{graph:expected(0)}});
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,graph:expected(7)},revision:1});
+   const snap=s.snapshot();
+   assert.deepEqual(snap,{revision:1,state:{graph:expected(7)}});
+   assert.notEqual(snap.state.graph.left,snap.state.graph.right.shared);
+   assert.notEqual(snap.state.graph.left[0],snap.state.graph.left[1]);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{graph:expected(7)}});
+  assert.deepEqual(reopened.execute(actor,{...command,args:{n:7,graph:expected(7)}}),
+   {ok:true,replayed:true,result:{ok:true,graph:expected(7)},revision:1});
+  assert.equal(calls,1);
+  assert.equal(reopened.pending().length,1);
+  const db=inspect(t,path);
+  for(const table of ['control_state','operations','outbox'])
+   assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+ });
  test('canonical cycles refuse initial state and requests without rejecting shared JSON',t=>{
   const path=fixture(t);
   const object={};object.self=object;
