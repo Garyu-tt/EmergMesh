@@ -8,7 +8,10 @@ function snapshotManifest(m){
  const out=Object.create(null),descriptors=Object.getOwnPropertyDescriptors(m);
  for(const key of Reflect.ownKeys(descriptors)){
   const d=descriptors[key];if(!Object.hasOwn(d,"value"))return null;
-  if(d.enumerable)out[key]=d.value;
+  if(d.enumerable){
+   if(!["id","version","api","digest","provides","requires","permissions"].includes(key))return null;
+   out[key]=d.value;
+  }
  }
  for(const key of ["provides","requires","permissions"]){
   const a=out[key];if(!a||types.isProxy(a)||!Array.isArray(a)||Object.getPrototypeOf(a)!==Array.prototype)return null;
@@ -212,6 +215,20 @@ function runModuleTests(){
  input.provides[0]="changed";input.id="changed";
  check("manifest staged snapshot",registry.modules[0].id===m.id&&registry.modules[0].provides[0]===m.provides[0]);
  check("no manifest hooks",manifestCalls===0);
+ let extraCalls=0;
+ const extraRegistry=createRegistry(),extraBefore=JSON.stringify(extraRegistry);
+ const extraInputs=[
+  {...m,toJSON(){extraCalls++;return {spoofed:true}}},
+  {...m,metadata:{get value(){extraCalls++;return 1}}},
+  {...m,state:"active"},
+  {...m,[Symbol("extension")]:true},
+  {...m,extension:"undeclared"}
+ ];
+ for(const candidate of extraInputs)check("undeclared manifest field rejected",
+  !validManifest(candidate)&&stage(extraRegistry,candidate,p,e).reason==="invalid"&&JSON.stringify(extraRegistry)===extraBefore);
+ check("exact manifest still stages",stage(extraRegistry,m,p,e).ok);
+ check("serialization retains staged identity",JSON.parse(JSON.stringify(extraRegistry)).modules[0].id===m.id&&JSON.parse(JSON.stringify(extraRegistry)).modules[0].state==="staged");
+ check("no undeclared manifest hooks",extraCalls===0);
  let policyCalls=0;
  const policyRegistry=createRegistry(),policyBefore=JSON.stringify(policyRegistry);
  const rejectPolicy=input=>check("malformed policy denied",stage(policyRegistry,m,input,e).reason==="incompatible_or_permission"&&JSON.stringify(policyRegistry)===policyBefore);
