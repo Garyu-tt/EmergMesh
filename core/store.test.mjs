@@ -989,15 +989,33 @@ if(process.argv[2]==='race-child'){
     }
    }finally{db.close()}
   }finally{s.close()}
-  const reopened=use(t,path),db=inspect(t,path);
-  assert.deepEqual(rows(db),before);
-  assert.equal(reopened.execute(actor,req()).replayed,true);
-  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
-  assert.equal(reopened.execute(actor,next).revision,2);
-  assert.equal(reopened.execute(actor,next).replayed,true);
-  assert.equal(reopened.snapshot().state.workspaces.w.active,false);
-  assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
-  assert.deepEqual(rows(db).map(list=>list.length),[1,2,2,1]);
+  let after;
+  const {initial,...reopenHandlers}=handlers;
+  const reopened=new ControlStore(path,reopenHandlers);
+  try{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.deepEqual(rows(db),before);
+    assert.equal(reopened.execute(actor,req()).replayed,true);
+    assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+    assert.equal(reopened.execute(actor,next).revision,2);
+    assert.equal(reopened.execute(actor,next).replayed,true);
+    assert.equal(reopened.snapshot().state.workspaces.w.active,false);
+    assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+    after=rows(db);
+    assert.deepEqual(after.map(list=>list.length),[1,2,2,1]);
+   }finally{db.close()}
+  }finally{reopened.close()}
+  // No initial state or surviving connection may mask a failed durable retry.
+  const cold=new ControlStore(path,reopenHandlers);cleanup.get(t).push(cold);
+  const db=inspect(t,path);
+  assert.deepEqual(rows(db),after);
+  assert.equal(cold.snapshot().revision,2);
+  assert.equal(cold.snapshot().state.workspaces.w.active,false);
+  assert.equal(cold.execute(actor,next).replayed,true);
+  assert.deepEqual(cold.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(cold.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
+  assert.deepEqual(rows(db),after);
  });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
