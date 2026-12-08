@@ -149,3 +149,22 @@ test('shared references must remain consistent even when either row reports FAIL
   }
  }
 });
+
+test('failed rows still require every evidence field and exact session binding',()=>{
+ for(const name of rowNames){
+  for(const status of ['PASS','FAIL']){
+   for(const key of ['ref','candidate','environment','workspace','session','observedAt']){
+    for(const kind of ['missing','wrong']){
+     const [r,row]=receiptWithRow(name);
+     row.status=status;
+     if(kind==='missing')delete row.evidence[0][key];
+     else row.evidence[0][key]=key==='ref'?'invalid ref':key==='observedAt'?'2026-01-01T00:01:00.001Z':'different';
+     const result=check(r);
+     assert.equal(result.consistent,false,name+': '+status+' '+key+' '+kind);
+     assert.equal(result.allRowsReportedPass,false);
+     assert.ok(result.errors.some(e=>e.startsWith(name+':')));
+    }
+   }
+  }
+ }
+});
