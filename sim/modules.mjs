@@ -6,11 +6,11 @@ function validManifest(m){
  return !!m&&typeof m.id==="string"&&/^[a-z][a-z0-9.-]{0,80}$/.test(m.id)&&Number.isSafeInteger(m.version)&&m.version>0&&Number.isSafeInteger(m.api)&&m.api>0&&typeof m.digest==="string"&&/^sha256:[a-f0-9]{64}$/.test(m.digest)&&Array.isArray(m.provides)&&m.provides.length>0&&Array.isArray(m.requires)&&Array.isArray(m.permissions)&&[...m.provides,...m.requires,...m.permissions].every(x=>typeof x==="string"&&x.length>0)&&new Set(m.provides).size===m.provides.length&&!m.requires.some(x=>m.provides.includes(x));
 }
 
-function installEvidence(e){
+function ownEvidence(e,keys){
  if(!e||typeof e!=="object"||types.isProxy(e)||Array.isArray(e))return null;
  const p=Object.getPrototypeOf(e);if(p!==null&&p!==Object.prototype)return null;
  const out=Object.create(null);
- for(const key of ["signatureVerified","digestVerified","metadataFresh","publisherApproved","artifactDigest","backupVerified","rollbackVerified"]){
+ for(const key of keys){
   const d=Object.getOwnPropertyDescriptor(e,key);
   if(d&&!Object.hasOwn(d,"value"))return null;
   out[key]=d?.value;
@@ -21,7 +21,7 @@ function installEvidence(e){
 function planInstall(s,m,policy,e){
  const deny=reason=>({ok:false,reason});
  if(!validManifest(m)||!policy||!e)return deny("invalid");
- e=installEvidence(e);if(!e)return deny("untrusted_artifact");
+ e=ownEvidence(e,["signatureVerified","digestVerified","metadataFresh","publisherApproved","artifactDigest","backupVerified","rollbackVerified"]);if(!e)return deny("untrusted_artifact");
  if(e.signatureVerified!==true||e.digestVerified!==true||e.metadataFresh!==true||e.publisherApproved!==true||e.artifactDigest!==m.digest)return deny("untrusted_artifact");
  if(!policy.apiVersions?.includes(m.api)||!m.permissions.every(x=>policy.allowedPermissions?.includes(x)))return deny("incompatible_or_permission");
  if(s.modules.some(x=>x.id===m.id&&x.state==="staged"))return deny("pending");
@@ -43,7 +43,9 @@ function stage(s,m,policy,e){
 
 function activate(s,id,version,e){
  const m=s.modules.find(x=>x.id===id&&x.version===version&&x.state==="staged");
- if(!m||e?.approved!==true||e.digest!==m.digest||e.healthVerified!==true||e.canaryVerified!==true||e.policyRechecked!==true||e.dependenciesRechecked!==true||e.activeOperationsSafe!==true)return false;
+ if(!m)return false;
+ e=ownEvidence(e,["approved","digest","healthVerified","canaryVerified","policyRechecked","dependenciesRechecked","activeOperationsSafe"]);
+ if(!e||e.approved!==true||e.digest!==m.digest||e.healthVerified!==true||e.canaryVerified!==true||e.policyRechecked!==true||e.dependenciesRechecked!==true||e.activeOperationsSafe!==true)return false;
  const providers=new Set(s.modules.filter(x=>x.state==="active"&&x.id!==id).flatMap(x=>x.provides));if(!m.requires.every(c=>providers.has(c)))return false;
  const prior=s.modules.find(x=>x.id===id&&x.state==="active");
  if(prior&&s.modules.some(x=>x.id!==id&&x.state==="active"&&x.requires.some(c=>prior.provides.includes(c)&&!m.provides.includes(c)&&!providers.has(c))))return false;
@@ -112,6 +114,22 @@ function runModuleTests(){
   check("install "+upgrade+" null-prototype evidence",stage(registry,manifest,p,Object.assign(Object.create(null),e)).ok);
  }
  check("no install evidence accessors or proxy traps",evidenceCalls===0);
+ let activationCalls=0;
+ for(const upgrade of [false,true]){
+  const registry=createRegistry(),version=upgrade?2:1;
+  if(upgrade)check("activation fixture old active",stage(registry,m,p,e).ok&&activate(registry,m.id,1,a));
+  check("activation fixture staged",stage(registry,{...m,version},p,e).ok);
+  const before=JSON.stringify(registry);
+  for(const key of Object.keys(a)){
+   const getter={...a};Object.defineProperty(getter,key,{get(){activationCalls++;return a[key]}});
+   const inherited=Object.assign(Object.create({[key]:a[key]}),a);delete inherited[key];
+   for(const [kind,input] of [["accessor",getter],["inherited",inherited]])check("activation "+upgrade+" "+kind+" "+key,!activate(registry,m.id,version,input)&&JSON.stringify(registry)===before);
+  }
+  const rev=Proxy.revocable(a,{});rev.revoke();
+  for(const input of [new Proxy(a,{get(){activationCalls++;throw Error("get")},getPrototypeOf(){activationCalls++;throw Error("proto")},getOwnPropertyDescriptor(){activationCalls++;throw Error("descriptor")}}),rev.proxy])check("activation "+upgrade+" proxy refusal",!activate(registry,m.id,version,input)&&JSON.stringify(registry)===before);
+  check("activation "+upgrade+" null-prototype evidence",activate(registry,m.id,version,Object.assign(Object.create(null),a))&&registry.modules.at(-1).state==="active"&&(!upgrade||registry.modules[0].state==="previous"));
+ }
+ check("no activation evidence accessors or proxy traps",activationCalls===0);
  return tests;
 }
 
