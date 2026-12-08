@@ -20,3 +20,55 @@ test('noncanonical time and reversed interval',()=>{reject(fixture(),{...expecte
 test('missing trusted binding and malformed receipt',()=>{reject(fixture(),null);reject(null)});
 test('submitted SIP downgrade cannot override trusted scope',()=>assert.deepEqual(check(fixture(false),expected,{required:true,scopeRef:'owner-scope'}),{readyForManualReview:false,reason:'sip-scope-mismatch',pilotAuthorized:false}));
 for(const sip of [false,true])test('M basic audio does not substitute for G continuity, SIP='+sip,()=>{const r=fixture(sip);delete r.rows.G.evidence.audioContinuity;assert.deepEqual(check(r,expected,{required:sip,scopeRef:'owner-scope'}),{readyForManualReview:false,reason:'missing-evidence-reference:G',pilotAuthorized:false});});
+
+// A reference must be an opaque bounded identifier, never embedded evidence.
+for(const sip of [false,true]){
+ const scope={required:sip,scopeRef:'owner-scope'};
+ for(const [row,items] of Object.entries(fields))for(const field of (row==='M'&&sip?[...items,'sip']:items)){
+  test(`invalid evidence references ${row}.${field}, SIP=${sip}`,()=>{
+   for(const value of [null,false,0,{},[],'','a'.repeat(129),'a/b','a b','a\n','é']){
+    const r=fixture(sip);r.rows[row].evidence[field]=value;
+    assert.deepEqual(check(r,expected,scope),{readyForManualReview:false,reason:'missing-evidence-reference:'+row,pilotAuthorized:false});
+   }
+   const r=fixture(sip);r.rows[row].evidence[field]='a'.repeat(128);
+   assert.deepEqual(check(r,expected,scope),{readyForManualReview:true,pilotAuthorized:false});
+  });
+ }
+ test(`trusted SIP scope cannot be replaced by submitted data, SIP=${sip}`,()=>{
+  for(const malformed of [null,[],{}, {required:sip}, {required:sip,scopeRef:''}, {required:String(sip),scopeRef:'owner-scope'}, {required:sip,scopeRef:'different'}, {...scope,extra:true}]){
+   assert.deepEqual(check(fixture(sip),expected,malformed),{readyForManualReview:false,reason:'sip-scope-mismatch',pilotAuthorized:false});
+  }
+  assert.deepEqual(check(fixture(sip),expected,scope),{readyForManualReview:true,pilotAuthorized:false});
+ });
+}
+
+ // Every JSON object has a closed field set. In particular, a submitted
+ // authorization-looking property is not part of the manual-review receipt.
+for(const sip of [false,true])test('exact JSON object shape at every level, SIP='+sip,()=>{
+ const scope={required:sip,scopeRef:'owner-scope'};
+ const locations=[
+  [[], 'invalid-receipt'],[['binding'],'binding-mismatch'],
+  [['sip'],'sip-scope-mismatch'],[['rows'],'required-rows-missing'],
+  ...Object.keys(fields).flatMap(row=>[
+   [['rows',row],'row-not-pass:'+row],
+   [['rows',row,'binding'],'row-binding-mismatch:'+row],
+   [['rows',row,'evidence'],'missing-evidence-reference:'+row]
+  ])
+ ];
+ for(const [location,reason] of locations){
+  for(const key of ['pilotAuthorized','__proto__','constructor']){
+   for(const substitute of [false,true]){
+    const r=fixture(sip),target=location.reduce((o,k)=>o[k],r);
+    if(substitute)delete target[Object.keys(target)[0]];
+    Object.defineProperty(target,key,{value:true,enumerable:true,configurable:true});
+    const parsed=JSON.parse(JSON.stringify(r));
+    assert.deepEqual(check(parsed,expected,scope),{readyForManualReview:false,reason,pilotAuthorized:false});
+   }
+  }
+ }
+ for(const key of ['pilotAuthorized','__proto__','constructor']){
+  const binding=JSON.parse(JSON.stringify({...expected,[key]:true}));
+  assert.deepEqual(check(fixture(sip),binding,scope),{readyForManualReview:false,reason:'invalid-expected-binding',pilotAuthorized:false});
+ }
+ assert.deepEqual(check(fixture(sip),expected,scope),{readyForManualReview:true,pilotAuthorized:false});
+});
