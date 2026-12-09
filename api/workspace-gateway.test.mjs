@@ -430,3 +430,60 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('closing a gateway during list verification prevents a late read after reopening',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const principal={id:'operator',tenant:'red',grants:[
+  {kind:G,workspaceId:'a'},{kind:G,workspaceId:'b'},
+ ]};
+ let entered=false,release;
+ const gate=new Promise(resolve=>{release=resolve});
+ grants.set(ctxA,{then(resolve,reject){entered=true;gate.then(resolve,reject)}});
+ const pending=api.handle(ctxA,list);
+ let restored;
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ try{
+  await Promise.resolve();
+  assert.equal(entered,true);
+  close(api);
+  restored=reopen();
+  grants.set(ctxA,principal);
+  grants.set(viewer,{...who('red','a',[F]),id:'writer'});
+  assert.deepEqual(await restored.handle(viewer,freeze('a','while-list-closes')),
+   {ok:true,replayed:false,workspace:frozen});
+  assert.deepEqual(counts(),[1,1]);
+ }finally{release(principal)}
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+ assert.deepEqual(await restored.handle(ctxB,list),
+  {ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
+
+test('overlapping workspace lists retain their own verified principals when resolved in reverse order',async t=>{
+ const {api,grants,counts}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const entered=new Set(),release=new Map();
+ for(const context of [ctxA,ctxB]){
+  const gate=new Promise(resolve=>release.set(context,resolve));
+  grants.set(context,{then(resolve,reject){entered.add(context);gate.then(resolve,reject)}});
+ }
+ let firstSettled=false;
+ const first=api.handle(ctxA,list).then(value=>{firstSettled=true;return value});
+ const second=api.handle(ctxB,list);
+ try{
+  await Promise.resolve();
+  assert.deepEqual(entered,new Set([ctxA,ctxB]));
+  release.get(ctxB)({id:'operator',tenant:'blue',grants:[{kind:G,workspaceId:'b'},{kind:G,workspaceId:'a'}]});
+  assert.deepEqual(await second,{ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
+  assert.equal(firstSettled,false);
+  assert.deepEqual(counts(),[0,0]);
+ }finally{
+  release.get(ctxB)(null);
+  release.get(ctxA)({id:'operator',tenant:'red',grants:[{kind:G,workspaceId:'c'},{kind:G,workspaceId:'b'},{kind:F,workspaceId:'a'}]});
+ }
+ assert.deepEqual(await first,{ok:true,workspaces:[{workspaceId:'c',epoch:7,active:true}]});
+ assert.deepEqual(counts(),[0,0]);
+});
