@@ -5,7 +5,7 @@ function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Numb
 
 function onboard(s,r,p,auth){
  const deny=reason=>({ok:false,reason});
- if(!r||!r.id||!r.principal||!r.tenant||!r.workspace||!validProfile(p)||r.kind!==p.kind)return deny("invalid");
+ if(!r||!refId(r.id)||!refId(r.principal)||!refId(r.tenant)||!refId(r.workspace)||!validProfile(p)||r.kind!==p.kind)return deny("invalid");
  if(auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("onboard")||!auth.profiles?.includes(p.id)||!p.roles.every(x=>auth.roles?.includes(x)))return deny("authorization");
  const existing=s.records.find(x=>x.id===r.id);
  if(existing)return existing.tenant===r.tenant&&existing.principal===r.principal&&existing.workspace===r.workspace&&existing.kind===r.kind&&existing.profile===p.id&&existing.profileVersion===p.version?{ok:true,replayed:true}:deny("request_conflict");
@@ -55,6 +55,29 @@ function runLifecycleTests(){
  check("cross-tenant onboarding denied",!onboard(s,{...r,tenant:"t2"},p,a).ok);
  check("unapproved role denied",!onboard(s,r,{...p,roles:["admin"]},a).ok);
  check("invalid profile denied",!onboard(s,r,{...p,maximum:{...p.maximum,ram:1}},a).ok);
+ // Onboarding identities must have stable equality across serialized state.
+ {
+  const malformed=[undefined,null,"",0,1,true,false,{},[],new String("identity"),1n,Symbol("identity"),()=>{},NaN];
+  for(const key of ["id","principal","tenant","workspace"]){
+   for(const [index,value] of malformed.entries()){
+    const candidate=createLifecycle(),before=JSON.stringify(candidate);
+    const request={...r,[key]:value};
+    const auth=key==="tenant"?{...a,tenant:value}:a;
+    const result=onboard(candidate,request,p,auth);
+    check("onboard invalid "+key+" "+index,!result.ok&&result.reason==="invalid"&&JSON.stringify(candidate)===before);
+   }
+  }
+  const candidate=createLifecycle();
+  check("onboard stable string identities",onboard(candidate,r,p,a).ok);
+  const restored=JSON.parse(JSON.stringify(candidate)),before=JSON.stringify(restored);
+  check("onboard exact serialized replay",onboard(restored,r,p,a).replayed&&JSON.stringify(restored)===before);
+  for(const key of ["principal","workspace","tenant"]){
+   const request={...r,[key]:r[key]+"-changed"};
+   const auth=key==="tenant"?{...a,tenant:request.tenant}:a;
+   const result=onboard(restored,request,p,auth);
+   check("onboard serialized conflict "+key,!result.ok&&result.reason==="request_conflict"&&JSON.stringify(restored)===before);
+  }
+ }
  check("onboard",onboard(s,r,p,a).ok);
  check("retry idempotent",onboard(s,r,p,a).replayed);
  check("changed request conflicts",!onboard(s,{...r,workspace:"w2"},p,a).ok);
