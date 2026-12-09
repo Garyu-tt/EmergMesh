@@ -335,3 +335,30 @@ test('ordinary native failure diagnostics remain unchanged',()=>{
   assert.equal(errors[0],'FAILED: architecture ('+detail+')');
  }
 });
+
+test('nested error diagnostics and thrown proxies cannot execute hooks or suppress a report',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected diagnostic hook')};
+ const proxy=()=>new Proxy(new Error('proxy'),{get:touch,getPrototypeOf:touch,getOwnPropertyDescriptor:touch});
+ const cases=[
+  ()=>({status:null,error:{get code(){return touch()}}}),
+  ()=>({status:null,error:{get message(){return touch()}}}),
+  ()=>({status:null,error:proxy()}),
+  ()=>({status:null,error:Object.create({get message(){return touch()}})}),
+  ()=>{throw proxy()},
+  ()=>{const p=Proxy.revocable(new Error('revoked'),{});p.revoke();throw p.proxy},
+  ()=>{const e=Error('nested');Object.defineProperty(e,'message',{get:touch});throw e},
+ ];
+ for(let index=0;index<7;index++)for(const fail of cases){
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?fail():{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(hooks,0);assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(errors.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+ const errors=[];let report;
+ assert.equal(runAcceptance({runStage:()=>{throw Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},log:()=>{},error:s=>errors.push(s),report:r=>{report=r}}),1);
+ assert.equal(report.stages[0].failureKind,'timeout');assert.equal(errors[0],'FAILED: architecture (elapsed)');
+});
