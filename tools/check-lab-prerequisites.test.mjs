@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,readFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -203,4 +203,45 @@ test('preflight reports snapshot failures independently and removes scratch file
   for(const key of ['node','git','tar'])assert.equal(checks[key].ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
  }
+});
+
+
+test('preflight snapshots while a writer really holds an uncommitted row',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-live-writer-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const preload=join(root,'observe.mjs'),evidence=join(root,'observed');
+ writeFileSync(preload,`import assert from 'node:assert/strict';
+ import {appendFileSync} from 'node:fs';
+ import {DatabaseSync} from 'node:sqlite';
+ const {exec,prepare,close}=DatabaseSync.prototype;
+ let writer;
+ const values=db=>prepare.call(db,'SELECT value FROM probe ORDER BY value').all().map(row=>row.value);
+ DatabaseSync.prototype.exec=function(sql){
+  const result=exec.call(this,sql);
+  if(sql.startsWith('CREATE TABLE probe('))writer=this;
+  return result;
+ };
+ DatabaseSync.prototype.prepare=function(sql){
+  if(sql==='VACUUM INTO ?'){
+   assert.ok(writer&&writer!==this);
+   assert.equal(writer.isTransaction,true);
+   assert.deepEqual(values(writer),[1,2]);
+   assert.deepEqual(values(this),[1]);
+   appendFileSync(process.env.WRITER_EVIDENCE,'snapshot\\n');
+  }
+  return prepare.call(this,sql);
+ };
+ DatabaseSync.prototype.close=function(){
+  if(this===writer){
+   assert.equal(this.isTransaction,false);
+   assert.deepEqual(values(this),[1]);
+   appendFileSync(process.env.WRITER_EVIDENCE,'rollback\\n');
+  }
+  return close.call(this);
+ };`;
+ const checks=report(fixture(t,process.versions.node)([],{...process.env,TMPDIR:scratch,NODE_OPTIONS:'--import='+preload,WRITER_EVIDENCE:evidence}),0);
+ assert.equal(checks.sqlite.ok,true);
+ assert.equal(readFileSync(evidence,'utf8'),'snapshot\nrollback\n');
+ assert.deepEqual(readdirSync(scratch),[]);
 });
