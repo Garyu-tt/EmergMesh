@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {createServer} from 'node:net';
 
 function fixture(t){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
@@ -118,4 +119,74 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/store.JS',"module.exports=1;");
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
+
+test('checks literal dependency edges separated by lexical comments',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const code of [
+  "import /* comment */ '../sim/model.mjs';",
+  "import x from /* comment */ '../sim/model.mjs';",
+  "export {x} from // comment\n '../sim/model.mjs';",
+  "import /*a*/ ( /*b*/ '../sim/model.mjs');",
+  "require // a\n( // b\n '../sim/model.mjs');",
+  "import // a\u2028 '../sim/model.mjs';",
+  "import '../sim/model.mjs';"
+ ]){
+  f.source('core/store.mjs',code);
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',code.replace('../sim/model.mjs','./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
+
+test('rejects escaped dependency literals without interpreting JavaScript escapes',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const bad=[
+  "import '../\\u0073im/model.mjs';",
+  'import x from "\\x2e\\x2e/sim/model.mjs";',
+  "export {x} from '../\\u{73}im/model.mjs';",
+  'import /* comment */ ("../s\\u0069m/model.mjs");',
+  "require('../s\\x69m/model.mjs');",
+  "import '../s\\\nim/model.mjs';",
+  'import "./helper\\u002emjs";',
+  "import './a\\'b.mjs';",
+  "import 'node:\\u0066s';",
+ ];
+ for(const code of bad){
+  f.source('core/store.mjs',code);rejected(f.run(),/escaped dependency literal/);
+ }
+ for(const code of ["import './helper.mjs';", "import './%68elper.mjs?cache=1#v';", "import 'node:fs';", "import /* comment */('./helper.mjs');", "import \"./a'b.mjs\";", `import './a"b.mjs';`]){
+  f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
+
+test('rejects special filesystem entries without opening them',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);f.dir('core/nested');f.source('core/store.mjs');
+ f.source('core/nested/ordinary.txt','not source');
+ const ordinary=f.run();assert.equal(ordinary.status,0,ordinary.stderr);
+ for(const name of ['module.mjs','module.test.mjs','notes.txt']){
+  const path=join(f.root,'core','nested',name);
+  const fifo=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:5000});
+  assert.ifError(fifo.error);assert.equal(fifo.status,0,fifo.stderr);
+  rejected(f.run(),/non-regular entry in production tree/);
+  rmSync(path);
+  assert.equal(f.run().status,0);
+ }
+});
+
+test('rejects listening Unix sockets in production roots and subtrees',{skip:process.platform==='win32'},async t=>{
+ const f=fixture(t);f.dir('core/nested');f.source('core/store.mjs');
+ for(const [name,reason] of [
+  ['api',/non-directory in production tree/],
+  ['core/nested/module.mjs',/non-regular entry in production tree/],
+  ['core/nested/module.test.mjs',/non-regular entry in production tree/],
+  ['core/nested/notes.txt',/non-regular entry in production tree/]
+ ]){
+  const path=join(f.root,name),server=createServer();
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(path,resolve)});
+  try{rejected(f.run(),reason)}
+  finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()))}
+  rmSync(path,{force:true});
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
+ }
 });
