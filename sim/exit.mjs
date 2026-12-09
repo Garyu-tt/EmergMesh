@@ -306,6 +306,27 @@ function runExitTests(){
   check("time gate: "+label,status.ready===(expected.length===0)&&JSON.stringify(status.blockers)===JSON.stringify(expected));
   check("handover time gate: "+label,expected.length===0?decision.ok===true:decision.ok===false&&decision.reason==="exit_gate"&&JSON.stringify(decision.blockers)===JSON.stringify(expected));
  }
+ // Enumerate all assignments of three independent factor-domain labels and
+ // all distinct outgoing/successor pairs. A valid initial gate is insufficient
+ // if removing the outgoing operator leaves two operators sharing a factor.
+ for(const d0 of [0,1,2])for(const d1 of [0,1,2])for(const d2 of [0,1,2]){
+  const domains=[d0,d1,d2];
+  const operators=Object.freeze(c.operators.map((x,i)=>Object.freeze({...x,factorDomain:"domain-"+domains[i]})));
+  const subject=Object.freeze({...c,operators});
+  for(let outgoing=0;outgoing<3;outgoing++)for(let successor=0;successor<3;successor++){
+   if(outgoing===successor)continue;
+   const request=Object.freeze({...r,outgoing:operators[outgoing].id,successor:operators[successor].id});
+   const remaining=domains.filter((_,i)=>i!==outgoing);
+   const expected=d0===d1&&d1===d2
+    ?{ok:false,reason:"exit_gate",blockers:["independent_operators"]}
+    :remaining[0]===remaining[1]
+     ?{ok:false,reason:"remaining_recovery_coverage"}
+     :{ok:true,action:"eligible_for_reviewed_handover"};
+   const result=handoverDecision(subject,request,20);
+   check("handover factor matrix "+domains.join(",")+" "+outgoing+"->"+successor,
+    JSON.stringify(result)===JSON.stringify(expected));
+  }
+ }
  // Reject live, transparent and revoked proxies before any reflection or access.
  for(const kind of ["transparent","trapping","revoked"]){
   let calls=0;
