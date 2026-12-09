@@ -170,6 +170,10 @@ test('preflight requires tar round-trip capability and removes scratch data on L
   [fakeTar.replace("fs.copyFileSync(path.join(args[3],args[4]),args[1])","process.exitCode=7"),'archive-create-exit-7'],
   [fakeTar.replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","process.exitCode=9"),'archive-extract-exit-9'],
   [fakeTar.replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","fs.writeFileSync(path.join(args[3],'fixture.bin'),'1234567')"),'archive-content-mismatch'],
+  [fakeTar.replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","fs.symlinkSync(args[1],path.join(args[3],'fixture.bin'))"),'archive-content-mismatch'],
+  [fakeTar.replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","fs.mkdirSync(path.join(args[3],'fixture.bin'))"),'archive-content-mismatch'],
+  [fakeTar.replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","fs.writeFileSync(path.join(args[3],'fixture.bin'),fs.readFileSync(args[1]).subarray(0,6))"),'archive-content-mismatch'],
+  [fakeTar.replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","fs.writeFileSync(path.join(args[3],'fixture.bin'),Buffer.concat([fs.readFileSync(args[1]),Buffer.from([0])]))"),'archive-content-mismatch'],
   ["console.log('synthetic tar version')",'archive-probe-ENOENT'],
   [fakeTar,null]
  ]){
