@@ -365,6 +365,23 @@ function runExitTests(){
   if(JSON.stringify(recoveryOrder(Object.freeze(graph.slice().reverse())))!==expected)throw Error("multigraph reversed "+mask);
  }
  check("all 19683 multigraphs match independent layer oracle in both inventory orders",true);
+ // Error priority is independent of inventory order, including mixed defects.
+ // Use prototype-like identifiers to exercise the Map/Set key contract too.
+ for(let mask=0;mask<16;mask++){
+  const graph=[{id:"__proto__",requires:[]},{id:"constructor",requires:["__proto__"]}];
+  if(mask&1)graph.push({id:"cycle",requires:["cycle"]});
+  if(mask&2)graph.push({id:"missing",requires:["absent"]});
+  if(mask&4)graph.push({id:"constructor",requires:[]});
+  if(mask&8)graph.push({id:"invalid",requires:[null]});
+  for(const c of graph){Object.freeze(c.requires);Object.freeze(c)}
+  const expected=mask?{ok:false,reason:mask&8?"invalid":mask&4?"duplicate":mask&2?"missing_dependency":"dependency_cycle"}:{ok:true,order:["__proto__","constructor"]};
+  for(let offset=0;offset<graph.length;offset++){
+   const rotated=graph.slice(offset).concat(graph.slice(0,offset));
+   for(const input of [rotated,rotated.slice().reverse()]){
+    check("recovery mixed defect priority "+mask+":"+offset,JSON.stringify(recoveryOrder(Object.freeze(input)))===JSON.stringify(expected));
+   }
+  }
+ }
  return tests;
 }
 
