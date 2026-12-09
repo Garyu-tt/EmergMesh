@@ -1,6 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
+import {isNativeError,isProxy} from 'node:util/types';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -22,6 +23,26 @@ const stages=[
 export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
+// Native spawn results have own data fields; never invoke a supplied accessor or proxy.
+function stageSnapshot(input){
+ if(input===null||typeof input!=='object'||isProxy(input))return null;
+ const proto=Object.getPrototypeOf(input);
+ if(proto!==null&&proto!==Object.prototype)return null;
+ const snapshot=Object.create(null);
+ for(const key of ['status','error','signal']){
+  const field=Object.getOwnPropertyDescriptor(input,key);
+  if(!field){if(key==='status'||key in input)return null;continue;}
+  if(!Object.hasOwn(field,'value'))return null;
+  snapshot[key]=field.value;
+ }
+ return snapshot;
+}
+function failureField(value,key){
+ if(value===null||typeof value!=='object'||isProxy(value))return undefined;
+ const field=Object.getOwnPropertyDescriptor(value,key);
+ return field&&Object.hasOwn(field,'value')?field.value:undefined;
+}
+
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs}));
  const finish=exitCode=>{
@@ -34,14 +55,14 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   const started=now();
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
-  catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
-  if(result===null||typeof result!=='object'||Array.isArray(result))result={status:null,error:Error('invalid stage result')};
+  catch(cause){result={status:null,error:isNativeError(cause)?cause:Error('stage runner threw')};}
+  result=stageSnapshot(result)??{status:null,error:Error('invalid stage result')};
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error!=null||result.signal!=null||result.status!==0){
    results[index].status='fail';
-   results[index].failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error!=null?'launch':result.signal!=null?'signal':'exit';
-   const detail=result.error?.message??result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
+   results[index].failureKind=failureField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error!=null?'launch':result.signal!=null?'signal':'exit';
+   const detail=failureField(result.error,'message')??result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
    error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
    // Preserve portable nonzero statuses; a larger native status can wrap to zero at the process boundary.
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
