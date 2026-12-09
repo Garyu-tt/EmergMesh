@@ -63,8 +63,8 @@ function checkTar(){
    if(extract.error||extract.status!==0)return fail('archive-extract-'+failureReason(extract));
    const outputStat=lstatSync(dst,{throwIfNoEntry:false});
    if(!outputStat?.isDirectory()||readdirSync(dst).length!==1)return fail('archive-content-mismatch');
-   const file=join(dst,'fixture.bin'),stat=lstatSync(file);
-   if(!stat.isFile()||stat.size!==payload.length||!readFileSync(file).equals(payload))return fail('archive-content-mismatch');
+   const file=join(dst,'fixture.bin'),stat=lstatSync(file,{throwIfNoEntry:false});
+   if(!stat?.isFile()||stat.size!==payload.length||!readFileSync(file).equals(payload))return fail('archive-content-mismatch');
    return version;
   }finally{rmSync(dir,{recursive:true,force:true})}
  }catch(error){return fail('archive-probe-'+(error.code??'failed'))}
