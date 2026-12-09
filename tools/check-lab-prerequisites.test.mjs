@@ -211,3 +211,45 @@ test('preflight reports snapshot failures independently and removes scratch file
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('preflight rejects a real snapshot freelist inconsistency despite valid committed rows',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-corrupt-snapshot-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const preload=join(root,'corrupt-snapshot.mjs');
+ writeFileSync(preload,`import assert from 'node:assert/strict';
+ import {readFileSync,writeFileSync} from 'node:fs';
+ import {DatabaseSync} from 'node:sqlite';
+ const prepare=DatabaseSync.prototype.prepare;
+ DatabaseSync.prototype.prepare=function(sql){
+  const statement=prepare.call(this,sql);
+  if(sql!=='VACUUM INTO ?')return statement;
+  return {run(path){
+   const result=statement.run(path);
+   const bytes=readFileSync(path);
+   // SQLite header offset 36: total freelist pages, unsigned big-endian.
+   // VACUUM produces a compact database with an empty freelist.
+   assert.equal(bytes.readUInt32BE(32),0);
+   assert.equal(bytes.readUInt32BE(36),0);
+   bytes.writeUInt32BE(1,36);
+   writeFileSync(path,bytes);
+   const check=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.equal(check.prepare('SELECT value FROM probe').get().value,1);
+    assert.equal(check.prepare('SELECT count(*) AS count FROM probe').get().count,1);
+    const integrity=check.prepare('PRAGMA quick_check').all();
+    assert.ok(integrity.some(row=>/freelist/i.test(row.quick_check)));
+   }finally{check.close()}
+   return result;
+  }};
+ };`);
+ const refused=report(run([],{...env,NODE_OPTIONS:'--import='+preload}),1);
+ assert.deepEqual(refused.sqlite,{ok:false,reason:'sqlite-snapshot-integrity'});
+ for(const key of ['node','git','tar'])assert.equal(refused[key].ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ const control=report(run([],env),0);
+ assert.equal(control.sqlite.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
