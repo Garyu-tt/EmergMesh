@@ -202,3 +202,37 @@ test('known optional stage diagnostics must not contradict success or execute ac
  }
  assert.equal(calls,0);
 });
+
+test('saved report CLI refuses contradictory diagnostics even with canonical process exit evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-diagnostics-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(let i=0;i<7;i++){
+  for(const [key,value,reason] of [
+   ['failureKind',null,/passed stage contains failureKind/],
+   ['failureKind','exit',/passed stage contains failureKind/],
+   ['durationMs',-1,/invalid stage duration/],
+   ['durationMs',{},/invalid stage duration/],
+   ['timeoutMs',0,/invalid stage timeout/],
+   ['timeoutMs',[],/invalid stage timeout/],
+  ]){
+   const r=record();r.stages[i][key]=value;
+   const source=JSON.stringify(r)+'\n';writeFileSync(file,source);
+   const result=invoke();assert.equal(result.status,1,result.stderr);
+   assert.equal(result.stdout,'');assert.match(result.stderr,reason);
+   assert.ok(result.stderr.includes(r.stages[i].name));
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  }
+  const r=record();const entry=r.stages[i];
+  delete entry.durationMs;delete entry.timeoutMs;
+  entry.futureDiagnostic={failureKind:null,durationMs:-1,timeoutMs:0};
+  const source=JSON.stringify(r)+'\n';writeFileSync(file,source);
+  const result=invoke();assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
