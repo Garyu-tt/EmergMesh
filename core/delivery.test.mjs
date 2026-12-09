@@ -63,9 +63,10 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
 
-for(const phase of ['reserve','finish'])test(`rollback-journal reader blocks ${phase} commit without leaking state`,()=>{
+for(const phase of ['reserve','finish'])for(const otherClaim of [false,true])test(`rollback-journal reader blocks ${phase} commit without leaking state (other claim=${otherClaim})`,()=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-delivery-reader-'));
  const event={id:'first',tenant:'t1',kind:'move',revision:1},consumer='worker',digest='a'.repeat(64);
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
  let writer,reader,calls=0;
  const verify=()=>{calls++;return true};
  try{
@@ -74,16 +75,19 @@ for(const phase of ['reserve','finish'])test(`rollback-journal reader blocks ${p
   writer.exec('PRAGMA busy_timeout=0; CREATE TABLE outbox (id TEXT PRIMARY KEY,tenant TEXT NOT NULL,kind TEXT NOT NULL,revision INTEGER NOT NULL UNIQUE,delivered INTEGER NOT NULL DEFAULT 0)');
   writer.exec(deliverySql);
   writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  if(otherClaim)assert.deepEqual(reserveDelivery(writer,verify,other,'other-worker'),{ok:true,state:'reserved'});
   if(phase==='finish')assert.deepEqual(reserveDelivery(writer,verify,event,consumer),{ok:true,state:'reserved'});
   reader=new DatabaseSync(join(dir,'fixture.sqlite'),{readOnly:true});
   const snapshot=db=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
   reader.exec('BEGIN');const before=snapshot(reader);
   const attempt=()=>phase==='reserve'?reserveDelivery(writer,verify,event,consumer):finishDelivery(writer,verify,event,consumer,digest);
-  assert.throws(attempt,e=>e.code==='ERR_SQLITE_ERROR'&&e.errcode===5);
-  assert.equal(calls,phase==='finish'?1:0);
-  assert.equal(writer.isTransaction,false);
-  assert.deepEqual(snapshot(writer),before);
-  assert.deepEqual(snapshot(reader),before);
+  for(let retry=1;retry<=3;retry++){
+   assert.throws(attempt,e=>e.code==='ERR_SQLITE_ERROR'&&e.errcode===5);
+   assert.equal(calls,phase==='finish'?retry:0);
+   assert.equal(writer.isTransaction,false);
+   assert.deepEqual(snapshot(writer),before);
+   assert.deepEqual(snapshot(reader),before);
+  }
   reader.exec('ROLLBACK');
   assert.deepEqual(attempt(),phase==='reserve'?{ok:true,state:'reserved'}:{ok:true,replayed:false});
   assert.deepEqual(snapshot(reader),snapshot(writer));
@@ -92,5 +96,13 @@ for(const phase of ['reserve','finish'])test(`rollback-journal reader blocks ${p
   const after=snapshot(reader);
   assert.deepEqual(after[0][1],before[0][1]);
   assert.equal(after[0][0].delivered,1);assert.equal(after[1][0].receipt_digest,digest);
+  assert.deepEqual(after[1].filter(row=>row.id==='second'),before[1].filter(row=>row.id==='second'));
+  if(otherClaim){
+   assert.deepEqual(finishDelivery(writer,verify,other,'other-worker','b'.repeat(64)),{ok:true,replayed:false});
+   assert.deepEqual(finishDelivery(writer,verify,other,'other-worker','b'.repeat(64)),{ok:true,replayed:true});
+   const final=snapshot(reader);
+   assert.deepEqual(final[0][0],after[0][0]);assert.deepEqual(final[1][0],after[1][0]);
+   assert.equal(final[0][1].delivered,1);assert.equal(final[1][1].receipt_digest,'b'.repeat(64));
+  }
  }finally{try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}}
 });
