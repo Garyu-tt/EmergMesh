@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync,readdirSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readdirSync,readFileSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -148,4 +148,44 @@ syncBuiltinESMExports();
  assert.match(result.stderr,/synthetic walkthrough path resolution failure/);
  assert.equal(result.stdout,'');
  assert.deepEqual(readdirSync(root).sort(),['resolution-fault.mjs','resolved.txt']);
+});
+
+test('walkthrough refuses a same-prefix sibling without touching it',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-walkthrough-identity-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const temp=join(root,'temp');
+ mkdirSync(temp);
+ const foreign=join(temp,'emergmesh-walkthrough-foreign');
+ mkdirSync(foreign);
+ writeFileSync(join(foreign,'sentinel'),'preserve');
+ const preload=join(root,'identity-fault.mjs');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const resolve=fs.realpathSync;
+const sibling=resolve(${JSON.stringify(foreign)});
+fs.realpathSync=Object.assign(function(path,...args){
+ const value=resolve(path,...args);
+ if(value!==sibling && basename(String(path)).startsWith('emergmesh-walkthrough-')){
+  return sibling;
+ }
+ return value;
+},resolve);
+syncBuiltinESMExports();
+`);
+ const env={...process.env,TMPDIR:temp,TMP:temp,TEMP:temp};
+ delete env.NODE_TEST_CONTEXT;
+ const entry=fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url));
+ const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,entry],{
+  env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+ });
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.notEqual(result.status,0);
+ assert.match(result.stderr,/walkthrough fixture identity mismatch/);
+ assert.equal(result.stdout,'');
+ assert.deepEqual(readdirSync(temp),['emergmesh-walkthrough-foreign']);
+ assert.deepEqual(readdirSync(foreign),['sentinel']);
+ assert.equal(readFileSync(join(foreign,'sentinel'),'utf8'),'preserve');
 });
