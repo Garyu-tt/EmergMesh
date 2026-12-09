@@ -80,6 +80,10 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
  for(const completed of [false,true]){
   const before=snapshot(),priorCalls=calls;
   for(const bad of invalidDigests)assert.deepEqual(finishDelivery(db,check,event,'worker',bad),rejected);
+  for(const bad of [null,undefined,true,{},'verify']){
+   assert.deepEqual(reserveDelivery(db,bad,event,'worker'),rejected);
+   assert.deepEqual(finishDelivery(db,bad,event,'worker',digest),rejected);
+  }
   assert.deepEqual(snapshot(),before);
   assert.equal(calls,priorCalls);
   assert.equal(coercions,0);
@@ -87,4 +91,32 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:completed});
   assert.equal(calls,priorCalls+1);
  }
+});
+
+test('throwing verifier rolls back delivery and permits a verified retry',t=>{
+ const db=fixture(t),consumer='worker';
+ const failure=new Error('synthetic verifier failure');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const before=snapshot();
+ let calls=0;
+ assert.throws(()=>finishDelivery(db,e=>{
+  calls++;
+  assert.deepEqual(e,{...event,consumer,digest});
+  assert.equal(Object.isFrozen(e),true);
+  throw failure;
+ },event,consumer,digest),e=>e===failure);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const completed=snapshot();
+ assert.equal(completed.receipts[0].receipt_digest,digest);
+ assert.equal(completed.outbox[0].delivered,1);
+ assert.deepEqual(completed.outbox[1],before.outbox[1]);
+ assert.throws(()=>finishDelivery(db,()=>{throw failure},event,consumer,digest),e=>e===failure);
+ assert.deepEqual(snapshot(),completed);
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
 });
