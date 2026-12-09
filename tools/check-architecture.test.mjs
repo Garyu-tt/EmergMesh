@@ -231,3 +231,20 @@ test('checks file URLs with leading ASCII whitespace or tabs in the scheme',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks no-substitution template dependency calls',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('core/helper.test.mjs');f.source('sim/model.mjs');
+ const bad=['../sim/model.mjs','./helper.test.mjs','../../outside.mjs','../%73im/model.mjs','./\\u0068elper.mjs'];
+ const good=['./helper.mjs','node:fs','./${name}.mjs'];
+ for(const call of ['import','require','import /* a */','require /* a */']){
+  for(const spec of bad){
+   f.source('core/store.mjs',call+'('+String.fromCharCode(96)+spec+String.fromCharCode(96)+');');
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  for(const spec of good){
+   f.source('core/store.mjs',call+'('+String.fromCharCode(96)+spec+String.fromCharCode(96)+');');
+   const result=f.run();assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
