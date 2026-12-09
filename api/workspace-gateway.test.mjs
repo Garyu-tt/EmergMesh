@@ -396,3 +396,27 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('rejected delayed write verification leaves no replay record while another tenant commits',async t=>{
+ const {api,reopen,close,grants,counts}=setup(t);
+ const second=reopen();
+ const request=freeze('a','delayed-refusal',7);
+ let rejectIdentity;
+ grants.set(ctxA,new Promise((resolve,reject)=>{rejectIdentity=reject}));
+ const pending=api.handle(ctxA,request);
+ const blue={workspaceId:'b',epoch:8,active:false};
+ try{
+  assert.deepEqual(await second.handle(ctxB,freeze('b','delayed-refusal',7)),{ok:true,replayed:false,workspace:blue});
+ }finally{rejectIdentity(Error('synthetic verifier refusal'))}
+ assert.deepEqual(await pending,denial);
+ assert.deepEqual(counts(),[1,1]);
+ close(api);close(second);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ const red={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:false,workspace:red});
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:red});
+ assert.deepEqual(await restored.handle(ctxB,get('b')),{ok:true,workspace:blue});
+ assert.deepEqual(counts(),[2,2]);
+});
