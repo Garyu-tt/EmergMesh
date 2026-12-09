@@ -35,6 +35,14 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
+  // Snapshot own data properties; refuse accessors and inherited result fields.
+  try{
+   if(result&&typeof result==='object'&&!Array.isArray(result)){
+    const fields=Object.getOwnPropertyDescriptors(result);
+    if(['status','error','signal'].some(key=>Object.hasOwn(fields,key)?!Object.hasOwn(fields[key],'value'):key in result))result=null;
+    else result={status:fields.status?.value,error:fields.error?.value,signal:fields.signal?.value};
+   }
+  }catch{result=null;}
   // Reject malformed synchronous adapter results before interpreting exit status.
   if(!result||typeof result!=='object'||Array.isArray(result)||!Object.hasOwn(result,'status')||
      (result.status===null?!result.error&&!result.signal:!Number.isSafeInteger(result.status)||result.status<0)){
