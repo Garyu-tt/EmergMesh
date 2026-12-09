@@ -51,12 +51,13 @@ async function walkthrough() {
  const verifyPrincipal = context => principals.get(context);
  const tempRoot = realpathSync(tmpdir());
  const prefix = 'emergmesh-walkthrough-';
- const dir = realpathSync(mkdtempSync(join(tempRoot,prefix)));
- if (dirname(dir) !== tempRoot || !basename(dir).startsWith(prefix)) throw Error('unexpected temporary directory');
- const database = join(dir,'workspace.sqlite');
+ const created = mkdtempSync(join(tempRoot,prefix));
  let gateway;
  let results;
  try {
+  const dir = realpathSync(created);
+  if (dirname(dir) !== tempRoot || !basename(dir).startsWith(prefix)) throw Error('unexpected temporary directory');
+  const database = join(dir,'workspace.sqlite');
   gateway = openWorkspaceGateway(database, {verifyPrincipal, initial:{workspaces:{
    'lab-red':{tenant:'red', epoch:1, active:true, owner:'internal-lab-host'},
    'lab-blue':{tenant:'blue', epoch:5, active:true, owner:'internal-lab-host'},
@@ -150,7 +151,7 @@ async function walkthrough() {
     thawReplayAfterRevocation,freshThawAfterRevocation,thawReplayAfterRegrant,assignedAfterThaw}};
  } finally {
   try {gateway?.close()}
-  finally {rmSync(dir,{recursive:true,force:true})}
+  finally {rmSync(created,{recursive:true,force:true})}
  }
  // Print success only after all checks and cleanup have passed.
  console.log(JSON.stringify(results,null,2));
