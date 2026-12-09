@@ -71,9 +71,12 @@ test('mixed valid delivery identities never bind to either durable event',t=>{
   const before=rows();
   for(let mask=1;mask<15;mask++){
    const mixed=Object.fromEntries(fields.map((key,i)=>[key,(mask&(1<<i)?second:event)[key]]));
-   assert.deepEqual(reserveDelivery(db,verify,mixed,'worker'),rejected);
+   assert.deepEqual(reserveDelivery(db,forbiddenVerify,mixed,'worker'),rejected);
+   assert.deepEqual(rows(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
    assert.deepEqual(finishDelivery(db,forbiddenVerify,mixed,'worker',digest),rejected);
    assert.deepEqual(rows(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
   }
   if(phase===0){
    for(const e of [event,second])assert.deepEqual(reserveDelivery(db,verify,e,'worker'),{ok:true,state:'reserved'});
