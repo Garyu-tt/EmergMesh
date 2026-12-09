@@ -689,6 +689,35 @@ if(process.argv[2]==='race-child'){
    }finally{reopened.close()}
   });
  }
+ for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])for(const version of [0,1])
+  test('legacy v'+version+' refuses leading '+encoding+' state BOM before migration',t=>{
+   const path=fixture(t);seedEncoded(path,encoding);
+   let original;
+   const db=new DatabaseSync(path);
+   try{
+    if(version===1)db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+    original=Buffer.from(db.prepare('SELECT CAST(payload AS BLOB) AS bytes FROM control_state').get().bytes);
+    injectEncoded(db,'control_state','payload',Buffer.concat([encodedText(encoding,'\uFEFF'),original]));
+   }finally{db.close()}
+   const before=readFileSync(path);
+   assert.throws(()=>new ControlStore(path,handlers),/invalid_control_state/);
+   assert.deepEqual(readFileSync(path),before);
+   const repair=new DatabaseSync(path);
+   try{
+    assert.deepEqual(meta(repair),[version===1?0x454d4347:0,version]);
+    assert.equal(repair.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='delivery_receipts'").get().n,0);
+    injectEncoded(repair,'control_state','payload',original);
+   }finally{repair.close()}
+   const reopened=new ControlStore(path,handlers);
+   try{
+    assert.equal(reopened.snapshot().revision,0);
+    assert.deepEqual(reopened.snapshot().state,handlers.initial);
+    assert.equal(reopened.execute(actor,req()).ok,true);
+    assert.equal(reopened.snapshot().revision,1);
+   }finally{reopened.close()}
+   const migrated=new DatabaseSync(path);
+   try{assert.deepEqual(meta(migrated),[0x454d4347,2])}finally{migrated.close()}
+  });
  for(const version of [0,1])test('legacy v'+version+' refuses malformed UTF-8 state before migration',t=>{
   const path=fixture(t);seedEncoded(path,'UTF-8');
   const db=new DatabaseSync(path);
