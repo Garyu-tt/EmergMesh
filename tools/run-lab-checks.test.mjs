@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
@@ -356,6 +357,28 @@ test('nested failure diagnostics and thrown proxies cannot execute hooks or supp
   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
   assert.equal(reports[0].stages[index].failureKind,'launch');assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+detail+')'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));assert.equal(hooks,0);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
+
+test('cross-realm native launch failures preserve own diagnostics without inspecting foreign prototypes',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected inherited diagnostic')};
+ const cases=[
+  [()=>runInNewContext('new Error("foreign launch")'),'launch','foreign launch'],
+  [()=>runInNewContext('Object.assign(new Error("foreign timeout"),{code:"ETIMEDOUT"})'),'timeout','foreign timeout'],
+  [()=>runInNewContext('Object.defineProperty(new Error("foreign own"),"code",{get:touch})',{touch}),'launch','foreign own'],
+  [()=>runInNewContext('Object.create(Object.defineProperty(Error.prototype,"message",{get:touch}))',{touch}),'launch','stage runner threw']
+ ];
+ for(let index=0;index<7;index++)for(const [make,kind,detail] of cases){
+  let calls=0;const reports=[],errors=[],logs=[];
+  const cause=make();
+  assert.equal(runAcceptance({runStage:()=>{if(calls++===index)throw cause;return {status:0}},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+detail+')'));
   assert.ok(!logs.some(s=>s.startsWith('PASS:')));assert.equal(hooks,0);
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
