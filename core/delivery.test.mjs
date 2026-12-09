@@ -254,3 +254,36 @@ for(const completed of [false,true])for(const allow of [false,true]){
  });
 }
 }
+
+{
+const first={id:'first',tenant:'t1',kind:'move',revision:1},second={id:'second',tenant:'t2',kind:'move',revision:2};
+const d1='a'.repeat(64),d2='b'.repeat(64),yes=()=>true;
+for(const completed of [false,true])for(const allow of [false,true]){
+ test(`nested malformed event shape preserves transaction (${completed},${allow})`,t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  assert.deepEqual(reserveDelivery(db,yes,first,'w1'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,yes,second,'w2'),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,yes,first,'w1',d1),{ok:true,replayed:false});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();let calls=0,coercions=0;
+  const inner=()=>{calls++;return true};
+  const bad=[{...second,[Symbol('extra')]:1},Object.assign(Object.create({}),second),{...second,revision:0},{...second,revision:1.5},{...second,revision:Number.MAX_SAFE_INTEGER+1},{...second,revision:{valueOf(){coercions++;return 2}}}];
+  assert.deepEqual(finishDelivery(db,()=>{
+   for(const event of bad){
+    assert.deepEqual(reserveDelivery(db,inner,event,'w2'),{ok:false,reason:'rejected'});
+    assert.deepEqual(finishDelivery(db,inner,event,'w2',d2),{ok:false,reason:'rejected'});
+    assert.equal(db.isTransaction,true);assert.deepEqual(snapshot(),before);
+   }
+   return allow;
+  },first,'w1',d1),allow?{ok:true,replayed:completed}:{ok:false,reason:'unverified'});
+  assert.equal(calls,0);assert.equal(coercions,0);assert.equal(db.isTransaction,false);
+  const after=snapshot();
+  assert.deepEqual(after[0],before[0].map(row=>Object.assign(Object.create(null),row,row.id===first.id?{delivered:Number(completed||allow)}:{})));
+  assert.deepEqual(after[1],before[1].map(row=>Object.assign(Object.create(null),row,row.id===first.id?{receipt_digest:completed||allow?d1:null}:{})));
+  assert.deepEqual(finishDelivery(db,yes,first,'w1',d1),{ok:true,replayed:completed||allow});
+  assert.deepEqual(finishDelivery(db,yes,second,'w2',d2),{ok:true,replayed:false});
+ });
+}
+}
