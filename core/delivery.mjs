@@ -43,9 +43,22 @@ export function reserveDelivery(db,verify,event,consumer){
  return write(db,()=>{
   const e=eventRow(db,snapshot);
   if(!e)return rejected();
-  if(e.delivered===1)return {ok:true,state:'delivered'};
-  if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
-  db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer);
+  const existing=claimRow(db,e.id);
+  if(e.delivered!==0&&e.delivered!==1)throw Error('outbox_receipt_invariant');
+  if(e.delivered===1){
+   // Version-1 migration preserves delivered rows without inventing receipts.
+   if(existing&&existing.receipt_digest===null)throw Error('outbox_receipt_invariant');
+   return {ok:true,state:'delivered'};
+  }
+  if(existing){
+   if(existing.receipt_digest!==null)throw Error('outbox_receipt_invariant');
+   return {ok:true,state:'reconcile'};
+  }
+  if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
+   throw Error('outbox_receipt_invariant');
+  const stored=eventRow(db,snapshot);
+  const claim=db.prepare('SELECT 1 AS ok FROM delivery_receipts WHERE id=? AND consumer=? AND receipt_digest IS NULL').get(e.id,consumer);
+  if(stored?.delivered!==0||!claim)throw Error('outbox_receipt_invariant');
   return {ok:true,state:'reserved'};
  });
 }
@@ -57,18 +70,23 @@ export function finishDelivery(db,verify,event,consumer,digest){
  return write(db,()=>{
   const e=eventRow(db,snapshot);
   if(!e)return rejected();
-  const c=claimRow(db,e.id);
-  if(!c||c.consumer!==consumer)return rejected();
+  // Match durable identities in SQLite, not NUL-truncated JS TEXT reads.
+  const c=db.prepare('SELECT receipt_digest, receipt_digest=? AS matches FROM delivery_receipts WHERE id=? AND consumer=?').get(digest,e.id,consumer);
+  if(!c)return rejected();
   const evidence=Object.freeze({id:e.id,tenant:e.tenant,kind:e.kind,revision:e.revision,consumer,digest});
   const verified=verify(evidence);
   if(isPromise(verified))Promise.prototype.then.call(verified,undefined,()=>{});
   if(verified!==true)return rejected('unverified');
-  if(e.delivered===1)return c.receipt_digest===digest?{ok:true,replayed:true}:rejected('receipt_conflict');
+  if(e.delivered===1)return c.matches===1?{ok:true,replayed:true}:rejected('receipt_conflict');
   if(c.receipt_digest!==null)throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=? AND receipt_digest IS NULL').run(digest,e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND delivered=0').run(e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
+  // Check both persisted halves after the last write, not just row counts.
+  const stored=eventRow(db,snapshot);
+  const receipt=db.prepare('SELECT 1 AS ok FROM delivery_receipts WHERE id=? AND consumer=? AND receipt_digest=?').get(e.id,consumer,digest);
+  if(stored?.delivered!==1||!receipt)throw Error('outbox_receipt_invariant');
   return {ok:true,replayed:false};
  });
 }
