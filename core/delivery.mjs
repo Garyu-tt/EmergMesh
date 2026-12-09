@@ -33,7 +33,7 @@ function claimRow(db,id){
 }
 function write(db,fn){
  db.exec('BEGIN IMMEDIATE');
- try{const result=fn();db.exec('COMMIT');return result}
+ try{const result=fn();db.exec(result.ok===true?'COMMIT':'ROLLBACK');return result}
  catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
 }
 export function reserveDelivery(db,verify,event,consumer){
