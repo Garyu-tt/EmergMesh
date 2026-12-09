@@ -1,4 +1,5 @@
 import {spawnSync} from 'node:child_process';
+import {isProxy,isNativeError} from 'node:util/types';
 import {resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -22,6 +23,13 @@ const stages=[
 export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
+// Failure diagnostics are untrusted adapter data too: do not invoke nested hooks.
+function ownData(value,key){
+ if(!value||typeof value!=='object'||isProxy(value))return undefined;
+ const desc=Object.getOwnPropertyDescriptor(value,key);
+ return desc&&Object.hasOwn(desc,'value')?desc.value:undefined;
+}
+
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs}));
  const finish=exitCode=>{
@@ -34,7 +42,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   const started=now();
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
-  catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
+  catch(cause){result={status:null,error:isNativeError(cause)?cause:Error('stage runner threw')};}
   // Snapshot own data properties; refuse accessors and inherited result fields.
   try{
    if(result&&typeof result==='object'&&!Array.isArray(result)){
@@ -52,9 +60,9 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
    results[index].status='fail';
-   results[index].failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
-   const detail=result.error?.message??result.signal??('exit '+result.status);
-   error('FAILED: '+name+' ('+detail+')');
+   results[index].failureKind=ownData(result.error,'code')==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
+   const detail=ownData(result.error,'message')??result.signal??(result.error?'invalid failure detail':'exit '+result.status);
+   error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
   }
   results[index].status='pass';
