@@ -31,6 +31,8 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   // Do not guess at JavaScript escape semantics in a text-only tripwire.
   // Require plain dependency literals; URL percent encoding remains supported.
   if(spec.includes('\\')){violations.push(relative(root,path)+' -> escaped dependency literal');continue;}
+  // Drive-qualified paths are not portable; use relative paths or file URLs.
+  if(/^[A-Za-z]:/.test(spec)){violations.push(relative(root,path)+' -> drive-qualified dependency literal');continue;}
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
