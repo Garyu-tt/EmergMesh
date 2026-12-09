@@ -195,3 +195,27 @@ for(const completed of [false,true])for(const nested of ['reserve','finish']){
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  });
 }
+
+// Malformed nested requests must be refused without acquiring or releasing the outer transaction.
+for(const completed of [false,true])for(const outerAllows of [false,true]){
+ test(`malformed nested delivery preserves ${completed?'completed':'pending'} outer transaction (${outerAllows?'allow':'refuse'})`,t=>{
+  const db=fixture(t),other={id:'second',tenant:'t2',kind:'move',revision:2},otherDigest='b'.repeat(64);
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();let calls=0,traps=0;
+  const inner=()=>{calls++;return true};
+  const invalid=new Proxy(other,{ownKeys(){traps++;throw Error('unexpected reflection')}});
+  const attempts=[()=>reserveDelivery(db,inner,invalid,'other-worker'),()=>finishDelivery(db,inner,invalid,'other-worker',otherDigest),()=>reserveDelivery(db,inner,other,''),()=>finishDelivery(db,inner,other,'',otherDigest),()=>finishDelivery(db,inner,other,'other-worker','invalid')];
+  assert.deepEqual(finishDelivery(db,()=>{
+   for(const attempt of attempts){assert.deepEqual(attempt(),rejected);assert.equal(db.isTransaction,true);assert.deepEqual(snapshot(),before);}
+   return outerAllows;
+  },event,'worker',digest),outerAllows?{ok:true,replayed:completed}:{ok:false,reason:'unverified'});
+  assert.equal(calls,0);assert.equal(traps,0);assert.equal(db.isTransaction,false);
+  const after=snapshot();assert.deepEqual(after[0][1],before[0][1]);assert.deepEqual(after[1][1],before[1][1]);
+  if(!outerAllows)assert.deepEqual(after,before);
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed||outerAllows});
+  assert.deepEqual(finishDelivery(db,verify,other,'other-worker',otherDigest),{ok:true,replayed:false});
+ });
+}
