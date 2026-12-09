@@ -49,20 +49,27 @@ syncBuiltinESMExports();
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
 });
 
-test('reopen timing suppresses evidence and cleans up when the fixture stat fails',t=>{
+for(const target of ['pending-only-0.sqlite','mixed-receipts-1024.sqlite'])test('reopen timing suppresses evidence and cleans up when the fixture stat fails: '+target,t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-stat-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const preload=join(root,'stat-fault.mjs');
  writeFileSync(preload,`
 import fs from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
-import {basename,dirname} from 'node:path';
+import {basename,dirname,join} from 'node:path';
 const stat=fs.statSync;
 fs.statSync=function(path,...args){
  const result=stat(path,...args);
- if(typeof path==='string'&&basename(path)==='pending-only-0.sqlite'&&
+ if(typeof path==='string'&&basename(path)===${JSON.stringify(target)}&&
     basename(dirname(path)).startsWith('emergmesh-reopen-timing-')){
   if(!result.isFile()||result.size<=0)throw Error('expected a nonempty SQLite fixture');
+  if(${JSON.stringify(target)}==='mixed-receipts-1024.sqlite'){
+   for(const prior of ['pending-only-0.sqlite','pending-only-128.sqlite','pending-only-1024.sqlite',
+     'mixed-receipts-0.sqlite','mixed-receipts-128.sqlite']){
+    const previous=stat(join(dirname(path),prior));
+    if(!previous.isFile()||previous.size<=0)throw Error('expected prior timing fixture: '+prior);
+   }
+  }
   throw Error('synthetic timing fixture stat failure');
  }
  return result;
