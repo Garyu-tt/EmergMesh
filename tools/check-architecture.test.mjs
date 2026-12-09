@@ -205,3 +205,22 @@ test('refuses escaped dependency line continuations including Windows CRLF',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('combines template dependencies with lexical gaps and escape refusal',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const tick=String.fromCharCode(96);
+ for(const fn of ['import','require'])for(const gap of ['', ' /* gap */ ', ' // gap\n ']){
+  for(const spec of ['../sim/model.mjs','../%73im/model.mjs','./helper.test.mjs?x=1','../../outside.mjs']){
+   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  for(const spec of ['../s\\u0069m/model.mjs','../s\\\r\nim/model.mjs']){
+   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
+   rejected(f.run(),/escaped dependency literal/);
+  }
+  for(const spec of ['./helper.mjs','./%68elper.mjs?x=1','node:fs','./$name.mjs','../${name}/model.mjs']){
+   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
+   const result=f.run();assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
