@@ -163,3 +163,31 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   assert.equal(readFileSync(caller,'utf8'),'do not modify');
  }
 });
+
+test('real dual-format Git probe preserves caller repositories on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-dual-git-probe-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const isolated={...clean,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(root,'no-global-config')};
+ const git=args=>{
+  const result=spawnSync('git',args,{env:isolated,encoding:'utf8',timeout:5000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.status,0,result.stderr);return result.stdout.trim();
+ };
+ const callers=['sha1','sha256'].map(format=>{
+  const dir=join(root,format+'.git');git(['init','--bare','--object-format='+format,'--template=',dir]);
+  return {dir,format};
+ });
+ const snapshot=()=>callers.map(({dir})=>({files:readdirSync(dir,{recursive:true}).sort(),config:readFileSync(join(dir,'config')),head:readFileSync(join(dir,'HEAD'))}));
+ const before=snapshot(),run=fixture(t,process.versions.node);
+ for(const {dir,format} of callers)for(const pollution of [
+  {GIT_DIR:dir,GIT_DEFAULT_HASH:format},
+  {GIT_DIR:dir,GIT_CONFIG_COUNT:'not-a-number'}
+ ]){
+  const checks=report(run([],{...clean,TMPDIR:scratch,...pollution}),0);
+  assert.equal(checks.git.ok,true);
+  assert.deepEqual(snapshot(),before);
+  for(const caller of callers)assert.equal(git(['--git-dir='+caller.dir,'rev-parse','--show-object-format']),caller.format);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
