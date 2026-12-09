@@ -1,7 +1,7 @@
 function createRegistry(){return {modules:[],journal:[]}}
 
 function validManifest(m){
- return !!m&&typeof m.id==="string"&&/^[a-z][a-z0-9.-]{0,80}$/.test(m.id)&&Number.isSafeInteger(m.version)&&m.version>0&&Number.isSafeInteger(m.api)&&m.api>0&&typeof m.digest==="string"&&/^sha256:[a-f0-9]{64}$/.test(m.digest)&&Array.isArray(m.provides)&&m.provides.length>0&&Array.isArray(m.requires)&&Array.isArray(m.permissions)&&[...m.provides,...m.requires,...m.permissions].every(x=>typeof x==="string"&&x.length>0)&&new Set(m.provides).size===m.provides.length&&!m.requires.some(x=>m.provides.includes(x));
+ return !!m&&typeof m.id==="string"&&/^[a-z][a-z0-9.-]{0,80}$/.test(m.id)&&Number.isSafeInteger(m.version)&&m.version>0&&Number.isSafeInteger(m.api)&&m.api>0&&typeof m.digest==="string"&&/^sha256:[a-f0-9]{64}$/.test(m.digest)&&Array.isArray(m.provides)&&m.provides.length>0&&Array.isArray(m.requires)&&Array.isArray(m.permissions)&&[...m.provides,...m.requires,...m.permissions].every(x=>typeof x==="string"&&x.length>0)&&[m.provides,m.requires,m.permissions].every(a=>new Set(a).size===a.length)&&!m.requires.some(x=>m.provides.includes(x));
 }
 
 function planInstall(s,m,policy,e){
@@ -115,6 +115,16 @@ function runModuleTests(){
  check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
+ const distinctRegistry=createRegistry(),distinctBefore=JSON.stringify(distinctRegistry);
+ for(const [field,value] of [["provides",["workspace.start","workspace.start"]],["requires",["network","network"]],["permissions",["vm.start","vm.start"]]]){
+  const ambiguous={...m,[field]:value};
+  check("duplicate manifest "+field,!validManifest(ambiguous)&&stage(distinctRegistry,ambiguous,p,e).reason==="invalid"&&JSON.stringify(distinctRegistry)===distinctBefore);
+ }
+ const provider={...m,id:"network",provides:["network"]};
+ check("unique provider active",stage(distinctRegistry,provider,p,e).ok&&activate(distinctRegistry,provider.id,1,a));
+ check("unique required capability accepted",stage(distinctRegistry,{...m,requires:["network"]},p,e).ok);
+ const uniqueBefore=JSON.stringify(distinctRegistry);
+ check("duplicate permission on known staged release refused",stage(distinctRegistry,{...m,requires:["network"],permissions:["vm.start","vm.start"]},p,e).reason==="invalid"&&JSON.stringify(distinctRegistry)===uniqueBefore);
  return tests;
 }
 
