@@ -280,3 +280,35 @@ test('consolidated adapter boundaries reject malformed success and preserve port
  }
  assert.equal(coercions,0);
 });
+
+test('stage result and failure diagnostics cannot run hooks or suppress the report',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected hook')};
+ const hostile={ [Symbol.toPrimitive]:touch };
+ const revoked=()=>{const p=Proxy.revocable({},{});p.revoke();return p.proxy};
+ const invalids=[
+  ()=>({get status(){return touch()}}),()=>({status:0,get error(){return touch()}}),
+  ()=>({status:0,get signal(){return touch()}}),()=>Object.assign(Object.create({signal:null}),{status:0}),
+  ()=>new Proxy({status:0},{get:touch,getOwnPropertyDescriptor:touch,getPrototypeOf:touch}),revoked
+ ];
+ const failures=[...invalids.map(make=>[()=>make(),'launch']),
+  [()=>({status:null,error:{get code(){return touch()},get message(){return touch()}}}),'launch'],
+  [()=>({status:null,error:new Proxy({},{get:touch,getOwnPropertyDescriptor:touch})}),'launch'],
+  [()=>({status:null,error:revoked()}),'launch'],
+  [()=>({status:null,error:{message:hostile}}),'launch'],
+  [()=>({status:null,error:{message:Symbol('bad')}}),'launch'],
+  [()=>({status:null,signal:hostile}),'signal'],[()=>({status:null,signal:Symbol('bad')}),'signal'],
+  [()=>{throw new Proxy({},{getPrototypeOf:touch})},'launch'],[()=>{throw revoked()},'launch'],
+  [()=>{throw Object.defineProperty(Error('bad'),'message',{get:touch})},'launch'],
+  [()=>({status:null,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})}),'timeout']
+ ];
+ for(let index=0;index<7;index++)for(const [fail,kind] of failures){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?fail():{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);assert.equal(errors.length,1);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));assert.equal(hooks,0);
+  assert.equal(runAcceptance({runStage:()=>Object.assign(Object.create(null),{status:0}),log:()=>{}}),0);
+ }
+});
