@@ -57,6 +57,12 @@ async function replayWorker(moduleUrl) {
   assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0],workspaceId:'lab-blue'}),denied);
   const current=await gateway.handle(token,{...common,kind:kinds[0]});
   assert.deepEqual(await gateway.handle(token,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[current.workspace]});
+  // A completely revoked identity must not retain even its read/list access.
+  principal={...principal,grants:[]};
+  assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),denied);
+  assert.deepEqual(await gateway.handle(token,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[]});
+  assert.deepEqual(await gateway.handle(token,freezeRequest),denied);
+  assert.deepEqual(await gateway.handle(token,thawRequest),denied);
   principal={...principal,grants:fullGrants};
   const freeze=await gateway.handle(token,freezeRequest);
   const thaw=await gateway.handle(token,thawRequest);
