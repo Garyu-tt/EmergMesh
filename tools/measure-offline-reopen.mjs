@@ -86,14 +86,15 @@ if(process.argv.length!==2){
 } else {
  const temp=realpathSync(tmpdir());
  const prefix='emergmesh-reopen-timing-';
- const directory=realpathSync(mkdtempSync(join(temp,prefix)));
- assert.equal(dirname(directory),temp);
- assert.ok(basename(directory).startsWith(prefix));
+ const created=mkdtempSync(join(temp,prefix));
  let evidence;
  try {
+  const directory=realpathSync(created);
+  assert.equal(dirname(directory),temp);
+  assert.ok(basename(directory).startsWith(prefix));
   evidence=profiles.flatMap(profile=>counts.map(count=>measure(directory,profile,count)));
  } finally {
-  rmSync(directory,{recursive:true,force:true});
+  rmSync(created,{recursive:true,force:true});
  }
  console.log(JSON.stringify({schemaVersion:2,mode:'synthetic-offline',node:process.version,
   platform:process.platform,architecture:process.arch,sampleCount,evidence},null,2));
