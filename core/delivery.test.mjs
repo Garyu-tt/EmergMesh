@@ -59,3 +59,19 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+for(const mode of ['ABORT','IGNORE'])test('delivery rolls back receipt when outbox update uses RAISE('+mode+')',t=>{
+ const db=fixture(t),consumer='worker';
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();
+ const raise=mode==='ABORT'?"RAISE(ABORT,'injected outbox failure')":"RAISE(IGNORE)";
+ db.exec('CREATE TEMP TRIGGER fail_outbox BEFORE UPDATE OF delivered ON outbox WHEN NEW.id=\'first\' BEGIN SELECT '+raise+'; END');
+ assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),mode==='ABORT'?/injected outbox failure/:/outbox_receipt_invariant/);
+ assert.deepEqual(snapshot(),before);
+ db.exec('DROP TRIGGER fail_outbox');
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='first'").get().receipt_digest,digest);
+});
