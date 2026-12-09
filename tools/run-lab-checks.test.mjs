@@ -325,3 +325,29 @@ test('falsy non-null failure markers cannot report a successful gate',()=>{
   assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
  }
 });
+
+test('stage result and error accessors and proxies cannot suppress failure reports',()=>{
+ let reads=0;
+ const getter=()=>{reads++;throw Error('unexpected accessor')};
+ const trap=new Proxy({}, {get:getter,getPrototypeOf:getter,getOwnPropertyDescriptor:getter});
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const thrown=Object.defineProperty(Error('native'),'message',{get:getter});
+ const hostile=[
+  ()=>Object.create({status:0}),()=>({get status(){return getter()}}),
+  ()=>({status:0,get signal(){return getter()}}),()=>({status:0,get error(){return getter()}}),
+  ()=>trap,()=>revoked.proxy,()=>({status:0,error:trap}),()=>({status:0,error:revoked.proxy}),
+  ()=>({status:0,error:{get code(){return getter()},get message(){return getter()}}}),
+  ()=>{throw trap},()=>{throw revoked.proxy},()=>{throw thrown},
+ ];
+ for(let index=0;index<7;index++)for(const fail of hostile){
+  let calls=0,reports=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?fail():{status:0},log:()=>{},error:()=>{},report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+ }
+ assert.equal(reads,0);
+ for(const result of [{status:0},{status:0,error:null,signal:null},Object.assign(Object.create(null),{status:0}),spawnSync(process.execPath,['-e',''])]){
+  assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
+ }
+});
