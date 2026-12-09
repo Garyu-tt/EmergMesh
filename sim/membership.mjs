@@ -30,7 +30,7 @@ function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.node
 
 function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
-function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum,controlRedundancy:p.voters.length>=3&&new Set(p.voters.map(id=>p.nodes.find(n=>n.id===id)?.domain)).size>=3?"candidate":"not_guaranteed"}}
+function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum,controlRedundancy:p.voters.length>=3&&new Set(ready.filter(n=>p.voters.includes(n.id)&&typeof n.domain==="string"&&n.domain).map(n=>n.domain)).size>=3?"candidate":"not_guaranteed"}}
 
 function runMembershipTests(){
  const p=createPool(), tests=[];const check=(n,ok)=>{if(!ok)throw Error(n);tests.push(n)};
@@ -62,6 +62,13 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+ const h=createPool();h.nodes=[{id:"a",domain:"a",state:"ready",fresh:true},{id:"b",domain:"b",state:"ready",fresh:true},{id:"c",domain:"c",state:"ready",fresh:true}];
+ h.voters=["a","b","missing"];check("unknown voter cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
+ h.voters=["a","b","c"];check("three fresh ready voter domains are candidate",poolHealth(h).controlRedundancy==="candidate");
+ h.nodes[2].fresh=false;check("stale voter cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
+ h.nodes[2].fresh=true;h.nodes[2].state="joining";check("joining voter cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
+ h.nodes[2].state="ready";h.nodes[2].domain="b";check("shared voter domain cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
+ h.nodes[2].domain="";check("empty voter domain cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
  return tests
 }
 
