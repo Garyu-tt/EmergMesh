@@ -137,3 +137,24 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('rejects escaped dependency literals without interpreting JavaScript escapes',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const bad=[
+  "import '../\\u0073im/model.mjs';",
+  'import x from "\\x2e\\x2e/sim/model.mjs";',
+  "export {x} from '../\\u{73}im/model.mjs';",
+  'import /* comment */ ("../s\\u0069m/model.mjs");',
+  "require('../s\\x69m/model.mjs');",
+  "import '../s\\\nim/model.mjs';",
+  'import "./helper\\u002emjs";',
+  "import './a\\'b.mjs';",
+  "import 'node:\\u0066s';",
+ ];
+ for(const code of bad){
+  f.source('core/store.mjs',code);rejected(f.run(),/escaped dependency literal/);
+ }
+ for(const code of ["import './helper.mjs';", "import './%68elper.mjs?cache=1#v';", "import 'node:fs';", "import /* comment */('./helper.mjs');", "import \"./a'b.mjs\";", `import './a"b.mjs';`]){
+  f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
