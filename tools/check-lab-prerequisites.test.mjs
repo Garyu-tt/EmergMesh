@@ -189,7 +189,7 @@ test('preflight rejects missing, empty or nonregular tar create output before ex
  mkdirSync(bin);mkdirSync(scratch);
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch};
- for(const create of ['void 0',"fs.writeFileSync(args[1],'')",'fs.mkdirSync(args[1,null])','fs.symlinkSync(path.join(args[3],args[4]),args[1])']){
+ for(const create of ['void 0',"fs.writeFileSync(args[1],'')",'fs.mkdirSync(args[1])','fs.symlinkSync(path.join(args[3],args[4]),args[1])',null]){
   const body=(create===null?fakeTar:fakeTar.replace('fs.copyFileSync(path.join(args[3],args[4]),args[1])',create))
    .replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))",`(()=>{fs.writeFileSync(${JSON.stringify(marker)},'');fs.writeFileSync(path.join(args[3],'fixture.bin'),Buffer.from([0,1,10,13,127,128,255]))})()`);
   writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${body}\n`,{mode:0o700});
