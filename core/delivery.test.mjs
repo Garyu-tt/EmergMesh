@@ -84,3 +84,24 @@ for(const completed of [false,true]){
   assert.deepEqual(db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get(),Object.assign(Object.create(null),{consumer:'worker',receipt_digest:digest}));
  });
 }
+
+// A fulfilled Promise with an invalid constructor/species throws even without getters.
+for(const completed of [false,true]){
+ test(`invalid promise constructor metadata preserves ${completed?'completed':'pending'} delivery`,t=>{
+  const db=fixture(t);
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();
+  for(const constructor of [null,0,'invalid', {[Symbol.species]:0},{[Symbol.species]:()=>{}}]){
+   const promise=Promise.resolve(true);
+   Object.defineProperty(promise,'constructor',{value:constructor});
+   assert.throws(()=>finishDelivery(db,()=>promise,event,'worker',digest),TypeError);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+  assert.deepEqual(db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(r=>[r.id,r.delivered]),[['first',1],['second',0]]);
+  assert.deepEqual(db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get(),Object.assign(Object.create(null),{consumer:'worker',receipt_digest:digest}));
+ });
+}
