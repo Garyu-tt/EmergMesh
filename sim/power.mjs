@@ -18,7 +18,8 @@ function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],o
 function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
  if(subject?.valid!==true||!subject.id||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
- const w=s.workspaces.find(w=>w.id===r.workspace);
+ const targets=s.workspaces.filter(w=>w.id===r.workspace);
+ const w=targets.length===1?targets[0]:undefined;
  if(!w||subject.tenant!==w.tenant||!listHas(w.assigned,subject.id)||!listHas(subject.capabilities,"workspace.power."+r.action))return deny("not_authorized");
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
@@ -309,6 +310,24 @@ function runPowerTests(){
     check("ambiguous receipt refused",requestPower(state,u,req,e).reason==="request_conflict"&&JSON.stringify(state)===before);
     state.requests.splice(reverse?0:1,1);
     check("unique receipt replay restored",requestPower(state,u,req,e).replayed===true);
+   }
+  }
+ }
+
+ // Ambiguous workspace IDs must not select a row by storage order, even on replay.
+ for(const action of ["start","shutdown","restart","force_restart"]){
+  for(const change of [{},{tenant:"t2",assigned:["u2"]},{owner:"n3",epoch:2}]){
+   for(const reverse of [false,true])for(const replay of [false,true]){
+    const state=powerState(),req={...r,action,confirmed:true};
+    if(replay)check("prepare workspace replay",requestPower(state,u,req,e).ok);
+    const duplicate={...state.workspaces[0],...change};
+    if(reverse)state.workspaces.unshift(duplicate);else state.workspaces.push(duplicate);
+    const before=JSON.stringify(state);
+    check("ambiguous workspace refused",requestPower(state,u,req,e).reason==="not_authorized"&&JSON.stringify(state)===before);
+    check("unrelated workspace remains available",requestPower(state,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+    state.workspaces.splice(reverse?0:2,1);
+    const recovered=requestPower(state,u,req,e);
+    check("unique workspace restored",recovered.ok&&!!recovered.replayed===replay);
    }
   }
  }
