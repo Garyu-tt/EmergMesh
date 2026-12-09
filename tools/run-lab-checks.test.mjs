@@ -259,3 +259,17 @@ test('a non-record stage result reports launch failure and permits a fresh retry
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
  }
 });
+
+test('nonzero native status outside portable exit range never becomes process success',()=>{
+ for(let index=0;index<7;index++)for(const native of [1,7,255,256,257,512,65536,2147483647,4294967295,-1,1.5,NaN,Infinity,null]){
+  const wanted=Number.isInteger(native)&&native>0&&native<=255?native:1;
+  let calls=0;const reports=[],logs=[],errors=[];
+  const status=runAcceptance({runStage:()=>({status:calls++===index?native:0}),log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(status,wanted);assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,wanted);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'exit');
+  assert.match(errors[0],/\(exit /);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
