@@ -62,6 +62,7 @@ function prepare(store,req,apply){
 
 function commit(store,p,fault="none"){
  if(!p?.ok||p.replayed)return {ok:false,reason:"invalid_plan"};
+ if(fault!=="none"&&fault!=="before_commit"&&fault!=="after_commit")return {ok:false,reason:"invalid_fault_mode"};
  const prior=store.operations.find(x=>x.id===p.id);
  if(prior)return prior.fingerprint===p.fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(p.baseRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
@@ -437,6 +438,22 @@ function runFaultTests(){
   check("frozen plan still replays after recovery",commit(copy(store),plan).replayed===true);
  }
 
+
+ {
+  // Consolidate the explicit fault-mode contract with immutable prepared plans.
+  const store=createStore({counter:0}),req=request("fault-mode-frozen","test",{},0);
+  const plan=prepare(store,req,state=>({ok:true,count:++state.counter}));
+  const bad=["","before-commit","AFTER_COMMIT",null,false,0,{},[],new String("none")];
+  const before=JSON.stringify(store);
+  for(const mode of bad)check("unrecognized fault mode refuses before commit "+String(mode),
+   commit(store,plan,mode).reason==="invalid_fault_mode"&&JSON.stringify(store)===before);
+  check("valid before_commit leaves immutable plan reusable",commit(store,plan,"before_commit").reason==="crash_before_commit"&&JSON.stringify(store)===before);
+  check("valid after_commit records one operation",commit(store,plan,"after_commit").reason==="response_lost"&&store.revision===1&&store.state.counter===1);
+  const cold=copy(store),committed=JSON.stringify(cold);
+  for(const mode of bad)check("unrecognized fault mode refuses historical plan "+String(mode),
+   commit(cold,plan,mode).reason==="invalid_fault_mode"&&JSON.stringify(cold)===committed);
+  check("valid none replays without a new operation",commit(cold,plan,"none").replayed===true&&JSON.stringify(cold)===committed);
+ }
  return tests;
 }
 
