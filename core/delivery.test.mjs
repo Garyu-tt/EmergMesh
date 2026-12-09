@@ -113,3 +113,65 @@ test('reservation refuses inconsistent persisted claim or event after INSERT',t=
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
  assert.equal(db.prepare("SELECT count(*) AS n FROM delivery_receipts WHERE id='second'").get().n,0);
 });
+
+for(const mode of ['ABORT','IGNORE'])test('delivery rolls back receipt when outbox update uses RAISE('+mode+')',t=>{
+ const db=fixture(t),consumer='worker';
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();
+ const raise=mode==='ABORT'?"RAISE(ABORT,'injected outbox failure')":"RAISE(IGNORE)";
+ db.exec('CREATE TEMP TRIGGER fail_outbox BEFORE UPDATE OF delivered ON outbox WHEN NEW.id=\'first\' BEGIN SELECT '+raise+'; END');
+ assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),mode==='ABORT'?/injected outbox failure/:/outbox_receipt_invariant/);
+ assert.deepEqual(snapshot(),before);
+ db.exec('DROP TRIGGER fail_outbox');
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='first'").get().receipt_digest,digest);
+});
+
+// FAIL preserves prior statement effects; the transaction must undo them too.
+for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','delivered']]){
+ test(`delivery rolls back trigger side effects on ${table} FAIL`,t=>{
+  const db=fixture(t),consumer='worker';
+  const second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+  const before=snapshot();
+  db.exec(`CREATE TEMP TRIGGER fail_delivery BEFORE UPDATE OF ${column} ON ${table} WHEN OLD.id='first' BEGIN
+   UPDATE delivery_receipts SET consumer='unexpected' WHERE id='second';
+   SELECT RAISE(FAIL,'injected delivery failure'); END`);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/injected delivery failure/);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec('DROP TRIGGER fail_delivery');
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const completed=snapshot();
+  assert.deepEqual(completed[0][1],before[0][1]);
+  assert.deepEqual(completed[1][1],before[1][1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),completed);
+ });
+}
+
+// Reservation failure must also roll back trigger changes to another pending claim.
+for(const timing of ['BEFORE','AFTER'])test(`reservation rolls back ${timing} INSERT FAIL`,t=>{
+ const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ const snapshot=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ const before=snapshot();
+ db.exec(`CREATE TEMP TRIGGER fail_reserve ${timing} INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN
+  UPDATE delivery_receipts SET consumer='unexpected' WHERE id='second';
+  SELECT RAISE(FAIL,'injected reservation failure'); END`);
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/injected reservation failure/);
+ assert.deepEqual(snapshot(),before);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ db.exec('DROP TRIGGER fail_reserve');
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ const after=snapshot();
+ assert.deepEqual(after[0][1],before[0][1]);
+ assert.deepEqual(after[1][1],before[1][0]);
+});
