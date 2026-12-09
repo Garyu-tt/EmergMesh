@@ -430,3 +430,39 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('verifier grant slots require own enumerable data and ignore array hooks',async t=>{
+ const {api,grants,counts,outboxKinds,close,reopen}=setup(t);
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected grant hook')};
+ const valid=who('red','a'),[read,write]=valid.grants;
+ const hidden=[read,write];Object.defineProperty(hidden,'1',{enumerable:false});
+ const accessor=[read,write];Object.defineProperty(accessor,'1',{enumerable:true,get:trap});
+ const inherited=[read,,];Object.setPrototypeOf(inherited,Object.create(Array.prototype,{'1':{value:write,enumerable:true}}));
+ const revoked=Proxy.revocable([read,write],{});revoked.revoke();
+ const list={version:1,kind:'workspace.list'};
+ const thaw={...freeze('a','bad-thaw',7),kind:'workspace.thaw'};
+ for(const slots of [hidden,accessor,inherited,revoked.proxy]){
+  grants.set(ctxA,{...valid,grants:slots});
+  for(const input of [list,get(),freeze(),thaw])
+   assert.deepEqual(await api.handle(ctxA,input),denial);
+ }
+ assert.equal(calls,0);
+ assert.deepEqual(counts(),[0,0]);
+ const poisoned=[read,write];
+ Object.defineProperty(poisoned,Symbol.iterator,{get:trap});
+ Object.defineProperty(poisoned,'map',{get:trap});
+ grants.set(ctxA,{...valid,grants:poisoned});
+ const active={workspaceId:'a',epoch:7,active:true};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[active]});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ close(api);const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+ assert.deepEqual(await restored.handle(ctxB,get('a')),denial);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ assert.equal(calls,0);
+});
