@@ -48,3 +48,37 @@ syncBuiltinESMExports();
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
 });
+
+test('reopen timing suppresses evidence and cleans up when the fixture stat fails',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-stat-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'stat-fault.mjs');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename,dirname} from 'node:path';
+const stat=fs.statSync;
+fs.statSync=function(path,...args){
+ const result=stat(path,...args);
+ if(typeof path==='string'&&basename(path)==='pending-only-0.sqlite'&&
+    basename(dirname(path)).startsWith('emergmesh-reopen-timing-')){
+  if(!result.isFile()||result.size<=0)throw Error('expected a nonempty SQLite fixture');
+  throw Error('synthetic timing fixture stat failure');
+ }
+ return result;
+};
+syncBuiltinESMExports();
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,
+  fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url))],{
+  env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+ });
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.notEqual(result.status,0);
+ assert.match(result.stderr,/synthetic timing fixture stat failure/);
+ assert.equal(result.stdout,'','partial timing data is not success evidence');
+ assert.deepEqual(readdirSync(root),['stat-fault.mjs']);
+});
