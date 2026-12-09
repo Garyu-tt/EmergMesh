@@ -280,3 +280,27 @@ test('consolidated adapter boundaries reject malformed success and preserve port
  }
  assert.equal(coercions,0);
 });
+
+test('malformed launch and signal details cannot suppress the failure report',()=>{
+ let coercions=0;
+ const hostile={ [Symbol.toPrimitive](){coercions++;throw Error('coercion')} };
+ for(let index=0;index<7;index++)for(const value of [Symbol('bad'),hostile,Object.create(null),42,true,1n,{}]){
+  for(const [failure,kind] of [[{status:null,error:{message:value}},'launch'],[{status:null,signal:value},'signal']]){
+   let calls=0;const reports=[],errors=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.match(errors[0],/invalid failure detail/);
+   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+  }
+ }
+ assert.equal(coercions,0);
+});
+test('ordinary native failure diagnostics remain unchanged',()=>{
+ for(const [failure,detail,code] of [[{status:null,signal:'SIGTERM'},'SIGTERM',1],[{status:null,error:Error('launch')},'launch',1],[{status:7},'exit 7',7]]){
+  const errors=[];
+  assert.equal(runAcceptance({runStage:()=>failure,log:()=>{},error:s=>errors.push(s)}),code);
+  assert.equal(errors[0],'FAILED: architecture ('+detail+')');
+ }
+});
