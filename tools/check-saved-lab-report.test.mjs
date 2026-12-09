@@ -264,3 +264,29 @@ test('POSIX CLI refuses a FIFO substituted at open without waiting for a writer'
  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
  assert.equal(readFileSync(file,'utf8'),valid);
 });
+
+test('CLI closes the evidence descriptor once after injected I/O failures',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-close-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ writeFileSync(file,JSON.stringify(record())+'\n');writeFileSync(side,'0\n');
+ for(const target of [file,side])for(const stage of ['first-fstat','read','second-fstat','final-lstat']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync,fstat=fs.fstatSync,lstat=fs.lstatSync,close=fs.closeSync;",
+   "const target="+JSON.stringify(target)+",stage="+JSON.stringify(stage)+";let watched,stats=0;",
+   "const fail=()=>{throw Error('injected evidence I/O failure')};",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched){++stats;if((stats===1&&stage==='first-fstat')||(stats===2&&stage==='second-fstat'))fail();}return fstat(fd,...args);};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&stage==='read')fail();return read(fd,...args);};",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&watched!==undefined&&stage==='final-lstat')fail();return lstat(path,...args);};",
+   "fs.closeSync=fd=>{close(fd);if(fd===watched){try{fstat(fd);throw Error('descriptor still open');}catch(e){if(e.code!=='EBADF')throw e;}process.stderr.write('descriptor closed\\n');}};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,/injected evidence I\/O failure/);
+  assert.equal((result.stderr.match(/descriptor closed/g)||[]).length,1,result.stderr);
+ }
+ const control=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',timeout:5000});
+ assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+});
