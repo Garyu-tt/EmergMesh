@@ -58,3 +58,45 @@ test('a shared evidence reference must describe the same observation time',()=>{
  distinct.rows.T.evidence.push({...distinct.rows.T.evidence[0],ref:'synthetic-T-after',observedAt:distinct.end});
  assert.equal(check(distinct).allRowsReportedPass,true);
 });
+
+// Treat required SIP like each ordinary gate, including exact time and count bounds.
+const rowNames=['F','T','M','G','Recovery','SIP'];
+function receiptWithRow(name){
+ const r=make();
+ if(name==='SIP')r.sip={required:true,status:'PASS',evidence:[{...r.rows.M.evidence[0],ref:'synthetic-SIP'}]};
+ return [r,name==='SIP'?r.sip:r.rows[name]];
+}
+test('every required gate accepts both UTC endpoints and rejects a valid timestamp one millisecond outside',()=>{
+ for(const name of rowNames){
+  for(const [delta,expected] of [[-1,false],[0,true],[1,true],[59999,true],[60000,true],[60001,false]]){
+   const [r,row]=receiptWithRow(name);
+   row.evidence[0].observedAt=new Date(Date.parse(r.start)+delta).toISOString();
+   const result=check(r);
+   assert.equal(result.consistent,expected,name+': '+delta);
+   assert.equal(result.allRowsReportedPass,expected,name+': '+delta);
+  }
+ }
+});
+test('every required gate accepts 32 evidence entries and rejects 33 or an invalid final entry',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name),item=row.evidence[0];
+  row.evidence=Array.from({length:32},(_,i)=>({...item,ref:'synthetic-ref-'+i}));
+  assert.equal(check(r).allRowsReportedPass,true,name);
+  row.evidence.push({...item,ref:'synthetic-ref-32'});
+  assert.equal(check(r).consistent,false,name);
+  row.evidence.pop();
+  row.evidence[31].session='another-session';
+  assert.equal(check(r).consistent,false,name);
+ }
+});
+test('FAIL and NOT RUN in any required gate never report complete success',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name);
+  row.status='FAIL';
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+  row.status='NOT RUN';
+  assert.equal(check(r).consistent,false,name);
+  row.evidence=[];
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+ }
+});
