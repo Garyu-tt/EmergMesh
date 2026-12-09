@@ -132,3 +132,19 @@ test('checks plain template literal imports and requires in the static tripwire'
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('checks absolute template literal dependency paths and file URLs',t=>{
+ const f=fixture(t);f.dir('core/with space');f.dir('sim');
+ f.source('sim/model.mjs');f.source('core/with space/helper.mjs');f.source('core/with space/helper.spec.mjs');
+ const tick=String.fromCharCode(96);
+ for(const fn of ['import','require'])for(const [name,allowed] of [
+  ['sim/model.mjs',false],['core/with space/helper.spec.mjs',false],['../outside.mjs',false],['core/with space/helper.mjs',true],
+ ])for(const asURL of [true,false]){
+  const url=pathToFileURL(join(f.root,name));
+  const spec=(asURL?url.href:url.pathname)+'?v=1#probe';
+  f.source('core/store.mjs',fn+'('+tick+spec+tick+');');
+  const result=f.run();
+  if(allowed){assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/)}
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
