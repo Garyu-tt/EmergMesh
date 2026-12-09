@@ -264,3 +264,29 @@ test('POSIX CLI refuses a FIFO substituted at open without waiting for a writer'
  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
  assert.equal(readFileSync(file,'utf8'),valid);
 });
+
+test('CLI rejects isolated timestamp mismatches at each evidence metadata checkpoint',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-timestamps-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+ for(const target of [file,side])for(const field of ['mtimeMs','ctimeMs'])for(const checkpoint of ['opened','after','pathAfter']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync;let watched,fdStats=0,pathStats=0;",
+   "const target="+JSON.stringify(target)+",field="+JSON.stringify(field)+",checkpoint="+JSON.stringify(checkpoint)+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===watched&&++fdStats===(checkpoint==='opened'?1:checkpoint==='after'?2:0))stat[field]+=1000;return stat;};",
+   "fs.lstatSync=(path,...args)=>{const stat=lstat(path,...args);if(path===target&&++pathStats===2&&checkpoint==='pathAfter')stat[field]+=1000;return stat;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke('--require',preload);assert.ifError(result.error);
+  assert.equal(result.status,1, target+' '+field+' '+checkpoint+': '+result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
