@@ -198,3 +198,25 @@ test('preflight rejects missing, empty or nonregular tar create output before ex
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('preflight rejects extra tar output and a replaced output directory',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-exact-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ const extract="fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))";
+ for(const [body,ok] of [
+  [fakeTar.replace(extract,"{"+extract+";fs.writeFileSync(path.join(args[3],'extra'),'x')}"),false],
+  [fakeTar.replace(extract,"{"+extract+";fs.mkdirSync(path.join(args[3],'extra'))}"),false],
+  [fakeTar.replace(extract,"{fs.rmdirSync(args[3]);fs.symlinkSync(path.join(path.dirname(args[1]),'source'),args[3],'dir')}"),false],
+  [fakeTar,true]
+ ]){
+  writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.tar,ok?{ok:true,version:'synthetic tar version'}:{ok:false,version:'synthetic tar version',reason:'archive-content-mismatch'});
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
