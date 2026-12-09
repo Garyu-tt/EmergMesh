@@ -113,9 +113,11 @@ function recoveryOrder(components){
  const remaining=new Map(), dependents=new Map(components.map(c=>[c.id,[]]));
  let layer=[];
  for(const c of components){
-  remaining.set(c.id,c.requires.length);
-  if(!c.requires.length)layer.push(c.id);
-  for(const d of c.requires){
+  // Repeated requirements express the same dependency; index each edge once.
+  const requires=new Set(c.requires);
+  remaining.set(c.id,requires.size);
+  if(!requires.size)layer.push(c.id);
+  for(const d of requires){
    if(!ids.has(d))return {ok:false,reason:"missing_dependency"};
    dependents.get(d).push(c.id);
   }
@@ -335,6 +337,11 @@ function runExitTests(){
  check("recovery layers independent of inventory order",JSON.stringify(recoveryOrder(layered.slice().reverse()))===JSON.stringify(recoveryOrder(layered)));
  check("recovery missing edge precedes cycle",recoveryOrder([{id:"a",requires:["a"]},{id:"b",requires:["absent"]}]).reason==="missing_dependency");
  check("recovery disconnected cycle refused",recoveryOrder([{id:"root",requires:[]},{id:"a",requires:["b"]},{id:"b",requires:["a"]}]).reason==="dependency_cycle");
+ const repeated=[{id:"host",requires:[]},{id:"vm",requires:Array(16384).fill("host")},{id:"app",requires:["vm","host","vm"]}];
+ check("repeated dependencies remain membership constraints",JSON.stringify(recoveryOrder(repeated))===JSON.stringify({ok:true,order:["host","vm","app"]}));
+ check("repeated missing dependency refused",recoveryOrder([{id:"a",requires:["b","b"]}]).reason==="missing_dependency");
+ check("repeated self dependency refused",recoveryOrder([{id:"a",requires:["a","a"]}]).reason==="dependency_cycle");
+ check("invalid repeated requirements refused before indexing",recoveryOrder([{id:"a",requires:["a","a",null]}]).reason==="invalid");
  const chain=Array.from({length:4096},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
  const chainResult=recoveryOrder(chain.slice().reverse());
  check("deep recovery graph completes in dependency order",chainResult.ok&&chainResult.order.length===chain.length&&chainResult.order.every((id,i)=>id===String(i)));
