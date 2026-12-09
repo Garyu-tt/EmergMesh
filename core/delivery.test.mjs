@@ -59,3 +59,28 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+// Intrinsic Promise.prototype.then can still consult the constructor/species.
+// Fail closed and preserve the pending or completed receipt even if that throws.
+for(const completed of [false,true]){
+ test(`promise constructor failure preserves ${completed?'completed':'pending'} delivery`,t=>{
+  const db=fixture(t);
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();
+  for(const kind of ['constructor','species']){
+   const fault=Error(kind);
+   const promise=Promise.resolve(true);
+   if(kind==='constructor')Object.defineProperty(promise,'constructor',{get(){throw fault}});
+   else Object.defineProperty(promise,'constructor',{value:{get [Symbol.species](){throw fault}}});
+   // Fulfilled promises isolate the synchronous failure from unhandled rejection policy.
+   assert.throws(()=>finishDelivery(db,()=>promise,event,'worker',digest),e=>e===fault);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+  assert.deepEqual(db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(r=>[r.id,r.delivered]),[['first',1],['second',0]]);
+  assert.deepEqual(db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get(),Object.assign(Object.create(null),{consumer:'worker',receipt_digest:digest}));
+ });
+}
