@@ -190,3 +190,18 @@ test('rejects listening Unix sockets in production roots and subtrees',{skip:pro
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('refuses escaped dependency line continuations including Windows CRLF',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const template of [
+  s=>"import '"+s+"';",s=>'export {x} from "'+s+'";',
+  s=>"import /* comment */ ('"+s+"');",s=>'require("'+s+'");'
+ ]){
+  for(const newline of ['\r\n','\r','\n','\u2028','\u2029']){
+   f.source('core/store.mjs',template('../s\\'+newline+'im/model.mjs'));
+   rejected(f.run(),/escaped dependency literal/);
+  }
+  f.source('core/store.mjs',template('./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
