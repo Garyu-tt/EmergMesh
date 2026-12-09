@@ -117,7 +117,7 @@ function runModuleTests(){
  check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
- tests.push(...pendingRollbackTests());
+ tests.push(...pendingRollbackTests(),...dependencyRaceTests());
  return tests;
 }
 
@@ -137,6 +137,33 @@ function pendingRollbackTests(){const s=createRegistry(),tests=[],check=(n,b)=>{
  check("unrelated stage preserved",activate(s,other.id,1,a));
  check("fresh recovery required",!stage(s,{...m,version:3},p,{...e,backupVerified:false}).ok);
  check("fresh stage allowed",stage(s,{...m,version:3},p,e).ok&&activate(s,m.id,3,a));
+ return tests;
+}
+
+function dependencyRaceTests(){
+ const s=createRegistry(),tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
+ const digest="sha256:"+"a".repeat(64),m={id:"provider",version:1,api:1,digest,provides:["old"],requires:[],permissions:[]},p={apiVersions:[1],allowedPermissions:[]},e={signatureVerified:true,digestVerified:true,metadataFresh:true,publisherApproved:true,artifactDigest:digest,backupVerified:true,rollbackVerified:true},a={approved:true,digest,healthVerified:true,canaryVerified:true,policyRechecked:true,dependenciesRechecked:true,activeOperationsSafe:true},r={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true},exit={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ const v2={...m,version:2,provides:["new"]},oldConsumer={...m,id:"old-consumer",provides:["old-client"],requires:["old"]},newConsumer={...m,id:"new-consumer",provides:["new-client"],requires:["new"]};
+ const install=x=>stage(s,x,p,e).ok&&activate(s,x.id,x.version,a);
+ const unchanged=fn=>{const before=JSON.stringify(s);return !fn()&&JSON.stringify(s)===before};
+ check("provider initial",install(m));
+ check("stage before dependent exists",stage(s,v2,p,e).ok);
+ check("dependent arrives after staging",install(oldConsumer));
+ check("late dependent blocks activation without changes",unchanged(()=>activate(s,m.id,2,a)));
+ check("remove late dependent",remove(s,oldConsumer.id,exit));
+ check("same staged upgrade retries",activate(s,m.id,2,a));
+ check("stage consumer of new capability",stage(s,newConsumer,p,e).ok);
+ check("rollback provider while consumer staged",rollback(s,m.id,r));
+ check("consumer rechecks vanished capability",unchanged(()=>activate(s,newConsumer.id,1,a)));
+ check("restore new capability",install(v2));
+ check("same staged consumer retries",activate(s,newConsumer.id,1,a));
+ check("active dependent blocks rollback without changes",unchanged(()=>rollback(s,m.id,r)));
+ const alternate={...m,id:"alternate",provides:["new"]};
+ check("install alternative provider",install(alternate));
+ check("alternate provider permits rollback",rollback(s,m.id,r));
+ check("alternate cannot disappear while needed",unchanged(()=>remove(s,alternate.id,exit)));
+ check("remove consumer then alternate",remove(s,newConsumer.id,exit)&&remove(s,alternate.id,exit));
+ check("original provider remains active",s.modules.filter(x=>x.state==="active").length===1&&s.modules.find(x=>x.state==="active").version===1);
  return tests;
 }
 
