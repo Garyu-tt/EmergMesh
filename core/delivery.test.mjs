@@ -88,3 +88,29 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+
+test('delivery snapshots caller identity before beginning SQL in every phase',t=>{
+ const db=fixture(t),foreign={id:'second',tenant:'t2',kind:'move',revision:2};
+ const input={...event};
+ let mutations=0,calls=0;
+ const facade={exec(sql){
+  if(sql==='BEGIN IMMEDIATE'){Object.assign(input,foreign);mutations++}
+  return db.exec(sql);
+ },prepare(sql){return db.prepare(sql)}};
+ const check=e=>{calls++;assert.equal(Object.isFrozen(e),true);assert.deepEqual(e,{...event,consumer:'worker',digest});return true};
+ assert.deepEqual(reserveDelivery(db,check,foreign,'worker'),{ok:true,state:'reserved'});
+ const other=()=>[db.prepare("SELECT * FROM outbox WHERE id='second'").get(),db.prepare("SELECT * FROM delivery_receipts WHERE id='second'").get()];
+ const before=other();
+ assert.deepEqual(reserveDelivery(facade,check,input,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(input,foreign);assert.equal(calls,0);assert.equal(db.isTransaction,false);
+ assert.deepEqual(other(),before);
+ for(const replayed of [false,true]){
+  Object.assign(input,event);
+  assert.deepEqual(finishDelivery(facade,check,input,'worker',digest),{ok:true,replayed});
+  assert.deepEqual(input,foreign);assert.equal(db.isTransaction,false);assert.deepEqual(other(),before);
+ }
+ assert.deepEqual([mutations,calls],[3,2]);
+ assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='first'").get().receipt_digest,digest);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='first'").get().delivered,1);
+});
