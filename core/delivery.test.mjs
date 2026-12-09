@@ -153,3 +153,35 @@ for(const completed of [false,true]){
   assert.deepEqual(db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get(),Object.assign(Object.create(null),{consumer:'worker',receipt_digest:digest}));
  });
 }
+
+test('stored receipt identities must match before verification, not after lossy decoding',t=>{
+ const db=fixture(t);let calls=0;
+ const check=()=>{calls++;return true};
+ const snapshot=()=>[db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all(),db.prepare('SELECT hex(consumer),hex(receipt_digest) FROM delivery_receipts').all()];
+ for(const [consumer,raw] of [['worker','776f726b65720078'],['\ufffd','ff']]){
+  db.exec('DELETE FROM delivery_receipts; UPDATE outbox SET delivered=0');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  for(const delivered of [0,1]){
+   db.prepare('UPDATE outbox SET delivered=? WHERE id=?').run(delivered,event.id);
+   db.prepare('UPDATE delivery_receipts SET consumer=CAST(? AS TEXT),receipt_digest=?').run(Buffer.from(raw,'hex'),delivered?digest:null);
+   const before=snapshot(),prior=calls;
+   assert.deepEqual(finishDelivery(db,check,event,consumer,digest),rejected);
+   assert.deepEqual(snapshot(),before);assert.equal(calls,prior);assert.equal(db.isTransaction,false);
+  }
+  db.prepare('UPDATE delivery_receipts SET consumer=?,receipt_digest=NULL').run(consumer);
+  db.exec('UPDATE outbox SET delivered=0');
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+ }
+ assert.equal(calls,4);
+});
+test('stored digest with NUL suffix is not an exact replay',t=>{
+ const db=fixture(t);let calls=0;const check=()=>{calls++;return true};
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ db.prepare('UPDATE delivery_receipts SET receipt_digest=CAST(? AS TEXT)').run(Buffer.from(digest+'\0x'));
+ const before=db.prepare('SELECT hex(receipt_digest) AS h FROM delivery_receipts').get();
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:false,reason:'receipt_conflict'});
+ assert.equal(calls,1);assert.deepEqual(db.prepare('SELECT hex(receipt_digest) AS h FROM delivery_receipts').get(),before);
+ assert.equal(db.isTransaction,false);
+});
