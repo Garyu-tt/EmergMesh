@@ -149,3 +149,38 @@ syncBuiltinESMExports();
  assert.equal(result.stdout,'');
  assert.deepEqual(readdirSync(root).sort(),['resolution-fault.mjs','resolved.txt']);
 });
+
+test('walkthrough refuses a resolved foreign path without deleting it',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-containment-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const foreign=join(root,'foreign.txt');
+ writeFileSync(foreign,'preserve this synthetic sentinel',{flag:'wx'});
+ const preload=join(root,'foreign-resolution.mjs');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const resolve=fs.realpathSync;
+fs.realpathSync=Object.assign(function(path,...args){
+ const value=resolve(path,...args);
+ if(basename(String(path)).startsWith('emergmesh-walkthrough-')){
+  return resolve(${JSON.stringify(foreign)});
+ }
+ return value;
+},resolve);
+syncBuiltinESMExports();
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const entry=fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url));
+ const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,entry],{
+  env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+ });
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.notEqual(result.status,0);
+ assert.match(result.stderr,/unexpected temporary directory/);
+ assert.equal(result.stdout,'');
+ assert.deepEqual(readdirSync(root).sort(),['foreign-resolution.mjs','foreign.txt']);
+ assert.equal(readFileSync(foreign,'utf8'),'preserve this synthetic sentinel');
+});
