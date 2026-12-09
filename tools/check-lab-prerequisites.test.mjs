@@ -171,3 +171,32 @@ test('preflight exercises disk WAL and snapshot support and cleans up on refusal
  assert.deepEqual(absent.sqlite,{ok:false,reason:'ENOENT'});
  assert.equal(existsSync(join(root,'absent')),false);
 });
+
+test('preflight reports snapshot failures independently and removes scratch files',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-snapshot-preflight-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const preload=join(root,'snapshot-fault.mjs');
+ writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ const prepare=DatabaseSync.prototype.prepare;
+ DatabaseSync.prototype.prepare=function(sql){
+  if(sql==='VACUUM INTO ?'&&process.env.SNAPSHOT_FAULT==='vacuum')
+   return {run:()=>{throw Object.assign(new Error('injected vacuum failure'),{code:'TEST_VACUUM'});}};
+  if(sql==='SELECT value FROM probe'&&process.env.SNAPSHOT_FAULT==='read')
+   return {get:()=>{throw Object.assign(new Error('injected read failure'),{code:'TEST_READ'});}};
+  if(sql==='SELECT value FROM probe'&&process.env.SNAPSHOT_FAULT==='mismatch')
+   return {get:()=>({value:2})};
+  if(sql==='SELECT value FROM probe'&&process.env.SNAPSHOT_FAULT==='missing')
+   return {get:()=>undefined};
+  return prepare.call(this,sql);
+ };`);
+ for(const [mode,reason] of [['vacuum','TEST_VACUUM'],['read','TEST_READ'],['mismatch','sqlite-snapshot-mismatch'],['missing','sqlite-snapshot-mismatch'],['control',null]]){
+  const checks=report(run([],{...env,NODE_OPTIONS:'--import='+preload,SNAPSHOT_FAULT:mode}),reason?1:0);
+  if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
+  else {assert.equal(checks.sqlite.ok,true);assert.ok(checks.sqlite.version);}
+  for(const key of ['node','git','tar'])assert.equal(checks[key].ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
