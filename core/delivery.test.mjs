@@ -59,3 +59,32 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('canonically equivalent Unicode identities remain distinct throughout delivery',t=>{
+ const db=fixture(t);
+ const composed='\u00e9',decomposed='e\u0301';
+ const first={id:'id-'+composed,tenant:'tenant-'+composed,kind:'kind-'+composed,revision:3};
+ const second={id:'id-'+decomposed,tenant:'tenant-'+decomposed,kind:'kind-'+decomposed,revision:4};
+ const owner='worker-'+composed,other='worker-'+decomposed;
+ for(const e of [first,second])db.prepare('INSERT INTO outbox VALUES (?,?,?,?,0)').run(e.id,e.tenant,e.kind,e.revision);
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const mismatches=['id','tenant','kind'].map(k=>({...first,[k]:second[k]}));
+ const snapshot=()=>db.prepare('SELECT o.id,o.delivered,c.consumer,c.receipt_digest FROM outbox o LEFT JOIN delivery_receipts c ON c.id=o.id ORDER BY o.revision').all();
+ const initial=snapshot();
+ for(const e of mismatches)assert.deepEqual(reserveDelivery(db,noVerify,e,owner),rejected);
+ assert.deepEqual(snapshot(),initial);
+ assert.deepEqual(reserveDelivery(db,verify,first,owner),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,second,other),{ok:true,state:'reserved'});
+ let calls=0;
+ const check=e=>{calls++;assert.deepEqual(e,{...first,consumer:owner,digest});return true};
+ for(const phase of [false,true]){
+  const before=snapshot();
+  for(const e of mismatches)assert.deepEqual(finishDelivery(db,noVerify,e,owner,digest),rejected);
+  assert.deepEqual(finishDelivery(db,noVerify,first,other,digest),rejected);
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(finishDelivery(db,check,first,owner,digest),{ok:true,replayed:phase});
+ }
+ assert.equal(calls,2);
+ assert.deepEqual(snapshot().slice(2).map(r=>[r.id,r.delivered,r.consumer,r.receipt_digest]),[[first.id,1,owner,digest],[second.id,0,other,null]]);
+ assert.deepEqual(finishDelivery(db,verify,second,other,digest),{ok:true,replayed:false});
+});
