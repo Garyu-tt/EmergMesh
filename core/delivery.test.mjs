@@ -100,3 +100,31 @@ for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','d
   assert.deepEqual(snapshot(),completed);
  });
 }
+
+// ROLLBACK ends the transaction inside SQLite. The cleanup attempt must not
+// replace the original failure with a secondary 'no transaction' error.
+for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','delivered']]){
+ test(`delivery preserves original error after ${table} ROLLBACK`,t=>{
+  const db=fixture(t),consumer='worker';
+  const second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+  const before=snapshot();
+  db.exec(`CREATE TEMP TRIGGER rollback_delivery BEFORE UPDATE OF ${column} ON ${table} WHEN OLD.id='first' BEGIN
+   UPDATE delivery_receipts SET consumer='unexpected' WHERE id='second';
+   SELECT RAISE(ROLLBACK,'injected transaction rollback'); END`);
+  let calls=0;
+  assert.throws(()=>finishDelivery(db,()=>{calls++;return true},event,consumer,digest),/injected transaction rollback/);
+  assert.equal(calls,1);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec('DROP TRIGGER rollback_delivery');
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const completed=snapshot();
+  assert.deepEqual(completed[0][1],before[0][1]);
+  assert.deepEqual(completed[1][1],before[1][1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),completed);
+ });
+}
