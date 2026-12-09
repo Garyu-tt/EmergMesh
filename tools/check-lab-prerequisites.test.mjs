@@ -122,6 +122,8 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   ['','process.kill(process.pid,"SIGTERM")','sha256-format-signal-SIGTERM'],
   ['','console.log("   ")','sha256-format-mismatch'],
   ['','process.stdout.write("x".repeat(131072))','sha256-format-ENOBUFS'],
+  ['process.on("SIGTERM",()=>{});setTimeout(()=>{},8000)','console.log("sha256")','sha256-init-ETIMEDOUT'],
+  ['','process.on("SIGTERM",()=>{});setTimeout(()=>{},8000)','sha256-format-ETIMEDOUT'],
   ['','console.log("  sha256  ")',null],
   ['','console.log("sha256")',null]
  ]){
