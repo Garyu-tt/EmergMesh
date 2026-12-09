@@ -158,3 +158,54 @@ DatabaseSync.prototype.close=function(...args){
  assert.equal(retry.status,0,retry.stderr);
  assert.equal(JSON.parse(retry.stdout).mode,'synthetic-offline');
 });
+
+test('walkthrough closes the journal and suppresses evidence on receipt query failure',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-journal-query-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'journal-query.mjs');
+ const marker=join(root,'journal-closed');
+ writeFileSync(preload,`
+import {DatabaseSync} from 'node:sqlite';
+import {writeFileSync} from 'node:fs';
+const journal=new WeakSet();
+const prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close;
+DatabaseSync.prototype.prepare=function(sql,...args){
+ if(sql==='SELECT count(*) AS n FROM delivery_receipts'){
+  journal.add(this);
+  throw Error('synthetic walkthrough receipt query failure');
+ }
+ return prepare.call(this,sql,...args);
+};
+DatabaseSync.prototype.close=function(...args){
+ const result=close.apply(this,args);
+ if(journal.has(this))writeFileSync(${JSON.stringify(marker)},'closed',{flag:'wx'});
+ return result;
+};
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const entry=fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url));
+ const run=(args=[])=>{
+  const result=spawnSync(process.execPath,[...args,entry],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  return result;
+ };
+ const normal=run();
+ assert.equal(normal.status,0,normal.stderr);
+ assert.equal(JSON.parse(normal.stdout).mode,'synthetic-offline');
+ assert.deepEqual(readdirSync(root),['journal-query.mjs']);
+ const fault=run(['--import',pathToFileURL(preload).href]);
+ assert.notEqual(fault.status,0);
+ assert.match(fault.stderr,/synthetic walkthrough receipt query failure/);
+ assert.equal(fault.stdout,'');
+ assert.equal(readFileSync(marker,'utf8'),'closed');
+ assert.deepEqual(readdirSync(root).sort(),['journal-closed','journal-query.mjs']);
+ rmSync(marker);
+ const retry=run();
+ assert.equal(retry.status,0,retry.stderr);
+ assert.equal(JSON.parse(retry.stdout).mode,'synthetic-offline');
+ assert.deepEqual(readdirSync(root),['journal-query.mjs']);
+});
