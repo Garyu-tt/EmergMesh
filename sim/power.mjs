@@ -15,8 +15,27 @@ function listHas(values,expected){
 
 function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],owner:"n1",epoch:1,mode:"pinned",exclusive:true,status:"running"},{id:"w2",tenant:"t2",assigned:["u2"],owner:"n2",epoch:1,mode:"movable",exclusive:true,status:"running"}],requests:[]}}
 
+// Snapshot only relevant own data; never evaluate identity or health accessors.
+function powerRecord(value,keys){
+ if(!value||typeof value!=="object"||isProxy(value))return null;
+ const proto=Object.getPrototypeOf(value);
+ if(proto!==null&&proto!==Object.prototype)return null;
+ const record=Object.create(null);
+ for(const key of keys){
+  const d=Object.getOwnPropertyDescriptor(value,key);
+  if(!d)continue;
+  if(!Object.hasOwn(d,"value")||!d.enumerable)return null;
+  record[key]=d.value;
+ }
+ return record;
+}
+
 function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
+ subject=powerRecord(subject,["valid","id","tenant","capabilities"]);
+ r=powerRecord(r,["id","workspace","action","confirmed"]);
+ env=powerRecord(env,["now","localAvailable","policyFresh","storageAvailable","owner","epoch","transferPending","bootGuardValid","currentOwnerGrant"]);
+ if(!subject||!r||!env)return deny("invalid_request");
  if(subject?.valid!==true||typeof subject.id!=="string"||!subject.id||typeof subject.tenant!=="string"||!subject.tenant||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.workspace!=="string"||!r.workspace||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
  const workspaces=s.workspaces.filter(w=>w.id===r.workspace);
  if(workspaces.length!==1)return deny("not_authorized");
@@ -348,6 +367,37 @@ function runPowerTests(){
   check("invalid principal refused",requestPower(state,{...u,id:value},req,e).reason==="invalid_request"&&state.requests.length===0);
  }
  check("valid identity remains accepted",requestPower(powerState(),u,r,e).status==="queued");
+
+ // Refuse executable or inherited authorization/health fields, for new work
+ // and historical receipt lookup. Unknown fields are ignored, not evaluated.
+ for(const [target,keys] of [["subject",["valid","id","tenant","capabilities"]],["request",["id","workspace","action","confirmed"]],["env",["now","localAvailable","policyFresh","storageAvailable","owner","epoch","transferPending","bootGuardValid","currentOwnerGrant"]]]){
+  for(const replay of [false,true]){
+   const req={...r,action:"force_restart",confirmed:true},health={...e,transferPending:false,currentOwnerGrant:true};
+   const state=powerState();
+   if(replay)check("prepare inert record replay",requestPower(state,u,req,health).status==="queued");
+   const before=JSON.stringify(state);
+   const args={subject:u,request:req,env:health},original=args[target];
+   let reads=0;
+   const reject=value=>{
+    const input={...args,[target]:value};
+    const result=requestPower(state,input.subject,input.request,input.env);
+    check("executable power record refused "+target,!result.ok&&result.reason==="invalid_request"&&JSON.stringify(state)===before&&reads===0);
+   };
+   for(const key of keys){
+    const getter=Object.defineProperty({...original},key,{enumerable:true,get(){reads++;return original[key]}});
+    reject(getter);
+    reject(Object.defineProperty({...original},key,{enumerable:false,value:original[key]}));
+   }
+   reject(Object.create(original));
+   reject(new Proxy(original,{get(){reads++;throw Error("unexpected trap")},getPrototypeOf(){reads++;throw Error("unexpected trap")}}));
+   const revoked=Proxy.revocable(original,{});revoked.revoke();reject(revoked.proxy);
+   const clean=Object.assign(Object.create(null),original);
+   Object.defineProperty(clean,"unrelated",{get(){reads++;throw Error("unrelated getter")}});
+   const input={...args,[target]:clean};
+   const accepted=requestPower(state,input.subject,input.request,input.env);
+   check("plain null-prototype record accepted "+target,accepted.ok&&(replay?accepted.replayed===true:accepted.status==="queued")&&reads===0);
+  }
+ }
  return tests;
 }
 
