@@ -47,7 +47,9 @@ function rollback(s,id,e){
 function remove(s,id,e){
  const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m||e?.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
  const rest=s.modules.filter(x=>x.id!==id&&x.state==="active"),caps=new Set(rest.flatMap(x=>x.provides));if(rest.some(x=>x.requires.some(c=>!caps.has(c))))return false;
- m.state="retired";s.journal.push({event:"retired",id,version:m.version});return true;
+ // Retirement ends this rollback lineage; retain release records for digest binding.
+ for(const x of s.modules)if(x.id===id&&(x.state==="active"||x.state==="previous"))x.state="retired";
+ s.journal.push({event:"retired",id,version:m.version});return true;
 }
 
 function runModuleTests(){
@@ -86,6 +88,17 @@ function runModuleTests(){
  check("same verified digest may be restaged",stage(s,{...m,version:2},p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ // A new installation must not roll back into a retired installation's history.
+ const retired=createRegistry(),removeProof={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ const rollbackProof={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true};
+ check("lineage setup",stage(retired,m,p,e).ok&&activate(retired,"compute",1,a)&&stage(retired,{...m,version:2},p,e).ok&&activate(retired,"compute",2,a));
+ check("retire active lineage",remove(retired,"compute",removeProof));
+ check("fresh installation",stage(retired,{...m,version:3},p,e).ok&&activate(retired,"compute",3,a));
+ const freshBefore=JSON.stringify(retired);
+ check("retired lineage cannot be restored",!rollback(retired,"compute",rollbackProof)&&JSON.stringify(retired)===freshBefore);
+ check("retired release digest remains bound",stage(retired,{...m,version:1,digest:alternate},p,{...e,artifactDigest:alternate}).reason==="release_digest_conflict"&&JSON.stringify(retired)===freshBefore);
+ check("new lineage upgrade",stage(retired,{...m,version:4},p,e).ok&&activate(retired,"compute",4,a));
+ check("new lineage rollback",rollback(retired,"compute",rollbackProof)&&retired.modules.find(x=>x.state==="active").version===3);
  return tests;
 }
 
