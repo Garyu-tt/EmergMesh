@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync,readdirSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readdirSync,readFileSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -148,4 +148,39 @@ syncBuiltinESMExports();
  assert.match(result.stderr,/synthetic walkthrough path resolution failure/);
  assert.equal(result.stdout,'');
  assert.deepEqual(readdirSync(root).sort(),['resolution-fault.mjs','resolved.txt']);
+});
+
+test('walkthrough rejects foreign resolved paths without deleting them',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-foreign-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const temp=join(root,'temp');mkdirSync(temp);
+ const wrongParent=join(root,'emergmesh-walkthrough-foreign');mkdirSync(wrongParent);
+ const wrongName=join(temp,'unrelated');mkdirSync(wrongName);
+ const preload=join(root,'foreign.mjs');
+ for(const foreign of [wrongParent,wrongName]){
+  const sentinel=join(foreign,'sentinel');writeFileSync(sentinel,'retain me');
+  writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const resolve=fs.realpathSync;
+fs.realpathSync=Object.assign(function(path,...args){
+ const value=resolve(path,...args);
+ if(basename(String(path)).startsWith('emergmesh-walkthrough-')) return ${JSON.stringify(foreign)};
+ return value;
+},resolve);
+syncBuiltinESMExports();
+`);
+  const env={...process.env,TMPDIR:temp,TMP:temp,TEMP:temp};delete env.NODE_TEST_CONTEXT;
+  const entry=fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url));
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,entry],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.notEqual(result.status,0);assert.match(result.stderr,/unexpected temporary directory/);
+  assert.equal(result.stdout,'');
+  assert.deepEqual(readdirSync(temp),['unrelated']);
+  assert.equal(readFileSync(sentinel,'utf8'),'retain me');
+  assert.deepEqual(readdirSync(foreign),['sentinel']);
+ }
 });
