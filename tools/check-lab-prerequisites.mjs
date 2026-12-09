@@ -55,12 +55,16 @@ async function checkSQLite(){
     if(db.prepare('PRAGMA journal_mode=WAL').get()?.journal_mode!=='wal')
      return {ok:false,reason:'sqlite-wal-unavailable'};
     db.exec('CREATE TABLE probe(value INTEGER); INSERT INTO probe VALUES (1)');
-    const reader=new DatabaseSync(source,{readOnly:true});
-    try{reader.prepare('VACUUM INTO ?').run(snapshot)}finally{reader.close()}
+    db.exec('BEGIN; INSERT INTO probe VALUES (2)');
+    try{
+     const reader=new DatabaseSync(source,{readOnly:true});
+     try{reader.prepare('VACUUM INTO ?').run(snapshot)}finally{reader.close()}
+    }finally{db.exec('ROLLBACK')}
    }finally{db.close()}
    const restored=new DatabaseSync(snapshot,{readOnly:true});
    try{
-    if(restored.prepare('SELECT value FROM probe').get()?.value!==1)
+    if(restored.prepare('SELECT value FROM probe').get()?.value!==1||
+       restored.prepare('SELECT count(*) AS count FROM probe').get()?.count!==1)
      return {ok:false,reason:'sqlite-snapshot-mismatch'};
    }finally{restored.close()}
    return {ok:true,version};
