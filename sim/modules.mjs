@@ -62,6 +62,7 @@ function planInstall(s,m,policy,e){
  if(e.signatureVerified!==true||e.digestVerified!==true||e.metadataFresh!==true||e.publisherApproved!==true||e.artifactDigest!==m.digest)return deny("untrusted_artifact");
  policy=snapshotPolicy(policy);
  if(!policy||!policy.apiVersions.includes(m.api)||!m.permissions.every(x=>policy.allowedPermissions.includes(x)))return deny("incompatible_or_permission");
+ if(s.modules.some(x=>x.id===m.id&&x.version===m.version&&x.digest!==m.digest))return deny("release_digest_conflict");
  if(s.modules.some(x=>x.id===m.id&&x.state==="staged"))return deny("pending");
  const prior=s.modules.filter(x=>x.id===m.id&&x.state==="active");
  if(prior.length&&m.version<=prior[0].version)return deny("version_not_forward");
@@ -228,6 +229,25 @@ function runModuleTests(){
  rejectPolicy(policyRev.proxy);rejectPolicy(new Proxy(p,{get(){policyCalls++;throw Error("get")}}));
  check("null prototype policy",stage(policyRegistry,m,Object.assign(Object.create(null),p),e).ok);
  check("no policy hooks",policyCalls===0);
+ const alternative="sha256:"+"b".repeat(64);
+ const digestRegistry=createRegistry();
+ const stageOriginal=version=>stage(digestRegistry,{...m,version},p,e);
+ const activateOriginal=version=>activate(digestRegistry,m.id,version,a);
+ const denyRebind=(version,reason)=>{
+  const before=JSON.stringify(digestRegistry);
+  check("release digest "+reason,stage(digestRegistry,{...m,version,digest:alternative},p,{...e,artifactDigest:alternative}).reason==="release_digest_conflict"&&JSON.stringify(digestRegistry)===before);
+ };
+ check("digest fixture active",stageOriginal(1).ok&&activateOriginal(1));
+ denyRebind(1,"active");
+ check("digest fixture upgrade",stageOriginal(2).ok&&activateOriginal(2));
+ denyRebind(1,"previous");
+ check("digest fixture rollback",rollback(digestRegistry,m.id,{approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true}));
+ denyRebind(2,"failed");
+ check("same digest may restage",stageOriginal(2).ok&&activateOriginal(2));
+ check("digest fixture retirement",remove(digestRegistry,m.id,{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ denyRebind(2,"retired");
+ check("different version permits different verified digest",stage(digestRegistry,{...m,version:3,digest:alternative},p,{...e,artifactDigest:alternative}).ok);
+ check("different module permits different verified digest",stage(digestRegistry,{...m,id:"other",digest:alternative},p,{...e,artifactDigest:alternative}).ok);
  return tests;
 }
 
