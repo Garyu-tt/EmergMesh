@@ -219,3 +219,38 @@ for(const completed of [false,true])for(const outerAllows of [false,true]){
   assert.deepEqual(finishDelivery(db,verify,other,'other-worker',otherDigest),{ok:true,replayed:false});
  });
 }
+
+{
+const event={id:'first',tenant:'t1',kind:'move',revision:1},other={id:'second',tenant:'t2',kind:'move',revision:2};
+const digest='a'.repeat(64),otherDigest='b'.repeat(64),verify=()=>true,rejected={ok:false,reason:'rejected'};
+for(const completed of [false,true])for(const allow of [false,true]){
+ test(`nested descriptor and verifier refusal (${completed},${allow})`,t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();let reads=0,calls=0;
+  const inner=()=>{calls++;return true};
+  const accessor={...other,get id(){reads++;return other.id}};
+  const hidden=Object.defineProperty({...other},'id',{enumerable:false});
+  const invalidVerifier={get call(){reads++;throw Error('unexpected call lookup')}};
+  assert.deepEqual(finishDelivery(db,()=>{
+   for(const [record,verifier] of [[accessor,inner],[hidden,inner],[other,invalidVerifier]]){
+    assert.deepEqual(reserveDelivery(db,verifier,record,'other-worker'),rejected);
+    assert.deepEqual(finishDelivery(db,verifier,record,'other-worker',otherDigest),rejected);
+    assert.equal(db.isTransaction,true);assert.deepEqual(snapshot(),before);
+   }
+   return allow;
+  },event,'worker',digest),allow?{ok:true,replayed:completed}:{ok:false,reason:'unverified'});
+  assert.equal(reads,0);assert.equal(calls,0);assert.equal(db.isTransaction,false);
+  const after=snapshot();
+  assert.deepEqual(after[0],before[0].map(row=>Object.assign(Object.create(null),row,row.id===event.id?{delivered:Number(completed||allow)}:{})));
+  assert.deepEqual(after[1],before[1].map(row=>Object.assign(Object.create(null),row,row.id===event.id?{receipt_digest:completed||allow?digest:null}:{})));
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed||allow});
+  assert.deepEqual(finishDelivery(db,verify,other,'other-worker',otherDigest),{ok:true,replayed:false});
+ });
+}
+}
