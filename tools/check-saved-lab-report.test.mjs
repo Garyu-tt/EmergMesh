@@ -461,3 +461,47 @@ test('CLI accepts only canonical zero sidecar octets and preserves both files',t
   assert.deepEqual(readFileSync(side),bytes);
  }
 });
+
+test('CLI checks escaped known integer fields at their exact scopes',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-escaped-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const verify=(source,pass,label)=>{
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,pass?0:1,label+': '+result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/invalid report header literal|invalid stage timing literal|invalid stage duration|invalid stage timeout/);
+  }
+  assert.deepEqual(readFileSync(file),Buffer.from(source));
+ };
+
+ const cases=[
+  ['schemaVersion','\\u0073chemaVersion','1',true],
+  ['schemaVersion','\\u0073chemaVersion','1.0',false],
+  ['exitCode','\\u0065xitCode','0',true],
+  ['exitCode','\\u0065xitCode','-0',false],
+  ['durationMs','\\u0064urationMs','9007199254740991',true],
+  ['durationMs','\\u0064urationMs','9007199254740992',false],
+  ['durationMs','\\u0064urationMs','1e0',false],
+  ['timeoutMs','\\u0074imeoutMs','9007199254740991',true],
+  ['timeoutMs','\\u0074imeoutMs','9007199254740992',false],
+  ['timeoutMs','\\u0074imeoutMs','0',false],
+  ['timeoutMs','\\u0074imeoutMs','1.0',false],
+  ['diagnostics','diagnostics','{"durationMs":1.0,"timeoutMs":-0,"schemaVersion":1.0,"exitCode":-0}',true],
+ ];
+ for(const [key,encoded,literal,pass] of cases){
+  const r=record();
+  const root=key==='schemaVersion'||key==='exitCode';
+  const target=root?r:r.stages[0];
+  delete target[key];
+  const property='"'+encoded+'":'+literal;
+  const valid=JSON.stringify(r);
+  const source=root?valid.slice(0,-1)+','+property+'}':valid.replace('"status":"pass"','"status":"pass",'+property);
+  verify(source,pass,key+' '+literal);
+ }
+});
