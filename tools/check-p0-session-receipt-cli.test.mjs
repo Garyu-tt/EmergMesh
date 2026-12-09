@@ -31,3 +31,30 @@ test('reject malformed, duplicate, BOM, invalid UTF-8, and oversized stdin',()=>
 test('arguments are refused without processing stdin',()=>{
  const p=run(JSON.stringify(make()),['ignored.json']);assert.equal(p.error,undefined);assert.equal(p.status,64);assert.equal(p.stdout,'');assert.match(p.stderr,/^Usage:/);
 });
+
+test('stdin byte limit is inclusive for structurally valid receipts',()=>{
+ const receipt=make();
+ receipt.environment='e'.repeat(40);receipt.workspace='w'.repeat(40);receipt.session='s'.repeat(40);
+ receipt.sip={required:true,status:'PASS',evidence:[]};
+ const rows=[...Object.values(receipt.rows),receipt.sip];
+ for(const [g,row] of rows.entries())row.evidence=Array.from({length:32},(_,i)=>({
+  ref:`r${g}-${i}`,candidate:receipt.candidate,environment:receipt.environment,
+  workspace:receipt.workspace,session:receipt.session,observedAt:receipt.start
+ }));
+ const evidence=rows.flatMap(row=>row.evidence);
+ const base=Buffer.byteLength(JSON.stringify(receipt));
+ for(const [bytes,status] of [[65535,0],[65536,0],[65537,1]]){
+  let remaining=bytes-base;
+  assert.ok(remaining>=0);
+  for(const row of evidence){
+   row.ref=row.ref.split('_')[0];
+   const extra=Math.min(remaining,128-row.ref.length);
+   row.ref+='_'.repeat(extra);remaining-=extra;
+  }
+  assert.equal(remaining,0);
+  const json=JSON.stringify(receipt);
+  assert.equal(Buffer.byteLength(json),bytes);
+  const result=expect(json,status,status===0,status===0);
+  if(status===1)assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
+ }
+});
