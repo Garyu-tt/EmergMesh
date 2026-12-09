@@ -181,16 +181,23 @@ test('preflight reports snapshot failures independently and removes scratch file
  const preload=join(root,'snapshot-fault.mjs');
  writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
  const prepare=DatabaseSync.prototype.prepare;
+ let integritySeen=false;
  DatabaseSync.prototype.prepare=function(sql){
   if(sql==='VACUUM INTO ?'&&process.env.SNAPSHOT_FAULT==='vacuum')
    return {run:()=>{throw Object.assign(new Error('injected vacuum failure'),{code:'TEST_VACUUM'});}};
   if(sql==='PRAGMA quick_check'){
+   integritySeen=true;
    if(process.env.SNAPSHOT_FAULT==='integrity-bad')return {all:()=>[{quick_check:'corrupt'}]};
    if(process.env.SNAPSHOT_FAULT==='integrity-missing')return {all:()=>[]};
    if(process.env.SNAPSHOT_FAULT==='integrity-mixed')return {all:()=>[{quick_check:'ok'},{quick_check:'corrupt'}]};
+   if(process.env.SNAPSHOT_FAULT==='integrity-duplicate')return {all:()=>[{quick_check:'ok'},{quick_check:'ok'}]};
+   if(process.env.SNAPSHOT_FAULT==='integrity-wrong-key')return {all:()=>[{other:'ok'}]};
    if(process.env.SNAPSHOT_FAULT==='integrity-error')
     return {all:()=>{throw Object.assign(new Error('injected integrity failure'),{code:'TEST_QUICK_CHECK'});}};
   }
+  if((sql==='SELECT value FROM probe'||sql==='SELECT count(*) AS count FROM probe')&&
+     (!integritySeen||process.env.SNAPSHOT_FAULT.startsWith('integrity-')))
+   throw Object.assign(new Error('snapshot data read before successful integrity check'),{code:'TEST_PREMATURE_READ'});
   if(sql==='SELECT value FROM probe'&&process.env.SNAPSHOT_FAULT==='read')
    return {get:()=>{throw Object.assign(new Error('injected read failure'),{code:'TEST_READ'});}};
   if(sql==='SELECT value FROM probe'&&process.env.SNAPSHOT_FAULT==='mismatch')
@@ -203,7 +210,7 @@ test('preflight reports snapshot failures independently and removes scratch file
    return {get:()=>undefined};
   return prepare.call(this,sql);
  };`);
- for(const [mode,reason] of [['vacuum','TEST_VACUUM'],['read','TEST_READ'],['mismatch','sqlite-snapshot-mismatch'],['missing','sqlite-snapshot-mismatch'],['extra','sqlite-snapshot-mismatch'],['missing-count','sqlite-snapshot-mismatch'],['integrity-bad','sqlite-snapshot-integrity'],['integrity-missing','sqlite-snapshot-integrity'],['integrity-mixed','sqlite-snapshot-integrity'],['integrity-error','TEST_QUICK_CHECK'],['control',null]]){
+ for(const [mode,reason] of [['vacuum','TEST_VACUUM'],['read','TEST_READ'],['mismatch','sqlite-snapshot-mismatch'],['missing','sqlite-snapshot-mismatch'],['extra','sqlite-snapshot-mismatch'],['missing-count','sqlite-snapshot-mismatch'],['integrity-bad','sqlite-snapshot-integrity'],['integrity-missing','sqlite-snapshot-integrity'],['integrity-mixed','sqlite-snapshot-integrity'],['integrity-duplicate','sqlite-snapshot-integrity'],['integrity-wrong-key','sqlite-snapshot-integrity'],['integrity-error','TEST_QUICK_CHECK'],['control',null]]){
   const checks=report(run([],{...env,NODE_OPTIONS:'--import='+preload,SNAPSHOT_FAULT:mode}),reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
   else {assert.equal(checks.sqlite.ok,true);assert.ok(checks.sqlite.version);}
