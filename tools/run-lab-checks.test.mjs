@@ -325,3 +325,29 @@ test('falsy non-null failure markers cannot report a successful gate',()=>{
   assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
  }
 });
+
+test('stage result and error diagnostics never invoke accessors or proxy traps',()=>{
+ let reads=0;
+ const trap=()=>{reads++;throw Error('unexpected reflection')};
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const proxy=new Proxy({status:0},{get:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap});
+ const invalid=[Object.create({status:0}),{},{status:0,get error(){return trap()}},
+  {status:0,get signal(){return trap()}},{get status(){return trap()}},proxy,revoked.proxy,
+  {status:0,error:{get code(){return trap()}}},{status:0,error:{get message(){return trap()}}},
+  {status:0,error:proxy},{status:0,error:revoked.proxy}];
+ for(let index=0;index<7;index++)for(const failure of invalid){
+  let calls=0;const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ assert.equal(reads,0);
+ for(const result of [{status:0},Object.assign(Object.create(null),{status:0}),spawnGate(['-e',''], 'pipe', 5000)]){
+  assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
+ }
+ const errors=[];let report;
+ assert.equal(runAcceptance({runStage:()=>{throw revoked.proxy},log:()=>{},error:s=>errors.push(s),report:r=>{report=r}}),1);
+ assert.equal(report.stages[0].failureKind,'launch');assert.match(errors[0],/stage runner threw/);
+});
