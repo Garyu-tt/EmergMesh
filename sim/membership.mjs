@@ -1,10 +1,12 @@
+import {types} from 'node:util';
+
 function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters:[],quorum:true}}
 
 function canAdvance(p){return Number.isSafeInteger(p.revision)&&p.revision>=0&&p.revision<Number.MAX_SAFE_INTEGER}
 
 // Snapshot the four authoritative resource fields before validation and use.
 function capacitySnapshot(c){
- if(!c||typeof c!=="object"||Array.isArray(c))return null;
+ if(!c||typeof c!=="object"||types.isProxy(c)||Array.isArray(c))return null;
  const copy={};
  for(const k of ["ram","cpu","disk","gpu"]){
   const d=Object.getOwnPropertyDescriptor(c,k);
@@ -15,7 +17,7 @@ function capacitySnapshot(c){
 }
 
 function stringList(value){
- if(!Array.isArray(value))return null;
+ if(types.isProxy(value)||!Array.isArray(value))return null;
  const copy=[];for(let i=0;i<value.length;i++){const d=Object.getOwnPropertyDescriptor(value,String(i));if(!d||!Object.hasOwn(d,"value")||typeof d.value!=="string")return null;copy.push(d.value)}
  return copy
 }
@@ -23,7 +25,7 @@ function stringList(value){
 function invite(p,id,roles,expires){if(p.quorum!==true||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Number.isFinite(expires))return false;const list=stringList(roles);if(!list)return false;p.invites.push({id,roles:[...new Set(list)],expires,used:false});return true}
 
 function join(p,request,now){
- if(!canAdvance(p)||p.quorum!==true||!Number.isFinite(now)||!request||typeof request!=="object"||Array.isArray(request))return false;
+ if(!canAdvance(p)||p.quorum!==true||!Number.isFinite(now)||!request||typeof request!=="object"||types.isProxy(request)||Array.isArray(request))return false;
  const snapshot={};
  for(const key of ["invite","identityVerified","compatible","id","identity","domain","capacity","capabilities"]){
   const field=Object.getOwnPropertyDescriptor(request,key);
@@ -335,6 +337,26 @@ function runMembershipTests(){
  }
  const q=createPool();invite(q,base.invite,["compute"],100);
  check("null prototype join accepted",join(q,Object.assign(Object.create(null),base),1));
+ }
+
+ {
+ const request=req(102),roles=["compute"];
+ for(const mode of ["trapping","revoked","transparent"]){
+  let traps=0;
+  const wrap=value=>{
+   if(mode==="revoked"){const r=Proxy.revocable(value,{});r.revoke();return r.proxy}
+   if(mode==="transparent")return new Proxy(value,{});
+   return new Proxy(value,{get(){traps++;throw Error("unexpected get")},getOwnPropertyDescriptor(){traps++;throw Error("unexpected descriptor")}});
+  };
+  const q=createPool(),empty=JSON.stringify(q);
+  check("proxy roles refused "+mode,invite(q,request.invite,wrap(roles),100)===false&&JSON.stringify(q)===empty&&traps===0);
+  check("plain roles retry "+mode,invite(q,request.invite,roles,100));
+  const before=JSON.stringify(q);
+  for(const [key,invalid] of [["request",wrap(request)],["capacity",{...request,capacity:wrap(request.capacity)}],["capabilities",{...request,capabilities:wrap(request.capabilities)}]]){
+   check("proxy join "+key+" "+mode,join(q,invalid,1)===false&&JSON.stringify(q)===before&&traps===0);
+  }
+  check("plain join retry "+mode,join(q,request,1)&&q.revision===1&&q.invites[0].used&&q.nodes.length===1);
+ }
  }
  return tests
 }
