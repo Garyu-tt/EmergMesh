@@ -35,7 +35,10 @@ function readText(path,limit,ignoreBOM=false) {
  if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
  // Validate the descriptor, not only the pathname inspected before open.
  // POSIX flags also avoid following a substituted link or blocking on a FIFO.
- const fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+ const posix=process.platform!=='win32';
+ if(posix&&(!constants.O_NOFOLLOW||!constants.O_NONBLOCK))throw Error('safe evidence open flags unavailable');
+ const flags=posix?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
+ const fd=openSync(path,flags);
  try {
   const opened=fstatSync(fd);
   if(!opened.isFile() || opened.size>limit || opened.size!==stat.size ||
@@ -53,7 +56,7 @@ function readText(path,limit,ignoreBOM=false) {
       current.size!==stat.size || current.mtimeMs!==stat.mtimeMs ||
       current.ctimeMs!==stat.ctimeMs || current.birthtimeMs!==stat.birthtimeMs)
     throw Error('evidence file changed before open or is not a bounded regular file');
-   const confirm=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+   const confirm=openSync(path,flags);
    try {
     const checked=fstatSync(confirm);
     if(!checked.isFile() || checked.dev!==opened.dev || checked.ino!==opened.ino ||
@@ -73,6 +76,11 @@ function readText(path,limit,ignoreBOM=false) {
   const after=fstatSync(fd);
   if(size!==opened.size || after.size!==opened.size || after.mtimeMs!==opened.mtimeMs || after.ctimeMs!==opened.ctimeMs)
    throw Error('evidence file changed during read');
+  const pathAfter=lstatSync(path);
+  if(!pathAfter.isFile() || pathAfter.dev!==stat.dev || pathAfter.ino!==stat.ino ||
+     pathAfter.size!==stat.size || pathAfter.mtimeMs!==stat.mtimeMs ||
+     pathAfter.ctimeMs!==stat.ctimeMs || pathAfter.birthtimeMs!==stat.birthtimeMs)
+   throw Error('evidence pathname changed during read');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }
