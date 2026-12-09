@@ -45,7 +45,11 @@ export function reserveDelivery(db,verify,event,consumer){
   if(!e)return rejected();
   if(e.delivered===1)return {ok:true,state:'delivered'};
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
-  db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer);
+  if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
+   throw Error('outbox_receipt_invariant');
+  const stored=eventRow(db,snapshot);
+  const claim=db.prepare('SELECT 1 AS ok FROM delivery_receipts WHERE id=? AND consumer=? AND receipt_digest IS NULL').get(e.id,consumer);
+  if(stored?.delivered!==0||!claim)throw Error('outbox_receipt_invariant');
   return {ok:true,state:'reserved'};
  });
 }
@@ -69,6 +73,10 @@ export function finishDelivery(db,verify,event,consumer,digest){
    throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND delivered=0').run(e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
+  // Check both persisted halves after the last write, not just row counts.
+  const stored=eventRow(db,snapshot);
+  const receipt=db.prepare('SELECT 1 AS ok FROM delivery_receipts WHERE id=? AND consumer=? AND receipt_digest=?').get(e.id,consumer,digest);
+  if(stored?.delivered!==1||!receipt)throw Error('outbox_receipt_invariant');
   return {ok:true,replayed:false};
  });
 }
