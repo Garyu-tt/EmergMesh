@@ -16,6 +16,7 @@ function ownData(object,key){
  return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
 }
 export function checkReport(report,expectedNode) {
+ if(typeof expectedNode!=='string' || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(expectedNode)) throw Error('invalid trusted Node version');
  if (ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline')
   throw Error('expected a version-1 synthetic offline report');
  if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
