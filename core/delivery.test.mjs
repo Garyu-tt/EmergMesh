@@ -89,3 +89,36 @@ test('foreign-realm event records obey the explicit prototype boundary in every 
  assert.deepEqual(finishDelivery(db,check,neutral,'worker',digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),completed);
 });
+
+test('foreign null-prototype records still require own enumerable data descriptors',t=>{
+ const db=fixture(t);
+ const {valid,invalid}=runInNewContext(`(()=>{
+  const make=()=>Object.assign(Object.create(null),{id:'first',tenant:'t1',kind:'move',revision:1});
+  const getter=Object.defineProperty(make(),'id',{get(){throw Error('unexpected getter')}});
+  const hidden=Object.defineProperty(make(),'id',{enumerable:false});
+  const symbol=Object.assign(make(),{[Symbol('extra')]:true});
+  const proxy=new Proxy(make(),{get(){throw Error('unexpected get')},ownKeys(){throw Error('unexpected ownKeys')},getPrototypeOf(){throw Error('unexpected prototype')},getOwnPropertyDescriptor(){throw Error('unexpected descriptor')}});
+  const revoked=Proxy.revocable(make(),{});revoked.revoke();
+  return {valid:Object.freeze(make()),invalid:[getter,hidden,symbol,proxy,revoked.proxy]};
+ })()`);
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const refuse=()=>{
+  const before=snapshot();
+  for(const input of invalid)for(const target of [noSQL,db]){
+   assert.deepEqual(reserveDelivery(target,noVerify,input,'worker'),rejected);
+   assert.deepEqual(finishDelivery(target,noVerify,input,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+ };
+ assert.deepEqual(reserveDelivery(db,verify,{id:'second',tenant:'t2',kind:'move',revision:2},'other'),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,valid,'worker'),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,valid,'worker',digest),{ok:true,replayed:false});
+ refuse();
+ const completed=snapshot();
+ assert.deepEqual(finishDelivery(db,verify,valid,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),completed);
+});
