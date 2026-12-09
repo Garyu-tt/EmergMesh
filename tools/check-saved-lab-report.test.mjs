@@ -147,3 +147,16 @@ test('direct report validation refuses inherited and accessor evidence without e
  assert.equal(checkReport(valid,pin).passedStages,7);
  assert.equal(calls,0);
 });
+
+test('direct report validation requires a canonical trusted Node version',()=>{
+ let calls=0;
+ const coercible={toString(){calls++;return pin;}};
+ for(const invalid of [undefined,null,0,false,'','22.16.0','v22.16','v22.16.0\n','v22.16.0-beta',coercible]){
+  const r=record();r.node=invalid;
+  assert.throws(()=>checkReport(r,invalid),/invalid trusted Node version/);
+ }
+ const missing=record();delete missing.node;
+ assert.throws(()=>checkReport(missing,undefined),/invalid trusted Node version/);
+ assert.equal(checkReport(record(),pin).passedStages,7);
+ assert.equal(calls,0);
+});
