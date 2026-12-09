@@ -300,3 +300,20 @@ test('CLI always resolves gates from its own checkout, not the caller cwd',t=>{
   assert.doesNotMatch(ordinary.stderr,/WRONG GATE/);
  }
 });
+
+test('CLI rejects ambiguous flags without starting any gate from either cwd',t=>{
+ for(const foreignCwd of [false,true]){
+  const run=cliFixture(t,{fail:true,foreignCwd});
+  for(const args of [[''],['--'],['--REPORT'],['--report=1'],['--help','--help'],['--report','--report'],['--help','--report'],['--report',''],['--help',''],['--','--report']]){
+   const result=run(...args);
+   assert.equal(result.status,2,JSON.stringify(args));
+   assert.equal(result.stdout,'');
+   assert.equal(result.stderr.trim(),"Usage: node tools/run-lab-checks.mjs [--help | --report]");
+   assert.doesNotMatch(result.stderr,/Checking|fixture|WRONG GATE/);
+  }
+  const help=run('--help');
+  assert.equal(help.status,0);
+  assert.equal(help.stdout.trim(),"Usage: node tools/run-lab-checks.mjs [--help | --report]");
+  assert.equal(help.stderr,'');
+ }
+});
