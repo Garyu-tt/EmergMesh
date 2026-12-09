@@ -9,6 +9,7 @@ const stages=[
  'operator walkthrough','standalone recovery','candidate evidence',
 ];
 const maxBytes=16_384;
+const canonicalNodeVersion=/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
 
 function ownData(object,key){
  if(!object||typeof object!=='object'||types.isProxy(object))return undefined;
@@ -16,7 +17,7 @@ function ownData(object,key){
  return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
 }
 export function checkReport(report,expectedNode) {
- if(typeof expectedNode!=='string' || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(expectedNode)) throw Error('invalid trusted Node version');
+ if(typeof expectedNode!=='string' || !canonicalNodeVersion.test(expectedNode)) throw Error('invalid trusted Node version');
  if (ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline')
   throw Error('expected a version-1 synthetic offline report');
  if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
@@ -74,7 +75,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
  }else{
   try{
    const pin=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
-   if(!/^\d+\.\d+\.\d+$/.test(pin))throw Error('invalid trusted Node pin');
+   if(!canonicalNodeVersion.test('v'+pin))throw Error('invalid trusted Node pin');
    const result=checkReport(parseReport(readText(path,maxBytes)),'v'+pin);
    if(statusPath!==undefined){
     if(!['0','0\n','0\r\n'].includes(readText(statusPath,32,true)))throw Error('saved process exit code is not canonical zero');
