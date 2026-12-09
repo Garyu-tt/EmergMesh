@@ -13,6 +13,12 @@ function listHas(values,expected){
  return found;
 }
 
+// Transfer evidence must be absent or an own, explicitly false data property.
+function validTransferEvidence(env){
+ const d=Object.getOwnPropertyDescriptor(env,"transferPending");
+ return d?Object.hasOwn(d,"value")&&d.value===false:!("transferPending" in env);
+}
+
 function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],owner:"n1",epoch:1,mode:"pinned",exclusive:true,status:"running"},{id:"w2",tenant:"t2",assigned:["u2"],owner:"n2",epoch:1,mode:"movable",exclusive:true,status:"running"}],requests:[]}}
 
 function requestPower(s,subject,r,env){
@@ -29,7 +35,7 @@ function requestPower(s,subject,r,env){
  if(matches.length>1)return deny("request_conflict");
  const previous=matches[0];
  if(previous)return previous.tenant===subject.tenant&&previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch&&["queued","reconcile_required","succeeded","failed","already_satisfied"].includes(previous.status)?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
- if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||("transferPending" in env&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
+ if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||!validTransferEvidence(env)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(!["pinned","movable"].includes(w.mode)||!["running","stopped"].includes(w.status))return deny("placement_state");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&!["succeeded","failed","already_satisfied"].includes(q.status)))return deny("busy");
@@ -357,6 +363,22 @@ function runPowerTests(){
   }
   check("valid retry with explicit no transfer "+action,requestPower(state,u,req,{...e,transferPending:false}).ok);
   check("absent transfer evidence remains compatible "+action,requestPower(powerState(),u,req,e).ok);
+ }
+ // Inherited evidence and executable accessors are not local observations.
+ for(const action of ["start","shutdown","restart","force_restart"]){
+  const state=powerState(),req={...r,action,confirmed:true},before=JSON.stringify(state);
+  let calls=0;
+  const getter=()=>{calls++;return false};
+  const badEnvs=[
+   Object.assign(Object.create({transferPending:false}),e),
+   Object.defineProperty({...e},"transferPending",{get:getter}),
+   Object.assign(Object.create(Object.defineProperty({},"transferPending",{get:getter})),e)
+  ];
+  for(const badEnv of badEnvs){
+   check("non-data transfer evidence refused "+action,requestPower(state,u,req,badEnv).reason==="ownership_or_health"&&JSON.stringify(state)===before);
+  }
+  check("transfer getters never called "+action,calls===0);
+  check("own false transfer evidence accepted "+action,requestPower(state,u,req,Object.defineProperty({...e},"transferPending",{value:false})).ok);
  }
  return tests;
 }
