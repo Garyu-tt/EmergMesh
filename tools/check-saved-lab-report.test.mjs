@@ -146,3 +146,29 @@ test('CLI rejects nested duplicate keys but keeps separate object scopes',t=>{
   assert.equal(readFileSync(file,'utf8'),source);
  }
 });
+
+test('CLI preserves decoded-key scopes across deep diagnostic arrays',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-deep-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const base=JSON.stringify(record()).slice(0,-1);
+ const prefix='{"k":['.repeat(1600),suffix=']}'.repeat(1600);
+ for(const [diagnostics,pass] of [
+  [prefix+'{"k":1}'+suffix,true],
+  [prefix+'{"k":1,"k":2}'+suffix,false],
+  ['{"k":'+prefix+'{"k":1}'+suffix+',"k":2}',false],
+ ]){
+  const source=base+',"diagnostics":'+diagnostics+'}\n';
+  assert.ok(Buffer.byteLength(source)<16_384);
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/duplicate report key/);
+  }
+  assert.deepEqual(readFileSync(file),Buffer.from(source));
+ }
+});
