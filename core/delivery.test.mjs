@@ -86,5 +86,22 @@ test('canonically equivalent Unicode identities remain distinct throughout deliv
  }
  assert.equal(calls,2);
  assert.deepEqual(snapshot().slice(2).map(r=>[r.id,r.delivered,r.consumer,r.receipt_digest]),[[first.id,1,owner,digest],[second.id,0,other,null]]);
- assert.deepEqual(finishDelivery(db,verify,second,other,digest),{ok:true,replayed:false});
+ const secondDigest='b'.repeat(64);
+ const reverseMismatches=['id','tenant','kind','revision'].map(k=>({...second,[k]:first[k]}));
+ let secondCalls=0;
+ const checkSecond=e=>{secondCalls++;assert.deepEqual(e,{...second,consumer:other,digest:secondDigest});return true};
+ for(const phase of [false,true]){
+  const before=snapshot();
+  for(const e of reverseMismatches)assert.deepEqual(finishDelivery(db,noVerify,e,other,secondDigest),rejected);
+  assert.deepEqual(finishDelivery(db,noVerify,second,owner,secondDigest),rejected);
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(finishDelivery(db,checkSecond,second,other,secondDigest),{ok:true,replayed:phase});
+ }
+ assert.equal(secondCalls,2);
+ const final=snapshot();
+ for(const [e,consumer,wrong] of [[first,owner,secondDigest],[second,other,digest]]){
+  assert.deepEqual(finishDelivery(db,verify,e,consumer,wrong),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(snapshot(),final);
+ }
+ assert.deepEqual(final.slice(2).map(r=>[r.id,r.delivered,r.consumer,r.receipt_digest]),[[first.id,1,owner,digest],[second.id,1,other,secondDigest]]);
 });
