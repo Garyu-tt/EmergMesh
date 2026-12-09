@@ -86,6 +86,28 @@ function runModuleTests(){
  check("same verified digest may be restaged",stage(s,{...m,version:2},p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+
+ // A release identity persists across every modeled lifecycle state.
+ const registry=createRegistry();
+ const release=v=>({...m,version:v});
+ const removal={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ const restore={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true};
+ const conflict=(v,state)=>{
+  const snapshot=JSON.stringify(registry);
+  const result=stage(registry,{...release(v),digest:alternate},p,{...e,artifactDigest:alternate});
+  check("release digest conflict in "+state,registry.modules.some(x=>x.version===v&&x.state===state)&&result.reason==="release_digest_conflict"&&JSON.stringify(registry)===snapshot);
+ };
+ check("lifecycle initial stage",stage(registry,release(1),p,e).ok);
+ conflict(1,"staged");
+ check("lifecycle initial activation",activate(registry,m.id,1,a));
+ conflict(1,"active");
+ check("lifecycle upgrade",stage(registry,release(2),p,e).ok&&activate(registry,m.id,2,a));
+ conflict(1,"previous");
+ check("lifecycle rollback",rollback(registry,m.id,restore));
+ conflict(2,"failed");
+ check("lifecycle retirement",remove(registry,m.id,removal));
+ conflict(1,"retired");
+ check("retired release may retain original digest",stage(registry,release(1),p,e).ok);
  return tests;
 }
 
