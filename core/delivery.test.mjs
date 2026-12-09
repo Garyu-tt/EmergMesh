@@ -364,3 +364,34 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('delivery preserves exact Unicode identities without canonical folding',t=>{
+ const db=fixture(t);
+ const a={id:'event-\u00e9',tenant:'tenant-\u00e9',kind:'kind-\u00e9',revision:3};
+ const b={id:'event-e\u0301',tenant:'tenant-e\u0301',kind:'kind-e\u0301',revision:4};
+ const consumer='\u{1f680}'.repeat(64),other='\u{1f681}'.repeat(64);
+ const insert=db.prepare('INSERT INTO outbox VALUES (?,?,?,?,0)');
+ for(const e of [a,b])insert.run(e.id,e.tenant,e.kind,e.revision);
+ const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ let calls=0;
+ for(const [e,peer,worker] of [[a,b,consumer],[b,a,other]]){
+  const check=proof=>{calls++;assert.deepEqual(proof,{...e,consumer:worker,digest});return true};
+  const before=rows(),priorCalls=calls;
+  for(const key of ['id','tenant','kind']){
+   const wrong={...e,[key]:peer[key]};
+   assert.deepEqual(reserveDelivery(db,check,wrong,worker),rejected);
+   assert.deepEqual(finishDelivery(db,check,wrong,worker,digest),rejected);
+  }
+  assert.deepEqual(rows(),before);assert.equal(calls,priorCalls);
+  assert.deepEqual(reserveDelivery(db,check,e,worker),{ok:true,state:'reserved'});
+  const reserved=rows();
+  assert.deepEqual(finishDelivery(db,check,e,worker===consumer?other:consumer,digest),rejected);
+  assert.deepEqual(finishDelivery(db,check,e,worker+'x',digest),rejected);
+  assert.deepEqual(rows(),reserved);assert.equal(calls,priorCalls);
+  assert.deepEqual(finishDelivery(db,check,e,worker,digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,check,e,worker,digest),{ok:true,replayed:true});
+  assert.equal(calls,priorCalls+2);
+ }
+ assert.deepEqual(db.prepare('SELECT consumer FROM delivery_receipts ORDER BY consumer').all().map(r=>r.consumer),[consumer,other]);
+ assert.equal(db.prepare('SELECT sum(delivered) AS n FROM outbox').get().n,2);
+});
