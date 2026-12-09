@@ -59,3 +59,27 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reentrant delivery verifier cannot start a second transaction or disturb another tenant',t=>{
+ const db=fixture(t),consumer='worker';
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const before=snapshot();
+ let calls=0;
+ assert.throws(()=>finishDelivery(db,()=>{
+  calls++;
+  reserveDelivery(db,verify,second,'other');
+  return true;
+ },event,consumer,digest),/transaction/i);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(finishDelivery(db,()=>{
+  assert.throws(()=>reserveDelivery(db,verify,second,'other'),/transaction/i);
+  return true;
+ },event,consumer,digest),{ok:true,replayed:false});
+ assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,1);
+ assert.deepEqual(snapshot().outbox[1],before.outbox[1]);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+});
