@@ -397,3 +397,21 @@ test('historical delivered row without receipt stays closed without fabricated e
  assert.deepEqual(rows(),before);
  db.exec('BEGIN IMMEDIATE; ROLLBACK');
 });
+
+for(const [flag,receipt] of [[1,'pending'],[0,'complete'],[2,'pending'],[-1,'complete'],[2,'missing']]){
+ test(`completion refuses contradictory persisted state before verification ${flag}/${receipt}`,t=>{
+  const db=fixture(t);
+  db.prepare('UPDATE outbox SET delivered=? WHERE id=?').run(flag,event.id);
+  if(receipt!=='missing')db.prepare('INSERT INTO delivery_receipts VALUES (?,?,?)').run(event.id,'worker',receipt==='complete'?digest:null);
+  const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();let calls=0;
+  assert.throws(()=>finishDelivery(db,()=>{calls++;return false},event,'worker',digest),/outbox_receipt_invariant/);
+  assert.equal(calls,0);assert.deepEqual(rows(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec("DELETE FROM delivery_receipts WHERE id='first'; UPDATE outbox SET delivered=0 WHERE id='first'");
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(rows()[0][1],before[0][1]);
+ });
+}
