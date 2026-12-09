@@ -239,7 +239,7 @@ test('preflight snapshots while a writer really holds an uncommitted row',{skip:
    appendFileSync(process.env.WRITER_EVIDENCE,'rollback\\n');
   }
   return close.call(this);
- };`;
+ };`);
  const checks=report(fixture(t,process.versions.node)([],{...process.env,TMPDIR:scratch,NODE_OPTIONS:'--import='+preload,WRITER_EVIDENCE:evidence}),0);
  assert.equal(checks.sqlite.ok,true);
  assert.equal(readFileSync(evidence,'utf8'),'snapshot\nrollback\n');
