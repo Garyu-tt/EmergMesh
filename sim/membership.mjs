@@ -55,7 +55,7 @@ function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&
 // Copy indexed own data before checking placement; caller array methods and
 // iterators cannot change the constraints used for eligibility or migration.
 function placementStrings(values){
- if(!Array.isArray(values))return null;
+ if(types.isProxy(values)||!Array.isArray(values))return null;
  const copy=[];
  for(let i=0;i<values.length;i++){
   const field=Object.getOwnPropertyDescriptor(values,String(i));
@@ -241,6 +241,15 @@ function runMembershipTests(){
   const inherited=new Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"kvm"}));
   for(const key of ["requires","allowedDomains"])for(const values of [accessor,inherited,new Array(1),[""]]){
    check("non-data constraint denied "+key,schedule(q,{...w(80),[key]:values})===null&&reads===0&&JSON.stringify(q)===before);
+  }
+  for(const key of ["requires","allowedDomains"])for(const mode of ["transparent","trapping","revoked"]){
+   const trial=JSON.parse(JSON.stringify(q)),initial=JSON.stringify(trial),revision=trial.revision;
+   const values=key==="requires"?["kvm"]:["domain-80"];
+   let traps=0,proxy;
+   if(mode==="revoked"){const revocable=Proxy.revocable(values,{});revocable.revoke();proxy=revocable.proxy}
+   else proxy=new Proxy(values,mode==="trapping"?{get(){traps++;throw Error("unexpected get")},getOwnPropertyDescriptor(){traps++;throw Error("unexpected descriptor")}}:{});
+   check("proxy placement constraint denied "+key+" "+mode,schedule(trial,{...w(80),[key]:proxy})===null&&JSON.stringify(trial)===initial&&traps===0);
+   check("plain placement constraint retry "+key+" "+mode,schedule(trial,{...w(80),[key]:Object.freeze([...values])})==="node-80"&&trial.revision===revision+1);
   }
   const valid=["domain-80"];valid[Symbol.iterator]=function*(){yield "domain-81"};
   check("own indexed scope used for initial placement",schedule(q,{...w(80),requires:Object.freeze(["kvm"]),allowedDomains:valid})==="node-80");
