@@ -59,3 +59,34 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('delivery refuses malformed consumer and digest before SQL in every claim phase',t=>{
+ const db=fixture(t),consumer='😀'.repeat(64);
+ let coercions=0;
+ const coercible={ [Symbol.toPrimitive](){coercions++;throw Error('unexpected coercion')} };
+ const common=[undefined,null,false,1,1n,Symbol('bad'),coercible];
+ const consumers=[...common,new String(consumer),'',consumer+'x','a\0b','\ud800','\udc00'];
+ const digests=[...common,new String(digest),'','a'.repeat(63),'a'.repeat(65),'A'.repeat(64),'g'.repeat(64),'a'.repeat(63)+'\n','a'.repeat(63)+'\0'];
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const refuse=()=>{
+  const before=snapshot();
+  for(const target of [noSQL,db]){
+   for(const c of consumers){
+    assert.deepEqual(reserveDelivery(target,noVerify,event,c),rejected);
+    assert.deepEqual(finishDelivery(target,noVerify,event,c,digest),rejected);
+   }
+   for(const d of digests)assert.deepEqual(finishDelivery(target,noVerify,event,consumer,d),rejected);
+  }
+  assert.deepEqual(snapshot(),before);assert.equal(coercions,0);
+ };
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ refuse();
+ const check=e=>{assert.deepEqual(e,{...event,consumer,digest});return true};
+ assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+ refuse();
+ assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
