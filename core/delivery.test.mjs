@@ -80,3 +80,25 @@ test('receipt replay verifies attempted digest before revealing match or conflic
   assert.equal(db.isTransaction,false);
  }
 });
+
+test('completed receipt requires literal synchronous true for either digest',async t=>{
+ const db=fixture(t),consumer='worker',other='b'.repeat(64);
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const before=snapshot();
+ let reads=0;
+ const thenable={get then(){reads++;throw Error('unexpected then lookup')}};
+ const results=[()=>1,()=> 'true',()=>({}),()=>new Boolean(true),()=>null,()=>undefined,()=>thenable,()=>Promise.resolve(true),()=>Promise.reject(Error('async refusal'))];
+ for(const attempted of [digest,other])for(const produce of results){
+  let calls=0;
+  assert.deepEqual(finishDelivery(db,e=>{calls++;assert.deepEqual(e,{...event,consumer,digest:attempted});assert.equal(Object.isFrozen(e),true);return produce()},event,consumer,attempted),{ok:false,reason:'unverified'});
+  assert.equal(calls,1);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),before);
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(reads,0);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),before);
+});
