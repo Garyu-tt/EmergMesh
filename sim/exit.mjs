@@ -110,14 +110,31 @@ function recoveryOrder(components){
  }
  const ids=new Set(components.map(c=>c.id));
  if(ids.size!==components.length)return {ok:false,reason:"duplicate"};
- if(components.some(c=>c.requires.some(d=>!ids.has(d))))return {ok:false,reason:"missing_dependency"};
- const ready=new Set(),order=[];
- while(order.length<components.length){
- const layer=components.filter(c=>!ready.has(c.id)&&c.requires.every(d=>ready.has(d))).map(c=>c.id).sort();
- if(!layer.length)return {ok:false,reason:"dependency_cycle"};
- for(const id of layer){ready.add(id);order.push(id)}
+ const remaining=new Map(), dependents=new Map(components.map(c=>[c.id,[]]));
+ let layer=[];
+ for(const c of components){
+  remaining.set(c.id,c.requires.length);
+  if(!c.requires.length)layer.push(c.id);
+  for(const d of c.requires){
+   if(!ids.has(d))return {ok:false,reason:"missing_dependency"};
+   dependents.get(d).push(c.id);
+  }
  }
- return {ok:true,order};
+ // Preserve sorted breadth layers, not global lexicographic priority.
+ const order=[];
+ while(layer.length){
+  const next=[];
+  for(const id of layer.sort()){
+   order.push(id);
+   for(const dependent of dependents.get(id)){
+    const count=remaining.get(dependent)-1;
+    remaining.set(dependent,count);
+    if(count===0)next.push(dependent);
+   }
+  }
+  layer=next;
+ }
+ return order.length===components.length?{ok:true,order}:{ok:false,reason:"dependency_cycle"};
 }
 
 function runExitTests(){
@@ -312,6 +329,15 @@ function runExitTests(){
    check(kind+" recovery graph refused",recoveryOrder(subject).reason==="invalid"&&calls===0);
   }
  }
+ // A newly released lexically earlier node must wait for the next layer.
+ const layered=[{id:"z",requires:[]},{id:"a",requires:["z","z"]},{id:"y",requires:[]},{id:"b",requires:["a","y"]}];
+ check("recovery layers remain sorted with repeated edges",JSON.stringify(recoveryOrder(layered))===JSON.stringify({ok:true,order:["y","z","a","b"]}));
+ check("recovery layers independent of inventory order",JSON.stringify(recoveryOrder(layered.slice().reverse()))===JSON.stringify(recoveryOrder(layered)));
+ check("recovery missing edge precedes cycle",recoveryOrder([{id:"a",requires:["a"]},{id:"b",requires:["absent"]}]).reason==="missing_dependency");
+ check("recovery disconnected cycle refused",recoveryOrder([{id:"root",requires:[]},{id:"a",requires:["b"]},{id:"b",requires:["a"]}]).reason==="dependency_cycle");
+ const chain=Array.from({length:4096},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
+ const chainResult=recoveryOrder(chain.slice().reverse());
+ check("deep recovery graph completes in dependency order",chainResult.ok&&chainResult.order.length===chain.length&&chainResult.order.every((id,i)=>id===String(i)));
  return tests;
 }
 
