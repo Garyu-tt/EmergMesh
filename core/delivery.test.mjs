@@ -219,3 +219,27 @@ for(const completed of [false,true])for(const outerAllows of [false,true]){
   assert.deepEqual(finishDelivery(db,verify,other,'other-worker',otherDigest),{ok:true,replayed:false});
  });
 }
+
+
+// SQLite FAIL may retain earlier changes in a statement; ROLLBACK may already
+// have ended the transaction. Neither may leave a partial delivery receipt.
+for(const action of ['ABORT','FAIL','ROLLBACK'])for(const table of ['delivery_receipts','outbox']){
+ test(`delivery rolls back AFTER ${table} UPDATE with RAISE(${action})`,t=>{
+  const db=fixture(t),other={id:'second',tenant:'t2',kind:'move',revision:2};
+  const otherDigest='b'.repeat(64);
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,other,'other-worker',otherDigest),{ok:true,replayed:false});
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();let calls=0;
+  db.exec(`CREATE TRIGGER delivery_fault AFTER UPDATE ON ${table} WHEN NEW.id='first' BEGIN SELECT RAISE(${action},'synthetic delivery fault'); END;`);
+  assert.throws(()=>finishDelivery(db,()=>{calls++;return true},event,'worker',digest),/synthetic delivery fault/);
+  assert.equal(calls,1);assert.equal(db.isTransaction,false);assert.deepEqual(snapshot(),before);
+  db.exec('DROP TRIGGER delivery_fault');
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  const after=snapshot();
+  assert.deepEqual(after[0][1],before[0][1]);assert.deepEqual(after[1][1],before[1][1]);
+  assert.equal(after[0][0].delivered,1);assert.equal(after[1][0].receipt_digest,digest);
+ });
+}
