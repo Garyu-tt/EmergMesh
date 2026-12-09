@@ -122,3 +122,34 @@ test('foreign null-prototype records still require own enumerable data descripto
  assert.deepEqual(finishDelivery(db,verify,valid,'worker',digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),completed);
 });
+
+test('null-prototype delivery records reject invalid primitive values before SQL',t=>{
+ const db=fixture(t);
+ const make=runInNewContext('fields=>Object.freeze(Object.assign(Object.create(null),fields))');
+ const invalid=[];
+ for(const key of ['id','tenant','kind'])for(const value of ['', 'x\0y', '\ud800', '\udc00', 'x'.repeat(129), 1, null, new String('first')])
+  invalid.push(make({...event,[key]:value}));
+ for(const revision of [0,-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,1n,'1'])
+  invalid.push(make({...event,revision}));
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const refuse=()=>{
+  const before=snapshot();
+  for(const input of invalid)for(const target of [noSQL,db]){
+   assert.deepEqual(reserveDelivery(target,noVerify,input,'worker'),rejected);
+   assert.deepEqual(finishDelivery(target,noVerify,input,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+ };
+ const valid=make(event);
+ assert.deepEqual(reserveDelivery(db,verify,{id:'second',tenant:'t2',kind:'move',revision:2},'other'),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,valid,'worker'),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,valid,'worker',digest),{ok:true,replayed:false});
+ refuse();
+ const completed=snapshot();
+ assert.deepEqual(finishDelivery(db,verify,valid,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),completed);
+});
