@@ -642,6 +642,33 @@ if(process.argv[2]==='race-child'){
    assert.throws(()=>new ControlStore(path,handlers),new RegExp(error));
    assert.deepEqual(readFileSync(path),bytes);
   });
+  for(const target of ['state','result'])test('reopen refuses leading '+encoding+' BOM in '+target+' JSON without repair',t=>{
+   const path=fixture(t);seedEncoded(path,encoding);
+   const s=new ControlStore(path,handlers);
+   try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+   const table=target==='state'?'control_state':'operations';
+   const column=target==='state'?'payload':'result';
+   const readBytes=db=>Buffer.from(db.prepare('SELECT CAST('+column+' AS BLOB) AS bytes FROM '+table).get().bytes);
+   let original;
+   const db=new DatabaseSync(path);
+   try{
+    db.exec('PRAGMA journal_mode=DELETE');
+    original=readBytes(db);
+    injectEncoded(db,table,column,Buffer.concat([encodedText(encoding,'\uFEFF'),original]));
+   }finally{db.close()}
+   const before=readFileSync(path);
+   assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+   assert.deepEqual(readFileSync(path),before);
+   // Only the fixture operator repairs the invalid bytes; the constructor must not.
+   const repair=new DatabaseSync(path);
+   try{injectEncoded(repair,table,column,original)}finally{repair.close()}
+   const reopened=new ControlStore(path,handlers);
+   try{
+    assert.deepEqual(reopened.execute(actor,req()),{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1});
+    assert.equal(reopened.snapshot().revision,1);
+    assert.equal(reopened.pending().length,1);
+   }finally{reopened.close()}
+  });
   test('valid '+encoding+' replacement, BOM and astral characters survive reopen and replay',t=>{
    const path=fixture(t);seedEncoded(path,encoding);
    const value='\uFEFF\uFFFD\u{1F600}';
