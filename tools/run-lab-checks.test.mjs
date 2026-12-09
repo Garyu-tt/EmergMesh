@@ -325,3 +325,20 @@ test('falsy non-null failure markers cannot report a successful gate',()=>{
   assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
  }
 });
+
+test('launch error metadata cannot execute accessors or suppress a failure report',()=>{
+ for(let index=0;index<7;index++)for(const variant of ['code','message','both','proxy','revoked','inherited','thrown']){
+  let calls=0,accesses=0,report,diagnostics=[];
+  const trap=()=>{accesses++;throw Error('metadata getter');};
+  let failure=Error('native detail');
+  if(variant==='code'||variant==='both'||variant==='thrown')Object.defineProperty(failure,'code',{get:trap});
+  if(variant==='message'||variant==='both'||variant==='thrown')Object.defineProperty(failure,'message',{get:trap});
+  if(variant==='proxy')failure=new Proxy(failure,{get:trap,getOwnPropertyDescriptor:trap});
+  if(variant==='revoked'){const p=Proxy.revocable(failure,{});p.revoke();failure=p.proxy;}
+  if(variant==='inherited')failure=Object.create(Object.defineProperties({}, {code:{get:trap},message:{get:trap}}));
+  assert.equal(runAcceptance({runStage:()=>{if(calls++!==index)return {status:0};if(variant==='thrown')throw failure;return {status:null,error:failure};},log:()=>{},error:s=>diagnostics.push(s),report:r=>{report=r}}),1);
+  assert.equal(accesses,0);assert.equal(calls,index+1);assert.equal(report.exitCode,1);assert.equal(report.stages[index].failureKind,'launch');
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(diagnostics.length,1);assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
