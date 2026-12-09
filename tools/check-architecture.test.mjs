@@ -224,3 +224,19 @@ test('combines template dependencies with lexical gaps and escape refusal',t=>{
   }
  }
 });
+
+test('combines normalized file URLs and drive refusal with quoted and template literals',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('core/helper.test.mjs');f.source('sim/model.mjs');
+ const variants=[s=>' '+s,s=>'\t'+s,s=>s.replace('file:','fi\tle:'),s=>s.replace('file:','f\ti\tl\te:')];
+ for(const fn of ['import','require'])for(const quote of ["'",String.fromCharCode(96)]){
+  const check=spec=>{f.source('core/store.mjs',fn+' /* gap */ ('+quote+spec+quote+');');return f.run()};
+  for(const variant of variants){
+   for(const path of [join(f.root,'sim','model.mjs'),join(f.root,'core','helper.test.mjs'),join(f.root,'..','outside.mjs')])
+    rejected(check(variant(pathToFileURL(path).href)+'?v=1'),/Forbidden production dependencies/);
+   const result=check(variant(pathToFileURL(join(f.root,'core','helper.mjs')).href)+'?v=1');assert.equal(result.status,0,result.stderr);
+  }
+  for(const spec of ['C:/sim/model.mjs','C:relative.mjs','z:/outside.mjs'])rejected(check(spec),/drive-qualified dependency literal/);
+  for(const spec of ['node:fs','./helper.mjs']){const result=check(spec);assert.equal(result.status,0,result.stderr)}
+ }
+});
