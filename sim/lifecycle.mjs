@@ -1,12 +1,15 @@
 function createLifecycle(){return {records:[],journal:[]}}
 const refId=x=>typeof x==='string'&&x.length>0;
+// A grant must be a list of strings, not a substring or caller-supplied includes method.
+const grantList=x=>Array.isArray(x)&&Array.prototype.every.call(x,refId);
+const hasGrant=(list,value)=>Array.prototype.includes.call(list,value);
 
 function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Number.isInteger(p.version)&&p.version>0&&["human","agent"].includes(p.kind)&&["windows","linux"].includes(p.os)&&typeof p.baseDigest==="string"&&p.baseDigest.length>0&&Array.isArray(p.roles)&&p.roles.every(x=>typeof x==="string")&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(p.minimum?.[k])&&Number.isFinite(p.maximum?.[k])&&p.minimum[k]>=0&&p.maximum[k]>=p.minimum[k])&&p.minimum.ram>0&&p.minimum.cpu>0&&p.minimum.disk>0}
 
 function onboard(s,r,p,auth){
  const deny=reason=>({ok:false,reason});
  if(!r||!r.id||!r.principal||!r.tenant||!r.workspace||!validProfile(p)||r.kind!==p.kind)return deny("invalid");
- if(auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("onboard")||!auth.profiles?.includes(p.id)||!p.roles.every(x=>auth.roles?.includes(x)))return deny("authorization");
+ if(auth?.verified!==true||auth.tenant!==r.tenant||!grantList(auth.actions)||!hasGrant(auth.actions,"onboard")||!grantList(auth.profiles)||!hasGrant(auth.profiles,p.id)||!grantList(auth.roles)||!p.roles.every(x=>hasGrant(auth.roles,x)))return deny("authorization");
  const existing=s.records.find(x=>x.id===r.id);
  if(existing)return existing.tenant===r.tenant&&existing.principal===r.principal&&existing.workspace===r.workspace&&existing.kind===r.kind&&existing.profile===p.id&&existing.profileVersion===p.version?{ok:true,replayed:true}:deny("request_conflict");
  if(s.records.some(x=>x.workspace===r.workspace||x.tenant===r.tenant&&x.principal===r.principal&&x.state!=="retired"))return deny("duplicate_identity_or_workspace");
@@ -22,7 +25,7 @@ function provision(s,id,e){
 
 function beginOffboard(s,id,req,auth){
  const r=s.records.find(x=>x.id===id);
- if(!r||!refId(req?.id)||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("offboard"))return false;
+ if(!r||!refId(req?.id)||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!grantList(auth.actions)||!hasGrant(auth.actions,"offboard"))return false;
  if(req.legalHold!==undefined&&typeof req.legalHold!=="boolean")return false;
  if(r.offboardId===req.id)return (r.state==="offboarding"||r.state==="retired")&&r.cloudDeadline===req.cloudDeadline&&r.legalHold===(req.legalHold===true);
  if(!["active","provisioning"].includes(r.state))return false;
@@ -122,6 +125,25 @@ function runLifecycleTests(){
     const prior=JSON.stringify(restored),step=phase==="provision"?"policy_applied":"sessions_terminated";
     check(phase+" duplicate proof after restore",!(phase==="provision"?provision:offboard)(restored,"r",{verified:true,tenant:"t",workspace:"w",generation:1,step,ref:"proof"})&&JSON.stringify(restored)===prior);
    }
+  }
+ }
+ // Verify malformed grant lists fail closed, including on existing requests.
+ {
+  for(const [field,token] of [["actions","onboard"],["profiles","p1"],["roles","office"]]){
+   const bad=[token,"prefix-"+token+"-suffix",{},42,null,undefined,[token,42],{includes:()=>true},Object.assign(["other"],{includes:()=>true})];
+   for(const [i,value] of bad.entries()){
+    const state=createLifecycle(),badAuth={...a,[field]:value};
+    check("malformed onboard grant "+field+" "+i,!onboard(state,r,p,badAuth).ok&&state.records.length===0&&state.journal.length===0);
+    onboard(state,r,p,a);const before=JSON.stringify(state);
+    check("malformed replay grant "+field+" "+i,!onboard(state,r,p,badAuth).ok&&JSON.stringify(state)===before);
+   }
+  }
+  for(const [i,actions] of ["offboard","prefix-offboard-suffix",{},42,null,undefined,["offboard",42],{includes:()=>true},Object.assign(["other"],{includes:()=>true})].entries()){
+   const state=createLifecycle();onboard(state,r,p,a);const before=JSON.stringify(state);
+   check("malformed offboard grant "+i,!beginOffboard(state,"r1",q,{...a,actions})&&JSON.stringify(state)===before);
+   check("valid offboard control "+i,beginOffboard(state,"r1",q,a));
+   const after=JSON.stringify(state);
+   check("malformed offboard replay "+i,!beginOffboard(state,"r1",q,{...a,actions})&&JSON.stringify(state)===after);
   }
  }
  const cleanup={authorized:true,tenant:"t1",workspace:"w1",generation:2,inventoryVerified:true,independentRequiredRecordsVerified:true,protectedArchiveVerified:true,now:200};
