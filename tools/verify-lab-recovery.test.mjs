@@ -82,3 +82,42 @@ syncBuiltinESMExports();
  assert.equal(result.stdout,'','partial timing data is not success evidence');
  assert.deepEqual(readdirSync(root),['stat-fault.mjs']);
 });
+
+test('reopen timing suppresses completed earlier measurements on later stat failure',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-late-stat-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'late-stat-fault.mjs');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename,dirname,join} from 'node:path';
+const stat=fs.statSync;
+let sawFirst=false;
+fs.statSync=function(path,...args){
+ const result=stat(path,...args);
+ if(typeof path==='string'&&basename(dirname(path)).startsWith('emergmesh-reopen-timing-')){
+  if(basename(path)==='pending-only-0.sqlite')sawFirst=result.isFile()&&result.size>0;
+  if(basename(path)==='pending-only-128.sqlite'){
+   const earlier=stat(join(dirname(path),'pending-only-0.sqlite'));
+   if(!sawFirst||!earlier.isFile()||earlier.size<=0||!result.isFile()||result.size<=0)
+    throw Error('expected two nonempty timing fixtures');
+   throw Error('synthetic late timing fixture stat failure');
+  }
+ }
+ return result;
+};
+syncBuiltinESMExports();
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,
+  fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url))],{
+  env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+ });
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.notEqual(result.status,0);
+ assert.match(result.stderr,/synthetic late timing fixture stat failure/);
+ assert.equal(result.stdout,'','earlier successful measurements are not complete evidence');
+ assert.deepEqual(readdirSync(root),['late-stat-fault.mjs']);
+});
