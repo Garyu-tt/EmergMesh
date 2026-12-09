@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 
 function runCommand(command,args,options={}){
  return spawnSync(command,args,{
@@ -24,7 +24,7 @@ function checkGit(){
  const version=checkCommand('git');
  if(!version.ok)return version;
  try{
-  const dir=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-'));
+  const dir=mkdtempSync(resolve(tmpdir(),'emergmesh-git-probe-'));
   try{
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
    const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
