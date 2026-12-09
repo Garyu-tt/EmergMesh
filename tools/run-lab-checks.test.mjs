@@ -242,3 +242,23 @@ test('invalid monotonic clock cannot produce successful acceptance evidence',()=
  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>({status:0}),log:()=>{},report:r=>{report=r}}),0);
  assert.deepEqual(report.stages.map(s=>s.durationMs),Array(7).fill(1));
 });
+
+test('monotonic clock cannot regress between otherwise valid gates',()=>{
+ for(let gate=1;gate<7;gate++)for(const delta of [0.25,1,100]){
+  const ticks=Array.from({length:14},(_,i)=>100+i*100);
+  ticks[gate*2]=ticks[gate*2-1]-delta;
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>{calls++;return {status:0}},
+   log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,gate);
+  assert.deepEqual(reports,[]);
+  assert.ok(errors.some(s=>s.includes('invalid monotonic clock')));
+ }
+ for(const ticks of [Array(14).fill(0),Array.from({length:14},(_,i)=>i/2)]){
+  const reports=[];
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>({status:0}),
+   log:()=>{},report:r=>reports.push(r)}),0);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].stages.length,7);
+ }
+});
