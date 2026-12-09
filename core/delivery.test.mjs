@@ -86,3 +86,32 @@ test('query-only delivery cannot claim, complete or replay and can retry after w
  assert.equal(calls,2);
  assert.deepEqual(db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(x=>[x.id,x.delivered]),[['first',1],['second',0]]);
 });
+
+test('invalid delivery parameters are rejected before query-only write acquisition',t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ let calls=0;
+ const check=()=>{calls++;return true};
+ const invalidConsumers=['','x'.repeat(129),'bad\0id','\ud800',null,123];
+ const invalidDigests=['a'.repeat(63),'a'.repeat(65),'A'.repeat(64),'g'.repeat(64),null,123];
+ for(const state of ['unclaimed','pending','completed']){
+  if(state==='pending')assert.deepEqual(reserveDelivery(db,check,event,consumer),{ok:true,state:'reserved'});
+  if(state==='completed')assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+  const before=snapshot(),count=calls;
+  db.exec('PRAGMA query_only=ON');
+  try{
+   for(const bad of invalidConsumers){
+    assert.deepEqual(reserveDelivery(db,check,event,bad),rejected);
+    assert.deepEqual(finishDelivery(db,check,event,bad,digest),rejected);
+   }
+   for(const bad of invalidDigests)assert.deepEqual(finishDelivery(db,check,event,consumer,bad),rejected);
+   assert.deepEqual(reserveDelivery(db,null,event,consumer),rejected);
+   assert.deepEqual(finishDelivery(db,null,event,consumer,digest),rejected);
+   assert.deepEqual(snapshot(),before);
+   assert.equal(calls,count);
+  }finally{db.exec('PRAGMA query_only=OFF')}
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+ assert.equal(calls,2);
+});
