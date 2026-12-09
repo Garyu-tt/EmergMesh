@@ -338,6 +338,33 @@ function runExitTests(){
  const chain=Array.from({length:4096},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
  const chainResult=recoveryOrder(chain.slice().reverse());
  check("deep recovery graph completes in dependency order",chainResult.ok&&chainResult.order.length===chain.length&&chainResult.order.every((id,i)=>id===String(i)));
+ // Exhaust 3-node directed multigraphs with 0, 1 or 2 copies of each edge.
+ // Independent oracle: scan prerequisite sets at each layer, never use edge counts.
+ const graphIds=["z","a","m"];
+ const oracle=graph=>{
+  const done=new Set(),order=[];
+  while(done.size<graph.length){
+   const ready=graph.filter(c=>!done.has(c.id)&&c.requires.every(d=>done.has(d))).map(c=>c.id).sort();
+   if(!ready.length)return {ok:false,reason:"dependency_cycle"};
+   for(const id of ready){done.add(id);order.push(id)}
+  }
+  return {ok:true,order};
+ };
+ for(let mask=0;mask<3**9;mask++){
+  let digits=mask;
+  const graph=graphIds.map(id=>{
+   const requires=[];
+   for(const dependency of graphIds){
+    const copies=digits%3;digits=Math.floor(digits/3);
+    for(let i=0;i<copies;i++)requires.push(dependency);
+   }
+   return Object.freeze({id,requires:Object.freeze(requires)});
+  });
+  const expected=JSON.stringify(oracle(graph));
+  if(JSON.stringify(recoveryOrder(Object.freeze(graph)))!==expected)throw Error("multigraph forward "+mask);
+  if(JSON.stringify(recoveryOrder(Object.freeze(graph.slice().reverse())))!==expected)throw Error("multigraph reversed "+mask);
+ }
+ check("all 19683 multigraphs match independent layer oracle in both inventory orders",true);
  return tests;
 }
 
