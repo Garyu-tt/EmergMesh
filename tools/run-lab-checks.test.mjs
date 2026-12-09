@@ -335,3 +335,28 @@ test('ordinary native failure diagnostics remain unchanged',()=>{
   assert.equal(errors[0],'FAILED: architecture ('+detail+')');
  }
 });
+
+test('nested failure diagnostics and thrown proxies cannot execute hooks or suppress reports',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected error hook')};
+ const revoked=()=>{const p=Proxy.revocable(Error('revoked'),{});p.revoke();return p.proxy};
+ const proxy=()=>new Proxy(Error('proxy'),{get:touch,getPrototypeOf:touch,getOwnPropertyDescriptor:touch});
+ const cases=[
+  [()=>({status:null,error:{get code(){return touch()},message:'own message'}}),false,'own message'],
+  [()=>({status:null,error:{get message(){return touch()}}}),false,'invalid failure detail'],
+  [()=>({status:null,error:Object.create({get code(){return touch()},get message(){return touch()}})}),false,'invalid failure detail'],
+  [()=>({status:null,error:proxy()}),false,'invalid failure detail'],
+  [()=>({status:null,error:revoked()}),false,'invalid failure detail'],
+  [proxy,true,'stage runner threw'],[revoked,true,'stage runner threw'],
+  [()=>Object.defineProperty(Error('own error'),'code',{get:touch}),true,'own error']
+ ];
+ for(let index=0;index<7;index++)for(const [make,throws,detail] of cases){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>{if(calls++!==index)return {status:0};const value=make();if(throws)throw value;return value;},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+detail+')'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));assert.equal(hooks,0);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
