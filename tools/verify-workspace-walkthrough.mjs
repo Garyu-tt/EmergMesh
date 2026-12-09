@@ -45,7 +45,12 @@ async function replayWorker(moduleUrl) {
  const fullGrants=kinds.map(kind=>({kind,workspaceId:'lab-red'}));
  const readGrants=[fullGrants[0],{kind:kinds[0],workspaceId:'lab-blue'}];
  let principal={id:'operator-red',tenant:'red',grants:readGrants};
- const gateway=openWorkspaceGateway('workspace.sqlite',{verifyPrincipal:ctx=>ctx===token?principal:undefined});
+ const throwingToken=Object.freeze({}), rejectingToken=Object.freeze({});
+ const gateway=openWorkspaceGateway('workspace.sqlite',{verifyPrincipal:ctx=>{
+  if(ctx===throwingToken)throw Error('synthetic verifier failure');
+  if(ctx===rejectingToken)return Promise.reject(Error('synthetic verifier rejection'));
+  return ctx===token?principal:undefined;
+ }});
  let evidence;
  try {
   const common={version:1,workspaceId:'lab-red'};
@@ -58,6 +63,20 @@ async function replayWorker(moduleUrl) {
   const current=await gateway.handle(token,{...common,kind:kinds[0]});
   assert.deepEqual(await gateway.handle(token,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[current.workspace]});
   principal={...principal,grants:fullGrants};
+  const wrongToken=Object.freeze({});
+  for(const request of [freezeRequest,thawRequest,{...common,kind:kinds[0]},{version:1,kind:'workspace.list'}]){
+   for(const credential of [wrongToken,throwingToken,rejectingToken]){
+    assert.deepEqual(await gateway.handle(credential,request),denied);
+   }
+  }
+  // A different actor in the same tenant has all grants but must not receive
+  // the original actor's historical results for these now-stale commands.
+  const authorized=principal;
+  principal={...authorized,id:'operator-red-other'};
+  assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
+  assert.deepEqual(await gateway.handle(token,freezeRequest),{ok:false,reason:'conflict'});
+  assert.deepEqual(await gateway.handle(token,thawRequest),{ok:false,reason:'conflict'});
+  principal=authorized;
   const freeze=await gateway.handle(token,freezeRequest);
   const thaw=await gateway.handle(token,thawRequest);
   assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
