@@ -121,7 +121,8 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
 test('CLI rejects nested duplicate keys but keeps separate object scopes',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-nested-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
- const file=join(dir,'gates.json');
+ const file=join(dir,'gates.json'), side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
  const base=JSON.stringify(record()).slice(0,-1);
  const fixtures=[
   [String.raw`{"items":[{"key":1},{"key":2}],"key":"a brace } and a quote \" and {"}`,true],
@@ -131,18 +132,25 @@ test('CLI rejects nested duplicate keys but keeps separate object scopes',t=>{
   [String.raw`{"key":{"other":1},"key":2}`,false],
   [String.raw`{"items":[{"\ud83d\ude00":1,"😀":2}]}`,false],
   [String.raw`{"items":[{"a\"b":1,"a\u0022b":2}]}`,false],
+  [String.raw`{"nested":{"__proto__":1,"\u005f_proto__":2}}`,false],
+  [String.raw`{"nested":{"":1,"":2}}`,false],
+  [String.raw`{"note":"{\"x\":1,\"x\":2}","rows":[{"x":1},{"x":2}]}`,true],
+  [String.raw`{"nested":{"é":1,"e\u0301":2,"😀":3,"a\"b":4}}`,true],
  ];
  for(const [diagnostics,pass] of fixtures){
   const source=base+',"diagnostics":'+diagnostics+'}\n';
   assert.doesNotThrow(()=>JSON.parse(source));
   writeFileSync(file,source);
-  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
-  assert.equal(result.status,pass?0:1,result.stderr);
-  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
-  else{
-   assert.equal(result.stdout,'');
-   assert.match(result.stderr,/duplicate report key/);
+  for(const args of [[],[side]]){
+   const result=spawnSync(process.execPath,[cli,file,...args],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,pass?0:1,result.stderr);
+   if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,...(args.length?{processExitVerified:true}:{})});
+   else{
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,/duplicate report key/);
+   }
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\r\n');
   }
-  assert.equal(readFileSync(file,'utf8'),source);
  }
 });
