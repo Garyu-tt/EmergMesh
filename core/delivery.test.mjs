@@ -159,3 +159,39 @@ for(const completed of [false,true]){
   assert.deepEqual(db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get(),Object.assign(Object.create(null),{consumer:'worker',receipt_digest:digest}));
  });
 }
+
+
+// A verifier must not acquire a second write transaction on the same connection.
+for(const completed of [false,true])for(const nested of ['reserve','finish']){
+ test(`reentrant ${nested} cannot change another tenant during ${completed?'replay':'completion'}`,t=>{
+  const db=fixture(t),other={id:'second',tenant:'t2',kind:'move',revision:2};
+  const consumer='worker',otherConsumer='other-worker',otherDigest='b'.repeat(64);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  if(nested==='finish')assert.deepEqual(reserveDelivery(db,verify,other,otherConsumer),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();let innerCalls=0,outerCalls=0;
+  const inner=()=>{innerCalls++;return true};
+  const attempt=()=>nested==='reserve'?reserveDelivery(db,inner,other,otherConsumer):finishDelivery(db,inner,other,otherConsumer,otherDigest);
+  const nestedError=/cannot start a transaction within a transaction/i;
+  assert.throws(()=>finishDelivery(db,()=>{outerCalls++;return attempt()},event,consumer,digest),nestedError);
+  assert.equal(outerCalls,1);assert.equal(innerCalls,0);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  // A caught BEGIN failure must not roll back the outer transaction either.
+  assert.deepEqual(finishDelivery(db,()=>{
+   outerCalls++;assert.throws(attempt,nestedError);
+   assert.equal(db.isTransaction,true);
+   assert.deepEqual(snapshot(),before);
+   return true;
+  },event,consumer,digest),{ok:true,replayed:completed});
+  assert.equal(outerCalls,2);assert.equal(innerCalls,0);
+  assert.equal(db.isTransaction,false);
+  const after=snapshot();
+  assert.deepEqual(after[0][1],before[0][1]);
+  assert.deepEqual(after[1].filter(r=>r.id===other.id),before[1].filter(r=>r.id===other.id));
+  if(nested==='reserve')assert.deepEqual(reserveDelivery(db,verify,other,otherConsumer),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,other,otherConsumer,otherDigest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ });
+}
