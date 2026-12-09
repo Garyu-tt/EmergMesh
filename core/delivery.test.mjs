@@ -59,3 +59,30 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('query-only delivery cannot claim, complete or replay and can retry after writes are enabled',t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ let calls=0;
+ const check=()=>{calls++;return true};
+ function blocked(action){
+  const before=snapshot(),count=calls;
+  db.exec('PRAGMA query_only=ON');
+  try{
+   assert.throws(action,e=>e.code==='ERR_SQLITE_ERROR'&&(e.errcode&255)===8);
+   assert.deepEqual(snapshot(),before);
+   assert.equal(calls,count);
+  }finally{db.exec('PRAGMA query_only=OFF')}
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ blocked(()=>reserveDelivery(db,check,event,consumer));
+ assert.deepEqual(reserveDelivery(db,check,event,consumer),{ok:true,state:'reserved'});
+ blocked(()=>reserveDelivery(db,check,event,consumer));
+ blocked(()=>finishDelivery(db,check,event,consumer,digest));
+ assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+ blocked(()=>reserveDelivery(db,check,event,consumer));
+ blocked(()=>finishDelivery(db,check,event,consumer,digest));
+ assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+ assert.equal(calls,2);
+ assert.deepEqual(db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(x=>[x.id,x.delivered]),[['first',1],['second',0]]);
+});
