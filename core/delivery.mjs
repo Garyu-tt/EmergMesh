@@ -43,8 +43,16 @@ export function reserveDelivery(db,verify,event,consumer){
  return write(db,()=>{
   const e=eventRow(db,snapshot);
   if(!e)return rejected();
-  if(e.delivered===1)return {ok:true,state:'delivered'};
-  if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
+  const existing=claimRow(db,e.id);
+  if(e.delivered!==0&&e.delivered!==1)throw Error('outbox_receipt_invariant');
+  if(e.delivered===1){
+   if(!existing||existing.receipt_digest===null)throw Error('outbox_receipt_invariant');
+   return {ok:true,state:'delivered'};
+  }
+  if(existing){
+   if(existing.receipt_digest!==null)throw Error('outbox_receipt_invariant');
+   return {ok:true,state:'reconcile'};
+  }
   if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
    throw Error('outbox_receipt_invariant');
   const stored=eventRow(db,snapshot);

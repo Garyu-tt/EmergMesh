@@ -364,3 +364,22 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+for(const [flag,receipt] of [[1,'missing'],[1,'pending'],[0,'complete'],[2,'missing'],[-1,'pending']]){
+ test(`reservation refuses contradictory persisted state ${flag}/${receipt}`,t=>{
+  const db=fixture(t);
+  db.prepare('UPDATE outbox SET delivered=? WHERE id=?').run(flag,event.id);
+  if(receipt!=='missing')db.prepare('INSERT INTO delivery_receipts VALUES (?,?,?)').run(event.id,'worker',receipt==='complete'?digest:null);
+  const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  assert.throws(()=>reserveDelivery(db,()=>{throw Error('unexpected verifier')},event,'worker'),/outbox_receipt_invariant/);
+  assert.deepEqual(rows(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec("DELETE FROM delivery_receipts WHERE id='first'; UPDATE outbox SET delivered=0 WHERE id='first'");
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,'other'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(reserveDelivery(db,verify,event,'other'),{ok:true,state:'delivered'});
+  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ });
+}
