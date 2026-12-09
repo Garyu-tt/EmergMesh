@@ -10,6 +10,13 @@ function isRecordList(items){
  return true;
 }
 
+// Do not let a collection's own filter or species select the authority record.
+function matchingRecords(items,predicate){
+ const matches=[];
+ for(let i=0;i<items.length;i++)if(predicate(items[i]))matches.push(items[i]);
+ return matches;
+}
+
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
  if(s===null||typeof s!=="object"||Array.isArray(s))return no("invalid_local_state");
@@ -17,12 +24,12 @@ function localAction(s,req){
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  if(typeof req.vm!=="string"||!req.vm||!Number.isSafeInteger(req.epoch)||req.epoch<0||typeof s.node!=="string"||!s.node)return no("ownership");
  if(!isRecordList(s.workspaces)||!isRecordList(s.journal))return no("invalid_local_state");
- const matches=s.workspaces.filter(w=>w.id===req.vm);
+ const matches=matchingRecords(s.workspaces,w=>w.id===req.vm);
  if(matches.length!==1)return no("ownership");
  const w=matches[0];
  if(w.owner!==s.node||w.epoch!==req.epoch)return no("ownership");
  if(!["inspect","stop","restart","start"].includes(req.action))return no("global_or_unsupported");
- const receipts=s.journal.filter(x=>x.id===req.operationId);
+ const receipts=matchingRecords(s.journal,x=>x.id===req.operationId);
  if(receipts.length>1)return no("operation_id_conflict");
  const prev=receipts[0];
  if(prev)return prev.vm===req.vm&&prev.epoch===req.epoch&&prev.action===req.action?{ok:true,replayed:true}:no("operation_id_conflict");
@@ -158,6 +165,21 @@ function runAutonomyTests(){
   const state=localState(),before=JSON.stringify(state),result=localAction(state,bad);
   check("invalid top-level request refused",!result.ok&&result.reason==="local_auth_or_core"&&JSON.stringify(state)===before);
  }
+ // Own filter overrides must not fabricate a workspace or receipt, or hide duplicates.
+ for(const field of ["workspaces","journal"]){
+  for(const duplicate of [false,true]){
+   const state=localState();
+   if(field==="journal")localAction(state,r);
+   if(duplicate)state[field].push({...state[field][0]});
+   let calls=0;
+   state[field].filter=()=>{calls++;return [state[field][0]]};
+   const before=JSON.stringify(state),result=localAction(state,r);
+   check("collection filter cannot select authority / "+field+" / "+duplicate,calls===0&&(duplicate?!result.ok&&JSON.stringify(state)===before:result.ok&&(field==="journal"?result.replayed===true&&JSON.stringify(state)===before:state.journal.length===1)));
+  }
+ }
+ const hidden=localState();let calls=0;
+ hidden.workspaces.filter=()=>{calls++;throw Error("unexpected collection filter")};
+ check("throwing collection filter is not executed",localAction(hidden,r).ok&&calls===0);
  return tests;
 }
 
