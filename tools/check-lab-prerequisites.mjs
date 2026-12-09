@@ -11,8 +11,8 @@ function runCommand(command,args,options={}){
 function failureReason(result){
  return result.error?.code??(result.signal?'signal-'+result.signal:'exit-'+result.status);
 }
-function checkCommand(command){
- const result=runCommand(command,['--version']);
+function checkCommand(command,options={}){
+ const result=runCommand(command,['--version'],options);
  if(result.error||result.status!==0)return {ok:false,reason:failureReason(result)};
  const version=result.stdout.trim().split(/\r?\n/)[0];
  return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
@@ -21,13 +21,14 @@ function checkCommand(command){
 // The candidate roundtrip gate uses both Git object formats. A version string
 // alone cannot establish that a locally installed Git supports SHA-256.
 function checkGit(){
- const version=checkCommand('git');
- if(!version.ok)return version;
+ let version;
  try{
   const dir=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-'));
   try{
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
    const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
+   version=checkCommand('git',options);
+   if(!version.ok)return version;
    const fail=reason=>({...version,ok:false,reason});
    const init=runCommand('git',['init','--bare','--object-format=sha256','--template=','.'],options);
    if(init.error||init.status!==0)return fail('sha256-init-'+failureReason(init));
