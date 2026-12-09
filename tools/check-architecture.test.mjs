@@ -270,3 +270,20 @@ test('scans parenthesized literal dependency arguments with lexical gaps',t=>{
   }
  }
 });
+
+test('combines parenthesized literals, all line-comment terminators and normalized file URLs',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('core/helper.test.mjs');f.source('sim/model.mjs');
+ for(const newline of ['\n','\r','\r\n','\u2028','\u2029'])
+ for(const fn of ['import','require'])for(const quote of ["'",'"',String.fromCharCode(96)]){
+  const gap=' // gap'+newline+' /* next */ ';
+  const check=path=>{
+   const spec=pathToFileURL(path).href.replace('file:','fi\tle:')+'?v=1#x';
+   f.source('core/store.mjs',fn+gap+'('+gap+'('+gap+quote+spec+quote+'))'+';');
+   return f.run();
+  };
+  for(const path of [join(f.root,'sim','model.mjs'),join(f.root,'core','helper.test.mjs'),join(f.root,'..','outside.mjs')])
+   rejected(check(path),/Forbidden production dependencies/);
+  const result=check(join(f.root,'core','helper.mjs'));assert.equal(result.status,0,result.stderr);
+ }
+});
