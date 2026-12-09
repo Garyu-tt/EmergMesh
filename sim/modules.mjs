@@ -4,6 +4,20 @@ function validManifest(m){
  return !!m&&typeof m.id==="string"&&/^[a-z][a-z0-9.-]{0,80}$/.test(m.id)&&Number.isSafeInteger(m.version)&&m.version>0&&Number.isSafeInteger(m.api)&&m.api>0&&typeof m.digest==="string"&&/^sha256:[a-f0-9]{64}$/.test(m.digest)&&Array.isArray(m.provides)&&m.provides.length>0&&Array.isArray(m.requires)&&Array.isArray(m.permissions)&&[...m.provides,...m.requires,...m.permissions].every(x=>typeof x==="string"&&x.length>0)&&new Set(m.provides).size===m.provides.length&&!m.requires.some(x=>m.provides.includes(x));
 }
 
+// Require a bootstrap order for the prospective active set. Alternative
+// providers are allowed; a dependency cannot be satisfied by a cycle alone.
+function bootstrappable(modules){
+ const pending=new Set(modules),provided=new Set();
+ let progress=true;
+ while(progress&&pending.size){
+  progress=false;
+  for(const m of pending)if(m.requires.every(c=>provided.has(c))){
+   pending.delete(m);for(const c of m.provides)provided.add(c);progress=true;
+  }
+ }
+ return pending.size===0;
+}
+
 function planInstall(s,m,policy,e){
  const deny=reason=>({ok:false,reason});
  if(!validManifest(m)||!policy||!e)return deny("invalid");
@@ -20,6 +34,7 @@ function planInstall(s,m,policy,e){
  if(prior.length&&(e.backupVerified!==true||e.rollbackVerified!==true))return deny("recovery_gate");
  const replacedCapabilities=prior.flatMap(x=>x.provides).filter(x=>!m.provides.includes(x)&&!providers.has(x));
  if(s.modules.some(x=>x.id!==m.id&&x.state==="active"&&x.requires.some(c=>replacedCapabilities.includes(c))))return deny("dependent_capability");
+ if(!bootstrappable([...s.modules.filter(x=>x.state==="active"&&x.id!==m.id),m]))return deny("cyclic_dependency");
  return {ok:true};
 }
 
@@ -35,6 +50,7 @@ function activate(s,id,version,e){
  const providers=new Set(s.modules.filter(x=>x.state==="active"&&x.id!==id).flatMap(x=>x.provides));if(!m.requires.every(c=>providers.has(c)))return false;
  const prior=s.modules.find(x=>x.id===id&&x.state==="active");
  if(prior&&s.modules.some(x=>x.id!==id&&x.state==="active"&&x.requires.some(c=>prior.provides.includes(c)&&!m.provides.includes(c)&&!providers.has(c))))return false;
+ if(!bootstrappable([...s.modules.filter(x=>x.state==="active"&&x.id!==id),m]))return false;
  if(prior)prior.state="previous";m.state="active";s.journal.push({event:"active",id,version});return true;
 }
 
@@ -43,6 +59,7 @@ function rollback(s,id,e){
  const prior=s.modules.filter(x=>x.id===id&&x.state==="previous").sort((a,b)=>b.version-a.version)[0];
  if(!cur||!prior||e?.approved!==true||e.previousArtifactVerified!==true||e.stateRestored!==true||e.activeOperationsSafe!==true||e.policyRechecked!==true)return false;
  const others=s.modules.filter(x=>x.state==="active"&&x.id!==id),providers=new Set(others.flatMap(x=>x.provides));if(!prior.requires.every(c=>providers.has(c))||others.some(x=>x.requires.some(c=>cur.provides.includes(c)&&!prior.provides.includes(c)&&!providers.has(c))))return false;
+ if(!bootstrappable([...others,prior]))return false;
  // A staged upgrade was proved against the pre-rollback active release.
  for(const pending of s.modules)if(pending.id===id&&pending.state==="staged")pending.state="retired";
  cur.state="failed";prior.state="active";s.journal.push({event:"rollback",id,version:prior.version});return true;
@@ -51,6 +68,7 @@ function rollback(s,id,e){
 function remove(s,id,e){
  const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m||e?.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
  const rest=s.modules.filter(x=>x.id!==id&&x.state==="active"),caps=new Set(rest.flatMap(x=>x.provides));if(rest.some(x=>x.requires.some(c=>!caps.has(c))))return false;
+ if(!bootstrappable(rest))return false;
  for(const prior of s.modules)if(prior.id===id&&(prior.state==="previous"||prior.state==="staged"))prior.state="retired";
  m.state="retired";s.journal.push({event:"retired",id,version:m.version});return true;
 }
@@ -117,7 +135,7 @@ function runModuleTests(){
  check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
- tests.push(...pendingRollbackTests());
+ tests.push(...pendingRollbackTests(),...bootstrapTests());
  return tests;
 }
 
@@ -137,6 +155,27 @@ function pendingRollbackTests(){const s=createRegistry(),tests=[],check=(n,b)=>{
  check("unrelated stage preserved",activate(s,other.id,1,a));
  check("fresh recovery required",!stage(s,{...m,version:3},p,{...e,backupVerified:false}).ok);
  check("fresh stage allowed",stage(s,{...m,version:3},p,e).ok&&activate(s,m.id,3,a));
+ return tests;
+}
+
+function bootstrapTests(){
+ const s=createRegistry(),tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
+ const digest="sha256:"+"a".repeat(64),m={id:"alpha",version:1,api:1,digest,provides:["a"],requires:[],permissions:[]},b={...m,id:"beta",provides:["b"],requires:["a"]},c={...m,id:"anchor",provides:["a","b"]};
+ const p={apiVersions:[1],allowedPermissions:[]},e={signatureVerified:true,digestVerified:true,metadataFresh:true,publisherApproved:true,artifactDigest:digest,backupVerified:true,rollbackVerified:true},a={approved:true,digest,healthVerified:true,canaryVerified:true,policyRechecked:true,dependenciesRechecked:true,activeOperationsSafe:true},x={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true},r={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true};
+ const install=(v)=>stage(s,v,p,e).ok&&activate(s,v.id,v.version,a);
+ check("bootstrap alpha",install(m));check("bootstrap beta",install(b));
+ const candidate={...m,version:2,requires:["b"]};
+ let before=JSON.stringify(s);
+ check("cycle rejected at stage",stage(s,candidate,p,e).reason==="cyclic_dependency"&&JSON.stringify(s)===before);
+ check("alternative provider installed",install(c));check("candidate staged with independent root",stage(s,candidate,p,e).ok);
+ check("root removed before activation",remove(s,c.id,x));before=JSON.stringify(s);
+ check("cycle rechecked at activation",!activate(s,m.id,2,a)&&JSON.stringify(s)===before);
+ check("root restored",install(c));check("cycle broken by alternative",activate(s,m.id,2,a));before=JSON.stringify(s);
+ check("root removal would create cycle",!remove(s,c.id,x)&&JSON.stringify(s)===before);
+ check("upgrade to independent release",install({...m,version:3}));
+ check("root removal now safe",remove(s,c.id,x));before=JSON.stringify(s);
+ check("rollback to cycle rejected",!rollback(s,m.id,r)&&JSON.stringify(s)===before);
+ check("restore independent root",install(c));check("rollback with root succeeds",rollback(s,m.id,r));
  return tests;
 }
 
