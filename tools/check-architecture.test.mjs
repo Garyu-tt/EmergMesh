@@ -231,3 +231,23 @@ test('checks file URLs with leading ASCII whitespace or tabs in the scheme',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('file URL resolution rejects malformed paths and scopes same-scheme relative URLs',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('core/helper.test.mjs');f.source('sim/model.mjs');
+ const url=pathToFileURL(join(f.root,'core','helper.mjs')).href;
+ const local=url.replace('file:///','file://localhost/');
+ for(const spec of [url.replace('helper.mjs','%ZZ.mjs'),url.replace('helper.mjs','a%2fb.mjs'),
+  url.replace('helper.mjs','%C0%AF.mjs'),'file://[bad','file:../sim/model.mjs',
+  'file:./helper.test.mjs',pathToFileURL(join(f.root,'sim','model.mjs')).href.replace('file:///','file://localhost/')]){
+  f.source('core/store.mjs',`import '${spec}';`);
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',"import './helper.mjs';");
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+ }
+ for(const spec of [url,local,'file:./helper.mjs','FILE:./helper.mjs']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/2 production source files checked/);
+ }
+});
