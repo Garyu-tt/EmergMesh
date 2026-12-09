@@ -82,3 +82,27 @@ test('reservation never invokes the receipt verifier in any durable state',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reservation and completion refuse absent claims and invalid verifier before side effects',t=>{
+ const db=fixture(t);
+ let calls=0;
+ const forbidden=()=>{calls++;throw Error('unexpected verification')};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const missing={...event,id:'absent'};
+ for(const phase of ['initial','reserved','delivered']){
+  const before=snapshot();
+  assert.deepEqual(reserveDelivery(db,forbidden,missing,'worker'),rejected);
+  assert.deepEqual(finishDelivery(db,forbidden,missing,'worker',digest),rejected);
+  assert.deepEqual(finishDelivery(db,forbidden,event,'other',digest),rejected);
+  if(phase==='initial')assert.deepEqual(finishDelivery(db,forbidden,event,'worker',digest),rejected);
+  for(const invalid of [null,false,{},'verify']){
+   assert.deepEqual(reserveDelivery(db,invalid,event,'worker'),rejected);
+   assert.deepEqual(finishDelivery(db,invalid,event,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+  assert.equal(calls,0);
+  assert.equal(db.isTransaction,false);
+  if(phase==='initial')assert.deepEqual(reserveDelivery(db,forbidden,event,'worker'),{ok:true,state:'reserved'});
+  if(phase==='reserved')assert.deepEqual(finishDelivery(db,()=>true,event,'worker',digest),{ok:true,replayed:false});
+ }
+});
