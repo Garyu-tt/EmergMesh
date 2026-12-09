@@ -85,3 +85,32 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
 });
+
+test('non-Error verifier throws preserve identity and roll back actual writes',t=>{
+ const db=fixture(t),consumer='worker';
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const failures=[undefined,null,false,0,-0,NaN,'failure',Symbol('failure'),revoked.proxy];
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  if(replayed)assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const before=snapshot();
+  for(const failure of failures){
+   let caught=false,calls=0;
+   try{
+    finishDelivery(db,()=>{
+     calls++;
+     assert.equal(db.isTransaction,true);
+     assert.equal(db.prepare("UPDATE outbox SET delivered=1 WHERE id='second'").run().changes,1);
+     assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,1);
+     throw failure;
+    },event,consumer,digest);
+   }catch(e){caught=true;assert.equal(Object.is(e,failure),true);}
+   assert.equal(caught,true);
+   assert.equal(calls,1);
+   assert.equal(db.isTransaction,false);
+   assert.deepEqual(snapshot(),before);
+  }
+ }
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+});
