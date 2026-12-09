@@ -34,7 +34,9 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   const started=now();
   let result;
   try{result=runStage([...args],results[index].timeoutMs)}
-  catch(cause){result={status:null,error: cause instanceof Error?cause:Error('gate launch threw a non-Error value')}}
+  // Thrown values may be revoked proxies or expose throwing accessors.
+  // Do not inspect them; only returned spawn errors can report a timeout.
+  catch{result={status:null,error:Error('gate launch threw')}}
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
