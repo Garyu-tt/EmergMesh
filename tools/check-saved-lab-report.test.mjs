@@ -146,3 +146,30 @@ test('CLI rejects nested duplicate keys but keeps separate object scopes',t=>{
   assert.equal(readFileSync(file,'utf8'),source);
  }
 });
+
+test('CLI tracks duplicate keys through deep mixed diagnostic containers',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-deep-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const base=JSON.stringify(record()).slice(0,-1);
+ const depth=1500,open='{"k":['.repeat(depth),close=']}'.repeat(depth);
+ const fixtures=[
+  [open+'{"k":1}'+close,true],
+  [open+'{"k":1,"\\u006b":2}'+close,false],
+  ['{"k":'+open+'{"k":1}'+close+',"k":2}',false],
+  ['{"k":'+open+'{"k":1}'+close+',"other":{"k":2}}',true],
+ ];
+ writeFileSync(side,'0\r\n');
+ for(const [diagnostics,pass] of fixtures){
+  const source=base+',"diagnostics":'+diagnostics+'}\n';
+  assert.ok(Buffer.byteLength(source)<=16_384);
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+  assert.deepEqual(readFileSync(file),Buffer.from(source));
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
