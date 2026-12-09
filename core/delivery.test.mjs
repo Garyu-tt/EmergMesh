@@ -59,3 +59,27 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+for(const mode of ['ABORT','IGNORE'])test('reservation rolls back when receipt INSERT uses RAISE('+mode+')',t=>{
+ const db=new DatabaseSync(':memory:');
+ t.after(()=>db.close());
+ db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY,tenant TEXT NOT NULL,kind TEXT NOT NULL,revision INTEGER NOT NULL UNIQUE,delivered INTEGER NOT NULL DEFAULT 0)');
+ db.exec(deliverySql);
+ db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+ const first={id:'first',tenant:'t1',kind:'move',revision:1};
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const verify=()=>true,consumer='worker',digest='a'.repeat(64);
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();
+ const raise=mode==='ABORT'?"RAISE(ABORT,'injected receipt failure')":"RAISE(IGNORE)";
+ db.exec("CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN SELECT "+raise+'; END');
+ assert.throws(()=>reserveDelivery(db,verify,first,consumer),mode==='ABORT'?/injected receipt failure/:/outbox_receipt_invariant/);
+ assert.deepEqual(snapshot(),before);
+ db.exec('DROP TRIGGER fail_receipt');
+ assert.deepEqual(reserveDelivery(db,verify,first,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,first,consumer),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,first,consumer,digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,first,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot().map(rows=>rows.filter(row=>row.id==='second')),before.map(rows=>rows.filter(row=>row.id==='second')));
+});
