@@ -175,3 +175,39 @@ test('preflight refuses Git readiness when probe cleanup reports failure on Linu
  assert.deepEqual(readdirSync(scratch),[]);
  for(const key of ['node','sqlite','tar'])assert.equal(checks[key].ok,true);
 });
+
+test('preflight refuses Git readiness when cleanup leaves a probe behind and permits retry on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-cleanup-residue-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const preload=join(root,'cleanup.cjs');
+ writeFileSync(preload,`
+  const fs=require('node:fs'),path=require('node:path');
+  const remove=fs.rmSync;
+  fs.rmSync=function(p,...args){
+   if(typeof p==='string'&&path.dirname(p)===${JSON.stringify(scratch)}&&path.basename(p).startsWith('emergmesh-git-probe-')){
+    throw Object.assign(new Error('injected cleanup refusal'),{code:'EACCES'});
+   }
+   return remove.call(this,p,...args);
+  };
+  require('node:module').syncBuiltinESMExports();
+ `);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ assert.equal(control.git.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ const checks=report(run([],{...env,NODE_OPTIONS:`--require=${JSON.stringify(preload)}`}),1);
+ assert.deepEqual(checks.git,{...control.git,ok:false,reason:'sha256-probe-EACCES'});
+ for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+ const residue=readdirSync(scratch);
+ assert.equal(residue.length,1);
+ assert.match(residue[0],/^emergmesh-git-probe-/);
+ assert.equal(existsSync(join(scratch,residue[0],'HEAD')),true);
+ // A fresh probe must not reuse or remove a previous failed probe.
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),residue);
+ assert.equal(existsSync(join(scratch,residue[0],'HEAD')),true);
+ rmSync(join(scratch,residue[0]),{recursive:true,force:true});
+ assert.deepEqual(readdirSync(scratch),[]);
+});
