@@ -132,3 +132,16 @@ test('checks plain template literal imports and requires in the static tripwire'
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('literal call dependencies remain checked across comments',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const fn of ['import','require'])for(const quote of ["'",'"',String.fromCharCode(96)])
+ for(const [before,after] of [['/**/',' '],[' ','/* a ** b */'],['// before\r\n','// after\n'],['/* one */ /* two */','// after\u2028']]){
+  for(const [spec,allowed] of [['../sim/model.mjs',false],['./helper.mjs',true]]){
+   f.source('core/store.mjs',fn+before+'('+after+quote+spec+quote+');');
+   const result=f.run();
+   if(allowed){assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/)}
+   else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+});
