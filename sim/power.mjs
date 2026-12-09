@@ -15,7 +15,20 @@ function listHas(values,expected){
 
 function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],owner:"n1",epoch:1,mode:"pinned",exclusive:true,status:"running"},{id:"w2",tenant:"t2",assigned:["u2"],owner:"n2",epoch:1,mode:"movable",exclusive:true,status:"running"}],requests:[]}}
 
+// Authorization evidence must be own inert data; never execute caller hooks.
+function subjectSnapshot(subject){
+ if(!subject||typeof subject!=="object"||isProxy(subject))return null;
+ const snapshot=Object.create(null);
+ for(const key of ["valid","id","tenant","capabilities"]){
+  const d=Object.getOwnPropertyDescriptor(subject,key);
+  if(!d||!Object.hasOwn(d,"value"))return null;
+  snapshot[key]=d.value;
+ }
+ return snapshot;
+}
+
 function requestPower(s,subject,r,env){
+ subject=subjectSnapshot(subject);
  const deny=reason=>({ok:false,reason});
  if(subject?.valid!==true||typeof subject.id!=="string"||!subject.id||typeof subject.tenant!=="string"||!subject.tenant||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.workspace!=="string"||!r.workspace||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
  const workspaces=s.workspaces.filter(w=>w.id===r.workspace);
@@ -348,6 +361,37 @@ function runPowerTests(){
   check("invalid principal refused",requestPower(state,{...u,id:value},req,e).reason==="invalid_request"&&state.requests.length===0);
  }
  check("valid identity remains accepted",requestPower(powerState(),u,r,e).status==="queued");
+
+ // Matching inherited or executable subject evidence cannot authorize or replay.
+ for(const key of ["valid","id","tenant","capabilities"]){
+  for(const mode of ["inherited","getter","hiddenGetter"]){
+   for(const replay of [false,true]){
+    const state=powerState();
+    if(replay)check("subject fixture admitted",requestPower(state,u,r,e).status==="queued");
+    const actor={...u};
+    delete actor[key];
+    let calls=0;
+    if(mode==="inherited")Object.setPrototypeOf(actor,{[key]:u[key]});
+    else Object.defineProperty(actor,key,{enumerable:mode==="getter",get(){calls++;return u[key]}});
+    const before=JSON.stringify(state);
+    check("non-own or executable subject refused "+key+mode,requestPower(state,actor,r,e).reason==="invalid_request"&&calls===0&&JSON.stringify(state)===before);
+    const retry=requestPower(state,u,r,e);
+    check("valid subject retry",replay?retry.replayed===true:retry.status==="queued");
+   }
+  }
+ }
+ for(const replay of [false,true]){
+  const state=powerState();
+  if(replay)check("proxy fixture admitted",requestPower(state,u,r,e).status==="queued");
+  let calls=0;
+  const actor=new Proxy(u,{get(){calls++;throw Error("subject get")},getOwnPropertyDescriptor(){calls++;throw Error("subject descriptor")}});
+  const revoked=Proxy.revocable(u,{});revoked.revoke();
+  const before=JSON.stringify(state);
+  for(const bad of [actor,revoked.proxy])
+   check("proxy subject refused",requestPower(state,bad,r,e).reason==="invalid_request"&&calls===0&&JSON.stringify(state)===before);
+  const retry=requestPower(state,u,r,e);
+  check("valid retry after proxy refusal",replay?retry.replayed===true:retry.status==="queued");
+ }
  return tests;
 }
 
