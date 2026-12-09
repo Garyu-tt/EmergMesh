@@ -85,3 +85,48 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
 });
+
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+// Contract: failed verification is not durable in WAL; a fresh connection
+// may retry with the original receipt owner, including after completion.
+test('verifier rollback survives closing and reopening a WAL database',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'delivery-cold-'));
+ const path=join(dir,'journal.sqlite');
+ const event={id:'first',tenant:'t1',kind:'move',revision:1};
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ const digest='a'.repeat(64), verify=()=>true;
+ const failure=new Error('synthetic verifier failure');
+ let db;
+ const open=()=>{db=new DatabaseSync(path);db.exec('PRAGMA foreign_keys=ON')};
+ const close=()=>{db.close();db=undefined};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ try{
+  open();assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY,tenant TEXT NOT NULL,kind TEXT NOT NULL,revision INTEGER NOT NULL UNIQUE,delivered INTEGER NOT NULL DEFAULT 0);');
+  db.exec(deliverySql);
+  db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  for(const replayed of [false,true]){
+   const before=snapshot();let calls=0;
+   assert.throws(()=>finishDelivery(db,e=>{
+    calls++;assert.deepEqual(e,{...event,consumer:'worker',digest});
+    // A real write on the same connection must be rolled back, not committed.
+    db.prepare('UPDATE outbox SET delivered=1 WHERE id=?').run(other.id);
+    assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(other.id).delivered,1);
+    throw failure;
+   },event,'worker',digest),e=>e===failure);
+   assert.equal(calls,1);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+   close();open();assert.deepEqual(snapshot(),before);
+   let retries=0;
+   assert.deepEqual(finishDelivery(db,e=>{retries++;assert.deepEqual(e,{...event,consumer:'worker',digest});return true},event,'worker',digest),{ok:true,replayed});
+   assert.equal(retries,1);
+   before[0][0].delivered=1;before[1][0].receipt_digest=digest;
+   close();open();assert.deepEqual(snapshot(),before);
+  }
+ }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true})}
+});
