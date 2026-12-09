@@ -46,7 +46,7 @@ function rollback(s,id,e){
 function remove(s,id,e){
  const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m||e?.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
  const rest=s.modules.filter(x=>x.id!==id&&x.state==="active"),caps=new Set(rest.flatMap(x=>x.provides));if(rest.some(x=>x.requires.some(c=>!caps.has(c))))return false;
- for(const prior of s.modules)if(prior.id===id&&prior.state==="previous")prior.state="retired";
+ for(const prior of s.modules)if(prior.id===id&&(prior.state==="previous"||prior.state==="staged"))prior.state="retired";
  m.state="retired";s.journal.push({event:"retired",id,version:m.version});return true;
 }
 
@@ -88,6 +88,19 @@ function runModuleTests(){
  check("rollback cannot cross verified removal",!rollback(fresh,m.id,rollbackProof)&&JSON.stringify(fresh)===snapshot);
  check("new upgrade",stage(fresh,{...m,version:4},p,e).ok&&activate(fresh,m.id,4,a));
  check("rollback within new lifecycle",rollback(fresh,m.id,rollbackProof)&&fresh.modules.find(x=>x.state==="active").version===3);
+
+ const pending=createRegistry();
+ check("install before pending upgrade",stage(pending,m,p,e).ok&&activate(pending,m.id,1,a));
+ check("stage pending upgrade",stage(pending,{...m,version:2},p,e).ok);
+ const unrelated={...m,id:"unrelated",provides:["other"]};
+ check("unrelated stage",stage(pending,unrelated,p,e).ok);
+ const pendingBefore=JSON.stringify(pending);
+ check("denied removal preserves pending stage",!remove(pending,m.id,{...exitProof,approved:false})&&JSON.stringify(pending)===pendingBefore);
+ check("verified removal retires pending upgrade",remove(pending,m.id,exitProof)&&pending.modules.filter(x=>x.id===m.id).every(x=>x.state==="retired"));
+ const removedBefore=JSON.stringify(pending);
+ check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
+ check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
+ check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
  return tests;
 }
 
