@@ -13,7 +13,7 @@ const fakeTar=`
  assert.equal(process.env.TAR_OPTIONS,undefined);
  if(args[0]==='--version')console.log('synthetic tar version');
  else if(args[0]==='-cf')fs.copyFileSync(path.join(args[3],args[4]),args[1]);
- else if(args[0]==='-xf')fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'));
+ else if(args[0]==='-xf'){fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'));}
  else process.exitCode=2;
 `;
 
