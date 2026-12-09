@@ -115,3 +115,49 @@ syncBuiltinESMExports();
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
 });
+
+test('walkthrough suppresses evidence and removes its fixture on journal failure',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-walkthrough-journal-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'journal-fault.mjs');
+ // Identify the independent journal reader by its first query, rather than
+ // failing arbitrary connections used by the gateway. Close the real reader
+ // before injecting the close error, so cleanup is portable to Windows.
+ writeFileSync(preload,`
+import {DatabaseSync} from 'node:sqlite';
+const prepare=DatabaseSync.prototype.prepare;
+const close=DatabaseSync.prototype.close;
+const journal=new WeakSet();
+DatabaseSync.prototype.prepare=function(sql){
+ if(sql==='SELECT id,tenant,actor,kind,revision FROM operations ORDER BY revision'){
+  journal.add(this);
+  if(process.env.EMERGMESH_TEST_JOURNAL_FAULT==='read') throw Error('synthetic walkthrough journal read failure');
+ }
+ return prepare.call(this,sql);
+};
+DatabaseSync.prototype.close=function(){
+ const result=close.call(this);
+ if(journal.has(this)&&process.env.EMERGMESH_TEST_JOURNAL_FAULT==='close') throw Error('synthetic walkthrough journal close failure');
+ return result;
+};
+`);
+ const entry=fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url));
+ for(const phase of ['', 'read','close']){
+  const env={...process.env,TMPDIR:root,TMP:root,TEMP:root,EMERGMESH_TEST_JOURNAL_FAULT:phase};
+  delete env.NODE_TEST_CONTEXT;
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,entry],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.deepEqual(readdirSync(root),['journal-fault.mjs']);
+  if(phase){
+   assert.notEqual(result.status,0);
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,new RegExp('synthetic walkthrough journal '+phase+' failure'));
+  } else {
+   assert.equal(result.status,0,result.stderr);
+   assert.equal(JSON.parse(result.stdout).mode,'synthetic-offline');
+  }
+ }
+});
