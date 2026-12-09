@@ -208,9 +208,9 @@ test('preflight rejects extra tar output and a replaced output directory',{skip:
  const env={...process.env,PATH:bin,TMPDIR:scratch};
  const extract="fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))";
  for(const [body,ok] of [
-  [fakeTar.replace(extract,"{"+extract+";fs.writeFileSync(path.join(args[3],'extra'),'x')}"),false],
-  [fakeTar.replace(extract,"{"+extract+";fs.mkdirSync(path.join(args[3],'extra'))}"),false],
-  [fakeTar.replace(extract,"{fs.rmdirSync(args[3]);fs.symlinkSync(path.join(path.dirname(args[1]),'source'),args[3],'dir')}"),false],
+  [fakeTar.replace(extract+';',"{"+extract+";fs.writeFileSync(path.join(args[3],'extra'),'x')}"),false],
+  [fakeTar.replace(extract+';',"{"+extract+";fs.mkdirSync(path.join(args[3],'extra'))}"),false],
+  [fakeTar.replace(extract+';',"{fs.rmdirSync(args[3]);fs.symlinkSync(path.join(path.dirname(args[1]),'source'),args[3],'dir')}"),false],
   [fakeTar,true]
  ]){
   writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${body}\n`,{mode:0o700});
