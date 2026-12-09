@@ -168,3 +168,19 @@ test('refuses nonportable Windows drive-qualified dependency literals on every h
   f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('refuses extension-omitted test and spec dependency stems',t=>{
+ const f=fixture(t);f.dir('core');
+ for(const stem of ['helper.test','helper.spec','helper.TEST','helper.SpEc','helper','helper.testing','contest'])
+  f.source('core/'+stem+'.js','module.exports=42;');
+ for(const stem of ['helper.test','helper.spec','helper.TEST','helper.SpEc']){
+  f.source('core/store.cjs',"if(require('./"+stem+"')!==42)process.exit(1);");
+  const resolved=spawnSync(process.execPath,[join(f.root,'core','store.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(resolved.error);assert.equal(resolved.status,0,resolved.stderr);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const stem of ['helper','helper.testing','contest']){
+  f.source('core/store.cjs',"require('./"+stem+"');");
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
