@@ -19,10 +19,10 @@ function economics(costs,revenue,activeDesks){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||!work.tenant)return {ok:false,reason:"invalid"};
+ if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&n.tenants?.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&Array.isArray(n.tenants)&&Array.prototype.includes.call(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
@@ -60,6 +60,13 @@ function runEconomyTests(){
   const margin=revenue===null?null:Number(BigInt(revenue)-BigInt(cost));
   check("exact economics cents "+cost+"/"+revenue+"/"+desks,summary.ok&&summary.costComplete&&summary.knownCostCents===cost&&summary.averageCostCents===avg&&summary.marginCents===margin&&(revenue===null||revenue===0?summary.marginPct===null:Number.isFinite(summary.marginPct)));
  }
+ // Tenant membership must be an exact string ID in an actual array, not a substring or a supplied method.
+ for(const tenants of ["t10",{includes:()=>true},{includes:()=>{throw Error("untrusted includes")}},Object.assign(["t10"],{includes:()=>true}),["T1"],null]){
+  check("malformed or unrelated tenant cannot place",recommendPlacement(w,[{...b,tenants}],p).reason==="no_safe_capacity");
+  check("malformed or unrelated tenant cannot preserve",recommendPlacement({...w,running:true,current:"b"},[{...b,tenants},n],p).node==="a");
+ }
+ check("exact array membership permitted",recommendPlacement(w,[{...b,tenants:["t10","t1"]}],p).node==="b");
+ check("nonstring workload tenant refused",recommendPlacement({...w,tenant:1},[{...b,tenants:[1]}],p).reason==="invalid");
  return tests;
 }
 
