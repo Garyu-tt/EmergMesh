@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync,readdirSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readdirSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -47,4 +47,37 @@ syncBuiltinESMExports();
  assert.match(fault.stderr,/synthetic recovery cleanup failure/);
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
+});
+
+test('reopen timing rejects arguments before allocating a fixture',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-args-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const sentinel=join(root,'external.sqlite');
+ const preload=join(root,'no-allocation.mjs');
+ writeFileSync(sentinel,'external sentinel');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const create=fs.mkdtempSync;
+fs.mkdtempSync=function(prefix,...args){
+ if(String(prefix).includes('emergmesh-reopen-timing-'))throw Error('unexpected fixture allocation');
+ return create(prefix,...args);
+};
+syncBuiltinESMExports();
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const cli=fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url));
+ for(const args of [[sentinel],['--help'],[''],['--',sentinel]]){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,...args],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,2,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/Usage: node tools\/measure-offline-reopen\.mjs \(no arguments\)/);
+  assert.deepEqual(readdirSync(root).sort(),['external.sqlite','no-allocation.mjs']);
+  assert.equal(readFileSync(sentinel,'utf8'),'external sentinel');
+ }
 });
