@@ -171,3 +171,36 @@ test('preflight exercises disk WAL and snapshot support and cleans up on refusal
  assert.deepEqual(absent.sqlite,{ok:false,reason:'ENOENT'});
  assert.equal(existsSync(join(root,'absent')),false);
 });
+
+test('snapshot write failure and incorrect restored value refuse preflight, with cleanup and retry',
+ {skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-snapshot-failure-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),tools=join(root,'tools');
+ mkdirSync(scratch);mkdirSync(tools);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ const preload=join(root,'inject.mjs');
+ writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ const prepare=DatabaseSync.prototype.prepare;
+ DatabaseSync.prototype.prepare=function(sql){
+  if(sql==='VACUUM INTO ?' && process.env.PROBE_FAULT==='write')return {run:()=>{throw Object.assign(new Error('injected snapshot error'),{code:'SQLITE_IOERR'});}};
+  if(sql==='SELECT value FROM probe' && process.env.PROBE_FAULT==='value')return {get:()=>({value:2})};
+  return prepare.call(this,sql);
+ };`);
+ for(const [fault,reason] of [['none',null],['write','SQLITE_IOERR'],['value','sqlite-snapshot-mismatch'],['none',null]]){
+  const result=spawnSync(process.execPath,['--import',preload,script],{cwd:root,env:{...process.env,TMPDIR:scratch,PROBE_FAULT:fault},encoding:'utf8',timeout:30000});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,reason?1:0,result.stderr);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.ok,!reason);
+  assert.equal(report.checks.node.ok,true);
+  assert.equal(report.checks.git.ok,true);
+  assert.equal(report.checks.tar.ok,true);
+  if(reason)assert.deepEqual(report.checks.sqlite,{ok:false,reason});
+  else assert.equal(report.checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
