@@ -18,7 +18,9 @@ function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],o
 function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
  if(subject?.valid!==true||!subject.id||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
- const w=s.workspaces.find(w=>w.id===r.workspace);
+ const workspaces=s.workspaces.filter(w=>w.id===r.workspace);
+ if(workspaces.length!==1)return deny("not_authorized");
+ const w=workspaces[0];
  if(!w||subject.tenant!==w.tenant||!listHas(w.assigned,subject.id)||!listHas(subject.capabilities,"workspace.power."+r.action))return deny("not_authorized");
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
@@ -310,6 +312,25 @@ function runPowerTests(){
     state.requests.splice(reverse?0:1,1);
     check("unique receipt replay restored",requestPower(state,u,req,e).replayed===true);
    }
+  }
+ }
+
+ // Duplicate workspace identities cannot select a placement by row order.
+ for(const change of [{},{tenant:"t2"},{owner:"n9"},{epoch:2},{status:"stopped"},{assigned:[]}]){
+  for(const reverse of [false,true]){
+   const state=powerState();
+   const duplicate={...state.workspaces[0],...change};
+   if(reverse)state.workspaces.unshift(duplicate);else state.workspaces.push(duplicate);
+   const before=JSON.stringify(state);
+   for(const action of ["start","shutdown","restart","force_restart"]){
+    check("ambiguous workspace denied",requestPower(state,u,{...r,action,confirmed:true},e).reason==="not_authorized"&&JSON.stringify(state)===before);
+   }
+   state.workspaces.splice(reverse?0:state.workspaces.length-1,1);
+   check("unique workspace restored",requestPower(state,u,r,e).status==="queued");
+   if(reverse)state.workspaces.unshift(duplicate);else state.workspaces.push(duplicate);
+   const saved=JSON.stringify(state);
+   check("ambiguous workspace replay denied",requestPower(state,u,r,e).reason==="not_authorized"&&JSON.stringify(state)===saved);
+   check("unrelated workspace available",requestPower(state,u2,r2,{...e2,currentOwnerGrant:true}).status==="queued");
   }
  }
  return tests;
