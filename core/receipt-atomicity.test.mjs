@@ -127,3 +127,34 @@ test('reservation COMMIT failure does not leave an ambiguous claim',()=>{
   assert.deepEqual(rows(db),[consumer,digest,1]);
  }finally{db.close()}
 });
+
+test('failed reservation COMMIT is invisible to a WAL observer and permits retry',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-reserve-observer-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,observer;
+ try{
+  db=new DatabaseSync(path);
+  db.exec('PRAGMA foreign_keys=ON');
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.exec('CREATE TABLE guard_parent(id INTEGER PRIMARY KEY); CREATE TABLE commit_guard(id INTEGER REFERENCES guard_parent(id) DEFERRABLE INITIALLY DEFERRED)');
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  db.exec('CREATE TEMP TRIGGER fail_reserve AFTER INSERT ON delivery_receipts BEGIN INSERT INTO commit_guard VALUES(1); END');
+  observer=new DatabaseSync(path,{readOnly:true});
+  const state=conn=>['outbox','delivery_receipts','commit_guard'].map(table=>conn.prepare('SELECT * FROM '+table).all());
+  const before=state(observer);
+  assert.deepEqual(state(db),before);
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),/FOREIGN KEY constraint failed/);
+  assert.deepEqual(state(db),before);
+  assert.deepEqual(state(observer),before);
+  assert.equal(db.isTransaction,false);
+  db.exec('DROP TRIGGER fail_reserve');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(state(observer),state(db));
+  assert.deepEqual(state(observer)[1].map(r=>[r.id,r.consumer,r.receipt_digest]),[[event.id,consumer,null]]);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+ }finally{
+  try{observer?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
