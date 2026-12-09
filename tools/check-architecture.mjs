@@ -22,10 +22,12 @@ function walk(path){
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
 const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(['"])((?:\\[\s\S]|(?!\1)[^\\\r\n\u2028\u2029])*)\1`,'g');
+const templateDependencyPattern=new RegExp(String.raw`\b(?:import|require)${gap}\(${gap}\x60`);
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
+ if(templateDependencyPattern.test(source))violations.push(relative(root,path)+' -> template dependency literal');
  for(const match of source.matchAll(dependencyPattern)){
   const spec=match[2];
   // Do not guess at JavaScript escape semantics in a text-only tripwire.
