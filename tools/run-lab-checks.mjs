@@ -38,9 +38,9 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   if(result===null||typeof result!=='object'||Array.isArray(result))result={status:null,error:Error('invalid stage result')};
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
-  if(result.error||result.signal||result.status!==0){
+  if(result.error!=null||result.signal!=null||result.status!==0){
    results[index].status='fail';
-   results[index].failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
+   results[index].failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error!=null?'launch':result.signal!=null?'signal':'exit';
    const detail=result.error?.message??result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
    error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
    // Preserve portable nonzero statuses; a larger native status can wrap to zero at the process boundary.
