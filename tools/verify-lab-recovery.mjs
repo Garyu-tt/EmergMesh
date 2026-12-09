@@ -17,6 +17,9 @@ try{
 const root=realpathSync(created);
 assert.equal(dirname(root),temp);
 assert.ok(basename(root).startsWith(prefix));
+// The parent was already canonicalized before mkdtemp. A different sibling
+// is not owned by this drill even if it has the expected prefix.
+assert.equal(root,created,'recovery fixture identity mismatch');
 const primary=join(root,'primary');
 const isolated=join(root,'isolated');
 const artifact=join(root,'snapshot.sqlite');
