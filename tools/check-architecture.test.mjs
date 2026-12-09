@@ -151,3 +151,21 @@ test('rejects listening Unix sockets in production roots and subtrees',{skip:pro
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('checks literal dependency edges separated by lexical comments',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const code of [
+  "import /* comment */ '../sim/model.mjs';",
+  "import x from /* comment */ '../sim/model.mjs';",
+  "export {x} from // comment\n '../sim/model.mjs';",
+  "import /*a*/ ( /*b*/ '../sim/model.mjs');",
+  "require // a\n( // b\n '../sim/model.mjs');",
+  "import // a\u2028 '../sim/model.mjs';",
+  "import '../sim/model.mjs';"
+ ]){
+  f.source('core/store.mjs',code);
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',code.replace('../sim/model.mjs','./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
