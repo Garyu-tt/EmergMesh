@@ -22,10 +22,13 @@ let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
- const patterns=[/\b(?:from\s*|import\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g,/\b(?:import|require)\s*\(\s*\x60([^\x60\\]+)\x60/g];
+ // Treat JavaScript comments as whitespace between a literal call's tokens.
+ const trivia=String.raw`(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\r\n\u2028\u2029]*(?:\r\n?|[\n\u2028\u2029]))*`;
+ const call=String.raw`\b(?:import|require)${trivia}\(${trivia}`;
+ const patterns=[/\b(?:from\s*|import\s*)['"]([^'"]+)['"]/g,new RegExp(call+String.raw`['"]([^'"]+)['"]`,'g'),new RegExp(call+String.raw`\x60([^\x60\\]+)\x60`,'g')];
  for(const pattern of patterns)for(const match of source.matchAll(pattern)){
   const spec=match[1];
-  if(pattern===patterns[1]&&spec.includes('${'))continue; // computed templates are outside this literal tripwire
+  if(pattern===patterns[2]&&spec.includes('${'))continue; // computed templates are outside this literal tripwire
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
