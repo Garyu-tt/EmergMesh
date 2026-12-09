@@ -158,3 +158,13 @@ test('rejects escaped dependency literals without interpreting JavaScript escape
   f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('refuses nonportable Windows drive-qualified dependency literals on every host',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.mjs');
+ for(const code of ["require('C:/outside/model.mjs');","require('z:../sim/model.mjs');","import 'D:/sim/model.mjs';","import('a:relative.mjs');"]){
+  f.source('core/store.mjs',code);rejected(f.run(),/drive-qualified dependency literal/);
+ }
+ for(const code of ["import 'node:fs';","import './helper.mjs';","require('pkg:thing');","import './%68elper.mjs?cache=1';"]){
+  f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
