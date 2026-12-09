@@ -17,8 +17,19 @@ export function checkReport(report,expectedNode) {
  if (!Array.isArray(report.stages) || report.stages.length!==stages.length)
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
-  if (report.stages[index]?.name!==name || report.stages[index]?.status!=='pass')
+  const stage=report.stages[index];
+  if (stage?.name!==name || stage?.status!=='pass')
    throw Error('expected passed stage: '+name);
+  // Older v1 reports omit diagnostics. When present, known fields must not
+  // contradict a successful run; future unrelated diagnostic fields remain allowed.
+  if (Object.hasOwn(stage,'failureKind'))
+   throw Error('passed stage contains failureKind: '+name);
+  if (Object.hasOwn(stage,'durationMs') &&
+      (!Number.isSafeInteger(stage.durationMs)||stage.durationMs<0))
+   throw Error('invalid stage duration: '+name);
+  if (Object.hasOwn(stage,'timeoutMs') &&
+      (!Number.isSafeInteger(stage.timeoutMs)||stage.timeoutMs<=0))
+   throw Error('invalid stage timeout: '+name);
  }
  return {ok:true,node:expectedNode,passedStages:stages.length};
 }
@@ -41,20 +52,36 @@ function readText(path,limit,ignoreBOM=false) {
 }
 
 function parseReport(source){
-  const report=JSON.parse(source);
-  // JSON.parse retains the last duplicate property. Reject ambiguity per object,
-  // while allowing identical names in different stage or diagnostic objects.
-  const objects=[];
-  for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)){
-   if(token[0]==='{')objects.push(new Set());
-   else if(token[0]==='}')objects.pop();
-   else if(/^[\x20\t\r\n]*:/.test(source.slice(token.index+token[0].length))){
-    const key=JSON.parse(token[0]),seen=objects.at(-1);
-    if(seen.has(key))throw Error('duplicate report key');
-    seen.add(key);
-   }
+ // JSON.parse checks the grammar without a recursive JS reviver. The
+ // bounded lexical pass rejects duplicate keys and inspects only direct
+ // timing fields of objects in the root stages array.
+ const report=JSON.parse(source);
+ const frames=[];
+ const tokens=/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]:,]|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null/g;
+ for(const [token] of source.matchAll(tokens)){
+  if(token==='}'||token===']'){frames.pop();continue}
+  if(token===','||token===':')continue;
+  const parent=frames.at(-1);
+  if(parent?.keys && parent.key===undefined){
+   const key=JSON.parse(token);
+   if(parent.keys.has(key))throw Error('duplicate report key');
+   parent.keys.add(key);
+   parent.key=key;
+   continue;
   }
-  return report;
+  const key=parent?.key;
+  if(parent?.keys)parent.key=undefined;
+  if(token==='{'||token==='['){
+   const role=!parent&&token==='{'?'root':
+    parent?.role==='root'&&key==='stages'&&token==='['?'stages':
+    parent?.role==='stages'&&token==='{'?'stage':'other';
+   frames.push({role,keys:token==='{'?new Set():null,key:undefined});
+  }else if(parent?.role==='stage'&&(key==='durationMs'||key==='timeoutMs')&&
+           /^[-0-9]/.test(token)&&!/^(?:0|[1-9][0-9]*)$/.test(token)){
+   throw Error('stage timing must use decimal integer notation');
+  }
+ }
+ return report;
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
