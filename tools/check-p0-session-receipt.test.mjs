@@ -58,3 +58,19 @@ test('a shared evidence reference must describe the same observation time',()=>{
  distinct.rows.T.evidence.push({...distinct.rows.T.evidence[0],ref:'synthetic-T-after',observedAt:distinct.end});
  assert.equal(check(distinct).allRowsReportedPass,true);
 });
+
+test('all required rows enforce evidence capacity independently of status',()=>{
+ const gates=['F','T','M','G','Recovery','SIP'];
+ for(const gate of gates)for(const status of ['PASS','FAIL','NOT RUN'])for(const count of [0,1,32,33]){
+  const r=make();
+  const template=r.rows.F.evidence[0];
+  const row={status,evidence:Array.from({length:count},(_,i)=>({...template,ref:'capacity-'+gate+'-'+i}))};
+  if(gate==='SIP')r.sip={required:true,...row};else r.rows[gate]=row;
+  const consistent=count<=32&&(status!=='PASS'||count>0)&&(status!=='NOT RUN'||count===0);
+  const result=check(r);
+  const label=gate+' '+status+' '+count;
+  assert.equal(result.consistent,consistent,label);
+  assert.equal(result.allRowsReportedPass,consistent&&status==='PASS',label);
+  assert.equal(result.errors.length===0,consistent,label);
+ }
+});
