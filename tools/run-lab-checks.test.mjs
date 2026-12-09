@@ -261,3 +261,32 @@ test('reopen clock failure closes a real SQLite handle',async()=>{
   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
  }
 });
+
+test('reopen inspection failure rolls back a real file transaction and releases its lock',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timed-reopen-rollback-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const mode of ['DELETE','WAL']){
+  const path=join(root,`${mode}.sqlite`);
+  const observer=new DatabaseSync(path);
+  let db;
+  try {
+   assert.equal(observer.prepare(`PRAGMA journal_mode=${mode}`).get().journal_mode,mode.toLowerCase());
+   observer.exec('CREATE TABLE evidence(value INTEGER); INSERT INTO evidence VALUES(1)');
+   const error=Error('inspection failed after write');
+   assert.throws(()=>withTimedReopen(()=>{db=new DatabaseSync(path);return db;},(store,elapsed)=>{
+    assert.equal(store,db);assert.ok(Number.isFinite(elapsed)&&elapsed>=0);
+    store.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(2)');
+    assert.equal(store.prepare('SELECT count(*) AS n FROM evidence').get().n,2);
+    throw error;
+   }),e=>e===error);
+   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1]);
+   observer.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(3); COMMIT');
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1,3]);
+  } finally {
+   if(db?.isOpen)db.close();
+   observer.close();
+  }
+ }
+});
