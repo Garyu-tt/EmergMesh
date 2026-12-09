@@ -338,6 +338,33 @@ function runExitTests(){
  const chain=Array.from({length:4096},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
  const chainResult=recoveryOrder(chain.slice().reverse());
  check("deep recovery graph completes in dependency order",chainResult.ok&&chainResult.order.length===chain.length&&chainResult.order.every((id,i)=>id===String(i)));
+ // Exhaustive small-graph oracle: scan remaining vertices by completed layers.
+ // Include self edges, repeated edges, prototype-like IDs and all inventory permutations.
+ const graphIds=["constructor","__proto__","a"];
+ const permutations=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+ const reference=graph=>{
+  const done=new Set(),order=[];
+  while(order.length<graph.length){
+   const ready=graph.filter(v=>!done.has(v.id)&&v.requires.every(d=>done.has(d))).map(v=>v.id).sort();
+   if(!ready.length)return {ok:false,reason:"dependency_cycle"};
+   for(const id of ready){done.add(id);order.push(id);}
+  }
+  return {ok:true,order};
+ };
+ check("empty recovery graph",JSON.stringify(recoveryOrder([]))===JSON.stringify(reference([])));
+ for(let mask=0;mask<512;mask++){
+  const graph=graphIds.map((id,i)=>({id,requires:graphIds.filter((_,j)=>mask&(1<<(i*3+j)))}));
+  const expected=JSON.stringify(reference(graph));
+  let matches=true;
+  for(const permutation of permutations){
+   for(const repeated of [false,true]){
+    const input=permutation.map(i=>({id:graph[i].id,requires:repeated?graph[i].requires.flatMap(d=>[d,d]):graph[i].requires.slice()}));
+    const before=JSON.stringify(input);
+    matches=(JSON.stringify(recoveryOrder(input))===expected&&JSON.stringify(input)===before)&&matches;
+   }
+  }
+  check("recovery exhaustive graph "+mask,matches);
+ }
  return tests;
 }
 
