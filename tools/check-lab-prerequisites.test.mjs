@@ -113,7 +113,10 @@ test('preflight requires both Git object formats and cleans isolated probes on L
  const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
  put('tar','console.log("synthetic tar version")');
  const run=fixture(t,process.versions.node);
- const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1'};
+ const caller=join(root,'caller.config');writeFileSync(caller,'do not modify');
+ const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1',
+  GIT_CONFIG_GLOBAL:caller,GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'core.repositoryformatversion',
+  GIT_CONFIG_VALUE_0:'99',gIt_CoNfIg:'mixed-case',git_work_tree:root};
  for(const [failedFormat,mode,reason] of [
   ['sha1','init','sha1-init-exit-129'],['sha256','init','sha256-init-exit-129'],
   ['sha1','mismatch','sha1-format-mismatch'],['sha256','mismatch','sha256-format-mismatch'],
@@ -128,9 +131,10 @@ test('preflight requires both Git object formats and cleans isolated probes on L
    const failed=${JSON.stringify(failedFormat)},mode=${JSON.stringify(mode)};
    if(args[0]==='--version')console.log('synthetic git version');
    else {
-    assert.equal(process.env.GIT_DIR,undefined);
-    assert.equal(process.env.GIT_DEFAULT_HASH,undefined);
+    const probeRoot=args[0]==='init'?process.cwd():path.dirname(process.cwd());
+    assert.deepEqual(Object.keys(process.env).filter(key=>/^GIT_/i.test(key)).sort(),['GIT_CONFIG_GLOBAL','GIT_CONFIG_NOSYSTEM']);
     assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
+    assert.equal(process.env.GIT_CONFIG_GLOBAL,path.join(probeRoot,'no-global-config'));
     if(args[0]==='init'){
      const format=args[2].split('=')[1];
      assert.ok(['sha1','sha256'].includes(format));
@@ -156,5 +160,6 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),expected);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
+  assert.equal(readFileSync(caller,'utf8'),'do not modify');
  }
 });
