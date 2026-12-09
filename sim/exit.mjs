@@ -338,6 +338,16 @@ function runExitTests(){
  const chain=Array.from({length:4096},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
  const chainResult=recoveryOrder(chain.slice().reverse());
  check("deep recovery graph completes in dependency order",chainResult.ok&&chainResult.order.length===chain.length&&chainResult.order.every((id,i)=>id===String(i)));
+ // Map keys are exact strings, including names inherited by ordinary objects.
+ const unusual=["__proto__","constructor","toString","0","é","e\u0301"];
+ const permutations=[unusual,unusual.slice().reverse(),unusual.slice(2).concat(unusual.slice(0,2))];
+ for(const names of permutations){
+  const graph=Object.freeze(names.map(id=>Object.freeze({id,requires:Object.freeze(id==="0"?["__proto__","constructor","__proto__"]:id==="toString"?["0"]:id==="constructor"?["é"]:[])})));
+  check("exact recovery map identities "+names.join(","),JSON.stringify(recoveryOrder(graph))===JSON.stringify({ok:true,order:["__proto__","e\u0301","é","constructor","0","toString"]}));
+ }
+ check("empty recovery graph",JSON.stringify(recoveryOrder([]))===JSON.stringify({ok:true,order:[]}));
+ check("duplicate precedes missing dependency",recoveryOrder([{id:"__proto__",requires:["absent"]},{id:"__proto__",requires:[]}]).reason==="duplicate");
+ check("exact recovery Unicode identity",recoveryOrder([{id:"é",requires:["e\u0301"]}]).reason==="missing_dependency");
  return tests;
 }
 
