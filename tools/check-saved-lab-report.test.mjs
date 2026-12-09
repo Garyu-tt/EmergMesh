@@ -270,3 +270,37 @@ test('CLI assembles short reads and rejects premature EOF for either evidence fi
   }
  }
 });
+
+
+test('CLI checks final pathname metadata after reading either evidence file',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-final-path-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),replacement=join(dir,'replacement'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\r\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ for(const target of [file,side]){
+  const bytes=target===file?report:status;
+  writeFileSync(replacement,Buffer.alloc(bytes.length,120));
+  utimesSync(replacement,1000000000,1000000000);
+  for(const mode of ['control','swap','missing','directory','metadata']){
+   writeFileSync(preload,[
+    "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,lstat=fs.lstatSync,close=fs.closeSync;",
+    "const target="+JSON.stringify(target)+",replacement="+JSON.stringify(replacement)+",dir="+JSON.stringify(dir)+",mode="+JSON.stringify(mode)+";",
+    "let watched,readAny=false,checks=0,closed=0;",
+    "fs.openSync=(path,...args)=>{if(path===target){const flags=process.platform==='win32'?'r':fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK;if(args[0]!==flags)throw Error('unexpected evidence open flags');}const fd=open(path,...args);if(path===target&&watched===undefined)watched=fd;return fd;};",
+    "fs.readSync=(fd,...args)=>{const n=read(fd,...args);if(fd===watched&&n>0)readAny=true;return n;};",
+    "fs.lstatSync=(path,...args)=>{if(path===target&&readAny){checks++;if(mode==='swap')return lstat(replacement,...args);if(mode==='directory')return lstat(dir,...args);if(mode==='missing')return lstat(replacement+'.missing',...args);if(mode==='metadata'){const s=lstat(path,...args);s.mtimeMs+=10000;return s;}}return lstat(path,...args);};",
+    "fs.closeSync=fd=>{if(fd===watched)closed++;return close(fd);};",
+    "process.on('exit',()=>{if(checks!==1||closed!==1){process.stderr.write('final pathname/close check not observed');process.exitCode=99;}});",
+    "require('node:module').syncBuiltinESMExports();",
+   ].join('\n'));
+   const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.signal,null);
+   assert.equal(result.status,mode==='control'?0:1,mode+': '+result.stderr);
+   if(mode==='control')assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else{assert.equal(result.stdout,'');assert.match(result.stderr,mode==='missing'?/ENOENT/:/evidence pathname changed during read/);}
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+   assert.deepEqual(readFileSync(replacement),Buffer.alloc(bytes.length,120));
+  }
+ }
+});
