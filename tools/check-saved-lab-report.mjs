@@ -1,5 +1,5 @@
 import {types} from 'node:util';
-import {closeSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -43,8 +43,15 @@ export function checkReport(report,expectedNode) {
 function readText(path,limit,ignoreBOM=false) {
  const stat=lstatSync(path);
  if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- const fd=openSync(path,'r');
+ // On Linux, do not follow a replacement symlink or block opening a FIFO.
+ const flags=process.platform==='linux'?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
+ const fd=openSync(path,flags);
  try {
+  const opened=fstatSync(fd);
+  const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+  if(!opened.isFile()||opened.size!==stat.size||
+     (process.platform!=='win32'&&
+      (opened.dev!==stat.dev||opened.ino!==stat.ino||!sameMetadata(stat,opened))))throw Error('evidence file changed');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
@@ -53,6 +60,11 @@ function readText(path,limit,ignoreBOM=false) {
    size+=count;
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
+  const after=fstatSync(fd);
+  const pathAfter=lstatSync(path);
+  if(size!==opened.size||!sameMetadata(opened,after)||!pathAfter.isFile()||!sameMetadata(stat,pathAfter)||
+     (process.platform!=='win32'&&(opened.dev!==pathAfter.dev||opened.ino!==pathAfter.ino)))
+   throw Error('evidence file changed');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }
