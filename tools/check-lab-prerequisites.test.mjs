@@ -215,6 +215,10 @@ test('preflight rejects extra tar output and a replaced output directory',{skip:
   [fakeTar.replace(extract,"fs.copyFileSync(args[1],path.join(args[3],'FIXTURE.BIN'))"),false],
   [fakeTar.replace(extract,"fs.symlinkSync(args[1],path.join(args[3],'fixture.bin'))"),false],
   [fakeTar.replace(extract,"fs.mkdirSync(path.join(args[3],'fixture.bin'))"),false],
+  [fakeTar.replace(extract,'void 0'),false],
+  [fakeTar.replace(extract,"fs.writeFileSync(path.join(args[3],'fixture.bin'),fs.readFileSync(args[1]).subarray(0,6))"),false],
+  [fakeTar.replace(extract,"fs.writeFileSync(path.join(args[3],'fixture.bin'),Buffer.concat([fs.readFileSync(args[1]),Buffer.from([0])]))"),false],
+  [fakeTar.replace(extract+';',"{fs.rmdirSync(args[3]);fs.writeFileSync(args[3],'x')}"),false],
   [fakeTar,true]
  ]){
   writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${body}\n`,{mode:0o700});
