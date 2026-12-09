@@ -67,6 +67,18 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
     laterJournal=journal(reader);
     assert.deepEqual(laterJournal.map(rows => rows.map(({kind,revision}) => [kind,revision])),
      Array.from({length:2},() => [['workspace.freeze',1],['workspace.thaw',2]]));
+    // VACUUM INTO must run outside a transaction on the snapshot connection.
+    reader.exec('BEGIN');
+    try {
+     assert.equal(revision(reader),2);
+     assert.throws(() => reader.prepare('VACUUM INTO ?').run(laterArtifact),
+      /cannot VACUUM from within a transaction/i);
+     assert.equal(existsSync(laterArtifact),false);
+     assert.equal(revision(reader),2);
+     assert.deepEqual(journal(reader),laterJournal);
+    } finally {reader.exec('ROLLBACK')}
+    assert.equal(revision(reader),2);
+    assert.deepEqual(journal(reader),laterJournal);
     reader.prepare('VACUUM INTO ?').run(laterArtifact);
    });
   } finally {gateway.close()}
