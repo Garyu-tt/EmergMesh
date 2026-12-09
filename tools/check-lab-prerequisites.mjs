@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 
 function runCommand(command,args,options={}){
  return spawnSync(command,args,{
@@ -24,9 +24,11 @@ function checkGit(){
  const version=checkCommand('git');
  if(!version.ok)return version;
  try{
-  const dir=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-'));
+  const dir=mkdtempSync(resolve(tmpdir(),'emergmesh-git-probe-'));
   try{
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+   // Preserve caller-relative POSIX PATH entries across probe cwd changes.
+   if(process.platform!=='win32'&&env.PATH!==undefined)env.PATH=env.PATH.split(':').map(entry=>entry.startsWith('/')?entry:process.cwd()+'/'+entry).join(':');
    const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
    const fail=reason=>({...version,ok:false,reason});
    for(const objectFormat of ['sha1','sha256']){
