@@ -23,12 +23,18 @@ function stringList(value){
 function invite(p,id,roles,expires){if(p.quorum!==true||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Number.isFinite(expires))return false;const list=stringList(roles);if(!list)return false;p.invites.push({id,roles:[...new Set(list)],expires,used:false});return true}
 
 function join(p,request,now){
- if(!request||typeof request!=="object"||Array.isArray(request))return false;
- const t=p.invites.find(i=>i.id===request.invite);
- if(!canAdvance(p)||p.quorum!==true||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain)return false;
- const capacity=capacitySnapshot(request.capacity),capabilities=stringList(request.capabilities);
- if(!capacity||!capabilities||p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ if(!canAdvance(p)||p.quorum!==true||!Number.isFinite(now)||!request||typeof request!=="object"||Array.isArray(request))return false;
+ const snapshot={};
+ for(const key of ["invite","identityVerified","compatible","id","identity","domain","capacity","capabilities"]){
+  const field=Object.getOwnPropertyDescriptor(request,key);
+  if(!field||!Object.hasOwn(field,"value"))return false;
+  snapshot[key]=field.value;
+ }
+ const t=p.invites.find(i=>i.id===snapshot.invite);
+ if(!t||t.used||now>=t.expires||snapshot.identityVerified!==true||snapshot.compatible!==true||typeof snapshot.id!=="string"||!snapshot.id||typeof snapshot.identity!=="string"||!snapshot.identity||typeof snapshot.domain!=="string"||!snapshot.domain)return false;
+ const capacity=capacitySnapshot(snapshot.capacity),capabilities=stringList(snapshot.capabilities);
+ if(!capacity||!capabilities||p.nodes.some(n=>n.id===snapshot.id||n.identity===snapshot.identity))return false;
+ t.used=true;p.nodes.push({id:snapshot.id,identity:snapshot.identity,domain:snapshot.domain,capacity,capabilities:[...new Set(capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -314,6 +320,21 @@ function runMembershipTests(){
  q.nodes=[{id:"a",domain:"a",state:"ready",fresh:true},{id:"b",domain:"b",state:"ready",fresh:true},{id:"c",domain:"",state:"ready",fresh:true}];q.voters=["a","b","c"];
  for(const domain of ["",null,undefined,0,{}]){q.nodes[2].domain=domain;check("invalid voter domain excluded",poolHealth(q).controlRedundancy==="not_guaranteed")}
  q.nodes[2].domain="c";check("valid voter domains retained",poolHealth(q).controlRedundancy==="candidate");
+ }
+ {
+ const base=req(101);
+ for(const key of Object.keys(base)){
+  for(const mode of ["accessor","inherited","missing"]){
+   const q=createPool();invite(q,base.invite,["compute"],100);
+   const before=JSON.stringify(q);let reads=0;const value={...base};delete value[key];
+   if(mode==="accessor")Object.defineProperty(value,key,{enumerable:true,get(){reads++;return base[key]}});
+   if(mode==="inherited")Object.setPrototypeOf(value,{[key]:base[key]});
+   check("invalid join field "+key+" "+mode,join(q,value,1)===false&&reads===0&&JSON.stringify(q)===before);
+   check("retry after rejected field "+key+" "+mode,join(q,Object.freeze({...base}),1)&&q.revision===1&&q.invites[0].used&&q.nodes[0].id===base.id);
+  }
+ }
+ const q=createPool();invite(q,base.invite,["compute"],100);
+ check("null prototype join accepted",join(q,Object.assign(Object.create(null),base),1));
  }
  return tests
 }
