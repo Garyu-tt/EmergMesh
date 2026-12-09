@@ -1,13 +1,23 @@
+import {types} from 'node:util';
+
 function money(v){return Number.isSafeInteger(v)&&v>=0}
 
 function ledger(entries,currency){
- if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
+ if(types.isProxy(entries)||!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
- for(const e of entries){
- if(!e||typeof e.id!=="string"||!e.id||ids.has(e.id)||typeof e.category!=="string"||!e.category||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
- ids.add(e.id);if(e.cents===null){unknown.push(e.id);continue}
- if(!money(e.cents)||!Number.isSafeInteger(total+e.cents))return {ok:false,reason:"invalid_cost"};
- total+=e.cents;totals[e.category]=(totals[e.category]||0)+e.cents;
+ for(let i=0;i<entries.length;i++){
+ const entry=Object.getOwnPropertyDescriptor(entries,String(i));
+ const e=entry&&Object.hasOwn(entry,"value")?entry.value:null;
+ if(!e||typeof e!=="object"||types.isProxy(e))return {ok:false,reason:"invalid_or_duplicate"};
+ const fields=["id","category","currency","cents"].map(k=>Object.getOwnPropertyDescriptor(e,k));
+ if(!fields.slice(0,3).every(d=>d&&Object.hasOwn(d,"value")))return {ok:false,reason:"invalid_or_duplicate"};
+ const [id,category,entryCurrency]=fields.slice(0,3).map(d=>d.value);
+ if(typeof id!=="string"||!id||ids.has(id)||typeof category!=="string"||!category||entryCurrency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
+ if(!fields[3]||!Object.hasOwn(fields[3],"value"))return {ok:false,reason:"invalid_cost"};
+ const cents=fields[3].value;
+ ids.add(id);if(cents===null){unknown.push(id);continue}
+ if(!money(cents)||!Number.isSafeInteger(total+cents))return {ok:false,reason:"invalid_cost"};
+ total+=cents;totals[category]=(totals[category]||0)+cents;
  }
  return {ok:true,currency,knownCents:total,complete:unknown.length===0,unknown,totals};
 }
@@ -52,6 +62,26 @@ function runEconomyTests(){
  const exact=ledger([{...e[0],id:"01",category:"__proto__"},{...e[1],id:"1",category:"__proto__"}],"USD");
  check("distinct string IDs and literal category retained",exact.ok&&exact.knownCents===12000&&Object.getPrototypeOf(exact.totals)===null&&exact.totals.__proto__===12000);
  check("unknown invoice identity stays exact",ledger([{...e[0],id:"01",cents:null}],"USD").unknown[0]==="01");
+ // Ledger fields and indices are captured from own data descriptors.
+ let getterCalls=0;
+ for(const key of ["id","category","currency","cents"]){
+  const getter={...e[0]};Object.defineProperty(getter,key,{get(){getterCalls++;return e[0][key]}});
+  check("ledger refuses accessor "+key,!ledger([getter],"USD").ok);
+  const inherited=Object.create(e[0]);Object.assign(inherited,Object.fromEntries(Object.entries(e[0]).filter(([k])=>k!==key)));
+  check("ledger refuses inherited "+key,!ledger([inherited],"USD").ok);
+ }
+ check("ledger getter never called",getterCalls===0);
+ const proxy=new Proxy(e[0],{get(){throw Error("proxy trap")},getOwnPropertyDescriptor(){throw Error("proxy descriptor trap")}});
+ check("ledger rejects proxy record",!ledger([proxy],"USD").ok);
+ const revoked=Proxy.revocable([],{});revoked.revoke();
+ check("ledger rejects revoked array proxy",!ledger(revoked.proxy,"USD").ok);
+ const custom=[e[0]];custom[Symbol.iterator]=()=>{throw Error("iterator")};
+ check("ledger ignores caller iterator",ledger(custom,"USD").knownCents===10000);
+ const accessorIndex=[e[0]];Object.defineProperty(accessorIndex,0,{get(){throw Error("index getter")}});
+ check("ledger rejects accessor index",!ledger(accessorIndex,"USD").ok);
+ check("ledger rejects sparse array",!ledger(Array(1),"USD").ok);
+ check("ledger accepts frozen record",ledger([Object.freeze({...e[0]})],"USD").knownCents===10000);
+ check("ledger accepts null prototype record",ledger([Object.assign(Object.create(null),e[0])],"USD").knownCents===10000);
  check("missing costs not zero",!ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD").complete);
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
