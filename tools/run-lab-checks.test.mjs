@@ -273,3 +273,18 @@ test('nonzero native status outside portable exit range never becomes process su
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('malformed status diagnostics never coerce caller values or omit the failure report',()=>{
+ let coercions=0;
+ const hostile={ [Symbol.toPrimitive](){coercions++;throw Error('coercion')} };
+ for(let index=0;index<7;index++)for(const invalid of [Symbol('bad'),hostile,Object.create(null),false,'0','\x1b[2J',1n,{}]){
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>({status:calls++===index?invalid:0}),log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'exit');
+  assert.match(errors[0],/exit invalid status/);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+ assert.equal(coercions,0);
+});
