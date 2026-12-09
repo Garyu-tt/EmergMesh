@@ -15,13 +15,14 @@ const ctxA=Object.freeze({}),ctxB=Object.freeze({}),viewer=Object.freeze({});
 function who(tenant,workspaceId,kind=[G,F]){
  return {id:'operator',tenant,grants:kind.map(kind=>({kind,workspaceId}))};
 }
-function setup(t,initialEpoch=7){
+function setup(t,initialEpoch=7,extraWorkspaces={}){
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-'));const path=join(dir,'db');
  const grants=new Map([[ctxA,who('red','a')],[ctxB,who('blue','b')],[viewer,who('red','a',[G])]]);
  const cfg={initial:{workspaces:{
   a:{tenant:'red',active:true,epoch:initialEpoch,owner:'host-a',secretRef:'fixture-only'},
   b:{tenant:'blue',active:true,epoch:7,owner:'host-b'},
-  c:{tenant:'red',active:true,epoch:7}
+  c:{tenant:'red',active:true,epoch:7},
+  ...extraWorkspaces
  }},verifyPrincipal:async c=>grants.get(c)};
  const instances=new Set();
  const reopen=()=>{const api=openWorkspaceGateway(path,cfg);instances.add(api);return api};
@@ -426,4 +427,30 @@ test('case-distinct actors and request IDs remain separate across cold replay',a
  assert.deepEqual(await restored.handle(ctxA,get('A')),denial);
  assert.deepEqual(counts(),[3,3]);
  assert.deepEqual(outboxKinds(),[F,T,F]);
+});
+
+test('case-distinct workspace IDs remain independent and exact in lists and grants',async t=>{
+ const {api,grants,counts,close,reopen}=setup(t,7,{A:{tenant:'red',active:true,epoch:7}});
+ const both={...who('red','a'),grants:[...who('red','a').grants,...who('red','A').grants,...who('red','a').grants]};
+ const list={version:1,kind:'workspace.list'};
+ const project=(workspaceId,epoch,active)=>({workspaceId,epoch,active});
+ grants.set(ctxA,both);
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[project('A',7,true),project('a',7,true)]});
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await api.handle(ctxA,freeze('A','upper')),denial);
+ assert.deepEqual(counts(),[0,0]);
+ grants.set(ctxA,both);
+ assert.deepEqual(await api.handle(ctxA,freeze('A','upper')),{ok:true,replayed:false,workspace:project('A',8,false)});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[project('A',8,false),project('a',7,true)]});
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[project('a',7,true)]});
+ assert.deepEqual(await api.handle(ctxA,get('A')),denial);
+ assert.deepEqual(await api.handle(ctxA,freeze('a','lower')),{ok:true,replayed:false,workspace:project('a',8,false)});
+ close(api);
+ const restored=reopen();
+ grants.set(ctxA,who('red','A'));
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[project('A',8,false)]});
+ assert.deepEqual(await restored.handle(ctxA,freeze('A','upper')),{ok:true,replayed:true,workspace:project('A',8,false)});
+ assert.deepEqual(await restored.handle(ctxA,freeze('a','lower')),denial);
+ assert.deepEqual(counts(),[2,2]);
 });
