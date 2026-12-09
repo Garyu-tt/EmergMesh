@@ -59,3 +59,35 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('receipt digest accepts exactly lowercase ASCII hex at every position',t=>{
+ const valid='0123456789abcdef'.repeat(4);
+ const reachedSQL=new Error('valid digest reached SQL');
+ let accesses=0,calls=0;
+ const noSQL=new Proxy({}, {get(){accesses++;throw reachedSQL}});
+ const check=()=>{calls++;return true};
+ for(let position=0;position<64;position++){
+  for(let code=0;code<128;code++){
+   const candidate=valid.slice(0,position)+String.fromCharCode(code)+valid.slice(position+1);
+   const allowed=(code>=48&&code<=57)||(code>=97&&code<=102);
+   const prior=accesses;
+   if(allowed)assert.throws(()=>finishDelivery(noSQL,check,event,'worker',candidate),e=>e===reachedSQL);
+   else assert.deepEqual(finishDelivery(noSQL,check,event,'worker',candidate),rejected);
+   assert.equal(accesses,prior+Number(allowed));
+  }
+  for(const ch of ['０','ａ','\u00a0','\u2028','\ud800']){
+   assert.deepEqual(finishDelivery(noSQL,check,event,'worker',valid.slice(0,position)+ch+valid.slice(position+1)),rejected);
+  }
+ }
+ for(const suffix of ['\n','\r','\0',' '])assert.deepEqual(finishDelivery(noSQL,check,event,'worker',valid+suffix),rejected);
+ assert.equal(accesses,64*16);
+ assert.equal(calls,0);
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,check,event,'worker',valid),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,check,event,'worker',valid),{ok:true,replayed:true});
+ assert.equal(calls,2);
+ assert.equal(db.prepare('SELECT receipt_digest FROM delivery_receipts').get().receipt_digest,valid);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ assert.equal(db.isTransaction,false);
+});
