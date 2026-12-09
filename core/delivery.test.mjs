@@ -159,3 +159,23 @@ for(const completed of [false,true]){
   assert.deepEqual(db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get(),Object.assign(Object.create(null),{consumer:'worker',receipt_digest:digest}));
  });
 }
+
+// SQLite can reject or ignore an UPDATE after the verifier has authorized it.
+// Both writes must remain atomic, including when the second statement fails.
+for(const table of ['delivery_receipts','outbox'])for(const action of ['IGNORE',"ABORT, 'synthetic update failure'"]){
+ test(`delivery rolls back ${table} RAISE(${action}) and allows retry`,t=>{
+  const db=fixture(t),other={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();let calls=0;
+  db.exec(`CREATE TRIGGER fail_delivery BEFORE UPDATE ON ${table} WHEN OLD.id='first' BEGIN SELECT RAISE(${action}); END`);
+  assert.throws(()=>finishDelivery(db,()=>{calls++;return true},event,'worker',digest),action==='IGNORE'?/outbox_receipt_invariant/:/synthetic update failure/);
+  assert.equal(calls,1);assert.equal(db.isTransaction,false);assert.deepEqual(snapshot(),before);
+  db.exec('DROP TRIGGER fail_delivery');
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const after=snapshot();assert.deepEqual(after[0][1],before[0][1]);assert.deepEqual(after[1][1],before[1][1]);
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(finishDelivery(db,verify,other,'other-worker','b'.repeat(64)),{ok:true,replayed:false});
+ });
+}
