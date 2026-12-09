@@ -59,3 +59,35 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('delivery identity values refuse coercion and preserve safe integer and UTF-16 boundaries',t=>{
+ const db=fixture(t);
+ const edge={id:'😀'.repeat(64),tenant:'t'.repeat(128),kind:'🚀'.repeat(64),revision:Number.MAX_SAFE_INTEGER};
+ db.prepare('INSERT INTO outbox (id,tenant,kind,revision) VALUES (?,?,?,?)').run(edge.id,edge.tenant,edge.kind,edge.revision);
+ let coercions=0;
+ const coercible={ [Symbol.toPrimitive](){coercions++;throw Error('unexpected coercion')} };
+ const bad=[];
+ for(const key of ['id','tenant','kind'])for(const value of [undefined,null,false,1,1n,Symbol('id'),coercible,new String(edge[key]),'',edge[key]+'x','\0','\ud800'])
+  bad.push({...edge,[key]:value});
+ for(const value of [undefined,null,false,'1',1n,Symbol('revision'),coercible,new Number(1),0,-1,1.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1])
+  bad.push({...edge,revision:value});
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const refuse=()=>{
+  const before=snapshot();
+  for(const input of bad)for(const target of [noSQL,db]){
+   assert.deepEqual(reserveDelivery(target,noVerify,input,'worker'),rejected);
+   assert.deepEqual(finishDelivery(target,noVerify,input,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);assert.equal(coercions,0);
+ };
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,edge,'worker'),{ok:true,state:'reserved'});
+ refuse();
+ const check=e=>{assert.deepEqual(e,{...edge,consumer:'worker',digest});return true};
+ assert.deepEqual(finishDelivery(db,check,edge,'worker',digest),{ok:true,replayed:false});
+ refuse();
+ assert.deepEqual(finishDelivery(db,check,edge,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT sum(delivered) AS n FROM outbox WHERE id<>?").get(edge.id).n,0);
+});
