@@ -31,3 +31,91 @@ test('reject malformed, duplicate, BOM, invalid UTF-8, and oversized stdin',()=>
 test('arguments are refused without processing stdin',()=>{
  const p=run(JSON.stringify(make()),['ignored.json']);assert.equal(p.error,undefined);assert.equal(p.status,64);assert.equal(p.stdout,'');assert.match(p.stderr,/^Usage:/);
 });
+
+test('private receipt values never enter CLI diagnostics',()=>{
+ const receipt=make();
+ const privateValues=[];
+ const mark=key=>{const value='PRIVATE-SYNTHETIC-'+key;privateValues.push(value);return value;};
+ receipt.candidate='b'.repeat(40);privateValues.push(receipt.candidate);
+ for(const key of ['environment','workspace','session','authorizationRef','operator','reviewer'])receipt[key]=mark(key);
+ for(const [gate,row] of Object.entries(receipt.rows)){
+  Object.assign(row.evidence[0],Object.fromEntries(['candidate','environment','workspace','session'].map(key=>[key,receipt[key]])),{ref:mark(gate)});
+ }
+ receipt.sip.scopeApprovalRef=mark('scope');
+ const verify=(input,status,args=[])=>{
+  const p=run(input,args);
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);
+  for(const value of privateValues)assert.ok(!(p.stdout+p.stderr).includes(value),'private value leaked');
+  if(status===64){assert.equal(p.stdout,'');assert.match(p.stderr,/^Usage:/);return;}
+  assert.equal(p.stderr,'');
+  const result=JSON.parse(p.stdout);
+  assert.deepEqual(Object.keys(result),['consistent','allRowsReportedPass','errors']);
+  assert.equal(result.consistent,status!==1);assert.equal(result.allRowsReportedPass,status===0);
+ };
+ const json=JSON.stringify(receipt);
+ verify(json,0);verify(json,64,['unexpected']);
+ for(const gate of Object.keys(receipt.rows)){
+  const incomplete=structuredClone(receipt);incomplete.rows[gate]={status:'FAIL',evidence:[]};verify(JSON.stringify(incomplete),2);
+  const mismatch=structuredClone(receipt);mismatch.rows[gate].evidence[0].workspace=mark('foreign-'+gate);verify(JSON.stringify(mismatch),1);
+ }
+ const extra=structuredClone(receipt);extra[mark('extra-key')]=mark('extra-value');verify(JSON.stringify(extra),1);
+ verify(json.slice(0,-1),1);verify(json+'\n',1);
+});
+
+test('required SIP diagnostics preserve privacy and distinguish incomplete evidence',()=>{
+ const receipt=make();
+ const secret='PRIVATE-SYNTHETIC-SIP';
+ const evidence={...receipt.rows.F.evidence[0],ref:secret};
+ const cases=[
+  [{required:true,status:'PASS',evidence:[evidence]},0],
+  [{required:true,status:'FAIL',evidence:[evidence]},2],
+  [{required:true,status:'NOT RUN',evidence:[]},2],
+  [{required:true,status:'PASS',evidence:[]},1],
+  [{required:true,status:'NOT RUN',evidence:[evidence]},1],
+  [{required:true,status:'UNKNOWN',evidence:[evidence]},1],
+  [{required:true,status:'PASS',evidence:Array(33).fill(evidence)},1],
+  [{required:true,status:'PASS',evidence:[{...evidence,ref:'invalid '+secret}]},1],
+  [{required:true,status:'PASS',evidence:[{...evidence,observedAt:'2026-01-01T00:02:00.000Z'}]},1],
+  [{required:true,status:'PASS',evidence:[{...receipt.rows.F.evidence[0],observedAt:receipt.end}]},1],
+ ];
+ for(const key of ['candidate','environment','workspace','session']){
+  cases.push([{required:true,status:'PASS',evidence:[{...evidence,[key]:secret+'-'+key}]},1]);
+ }
+ for(const [sip,status] of cases){
+  const p=run(JSON.stringify({...receipt,sip}));
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);
+  assert.equal(p.stderr,'');assert.ok(!p.stdout.includes(secret));
+  const result=JSON.parse(p.stdout);
+  assert.equal(p.stdout,JSON.stringify(result)+'\n');
+  assert.equal(result.consistent,status!==1);
+  assert.equal(result.allRowsReportedPass,status===0);
+  if(status===1)assert.ok(result.errors.some(e=>e.startsWith('SIP:')));
+ }
+});
+
+test('stdin byte limit is inclusive for structurally valid receipts',()=>{
+ const receipt=make();
+ receipt.environment='e'.repeat(40);receipt.workspace='w'.repeat(40);receipt.session='s'.repeat(40);
+ receipt.sip={required:true,status:'PASS',evidence:[]};
+ const rows=[...Object.values(receipt.rows),receipt.sip];
+ for(const [g,row] of rows.entries())row.evidence=Array.from({length:32},(_,i)=>({
+  ref:`r${g}-${i}`,candidate:receipt.candidate,environment:receipt.environment,
+  workspace:receipt.workspace,session:receipt.session,observedAt:receipt.start
+ }));
+ const evidence=rows.flatMap(row=>row.evidence);
+ const base=Buffer.byteLength(JSON.stringify(receipt));
+ for(const [bytes,status] of [[65535,0],[65536,0],[65537,1]]){
+  let remaining=bytes-base;
+  assert.ok(remaining>=0);
+  for(const row of evidence){
+   row.ref=row.ref.split('_')[0];
+   const extra=Math.min(remaining,128-row.ref.length);
+   row.ref+='_'.repeat(extra);remaining-=extra;
+  }
+  assert.equal(remaining,0);
+  const json=JSON.stringify(receipt);
+  assert.equal(Buffer.byteLength(json),bytes);
+  const result=expect(json,status,status===0,status===0);
+  if(status===1)assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
+ }
+});
