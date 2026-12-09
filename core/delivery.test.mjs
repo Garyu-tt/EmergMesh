@@ -59,3 +59,28 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+// RAISE(FAIL) preserves earlier statement effects unless the outer transaction
+// rolls back. Exercise both writes and a deliberately injected cross-tenant side effect.
+for(const phase of ['reserve','finish'])test('delivery rolls back partial trigger effects on '+phase+' FAIL',t=>{
+ const db=fixture(t),consumer='worker';
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ if(phase==='finish')assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();
+ const target=phase==='reserve'?'AFTER INSERT ON delivery_receipts':'AFTER UPDATE OF delivered ON outbox';
+ db.exec(`CREATE TEMP TRIGGER partial_fail ${target} WHEN NEW.id='first' BEGIN
+  UPDATE delivery_receipts SET consumer='injected' WHERE id='second';
+  SELECT RAISE(FAIL,'injected partial write');
+ END`);
+ const attempt=()=>phase==='reserve'?reserveDelivery(db,verify,event,consumer):finishDelivery(db,verify,event,consumer,digest);
+ assert.throws(attempt,/injected partial write/);
+ assert.deepEqual(snapshot(),before);
+ db.exec('DROP TRIGGER partial_fail');
+ assert.deepEqual(attempt(),phase==='reserve'?{ok:true,state:'reserved'}:{ok:true,replayed:false});
+ if(phase==='reserve')assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(db.prepare("SELECT * FROM outbox WHERE id='second'").get(),before[0][1]);
+ assert.deepEqual(db.prepare("SELECT * FROM delivery_receipts WHERE id='second'").get(),before[1].find(row=>row.id==='second'));
+});
