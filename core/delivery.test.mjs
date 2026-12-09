@@ -106,3 +106,16 @@ test('reservation and completion refuse absent claims and invalid verifier befor
   if(phase==='reserved')assert.deepEqual(finishDelivery(db,()=>true,event,'worker',digest),{ok:true,replayed:false});
  }
 });
+
+// Invalid verifier values must fail before even accessing the database,
+// not just leave the database unchanged after a transaction.
+test('non-callable delivery verifiers are refused before SQL access',()=>{
+ let accesses=0;
+ const noSQL=new Proxy({}, {get(){accesses++;throw Error('unexpected SQL access')}});
+ const invalid=[undefined,null,false,true,0,1,NaN,'verify',Symbol('verify'),{},[],{call:()=>true}];
+ for(const value of invalid){
+  assert.deepEqual(reserveDelivery(noSQL,value,event,'worker'),rejected);
+  assert.deepEqual(finishDelivery(noSQL,value,event,'worker',digest),rejected);
+ }
+ assert.equal(accesses,0);
+});
