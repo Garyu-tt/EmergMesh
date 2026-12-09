@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {createServer} from 'node:net';
 
 function fixture(t){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
@@ -131,5 +132,22 @@ test('rejects special filesystem entries without opening them',{skip:process.pla
   rejected(f.run(),/non-regular entry in production tree/);
   rmSync(path);
   assert.equal(f.run().status,0);
+ }
+});
+
+test('rejects listening Unix sockets in production roots and subtrees',{skip:process.platform==='win32'},async t=>{
+ const f=fixture(t);f.dir('core/nested');f.source('core/store.mjs');
+ for(const [name,reason] of [
+  ['api',/non-directory in production tree/],
+  ['core/nested/module.mjs',/non-regular entry in production tree/],
+  ['core/nested/module.test.mjs',/non-regular entry in production tree/],
+  ['core/nested/notes.txt',/non-regular entry in production tree/]
+ ]){
+  const path=join(f.root,name),server=createServer();
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(path,resolve)});
+  try{rejected(f.run(),reason)}
+  finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()))}
+  rmSync(path,{force:true});
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
  }
 });
