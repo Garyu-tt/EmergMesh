@@ -58,6 +58,14 @@ async function replayWorker(moduleUrl) {
   const current=await gateway.handle(token,{...common,kind:kinds[0]});
   assert.deepEqual(await gateway.handle(token,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[current.workspace]});
   principal={...principal,grants:fullGrants};
+  // A structurally identical object is not the trusted opaque context, even
+  // while the actual principal has all grants and can replay both writes.
+  const impostor=Object.freeze({});
+  for(const context of [impostor,undefined,null]){
+   for(const request of [{version:1,kind:'workspace.list'},{...common,kind:kinds[0]},freezeRequest,thawRequest]){
+    assert.deepEqual(await gateway.handle(context,request),denied);
+   }
+  }
   const freeze=await gateway.handle(token,freezeRequest);
   const thaw=await gateway.handle(token,thawRequest);
   assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
