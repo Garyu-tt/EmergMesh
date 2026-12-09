@@ -59,3 +59,26 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reservation never invokes the receipt verifier in any durable state',t=>{
+ const db=fixture(t);
+ let calls=0;
+ const forbidden=()=>{calls++;throw Error('verification belongs to completion')};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const reserve=(consumer,state)=>{
+  assert.deepEqual(reserveDelivery(db,forbidden,event,consumer),{ok:true,state});
+  assert.equal(calls,0);
+  assert.equal(db.isTransaction,false);
+ };
+ reserve('worker','reserved');
+ const pending=snapshot();
+ reserve('worker','reconcile');
+ reserve('other','reconcile');
+ assert.deepEqual(snapshot(),pending);
+ assert.deepEqual(finishDelivery(db,()=>true,event,'worker',digest),{ok:true,replayed:false});
+ const completed=snapshot();
+ reserve('worker','delivered');
+ reserve('other','delivered');
+ assert.deepEqual(snapshot(),completed);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
