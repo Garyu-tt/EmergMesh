@@ -224,3 +224,20 @@ test('object-format Git probes bound both output streams and clean up on Linux',
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('real dual-format Git preflight resolves relative scratch directories on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-relative-dual-format-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),cwd=join(root,'other cwd'),scratch=join(cwd,'scratch space');
+ mkdirSync(tools);mkdirSync(cwd);mkdirSync(scratch);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ for(const temp of ['scratch space','./scratch space',scratch]){
+  const result=spawnSync(process.execPath,[script],{cwd,env:{...process.env,TMPDIR:temp},encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  const checks=report(result,0);
+  assert.equal(checks.git.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
