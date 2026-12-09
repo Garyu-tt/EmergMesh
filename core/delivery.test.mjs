@@ -85,3 +85,32 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
 });
+
+// RAISE(ROLLBACK) ends the transaction itself. The defensive cleanup must
+// never mask that original SQLite error with "no transaction is active".
+for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','delivered']]){
+ test(`implicit SQLite rollback at ${table} preserves the original error and allows retry`,t=>{
+  const db=fixture(t),consumer='worker';
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+  const before=snapshot();
+  db.exec(`CREATE TEMP TRIGGER force_rollback BEFORE UPDATE OF ${column} ON ${table}
+    WHEN OLD.id='first' BEGIN
+      UPDATE outbox SET delivered=1 WHERE id='second';
+      SELECT RAISE(ROLLBACK,'synthetic implicit rollback');
+    END;`);
+  let calls=0;
+  assert.throws(()=>finishDelivery(db,()=>{calls++;return true},event,consumer,digest),
+   e=>e.code==='ERR_SQLITE_ERROR'&&e.message.includes('synthetic implicit rollback'));
+  assert.equal(calls,1);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK; DROP TRIGGER force_rollback;');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const after=snapshot();
+  assert.deepEqual(after.receipts,before.receipts.map(row=>Object.assign(Object.create(null),row,{receipt_digest:digest})));
+  assert.deepEqual(after.outbox,before.outbox.map(row=>Object.assign(Object.create(null),row,row.id==='first'?{delivered:1}:{})));
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),after);
+ });
+}
