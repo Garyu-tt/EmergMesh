@@ -396,3 +396,34 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('case-distinct actors and request IDs remain separate across cold replay',async t=>{
+ const {api,grants,counts,outboxKinds,close,reopen}=setup(t);
+ const T='workspace.thaw', lower=who('red','a',[G,F,T]);
+ const upper={...lower,id:'Operator'};
+ grants.set(ctxA,lower);
+ grants.set(viewer,upper);
+ const first=freeze('a','Case',7);
+ const second={...freeze('a','Case',8),kind:T};
+ const third=freeze('a','case',9);
+ const applied=(epoch,active,replayed=false)=>({ok:true,replayed,workspace:{workspaceId:'a',epoch,active}});
+ assert.deepEqual(await api.handle(ctxA,first),applied(8,false));
+ assert.deepEqual(await api.handle(viewer,second),applied(9,true));
+ assert.deepEqual(await api.handle(ctxA,third),applied(10,false));
+ assert.deepEqual(counts(),[3,3]);
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,first),applied(8,false,true));
+ assert.deepEqual(await restored.handle(viewer,second),applied(9,true,true));
+ assert.deepEqual(await restored.handle(ctxA,third),applied(10,false,true));
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:10,active:false}});
+ grants.set(ctxA,{...lower,tenant:'Red'});
+ assert.deepEqual(await restored.handle(ctxA,first),denial);
+ assert.deepEqual(await restored.handle(ctxA,get()),denial);
+ grants.set(ctxA,who('red','A',[G,F,T]));
+ assert.deepEqual(await restored.handle(ctxA,third),denial);
+ assert.deepEqual(await restored.handle(ctxA,get()),denial);
+ assert.deepEqual(await restored.handle(ctxA,get('A')),denial);
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+});
