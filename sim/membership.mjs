@@ -5,6 +5,7 @@ function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.i
 function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
+ if(!request||typeof request!=="object"||Array.isArray(request))return false;
  const t=p.invites.find(i=>i.id===request.invite);
  if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
@@ -69,6 +70,7 @@ function runMembershipTests(){
  h.nodes[2].fresh=true;h.nodes[2].state="joining";check("joining voter cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
  h.nodes[2].state="ready";h.nodes[2].domain="b";check("shared voter domain cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
  h.nodes[2].domain="";check("empty voter domain cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
+ check("malformed join request is refused without mutation",(()=>{const before=JSON.stringify(p);for(const value of [null,undefined,false,0,"",[],{}])if(join(p,value,1)!==false||JSON.stringify(p)!==before)return false;return true})());
  return tests
 }
 
