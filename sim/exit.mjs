@@ -287,6 +287,25 @@ function runExitTests(){
  const frozenGraph=Object.freeze([Object.freeze({id:"vm",requires:Object.freeze(["host"])}),Object.freeze(Object.assign(Object.create(null),{id:"host",requires:Object.freeze([])}))]);
  check("frozen and null-prototype own graph records accepted",JSON.stringify(recoveryOrder(frozenGraph))===JSON.stringify({ok:true,order:["host","vm"]}));
  check("array masquerading as graph record rejected",recoveryOrder([Object.assign([],{id:"host",requires:[]})]).reason==="invalid");
+ // Verify both independent time gates at their exact edges, including handover.
+ const maxAge=90*86400, clock=10*maxAge;
+ for(const [label,verifiedAt,expires,expected] of [
+  ["current exercise",clock,clock+1,[]],
+  ["last allowed exercise",clock-maxAge,clock+1,[]],
+  ["one second stale",clock-maxAge-1,clock+1,["verification_freshness"]],
+  ["future exercise",clock+1,clock+1,["verification_freshness"]],
+  ["renewal expires now",clock,clock,["renewals"]],
+  ["renewal already expired",clock,clock-1,["renewals"]],
+  ["both gates fail",clock-maxAge-1,clock,["renewals","verification_freshness"]],
+  ["nonfinite exercise",NaN,clock+1,["verification_freshness"]],
+  ["nonfinite renewal",clock,Infinity,["renewals"]]
+ ]){
+  const subject={...c,verifiedAt,renewals:[{organizationManaged:true,expires:clock+2},{organizationManaged:true,expires}]};
+  Object.freeze(subject.renewals[0]);Object.freeze(subject.renewals[1]);Object.freeze(subject.renewals);Object.freeze(subject);
+  const status=evaluateExit(subject,clock),decision=handoverDecision(subject,r,clock);
+  check("time gate: "+label,status.ready===(expected.length===0)&&JSON.stringify(status.blockers)===JSON.stringify(expected));
+  check("handover time gate: "+label,expected.length===0?decision.ok===true:decision.ok===false&&decision.reason==="exit_gate"&&JSON.stringify(decision.blockers)===JSON.stringify(expected));
+ }
  // Reject live, transparent and revoked proxies before any reflection or access.
  for(const kind of ["transparent","trapping","revoked"]){
   let calls=0;
