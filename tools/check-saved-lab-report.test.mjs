@@ -505,3 +505,32 @@ test('CLI checks escaped known integer fields at their exact scopes',t=>{
   verify(source,pass,key+' '+literal);
  }
 });
+
+function* scopedTimingCases(record){
+ for(let index=0;index<7;index++){
+  for(const [key,raw] of [['durationMs','-0'],['durationMs','1e0'],['timeoutMs','1.0'],['timeoutMs','0']]){
+   const r=record();r.stages[index][key]='__raw_timing__';
+   const source=JSON.stringify(r).replace('"__raw_timing__"',raw);
+   yield [source,false,index+': '+key+' '+raw];
+  }
+  const r=record();r.stages[index].diagnostics=[{durationMs:'__raw_timing__',timeoutMs:'__raw_timing__',schemaVersion:'__raw_timing__',exitCode:'__raw_timing__'}];
+  yield [JSON.stringify(r).replaceAll('"__raw_timing__"','-0'),true,'nested stage '+index];
+ }
+ const r=record();r.durationMs='__raw_timing__';r.timeoutMs='__raw_timing__';
+ for(const stage of r.stages){stage.schemaVersion='__raw_timing__';stage.exitCode='__raw_timing__'}
+ yield [JSON.stringify(r).replaceAll('"__raw_timing__"','-0'),true,'unrelated direct fields'];
+}
+test('CLI keeps integer contracts scoped to all seven actual stages',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ for(const [source,pass,label] of scopedTimingCases(record)){
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,pass?0:1,label+': '+result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/invalid stage timing literal|invalid stage timeout/)}
+  assert.deepEqual(readFileSync(file),Buffer.from(source));
+ }
+});
