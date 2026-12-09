@@ -161,6 +161,10 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   const stmt=prepare.call(this,sql);
   if(mode==='get')return {get:()=>fail('TEST_GET')};
   if(mode==='missing')return {get:()=>undefined};
+  if(mode==='number')return {get:()=>({version:42})};
+  if(mode==='object')return {get:()=>({version:{}})};
+  if(mode==='blank')return {get:()=>({version:'   '})};
+  if(mode==='empty')return {get:()=>({version:''})};
   return stmt;
  };
  DatabaseSync.prototype.close=function(){
@@ -172,7 +176,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   return value;
  };`);
  const run=fixture(t,process.versions.node);
- for(const [mode,reason] of [['prepare','TEST_PREPARE'],['get','TEST_GET'],['missing','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['get','TEST_GET'],['missing','missing-version-output'],['close','TEST_CLOSE'],['control',null],['number','missing-version-output'],['object','missing-version-output'],['blank','missing-version-output'],['empty','missing-version-output']]){
   const result=run([],{...process.env,NODE_OPTIONS:'--import='+preload,PROBE_MODE:mode});
   const checks=report(result,reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
