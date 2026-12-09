@@ -63,6 +63,9 @@ async function checkSQLite(){
    }finally{db.close()}
    const restored=new DatabaseSync(snapshot,{readOnly:true});
    try{
+    const integrity=restored.prepare('PRAGMA quick_check').all();
+    if(integrity.length!==1||integrity[0].quick_check!=='ok')
+     return {ok:false,reason:'sqlite-snapshot-integrity'};
     if(restored.prepare('SELECT value FROM probe').get()?.value!==1||
        restored.prepare('SELECT count(*) AS count FROM probe').get()?.count!==1)
      return {ok:false,reason:'sqlite-snapshot-mismatch'};
