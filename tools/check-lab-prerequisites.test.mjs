@@ -204,3 +204,48 @@ test('preflight reports snapshot failures independently and removes scratch file
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('preflight closes SQLite handles and rolls back after close or vacuum failure',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-close-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const preload=join(root,'close-fault.mjs');
+ writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ const roles=new WeakMap();
+ const prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close,exec=DatabaseSync.prototype.exec;
+ const fault=process.env.PROBE_FAULT;
+ const fail=()=>{throw Object.assign(new Error('injected failure'),{code:'TEST_SQLITE_FAULT'});};
+ DatabaseSync.prototype.prepare=function(sql){
+  if(sql==='SELECT sqlite_version() AS version')roles.set(this,'writer');
+  if(sql==='VACUUM INTO ?'){
+   roles.set(this,'reader');
+   if(fault==='vacuum')return {run:fail};
+  }
+  if(sql==='SELECT value FROM probe')roles.set(this,'restored');
+  return prepare.call(this,sql);
+ };
+ DatabaseSync.prototype.exec=function(sql){
+  const result=exec.call(this,sql);
+  if(sql==='ROLLBACK')console.error('probe:rollback');
+  return result;
+ };
+ DatabaseSync.prototype.close=function(){
+  const result=close.call(this);
+  const role=roles.get(this);
+  console.error('probe:close:'+role);
+  if(fault===role)fail();
+  return result;
+ };`);
+ const run=fixture(t,process.versions.node);
+ for(const mode of ['vacuum','reader','writer','restored','control']){
+  const result=run([],{...process.env,TMPDIR:scratch,NODE_OPTIONS:'--import='+preload,PROBE_FAULT:mode});
+  const checks=report(result,mode==='control'?0:1);
+  if(mode==='control')assert.equal(checks.sqlite.ok,true);
+  else assert.deepEqual(checks.sqlite,{ok:false,reason:'TEST_SQLITE_FAULT'});
+  for(const key of ['node','git','tar'])assert.equal(checks[key].ok,true);
+  const expected=['probe:close:reader','probe:rollback','probe:close:writer'];
+  if(mode==='restored'||mode==='control')expected.push('probe:close:restored');
+  assert.deepEqual(result.stderr.split(/\r?\n/).filter(line=>line.startsWith('probe:')),expected);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
