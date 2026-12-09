@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync,readdirSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readdirSync,mkdirSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -81,4 +81,43 @@ syncBuiltinESMExports();
  assert.match(result.stderr,/synthetic timing path resolution failure/);
  assert.equal(result.stdout,'');
  assert.deepEqual(readdirSync(root).sort(),['resolution-fault.mjs','resolved.txt']);
+});
+
+
+test('reopen timing cleans only its owned fixture on containment refusal',t=>{
+ for(const mode of ['outside','wrong-prefix']){
+  const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-containment-test-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const temp=join(root,'temp');mkdirSync(temp);
+  const foreign=mode==='outside'?join(root,'emergmesh-reopen-timing-foreign'):join(temp,'foreign');
+  mkdirSync(foreign);writeFileSync(join(foreign,'sentinel'),'untouched');
+  const preload=join(root,'containment-fault.mjs');
+  writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const resolve=fs.realpathSync;
+fs.realpathSync=Object.assign(function(path,...args){
+ const value=resolve(path,...args);
+ if(basename(String(path)).startsWith('emergmesh-reopen-timing-')){
+  return resolve(${JSON.stringify(foreign)});
+ }
+ return value;
+},resolve);
+syncBuiltinESMExports();
+`);
+  const env={...process.env,TMPDIR:temp,TMP:temp,TEMP:temp};
+  delete env.NODE_TEST_CONTEXT;
+  const script=fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url));
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,script],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/AssertionError/);
+  assert.equal(result.stdout,'');
+  assert.equal(readFileSync(join(foreign,'sentinel'),'utf8'),'untouched');
+  assert.deepEqual(readdirSync(temp),mode==='outside'?[]:['foreign']);
+ }
 });
