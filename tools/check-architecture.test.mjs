@@ -270,3 +270,21 @@ test('scans parenthesized literal dependency arguments with lexical gaps',t=>{
   }
  }
 });
+
+
+test('scans optional CommonJS require calls with nested literal arguments',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.cjs','module.exports=1;');f.source('sim/model.cjs','module.exports=2;');
+ for(const quote of ["'",'"',String.fromCharCode(96)])for(const depth of [1,2,3])
+ for(const gap of ['', ' /* gap */ ', ' // gap\n ']){
+  for(const spec of ['../sim/model.cjs','./helper.cjs','node:fs']){
+   const expr='require'+gap+'?.'+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth);
+   f.source('core/store.cjs','module.exports='+expr+';');
+   const actual=spawnSync(process.execPath,[join(f.root,'core/store.cjs')],{encoding:'utf8',timeout:5000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   const result=f.run();
+   if(spec.startsWith('../'))rejected(result,/Forbidden production dependencies/);
+   else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
