@@ -17,7 +17,7 @@ function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],o
 
 function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
- if(subject?.valid!==true||!subject.id||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
+ if(subject?.valid!==true||typeof subject.id!=="string"||!subject.id||typeof subject.tenant!=="string"||!subject.tenant||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.workspace!=="string"||!r.workspace||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
  const workspaces=s.workspaces.filter(w=>w.id===r.workspace);
  if(workspaces.length!==1)return deny("not_authorized");
  const w=workspaces[0];
@@ -333,6 +333,21 @@ function runPowerTests(){
    check("unrelated workspace available",requestPower(state,u2,r2,{...e2,currentOwnerGrant:true}).status==="queued");
   }
  }
+
+ // Malformed identity values must not authorize even when stored rows agree.
+ for(const value of [undefined,null,false,0,1,"",{},[]]){
+  for(const field of ["tenant","workspace"]){
+   for(const action of ["start","shutdown","restart","force_restart"]){
+    const state=powerState(),w=state.workspaces[0],actor={...u},req={...r,action,confirmed:true};
+    if(field==="tenant"){actor.tenant=value;w.tenant=value;}else{req.workspace=value;w.id=value;}
+    const before=JSON.stringify(state);
+    check("invalid identity refused "+field+action,requestPower(state,actor,req,e).reason==="invalid_request"&&JSON.stringify(state)===before);
+   }
+  }
+  const state=powerState(),req={...r};
+  check("invalid principal refused",requestPower(state,{...u,id:value},req,e).reason==="invalid_request"&&state.requests.length===0);
+ }
+ check("valid identity remains accepted",requestPower(powerState(),u,r,e).status==="queued");
  return tests;
 }
 
