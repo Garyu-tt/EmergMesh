@@ -89,7 +89,7 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
- test('nested accessor values never run during initialization or transition serialization',t=>{
+ test('nested accessors and proxies never run during initialization or transition serialization',t=>{
   const path=fixture(t);let reads=0;
   const getter=()=>{reads++;throw Error('unexpected_getter')};
   const record=Object.defineProperty({},'value',{enumerable:true,get:getter});
@@ -97,13 +97,19 @@ if(process.argv[2]==='race-child'){
   const valueGetter=()=>{reads++;return 1};
   const hidden=Object.defineProperty([0],'0',{enumerable:false,get:valueGetter});
   const inherited=Object.setPrototypeOf(Array(1),Object.defineProperty(Object.create(Array.prototype),'0',{get:valueGetter}));
+  const trap=()=>{reads++;throw Error('unexpected_proxy_trap')};
+  const traps={get:trap,getPrototypeOf:trap,ownKeys:trap,getOwnPropertyDescriptor:trap};
+  const recordProxy=new Proxy({value:1},traps),arrayProxy=new Proxy([1],traps);
+  const revokedRecord=Proxy.revocable({value:1},{}),revokedArray=Proxy.revocable([1],{});
+  revokedRecord.revoke();revokedArray.revoke();
+  const malformedValues=[record,array,hidden,inherited,recordProxy,arrayProxy,revokedRecord.proxy,revokedArray.proxy];
   let malformed=null,target='state';
   const initial={nested:[{value:0}]};
   const opts={authorize:()=>true,transition:state=>{
    state.nested=[{value:target==='state'&&malformed?malformed:1}];
    return {ok:true,nested:[{value:target==='result'&&malformed?malformed:1}]};
   }};
-  for(const value of [record,array,hidden,inherited]){
+  for(const value of malformedValues){
    assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
    const db=new DatabaseSync(path);try{
     assert.deepEqual(meta(db),[0,0]);
@@ -117,7 +123,7 @@ if(process.argv[2]==='race-child'){
     const tables=['control_state','operations','outbox','delivery_receipts'];
     const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
     const before=rows();
-    for(target of ['state','result'])for(malformed of [record,array,hidden,inherited]){
+    for(target of ['state','result'])for(malformed of malformedValues){
      assert.throws(()=>s.execute(actor,command),/invalid_json/);
      assert.deepEqual(rows(),before);
      assert.deepEqual(s.snapshot(),{revision:0,state:initial});
