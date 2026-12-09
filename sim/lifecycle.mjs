@@ -1,4 +1,5 @@
 function createLifecycle(){return {records:[],journal:[]}}
+const refId=x=>typeof x==='string'&&x.length>0;
 
 function validProfile(p){return !!p&&typeof p.id==="string"&&p.id.length>0&&Number.isInteger(p.version)&&p.version>0&&["human","agent"].includes(p.kind)&&["windows","linux"].includes(p.os)&&typeof p.baseDigest==="string"&&p.baseDigest.length>0&&Array.isArray(p.roles)&&p.roles.every(x=>typeof x==="string")&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(p.minimum?.[k])&&Number.isFinite(p.maximum?.[k])&&p.minimum[k]>=0&&p.maximum[k]>=p.minimum[k])&&p.minimum.ram>0&&p.minimum.cpu>0&&p.minimum.disk>0}
 
@@ -14,14 +15,14 @@ function onboard(s,r,p,auth){
 
 function provision(s,id,e){
  const r=s.records.find(x=>x.id===id),steps=["identity_created","policy_applied","capacity_reserved","image_verified","workspace_ready","backup_verified","access_verified"];
- if(!r||r.state!=="provisioning"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.step]||!e.ref||r.evidence.includes(e.ref))return false;
+ if(!r||r.state!=="provisioning"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.step]||!refId(e.ref)||r.evidence.includes(e.ref))return false;
  r.evidence.push(e.ref);r.step++;s.journal.push({id,step:e.step,ref:e.ref});
  if(r.step===steps.length){r.state="active";r.accessEnabled=true}return true;
 }
 
 function beginOffboard(s,id,req,auth){
  const r=s.records.find(x=>x.id===id);
- if(!r||!req?.id||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("offboard"))return false;
+ if(!r||!refId(req?.id)||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("offboard"))return false;
  if(req.legalHold!==undefined&&typeof req.legalHold!=="boolean")return false;
  if(r.offboardId===req.id)return (r.state==="offboarding"||r.state==="retired")&&r.cloudDeadline===req.cloudDeadline&&r.legalHold===(req.legalHold===true);
  if(!["active","provisioning"].includes(r.state))return false;
@@ -31,7 +32,7 @@ function beginOffboard(s,id,req,auth){
 function offboard(s,id,e){
  const r=s.records.find(x=>x.id===id);
  const steps=["credentials_revoked","sessions_terminated","workspace_stopped","retention_classified","recovery_verified","resources_released","cloud_retention_registered","retirement_verified"];
- if(!r||r.state!=="offboarding"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.offboardStep]||!e.ref||r.evidence.includes(e.ref))return false;
+ if(!r||r.state!=="offboarding"||e?.verified!==true||e.tenant!==r.tenant||e.workspace!==r.workspace||e.generation!==r.generation||e.step!==steps[r.offboardStep]||!refId(e.ref)||r.evidence.includes(e.ref))return false;
  if(e.step==="retention_classified"&&r.legalHold&&e.protectedArchivePlanned!==true)return false;
  if(e.step==="recovery_verified"&&e.independentCopyVerified!==true)return false;
  if(e.step==="resources_released"&&e.exclusiveOwnershipCleared!==true)return false;
@@ -101,6 +102,27 @@ function runLifecycleTests(){
   check("retired exact policy replay",beginOffboard(s,"r1",q,a)&&JSON.stringify(s)===before);
   check("retired changed hold refused",!beginOffboard(s,"r1",{...q,legalHold:false},a)&&JSON.stringify(s)===before);
   check("retired changed deadline refused",!beginOffboard(s,"r1",{...q,cloudDeadline:201},a)&&JSON.stringify(s)===before);
+ }
+ // Evidence and offboard request IDs must survive serialization with stable equality.
+ {
+  const malformed=[undefined,null,"",0,1,true,false,{},[],new String("proof"),1n,Symbol("proof"),()=>{},NaN];
+  for(const phase of ["provision","begin","offboard"]){
+   const sample={records:[{id:"r",tenant:"t",workspace:"w",generation:1,state:phase==="offboard"?"offboarding":"provisioning",step:0,offboardStep:0,evidence:[]}],journal:[]};
+   const before=JSON.stringify(sample),auth={verified:true,tenant:"t",actions:["offboard"]};
+   const apply=(state,ref)=>phase==="begin"?beginOffboard(state,"r",{id:ref,now:1,cloudDeadline:2},auth):(phase==="provision"?provision:offboard)(state,"r",{verified:true,tenant:"t",workspace:"w",generation:1,step:phase==="provision"?"identity_created":"credentials_revoked",ref});
+   for(const [index,ref] of malformed.entries()){
+    const candidate=JSON.parse(before);
+    check(phase+" malformed reference "+index,!apply(candidate,ref)&&JSON.stringify(candidate)===before);
+   }
+   check(phase+" accepts string reference",apply(sample,"proof"));
+   check(phase+" journals string reference",sample.journal[0].ref==="proof");
+   const restored=JSON.parse(JSON.stringify(sample));
+   if(phase==="begin")check("serialized offboard replay",apply(restored,"proof")&&restored.journal.length===1);
+   else {
+    const prior=JSON.stringify(restored),step=phase==="provision"?"policy_applied":"sessions_terminated";
+    check(phase+" duplicate proof after restore",!(phase==="provision"?provision:offboard)(restored,"r",{verified:true,tenant:"t",workspace:"w",generation:1,step,ref:"proof"})&&JSON.stringify(restored)===prior);
+   }
+  }
  }
  const cleanup={authorized:true,tenant:"t1",workspace:"w1",generation:2,inventoryVerified:true,independentRequiredRecordsVerified:true,protectedArchiveVerified:true,now:200};
  check("verified cleanup allowed before deadline",cloudCleanup(s,"r1",{...cleanup,now:199}).ok&&!cloudCleanup(s,"r1",{...cleanup,now:199}).deadlineReached);
