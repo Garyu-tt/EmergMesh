@@ -261,3 +261,27 @@ test('reopen clock failure closes a real SQLite handle',async()=>{
   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
  }
 });
+
+
+test('reopen preserves both operation and cleanup failures, including non-Error throws',()=>{
+ for(const phase of ['clock','inspection'])for(const primary of [Error('primary'),undefined,null,0,false]){
+  const cleanup=Error('close');
+  let reads=0,closes=0,inspections=0;
+  const store={close(){closes++;throw cleanup;}};
+  assert.throws(()=>withTimedReopen(()=>store,()=>{inspections++;throw primary;},()=>{
+   if(++reads===2&&phase==='clock')throw primary;
+   return reads;
+  }),e=>e instanceof AggregateError&&e.errors.length===2&&e.errors[0]===primary&&e.errors[1]===cleanup);
+  assert.deepEqual([reads,closes,inspections],[2,1,phase==='clock'?0:1]);
+ }
+});
+
+test('reopen preserves single thrown value and successful inspection result',()=>{
+ const err=Error('one');
+ for(const phase of ['open','clock','inspection','close','success']){
+  let reads=0,closes=0;
+  const run=()=>withTimedReopen(()=>{if(phase==='open')throw err;return {close(){closes++;if(phase==='close')throw err;}};},()=>{if(phase==='inspection')throw err;return 17;},()=>{if(++reads===2&&phase==='clock')throw err;return reads;});
+  if(phase==='success')assert.equal(run(),17);else assert.throws(run,e=>e===err);
+  assert.equal(closes,phase==='open'?0:1);
+ }
+});
