@@ -115,3 +115,46 @@ syncBuiltinESMExports();
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
 });
+
+test('walkthrough emits no report when final journal close fails',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-journal-close-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'journal-close.mjs');
+ writeFileSync(preload,`
+import {DatabaseSync} from 'node:sqlite';
+const journal=new WeakSet();
+const prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close;
+DatabaseSync.prototype.prepare=function(sql,...args){
+ const statement=prepare.call(this,sql,...args);
+ if(sql==='SELECT count(*) AS n FROM delivery_receipts')journal.add(this);
+ return statement;
+};
+DatabaseSync.prototype.close=function(...args){
+ const result=close.apply(this,args);
+ if(journal.has(this))throw Error('synthetic walkthrough journal close failure');
+ return result;
+};
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const entry=fileURLToPath(new URL('./verify-workspace-walkthrough.mjs',import.meta.url));
+ const run=(args=[])=>{
+  const result=spawnSync(process.execPath,[...args,entry],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.deepEqual(readdirSync(root),['journal-close.mjs']);
+  return result;
+ };
+ const normal=run();
+ assert.equal(normal.status,0,normal.stderr);
+ assert.equal(JSON.parse(normal.stdout).mode,'synthetic-offline');
+ const fault=run(['--import',pathToFileURL(preload).href]);
+ assert.notEqual(fault.status,0);
+ assert.match(fault.stderr,/synthetic walkthrough journal close failure/);
+ assert.equal(fault.stdout,'');
+ const retry=run();
+ assert.equal(retry.status,0,retry.stderr);
+ assert.equal(JSON.parse(retry.stdout).mode,'synthetic-offline');
+});
