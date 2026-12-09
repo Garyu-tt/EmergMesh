@@ -57,6 +57,7 @@ async function walkthrough() {
  try {
   const dir = realpathSync(created);
   if (dirname(dir) !== tempRoot || !basename(dir).startsWith(prefix)) throw Error('unexpected temporary directory');
+  if (dir !== created) throw Error('walkthrough fixture identity mismatch');
   const database = join(dir,'workspace.sqlite');
   gateway = openWorkspaceGateway(database, {verifyPrincipal, initial:{workspaces:{
    'lab-red':{tenant:'red', epoch:1, active:true, owner:'internal-lab-host'},
