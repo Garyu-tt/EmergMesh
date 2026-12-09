@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -221,6 +221,31 @@ test('preflight rejects extra tar output and a replaced output directory',{skip:
   const checks=report(run([],env),1);
   assert.deepEqual(checks.tar,ok?{ok:true,version:'synthetic tar version'}:{ok:false,version:'synthetic tar version',reason:'archive-content-mismatch'});
   assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
+
+test('preflight removes case variants of TAR_OPTIONS at every tar phase',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-env-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const body=fakeTar.replace('assert.equal(process.env.TAR_OPTIONS,undefined);',`
+  assert.deepEqual(Object.keys(process.env).filter(key=>/^TAR_OPTIONS$/i.test(key)),[]);
+  assert.equal(process.env.TAR_OPTIONS_EXTRA,'retain me');
+  fs.appendFileSync(process.env.PROBE_TRACE,args[0]+'\\n');
+ `);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ for(const keys of [['TAR_OPTIONS'],['tar_options'],['TaR_OpTiOnS'],['TAR_OPTIONS','tar_options','TaR_OpTiOnS']]){
+  writeFileSync(trace,'');
+  const env={...process.env,PATH:bin,TMPDIR:scratch,PROBE_TRACE:trace,TAR_OPTIONS_EXTRA:'retain me'};
+  for(const key of keys)env[key]='--not-a-real-option';
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+  assert.deepEqual(checks.git,{ok:false,reason:'ENOENT'});
+  assert.equal(checks.sqlite.ok,true);
+  assert.equal(readFileSync(trace,'utf8'),'--version\n-cf\n-xf\n');
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
