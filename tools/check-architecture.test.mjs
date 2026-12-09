@@ -133,3 +133,19 @@ test('rejects special filesystem entries without opening them',{skip:process.pla
   assert.equal(f.run().status,0);
  }
 });
+
+test('rejects file symlinks before source-name filtering and recovers after removal',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);f.dir('core/nested');f.dir('sim');
+ f.source('core/store.mjs');f.source('sim/model.mjs');
+ const target=join(f.root,'sim','model.mjs');
+ for(const name of ['linked.mjs','linked.test.mjs','linked.spec.MJS','notes.txt']){
+  const path=join(f.root,'core','nested',name);
+  for(const destination of [target,join(f.root,'sim','missing.mjs')]){
+   symlinkSync(destination,path,'file');
+   rejected(f.run(),/symlink in production tree/);
+   rmSync(path);
+   const clean=f.run();assert.equal(clean.status,0,clean.stderr);
+   assert.match(clean.stdout,/1 production source files checked/);
+  }
+ }
+});
