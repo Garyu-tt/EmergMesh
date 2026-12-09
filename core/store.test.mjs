@@ -112,28 +112,29 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
- test('nonfinite request values cannot alias a valid null command before or after replay',t=>{
+ for(const root of [false,true])test('nonfinite request values cannot alias valid '+(root?'root':'nested')+' null before or after replay',t=>{
   const path=fixture(t);let policies=0,transitions=0;
   const opts={initial:{},verifyReceipt:()=>true,authorize:()=>{policies++;return true},transition:(state,kind,args)=>{
-   transitions++;state.values=args.values;return {ok:true,values:args.values};
+   transitions++;state.values=root?args:args.values;return {ok:true,values:state.values};
   }};
   const s=new ControlStore(path,opts);cleanup.get(t).push(s);
   let db=inspect(t,path);
   const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
    db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
-  const command={id:'nonfinite',kind:'numeric',expectedRevision:0,args:{values:[null,{value:null}]}};
-  const invalid=[NaN,Infinity,-Infinity].flatMap(value=>[value,{values:[value,{value:null}]},{values:[null,{value}]}]);
+  const values=root?null:[null,{value:null}];
+  const command={id:'nonfinite',kind:'numeric',expectedRevision:0,args:root?null:{values}};
+  const invalid=root?[NaN,Infinity,-Infinity]:[NaN,Infinity,-Infinity].flatMap(value=>[value,{values:[value,{value:null}]},{values:[null,{value}]}]);
   const refuse=(store)=>{
    const before=rows(),counts=[policies,transitions];
    for(const args of invalid){
-    if(typeof args==='object')assert.equal(JSON.stringify(args),JSON.stringify(command.args));
+    if(root||typeof args==='object')assert.equal(JSON.stringify(args),JSON.stringify(command.args));
     assert.deepEqual(store.execute(actor,{...command,args}),{ok:false,reason:'invalid_payload'});
     assert.deepEqual(rows(),before);
     assert.deepEqual([policies,transitions],counts);
    }
   };
   refuse(s);
-  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values:[null,{value:null}]},revision:1});
+  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values},revision:1});
   refuse(s);
   const [pending]=s.pending();
   assert.deepEqual(s.reserveDelivery(pending,'worker'),{ok:true,state:'reserved'});
@@ -145,8 +146,8 @@ if(process.argv[2]==='race-child'){
   db=inspect(t,path);
   refuse(reopened);
   const beforeReplay=rows();
-  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,values:[null,{value:null}]},revision:1});
-  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:[null,{value:null}]}});
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,values},revision:1});
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values}});
   assert.deepEqual(reopened.pending(),[]);
   assert.deepEqual(reopened.finishDelivery(pending,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(rows(),beforeReplay);
