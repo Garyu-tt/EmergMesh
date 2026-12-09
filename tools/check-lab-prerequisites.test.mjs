@@ -200,3 +200,39 @@ test('preflight reports snapshot failures independently and removes scratch file
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('preflight snapshots committed rows with a live WAL write and rejects extra restored rows',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-wal-isolation-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const preload=join(root,'live-write.mjs');
+ writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ const exec=DatabaseSync.prototype.exec,prepare=DatabaseSync.prototype.prepare;
+ let active=false;
+ DatabaseSync.prototype.exec=function(sql){
+  const result=exec.call(this,sql);
+  if(sql==='BEGIN IMMEDIATE; INSERT INTO probe VALUES (2)')active=true;
+  if(sql==='ROLLBACK')active=false;
+  return result;
+ };
+ DatabaseSync.prototype.prepare=function(sql){
+  const stmt=prepare.call(this,sql);
+  if(sql==='VACUUM INTO ?')return {run:path=>{
+   if(!active)throw Object.assign(new Error('writer inactive'),{code:'TEST_NO_WRITER'});
+   stmt.run(path);
+   if(process.env.SNAPSHOT_EXTRA==='yes'){
+    const db=new DatabaseSync(path);
+    try{db.exec('INSERT INTO probe VALUES (2)')}finally{db.close()}
+   }
+  }};
+  return stmt;
+ };`);
+ for(const extra of ['no','yes','no']){
+  const checks=report(run([],{...process.env,TMPDIR:scratch,NODE_OPTIONS:'--import='+preload,SNAPSHOT_EXTRA:extra}),extra==='yes'?1:0);
+  if(extra==='yes')assert.deepEqual(checks.sqlite,{ok:false,reason:'sqlite-snapshot-mismatch'});
+  else assert.equal(checks.sqlite.ok,true);
+  for(const key of ['node','git','tar'])assert.equal(checks[key].ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
