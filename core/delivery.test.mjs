@@ -132,3 +132,29 @@ for(const replay of [false,true]){
   assert.deepEqual(finishDelivery(db,verify,second,'other','b'.repeat(64)),{ok:true,replayed:false});
  });
 }
+
+// A denied or already-completed delivery must not commit incidental writes
+// made by a trusted verifier in the active transaction.
+for(const replay of [false,true]){
+ test(`non-mutating delivery outcomes roll back verifier writes (replay=${replay})`,t=>{
+  const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  if(replay)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();
+  const cases=[ [false,digest,{ok:false,reason:'unverified'}], [1,digest,{ok:false,reason:'unverified'}] ];
+  if(replay)cases.push([true,'b'.repeat(64),{ok:false,reason:'receipt_conflict'}],[true,digest,{ok:true,replayed:true}]);
+  for(const [verdict,attempt,want] of cases){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,e=>{
+    calls++;assert.deepEqual(e,{...event,consumer:'worker',digest:attempt});
+    db.prepare("UPDATE outbox SET delivered=1 WHERE id='second'").run();
+    return verdict;
+   },event,'worker',attempt),want);
+   assert.equal(calls,1);assert.deepEqual(snapshot(),before);assert.equal(db.isTransaction,false);
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:replay});
+  assert.deepEqual(finishDelivery(db,verify,second,'other','b'.repeat(64)),{ok:true,replayed:false});
+ });
+}
