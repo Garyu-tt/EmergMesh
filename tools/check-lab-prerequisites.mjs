@@ -62,7 +62,9 @@ function checkTar(){
    const extract=runCommand('tar',['-xf',archive,'-C',dst],options);
    if(extract.error||extract.status!==0)return fail('archive-extract-'+failureReason(extract));
    const outputStat=lstatSync(dst,{throwIfNoEntry:false});
-   if(!outputStat?.isDirectory()||readdirSync(dst).length!==1)return fail('archive-content-mismatch');
+   if(!outputStat?.isDirectory())return fail('archive-content-mismatch');
+   const names=readdirSync(dst);
+   if(names.length!==1||names[0]!=='fixture.bin')return fail('archive-content-mismatch');
    const file=join(dst,'fixture.bin'),stat=lstatSync(file);
    if(!stat.isFile()||stat.size!==payload.length||!readFileSync(file).equals(payload))return fail('archive-content-mismatch');
    return version;
