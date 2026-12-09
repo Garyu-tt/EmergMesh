@@ -94,13 +94,18 @@ if(process.argv[2]==='race-child'){
   const getter=()=>{reads++;throw Error('unexpected_getter')};
   const record=Object.defineProperty({},'value',{enumerable:true,get:getter});
   const array=Object.defineProperty([0],'0',{enumerable:true,get:getter});
+  const valueGetter=()=>{reads++;return 1};
+  const hidden=Object.defineProperty([0],'0',{enumerable:false,get:valueGetter});
+  const inherited=Object.setPrototypeOf(Array(1),Object.defineProperty(Object.create(Array.prototype),'0',{get:valueGetter}));
+  const hiddenRecord=Object.defineProperty({},'value',{enumerable:false,get:valueGetter});
+  const symbolRecord=Object.defineProperty({},Symbol('value'),{enumerable:true,get:valueGetter});
   let malformed=null,target='state';
   const initial={nested:[{value:0}]};
   const opts={authorize:()=>true,transition:state=>{
    state.nested=[{value:target==='state'&&malformed?malformed:1}];
    return {ok:true,nested:[{value:target==='result'&&malformed?malformed:1}]};
   }};
-  for(const value of [record,array]){
+  for(const value of [record,array,hidden,inherited,hiddenRecord,symbolRecord]){
    assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
    const db=new DatabaseSync(path);try{
     assert.deepEqual(meta(db),[0,0]);
@@ -114,7 +119,7 @@ if(process.argv[2]==='race-child'){
     const tables=['control_state','operations','outbox','delivery_receipts'];
     const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
     const before=rows();
-    for(target of ['state','result'])for(malformed of [record,array]){
+    for(target of ['state','result'])for(malformed of [record,array,hidden,inherited,hiddenRecord,symbolRecord]){
      assert.throws(()=>s.execute(actor,command),/invalid_json/);
      assert.deepEqual(rows(),before);
      assert.deepEqual(s.snapshot(),{revision:0,state:initial});
@@ -134,6 +139,11 @@ if(process.argv[2]==='race-child'){
   const getter=()=>{reads++;throw Error('unexpected_getter')};
   const record=Object.defineProperty({},'value',{enumerable:true,get:getter});
   const array=Object.defineProperty([0],'0',{enumerable:true,get:getter});
+  const valueGetter=()=>{reads++;return 1};
+  const hidden=Object.defineProperty([0],'0',{enumerable:false,get:valueGetter});
+  const inherited=Object.setPrototypeOf(Array(1),Object.defineProperty(Object.create(Array.prototype),'0',{get:valueGetter}));
+  const hiddenRecord=Object.defineProperty({},'value',{enumerable:false,get:valueGetter});
+  const symbolRecord=Object.defineProperty({},Symbol('value'),{enumerable:true,get:valueGetter});
   const opts={authorize:()=>true,verifyReceipt:()=>true,transition:state=>{
    state.count++;state.nested=[{value:target==='state'&&malformed?malformed:state.count}];
    return {ok:true,nested:[{value:target==='result'&&malformed?malformed:state.count}]};
@@ -157,7 +167,7 @@ if(process.argv[2]==='race-child'){
   for(let phase=0;phase<2;phase++){
    s=new ControlStore(path,opts);
    try{
-    for(target of ['state','result'])for(malformed of [record,array]){
+    for(target of ['state','result'])for(malformed of [record,array,hidden,inherited,hiddenRecord,symbolRecord]){
      assert.throws(()=>s.execute(actor,command(3)),/invalid_json/);
      assert.deepEqual(rows(),before);
      assert.deepEqual(s.snapshot(),{revision:2,state:{count:2,nested:[{value:2}]}});
@@ -188,6 +198,11 @@ if(process.argv[2]==='race-child'){
   const getter=()=>{reads++;return 1};
   const record=Object.defineProperty({},'value',{enumerable:true,get:getter});
   const array=Object.defineProperty([0],'0',{enumerable:true,get:getter});
+  const valueGetter=()=>{reads++;return 1};
+  const hidden=Object.defineProperty([0],'0',{enumerable:false,get:valueGetter});
+  const inherited=Object.setPrototypeOf(Array(1),Object.defineProperty(Object.create(Array.prototype),'0',{get:valueGetter}));
+  const hiddenRecord=Object.defineProperty({},'value',{enumerable:false,get:valueGetter});
+  const symbolRecord=Object.defineProperty({},Symbol('value'),{enumerable:true,get:valueGetter});
   const opts={...handlers,
    authorize:(...args)=>{policyCalls++;return handlers.authorize(...args)},
    transition:(...args)=>{transitionCalls++;return handlers.transition(...args)}
@@ -201,7 +216,7 @@ if(process.argv[2]==='race-child'){
     const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
     const before=rows(),snapshot=s.snapshot(),pending=s.pending();
     const policyBefore=policyCalls,transitionBefore=transitionCalls;
-    for(const value of [record,array]){
+    for(const value of [record,array,hidden,inherited,hiddenRecord,symbolRecord]){
      assert.deepEqual(s.execute({...principal,context:[{value}]},command),{ok:false,reason:'invalid'});
      assert.deepEqual(s.execute(principal,{...command,args:{...command.args,context:[{value}]}}),{ok:false,reason:'invalid_payload'});
      assert.deepEqual(rows(),before);
