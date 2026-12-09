@@ -323,3 +323,32 @@ test('reopen end-clock failure rolls back constructor writes and releases the fi
   }
  }
 });
+
+test('reopen retains both failures when cleanup also throws',()=>{
+ for(const phase of ['clock','invalid','inspect'])for(const primary of [Error('primary'),undefined,null,0]){
+  let reads=0,closes=0,inspects=0;
+  const cleanup=Error('close failed');
+  const run=()=>withTimedReopen(()=>({close(){closes++;throw cleanup;}}),()=>{inspects++;throw primary;},()=>{
+   if(++reads===1)return 5;
+   if(phase==='clock')throw primary;
+   return phase==='invalid'?4:5;
+  });
+  assert.throws(run,error=>{
+   assert.ok(error instanceof AggregateError);
+   assert.equal(error.errors.length,2);
+   assert.equal(error.errors[1],cleanup);
+   assert.equal(error.cause,error.errors[0]);
+   if(phase==='invalid')assert.match(error.errors[0].message,/invalid monotonic reopen clock/);
+   else assert.equal(error.errors[0],primary);
+   return true;
+  });
+  assert.deepEqual([reads,closes,inspects],[2,1,phase==='inspect'?1:0]);
+ }
+});
+test('single failures preserve original identity and success returns inspection value',()=>{
+ const primary=Error('inspection'),cleanup=Error('close');
+ for(const phase of ['inspect','close','success']){
+  const run=()=>withTimedReopen(()=>({close(){if(phase==='close')throw cleanup;}}),()=>{if(phase==='inspect')throw primary;return 17;},()=>5);
+  if(phase==='success')assert.equal(run(),17);else assert.throws(run,e=>e===(phase==='inspect'?primary:cleanup));
+ }
+});
