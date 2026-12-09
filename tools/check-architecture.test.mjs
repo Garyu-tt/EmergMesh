@@ -230,11 +230,13 @@ test('checks literal absolute CommonJS paths before URL normalization',{skip:pro
  // An ESM path has URL semantics, unlike require().
  for(const code of [
   'require('+JSON.stringify(join(f.root,'core/helper.cjs'))+');',
-  'import '+JSON.stringify(join(f.root,'sim/%2e%2e/core/helper.cjs'))+';',
-  'import '+JSON.stringify(join(f.root,'core/helper.cjs')+'#v')+';',
+  'import('+JSON.stringify(join(f.root,'sim/%2e%2e/core/helper.cjs'))+');',
+  'import('+JSON.stringify(join(f.root,'core/helper.cjs')+'#v')+');',
   "require('./helper.cjs');"
  ]){
   f.source('core/store.cjs',code);
   const result=f.run();assert.equal(result.status,0,result.stderr);
+  const executed=spawnSync(process.execPath,[join(f.root,'core/store.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(executed.error);assert.equal(executed.status,0,executed.stderr);
  }
 });
