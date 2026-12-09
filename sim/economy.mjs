@@ -51,6 +51,23 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ // Exact safe-integer boundary: split the largest accepted total at every
+ // power of two, then distinguish arithmetic overflow from unknown evidence.
+ const limit=Number.MAX_SAFE_INTEGER;
+ for(let bit=0;bit<=52;bit++){
+  const first=2**bit,second=Number(BigInt(limit)-BigInt(first));
+  const a={id:"boundary-a",category:"compute",currency:"USD",cents:first};
+  const b={id:"boundary-b",category:"sip",currency:"USD",cents:second};
+  const exact=ledger([a,b],"USD");
+  check("exact cost boundary "+bit,exact.ok&&exact.complete&&exact.knownCents===limit&&exact.totals.compute===first&&exact.totals.sip===second);
+  const overflow=ledger([a,b,{id:"boundary-c",category:"compute",currency:"USD",cents:1}],"USD");
+  check("cost overflow rejected "+bit,!overflow.ok&&overflow.reason==="invalid_cost");
+  const same=ledger([a,{...b,category:"compute"}],"USD");
+  check("exact same-category total "+bit,same.ok&&same.totals.compute===limit);
+  const partial=ledger([a,b,{id:"boundary-c",category:"compute",currency:"USD",cents:null}],"USD");
+  const summary=economics(partial,limit,1);
+  check("unknown cost stays unknown "+bit,partial.ok&&!partial.complete&&partial.knownCents===limit&&partial.unknown.length===1&&partial.unknown[0]==="boundary-c"&&summary.ok&&summary.averageCostCents===null&&summary.marginCents===null&&summary.marginPct===null);
+ }
  return tests;
 }
 
