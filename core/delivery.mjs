@@ -33,7 +33,10 @@ function claimRow(db,id){
 }
 function write(db,fn){
  db.exec('BEGIN IMMEDIATE');
- try{const result=fn();db.exec('COMMIT');return result}
+ try{const result=fn();
+  // Only a new reservation or completion is allowed to commit writes.
+  const changed=result.ok===true&&(result.state==='reserved'||result.replayed===false);
+  db.exec(changed?'COMMIT':'ROLLBACK');return result}
  catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
 }
 export function reserveDelivery(db,verify,event,consumer){
