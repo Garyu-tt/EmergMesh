@@ -290,3 +290,36 @@ test('reopen inspection failure rolls back a real file transaction and releases 
   }
  }
 });
+
+test('reopen end-clock failure rolls back constructor writes and releases the file lock',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-reopen-clock-rollback-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const mode of ['DELETE','WAL'])for(const throws of [false,true]){
+  const observer=new DatabaseSync(join(root,`${mode}-${throws}.sqlite`));
+  let db,reads=0,inspections=0;
+  const error=Error('end clock failed');
+  try {
+   assert.equal(observer.prepare(`PRAGMA journal_mode=${mode}`).get().journal_mode,mode.toLowerCase());
+   observer.exec('CREATE TABLE evidence(value INTEGER); INSERT INTO evidence VALUES(1)');
+   const run=()=>withTimedReopen(()=>{
+    db=new DatabaseSync(join(root,`${mode}-${throws}.sqlite`));
+    db.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(2)');
+    return db;
+   },()=>{inspections++;},()=>{
+    if(++reads===1)return 5;
+    if(throws)throw error;
+    return 4;
+   });
+   if(throws)assert.throws(run,e=>e===error);else assert.throws(run,/invalid monotonic reopen clock/);
+   assert.deepEqual([reads,inspections],[2,0]);
+   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1]);
+   observer.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(3); COMMIT');
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1,3]);
+  } finally {
+   if(db?.isOpen)db.close();
+   observer.close();
+  }
+ }
+});
