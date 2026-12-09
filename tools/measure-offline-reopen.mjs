@@ -92,6 +92,7 @@ if(process.argv.length!==2){
   const directory=realpathSync(created);
   assert.equal(dirname(directory),temp);
   assert.ok(basename(directory).startsWith(prefix));
+  assert.equal(directory,created,'timing fixture identity mismatch');
   evidence=profiles.flatMap(profile=>counts.map(count=>measure(directory,profile,count)));
  } finally {
   rmSync(created,{recursive:true,force:true});
