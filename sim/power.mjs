@@ -29,7 +29,7 @@ function requestPower(s,subject,r,env){
  if(matches.length>1)return deny("request_conflict");
  const previous=matches[0];
  if(previous)return previous.tenant===subject.tenant&&previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch&&["queued","reconcile_required","succeeded","failed","already_satisfied"].includes(previous.status)?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
- if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
+ if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||("transferPending" in env&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(!["pinned","movable"].includes(w.mode)||!["running","stopped"].includes(w.status))return deny("placement_state");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&!["succeeded","failed","already_satisfied"].includes(q.status)))return deny("busy");
@@ -348,6 +348,16 @@ function runPowerTests(){
   check("invalid principal refused",requestPower(state,{...u,id:value},req,e).reason==="invalid_request"&&state.requests.length===0);
  }
  check("valid identity remains accepted",requestPower(powerState(),u,r,e).status==="queued");
+ // Missing transfer evidence remains backward compatible; an explicit undefined
+ // is malformed, rather than an assertion that no transfer is pending.
+ for(const action of ["start","shutdown","restart","force_restart"]){
+  const state=powerState(),req={...r,action,confirmed:true},before=JSON.stringify(state);
+  for(const badEnv of [{...e,transferPending:undefined},Object.assign(Object.create({transferPending:undefined}),e)]){
+   check("explicit undefined transfer refused "+action,requestPower(state,u,req,badEnv).reason==="ownership_or_health"&&JSON.stringify(state)===before);
+  }
+  check("valid retry with explicit no transfer "+action,requestPower(state,u,req,{...e,transferPending:false}).ok);
+  check("absent transfer evidence remains compatible "+action,requestPower(powerState(),u,req,e).ok);
+ }
  return tests;
 }
 
