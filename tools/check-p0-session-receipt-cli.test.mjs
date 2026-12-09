@@ -92,3 +92,37 @@ test('required SIP diagnostics preserve privacy and distinguish incomplete evide
   if(status===1)assert.ok(result.errors.some(e=>e.startsWith('SIP:')));
  }
 });
+
+
+test('optional SIP requires an explicit private scope decision',()=>{
+ const receipt=make();
+ const secret='PRIVATE-SYNTHETIC-OPTIONAL';
+ const valid={required:false,status:'OUT OF SCOPE',scopeApprovalRef:secret};
+ const {scopeApprovalRef,...missing}=valid;
+ assert.equal(scopeApprovalRef,secret);
+ const cases=[[valid,0],[missing,1],[{...valid,scopeApprovalRef:''},1],
+  [{...valid,scopeApprovalRef:secret+' space'},1],[{...valid,scopeApprovalRef:secret.repeat(8)},1],
+  [{...valid,scopeApprovalRef:42},1],[{...valid,status:'PASS'},1],
+  [{...valid,status:'NOT RUN'},1],[{...valid,required:'false'},1],
+  [{...valid,required:0},1],[{...valid,required:true},1],
+  [{...valid,evidence:[]},1],[{...valid,extra:secret},1],[null,1],[[],1]];
+ for(const [sip,status] of cases){
+  const p=run(JSON.stringify({...receipt,sip}));
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);
+  assert.equal(p.stderr,'');assert.ok(!p.stdout.includes(secret));
+  const result=JSON.parse(p.stdout);
+  assert.deepEqual(result,{consistent:status===0,allRowsReportedPass:status===0,
+   errors:status===0?[]:['SIP: missing explicit scope decision']});
+  assert.equal(p.stdout,JSON.stringify(result)+'\n');
+ }
+});
+
+test('required SIP admits shared observations at either inclusive endpoint',()=>{
+ for(const endpoint of ['start','end']){
+  const receipt=make();
+  const evidence=receipt.rows.F.evidence[0];
+  evidence.observedAt=receipt[endpoint];
+  receipt.sip={required:true,status:'PASS',evidence:[{...evidence}]};
+  expect(JSON.stringify(receipt),0,true,true);
+ }
+});
