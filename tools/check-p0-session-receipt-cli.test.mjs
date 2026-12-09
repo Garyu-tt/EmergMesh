@@ -61,3 +61,34 @@ test('private receipt values never enter CLI diagnostics',()=>{
  const extra=structuredClone(receipt);extra[mark('extra-key')]=mark('extra-value');verify(JSON.stringify(extra),1);
  verify(json.slice(0,-1),1);verify(json+'\n',1);
 });
+
+test('required SIP diagnostics preserve privacy and distinguish incomplete evidence',()=>{
+ const receipt=make();
+ const secret='PRIVATE-SYNTHETIC-SIP';
+ const evidence={...receipt.rows.F.evidence[0],ref:secret};
+ const cases=[
+  [{required:true,status:'PASS',evidence:[evidence]},0],
+  [{required:true,status:'FAIL',evidence:[evidence]},2],
+  [{required:true,status:'NOT RUN',evidence:[]},2],
+  [{required:true,status:'PASS',evidence:[]},1],
+  [{required:true,status:'NOT RUN',evidence:[evidence]},1],
+  [{required:true,status:'UNKNOWN',evidence:[evidence]},1],
+  [{required:true,status:'PASS',evidence:Array(33).fill(evidence)},1],
+  [{required:true,status:'PASS',evidence:[{...evidence,ref:'invalid '+secret}]},1],
+  [{required:true,status:'PASS',evidence:[{...evidence,observedAt:'2026-01-01T00:02:00.000Z'}]},1],
+  [{required:true,status:'PASS',evidence:[{...receipt.rows.F.evidence[0],observedAt:receipt.end}]},1],
+ ];
+ for(const key of ['candidate','environment','workspace','session']){
+  cases.push([{required:true,status:'PASS',evidence:[{...evidence,[key]:secret+'-'+key}]},1]);
+ }
+ for(const [sip,status] of cases){
+  const p=run(JSON.stringify({...receipt,sip}));
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);
+  assert.equal(p.stderr,'');assert.ok(!p.stdout.includes(secret));
+  const result=JSON.parse(p.stdout);
+  assert.equal(p.stdout,JSON.stringify(result)+'\n');
+  assert.equal(result.consistent,status!==1);
+  assert.equal(result.allRowsReportedPass,status===0);
+  if(status===1)assert.ok(result.errors.some(e=>e.startsWith('SIP:')));
+ }
+});
