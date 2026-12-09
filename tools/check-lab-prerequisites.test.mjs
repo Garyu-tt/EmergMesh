@@ -253,3 +253,46 @@ test('preflight rejects a real snapshot freelist inconsistency despite valid com
  assert.equal(control.sqlite.ok,true);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('preflight refuses logically wrong but structurally sound real snapshots',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-logical-snapshot-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const preload=join(root,'edit-snapshot.mjs');
+ writeFileSync(preload,`import assert from 'node:assert/strict';
+ import {DatabaseSync} from 'node:sqlite';
+ const prepare=DatabaseSync.prototype.prepare;
+ DatabaseSync.prototype.prepare=function(sql){
+  const statement=prepare.call(this,sql);
+  if(sql!=='VACUUM INTO ?')return statement;
+  return {run(path){
+   const result=statement.run(path);
+   const edit=new DatabaseSync(path);
+   try{
+    const mode=process.env.SNAPSHOT_EDIT;
+    const changes={'wrong-value':'UPDATE probe SET value=2','extra-row':'INSERT INTO probe VALUES (2)','missing-row':'DELETE FROM probe'};
+    assert.ok(Object.hasOwn(changes,mode));
+    edit.exec(changes[mode]);
+    const integrity=edit.prepare('PRAGMA quick_check').all();
+    assert.equal(integrity.length,1);
+    assert.equal(integrity[0].quick_check,'ok');
+    const value=edit.prepare('SELECT value FROM probe').get()?.value;
+    const count=edit.prepare('SELECT count(*) AS count FROM probe').get().count;
+    assert.equal(value,mode==='wrong-value'?2:mode==='extra-row'?1:undefined);
+    assert.equal(count,mode==='extra-row'?2:mode==='missing-row'?0:1);
+   }finally{edit.close()}
+   return result;
+  }};
+ };`);
+ for(const mode of ['wrong-value','extra-row','missing-row']){
+  const refused=report(run([],{...env,NODE_OPTIONS:'--import='+preload,SNAPSHOT_EDIT:mode}),1);
+  assert.deepEqual(refused.sqlite,{ok:false,reason:'sqlite-snapshot-mismatch'});
+  for(const key of ['node','git','tar'])assert.equal(refused[key].ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ const control=report(run([],env),0);
+ assert.equal(control.sqlite.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
