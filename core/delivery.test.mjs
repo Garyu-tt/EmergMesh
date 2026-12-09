@@ -107,3 +107,28 @@ for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','d
   db.exec('BEGIN IMMEDIATE; ROLLBACK');
  });
 }
+
+for(const replay of [false,true]){
+ test(`verifier exception preserves both tenants and releases transaction (replay=${replay})`,t=>{
+  const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  if(replay)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+  const before=snapshot(), failure=Error('synthetic verifier failure');let calls=0;
+  assert.throws(()=>finishDelivery(db,e=>{
+   calls++;assert.deepEqual(e,{...event,consumer:'worker',digest});
+   // Fault injection: dirty a different row in the active transaction.
+   db.prepare("UPDATE outbox SET delivered=1 WHERE id='second'").run();
+   throw failure;
+  },event,'worker',digest),e=>e===failure);
+  assert.equal(calls,1);assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:replay});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  const after=snapshot();
+  assert.deepEqual(after.outbox,before.outbox.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{delivered:1}):row));
+  assert.deepEqual(after.receipts,before.receipts.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{receipt_digest:digest}):row));
+  assert.deepEqual(finishDelivery(db,verify,second,'other','b'.repeat(64)),{ok:true,replayed:false});
+ });
+}
