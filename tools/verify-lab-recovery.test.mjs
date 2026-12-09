@@ -121,3 +121,72 @@ syncBuiltinESMExports();
   assert.deepEqual(readdirSync(temp),mode==='outside'?[]:[mode==='same-prefix'?'emergmesh-reopen-timing-foreign':'foreign']);
  }
 });
+
+test('reopen timing publishes no evidence if final fixture cleanup fails',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'cleanup-fault.mjs');
+ const timing=fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url));
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const remove=fs.rmSync;
+fs.rmSync=function(path,options){
+ if(options?.recursive&&basename(String(path)).startsWith('emergmesh-reopen-timing-')){
+  const files=fs.readdirSync(path).filter(name=>name.endsWith('.sqlite')).sort();
+  const expected=['mixed-receipts','pending-only'].flatMap(profile=>[0,128,1024].map(n=>profile+'-'+n+'.sqlite')).sort();
+  if(JSON.stringify(files)!==JSON.stringify(expected))throw Error('incomplete timing fixture before cleanup');
+  remove(path,options);
+  throw Error('synthetic timing cleanup failure');
+ }
+ return remove(path,options);
+};
+syncBuiltinESMExports();
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,timing],{
+  env,encoding:'utf8',timeout:60_000,killSignal:'SIGKILL',windowsHide:true
+ });
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.notEqual(result.status,0);
+ assert.match(result.stderr,/synthetic timing cleanup failure/);
+ assert.equal(result.stdout,'','cleanup failure must suppress timing evidence');
+ assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
+});
+
+test('reopen timing suppresses evidence and cleans up when the fixture stat fails',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-stat-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'stat-fault.mjs');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename,dirname} from 'node:path';
+const stat=fs.statSync;
+fs.statSync=function(path,...args){
+ const result=stat(path,...args);
+ if(typeof path==='string'&&basename(path)==='pending-only-0.sqlite'&&
+    basename(dirname(path)).startsWith('emergmesh-reopen-timing-')){
+  if(!result.isFile()||result.size<=0)throw Error('expected a nonempty SQLite fixture');
+  throw Error('synthetic timing fixture stat failure');
+ }
+ return result;
+};
+syncBuiltinESMExports();
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,
+  fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url))],{
+  env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+ });
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.notEqual(result.status,0);
+ assert.match(result.stderr,/synthetic timing fixture stat failure/);
+ assert.equal(result.stdout,'','partial timing data is not success evidence');
+ assert.deepEqual(readdirSync(root),['stat-fault.mjs']);
+});
