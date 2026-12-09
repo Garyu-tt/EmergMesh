@@ -243,3 +243,30 @@ test('mutating gate arguments cannot change later acceptance runs',()=>{
  assert.deepEqual(after,baseline);
  assert.equal(baseline.length,7);
 });
+
+test('nested acceptance failure and retained reports cannot contaminate outer or later runs',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ for(let at=1;at<=7;at++){
+  let outerCalls=0,innerCalls=0,outerReport,innerReport,laterReport;
+  assert.equal(runAcceptance({...quiet,report:r=>{outerReport=r},runStage:()=>{
+   if(++outerCalls===at){
+    assert.equal(runAcceptance({...quiet,report:r=>{innerReport=r},runStage:()=>({status:++innerCalls===at?7:0})}),7);
+    assert.equal(innerCalls,at);
+    assert.deepEqual(innerReport.stages.map(s=>s.status),[...Array(at-1).fill('pass'),'fail',...Array(7-at).fill('not_run')]);
+    assert.equal(innerReport.stages[at-1].failureKind,'exit');
+    for(const s of innerReport.stages){s.status='corrupted';s.timeoutMs=0;}
+   }
+   return {status:0};
+  }}),0);
+  assert.equal(outerCalls,7);
+  assert.equal(outerReport.exitCode,0);
+  assert.deepEqual(outerReport.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.deepEqual(outerReport.stages.map(s=>s.timeoutMs),[60000,60000,60000,120000,60000,60000,60000]);
+  assert.ok(outerReport.stages.every(s=>!Object.hasOwn(s,'failureKind')));
+  const snapshot=structuredClone(outerReport);
+  assert.equal(runAcceptance({...quiet,report:r=>{laterReport=r},runStage:()=>({status:0})}),0);
+  assert.deepEqual(outerReport,snapshot);
+  assert.notEqual(laterReport.stages,outerReport.stages);
+  assert.ok(laterReport.stages.every((s,i)=>s!==outerReport.stages[i]&&s.status==='pass'));
+ }
+});
