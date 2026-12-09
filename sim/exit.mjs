@@ -306,6 +306,23 @@ function runExitTests(){
   check("time gate: "+label,status.ready===(expected.length===0)&&JSON.stringify(status.blockers)===JSON.stringify(expected));
   check("handover time gate: "+label,expected.length===0?decision.ok===true:decision.ok===false&&decision.reason==="exit_gate"&&JSON.stringify(decision.blockers)===JSON.stringify(expected));
  }
+ // Every factor-domain assignment must preserve two distinct domains after handover.
+ for(const a of [0,1,2])for(const b of [0,1,2])for(const d of [0,1,2]){
+  const domains=[a,b,d],ids=["a","b","c"];
+  const operators=Object.freeze(ids.map((id,i)=>Object.freeze({...op(id),factorDomain:"domain-"+domains[i]})));
+  const subject=Object.freeze({...c,operators});
+  const independent=a!==b||a!==d;
+  const expectedBlockers=independent?[]:["independent_operators"];
+  const status=evaluateExit(subject,20);
+  check("factor partition exit "+domains,status.ready===independent&&JSON.stringify(status.blockers)===JSON.stringify(expectedBlockers));
+  for(let out=0;out<3;out++)for(let next=0;next<3;next++){
+   const request=Object.freeze({...r,outgoing:ids[out],successor:ids[next]});
+   const remaining=domains.filter((_,i)=>i!==out);
+   const expected=!independent?{ok:false,reason:"exit_gate",blockers:expectedBlockers}:out===next?{ok:false,reason:"successor"}:remaining[0]===remaining[1]?{ok:false,reason:"remaining_recovery_coverage"}:{ok:true,action:"eligible_for_reviewed_handover"};
+   const decision=handoverDecision(subject,request,20);
+   check("factor partition handover "+domains+" "+out+" "+next,JSON.stringify(decision)===JSON.stringify(expected));
+  }
+ }
  // Reject live, transparent and revoked proxies before any reflection or access.
  for(const kind of ["transparent","trapping","revoked"]){
   let calls=0;
