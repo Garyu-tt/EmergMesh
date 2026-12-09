@@ -438,6 +438,32 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('real WAL BUSY exhaustion restores timeout and permits same-handle retry', {timeout:15000}, t=>{
+  const path=fixture(t);
+  let reader,writer;
+  try{
+   writer=new DatabaseSync(path);
+   writer.exec('PRAGMA journal_mode=DELETE; CREATE TABLE witness(n INTEGER); INSERT INTO witness VALUES(41);');
+   reader=new DatabaseSync(path);
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT n FROM witness').get().n,41);
+   const mark=performance.now();
+   assert.throws(()=>requireWal(writer),e=>e.code==='ERR_SQLITE_ERROR'&&e.errcode===5);
+   const elapsed=performance.now()-mark;
+   assert.ok(elapsed>=4000,`BUSY returned after ${elapsed}ms`);
+   assert.ok(elapsed<=7000,`BUSY exceeded its wait budget: ${elapsed}ms`);
+   assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(writer.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(reader.prepare('SELECT n FROM witness').get().n,41);
+   reader.exec('ROLLBACK');
+   requireWal(writer);
+   assert.equal(writer.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   writer.exec('BEGIN IMMEDIATE; UPDATE witness SET n=42; COMMIT');
+   assert.equal(reader.prepare('SELECT n FROM witness').get().n,42);
+   assert.equal(writer.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{try{reader?.close()}finally{writer?.close()}}
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
