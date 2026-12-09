@@ -59,3 +59,24 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('receipt replay verifies attempted digest before revealing match or conflict',t=>{
+ const db=fixture(t),consumer='worker',other='b'.repeat(64);
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const before=snapshot();
+ for(const attempted of [digest,other])for(const verified of [false,true]){
+  let calls=0;
+  const result=finishDelivery(db,e=>{
+   calls++;
+   assert.deepEqual(e,{...event,consumer,digest:attempted});
+   assert.equal(Object.isFrozen(e),true);
+   return verified;
+  },event,consumer,attempted);
+  assert.deepEqual(result,!verified?{ok:false,reason:'unverified'}:attempted===digest?{ok:true,replayed:true}:{ok:false,reason:'receipt_conflict'});
+  assert.equal(calls,1);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+ }
+});
