@@ -86,3 +86,44 @@ syncBuiltinESMExports();
  assert.equal(result.stdout,'');
  assert.deepEqual(readdirSync(root),['copy-read-fault.mjs']);
 });
+
+test('recovery preserves an existing destination when exclusive copy fails',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-copy-collision-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'copy-collision.mjs');
+ writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename,dirname,join} from 'node:path';
+const copy=fs.copyFileSync,remove=fs.rmSync;
+const sentinel='synthetic preexisting destination';
+let occupied;
+fs.copyFileSync=function(source,destination,flags){
+ if(!occupied&&typeof destination==='string'&&basename(destination)==='control.sqlite'&&basename(dirname(destination))==='isolated'){
+  fs.writeFileSync(destination,sentinel,{flag:'wx'});
+  occupied=destination;
+ }
+ return copy(source,destination,flags);
+};
+fs.rmSync=function(path,options){
+ if(options?.recursive&&occupied&&join(String(path),'isolated','control.sqlite')===occupied){
+  if(!fs.existsSync(occupied)||fs.readFileSync(occupied,'utf8')!==sentinel)throw Error('preexisting destination was modified');
+  process.stderr.write('preexisting destination preserved before fixture cleanup\\n');
+ }
+ return remove(path,options);
+};
+syncBuiltinESMExports();
+`);
+ const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,drill],{
+  env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+ });
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.notEqual(result.status,0);
+ assert.match(result.stderr,/EEXIST/);
+ assert.match(result.stderr,/preexisting destination preserved before fixture cleanup/);
+ assert.equal(result.stdout,'');
+ assert.deepEqual(readdirSync(root),['copy-collision.mjs']);
+});
