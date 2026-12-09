@@ -2,14 +2,21 @@ function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters
 
 function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
 
-function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
+function stringList(value){
+ if(!Array.isArray(value))return null;
+ const copy=[];for(let i=0;i<value.length;i++){const d=Object.getOwnPropertyDescriptor(value,String(i));if(!d||!("value" in d)||typeof d.value!=="string")return null;copy.push(d.value)}
+ return copy
+}
+
+function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Number.isFinite(expires))return false;const list=stringList(roles);if(!list)return false;p.invites.push({id,roles:[...new Set(list)],expires,used:false});return true}
 
 function join(p,request,now){
  if(!request||typeof request!=="object"||Array.isArray(request))return false;
  const t=p.invites.find(i=>i.id===request.invite);
- if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
+ if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity))return false;
+ const capabilities=stringList(request.capabilities);if(!capabilities)return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -71,6 +78,20 @@ function runMembershipTests(){
  h.nodes[2].state="ready";h.nodes[2].domain="b";check("shared voter domain cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
  h.nodes[2].domain="";check("empty voter domain cannot establish independent domain",poolHealth(h).controlRedundancy==="not_guaranteed");
  check("malformed join request is refused without mutation",(()=>{const before=JSON.stringify(p);for(const value of [null,undefined,false,0,"",[],{}])if(join(p,value,1)!==false||JSON.stringify(p)!==before)return false;return true})());
+ const lists=createPool();let reads=0;
+ const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"compute"}));
+ const accessor=[0];Object.defineProperty(accessor,"0",{get(){reads++;throw Error("unexpected getter")}});
+ const bad=[Array(1),["compute",, "gpu"],inherited,accessor,[undefined],[3],null];
+ for(const value of bad){
+  const before=JSON.stringify(lists);check("invalid role list refused",invite(lists,"list-ticket",value,100)===false&&JSON.stringify(lists)===before);
+ }
+ check("dense duplicate roles deduplicated",invite(lists,"ticket-99",["compute","compute"],100)&&lists.invites[0].roles.length===1);
+ for(const value of bad){
+  const before=JSON.stringify(lists);check("invalid capability list refused",join(lists,{...req(99),capabilities:value},1)===false&&JSON.stringify(lists)===before);
+ }
+ check("dense capability snapshot deduplicated",join(lists,{...req(99),capabilities:["kvm","kvm"]},1)&&lists.nodes[0].capabilities.length===1);
+ check("list getters not invoked",reads===0);
+ check("empty roles accepted",invite(lists,"empty",[],100)&&lists.invites[1].roles.length===0);
  return tests
 }
 
