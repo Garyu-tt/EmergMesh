@@ -113,7 +113,8 @@ test('preflight requires both Git object formats and cleans isolated probes on L
  const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
  put('tar','console.log("synthetic tar version")');
  const run=fixture(t,process.versions.node);
- const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1'};
+ const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1',
+  GIT_CONFIG_GLOBAL:join(root,'caller-config'),GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'core.bare',GIT_CONFIG_VALUE_0:'false',git_work_tree:join(root,'caller-tree')};
  for(const [failedFormat,mode,reason] of [
   ['sha1','init','sha1-init-exit-129'],['sha256','init','sha256-init-exit-129'],
   ['sha1','mismatch','sha1-format-mismatch'],['sha256','mismatch','sha256-format-mismatch'],
@@ -131,6 +132,12 @@ test('preflight requires both Git object formats and cleans isolated probes on L
     assert.equal(process.env.GIT_DIR,undefined);
     assert.equal(process.env.GIT_DEFAULT_HASH,undefined);
     assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
+    assert.equal(process.env.GIT_CONFIG_COUNT,undefined);
+    assert.equal(process.env.GIT_CONFIG_KEY_0,undefined);
+    assert.equal(process.env.GIT_CONFIG_VALUE_0,undefined);
+    assert.equal(process.env.git_work_tree,undefined);
+    assert.equal(process.env.GIT_CONFIG_GLOBAL,path.join(args[0]==='init'?process.cwd():path.dirname(process.cwd()),'no-global-config'));
+    assert.equal(fs.existsSync(process.env.GIT_CONFIG_GLOBAL),false);
     if(args[0]==='init'){
      const format=args[2].split('=')[1];
      assert.ok(['sha1','sha256'].includes(format));
