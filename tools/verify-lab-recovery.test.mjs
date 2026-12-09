@@ -79,14 +79,17 @@ syncBuiltinESMExports();
   assert.equal(control.signal,null);
   assert.notEqual(control.status,0);
   assert.match(control.stderr,/fixture creation probe reached/);
-  const result=invoke([candidate]);
-  assert.ifError(result.error);
-  assert.equal(result.signal,null);
-  assert.doesNotMatch(result.stderr,/fixture creation probe reached/);
-  assert.equal(result.status,code,result.stderr);
-  assert.equal(result.stdout,'');
-  assert.match(result.stderr,diagnostic);
-  assert.deepEqual(readdirSync(root).sort(),['fixture-create-probe.mjs','operator copy.sqlite']);
-  assert.deepEqual(readFileSync(candidate),original);
+  // Reject even an empty argument, option-like values, and multiple arguments.
+  for (const args of [[candidate],[''],['--help'],['--'],['--',candidate],[candidate,'']]) {
+   const result=invoke(args);
+   assert.ifError(result.error);
+   assert.equal(result.signal,null);
+   assert.doesNotMatch(result.stderr,/fixture creation probe reached/);
+   assert.equal(result.status,code,result.stderr);
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,diagnostic);
+   assert.deepEqual(readdirSync(root).sort(),['fixture-create-probe.mjs','operator copy.sqlite']);
+   assert.deepEqual(readFileSync(candidate),original);
+  }
  }
 });
