@@ -245,3 +245,16 @@ test('preflight snapshots while a writer really holds an uncommitted row',{skip:
  assert.equal(readFileSync(evidence,'utf8'),'snapshot\nrollback\n');
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('preflight handles literal scratch paths with SQL and URI metacharacters',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-literal-path-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const run=fixture(t,process.versions.node);
+ for(const name of ["owner's scratch",'space and 雪','percent%20 #fragment?query']){
+  const scratch=join(root,name);mkdirSync(scratch);
+  writeFileSync(join(scratch,'sentinel'),'keep');
+  const checks=report(run([],{...process.env,TMPDIR:scratch}),0);
+  for(const key of ['node','sqlite','git','tar'])assert.equal(checks[key].ok,true);
+  assert.deepEqual(readdirSync(scratch),['sentinel']);
+ }
+});
