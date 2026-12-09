@@ -27,3 +27,5 @@ Record each row as **PASS**, **FAIL**, **NOT RUN**, or **OUT OF SCOPE** for the 
 | Owner and operator approval | Supported scope, licensing and inventory confirmed; independent operator sign-off and explicit owner disposition |
 
 If a dependency is **FAIL** or **NOT RUN**, the pilot that depends on it is **NO-GO**. Keep the offline result separate and record the missing evidence and the next decision or test that would resolve it. Never infer pilot approval from a green CI run, a checksum, a mock, or this checklist.
+
+See the proposed [R19 P0 dependency and authority baseline](r19-p0-dependency-baseline.md) for implementation ordering; it is not an acceptance record.
