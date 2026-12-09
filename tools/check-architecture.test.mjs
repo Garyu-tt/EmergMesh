@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {createServer} from 'node:net';
 
 function fixture(t){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
@@ -130,6 +131,16 @@ test('rejects special filesystem entries without opening them',{skip:process.pla
   assert.ifError(fifo.error);assert.equal(fifo.status,0,fifo.stderr);
   rejected(f.run(),/non-regular entry in production tree/);
   rmSync(path);
+  assert.equal(f.run().status,0);
+ }
+});
+
+test('rejects Unix sockets at production roots and inside them',{skip:process.platform==='win32'},async t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ for(const [name,reason] of [['api',/non-directory in production tree/],['core/socket.mjs',/non-regular entry in production tree/],['core/socket.test.mjs',/non-regular entry in production tree/],['core/socket',/non-regular entry in production tree/]]){
+  const server=createServer();
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(join(f.root,name),resolve)});
+  try{rejected(f.run(),reason)}finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()))}
   assert.equal(f.run().status,0);
  }
 });
