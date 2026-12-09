@@ -144,6 +144,8 @@ function cliFixture(t,{fail=false,foreignCwd=false}={}){
  const runner=join(root,'tools','run-lab-checks.mjs');
  mkdirSync(dirname(runner),{recursive:true});
  copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ writeFileSync(join(root,'fixture-checkout-marker'),'fixture checkout');
+ const checkoutCheck='import {readFileSync} from "node:fs"; if(readFileSync("fixture-checkout-marker","utf8")!=="fixture checkout") throw Error("WRONG CHECKOUT CWD");\n';
  const gates=[];
  runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
  for(const args of gates){
@@ -153,7 +155,7 @@ function cliFixture(t,{fail=false,foreignCwd=false}={}){
    const code=path==='tools/check-architecture.mjs'&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
-   writeFileSync(target,code);
+   writeFileSync(target,checkoutCheck+code);
   }
  }
  // Do not propagate the parent node:test worker protocol to the fixture CLI.
