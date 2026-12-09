@@ -43,6 +43,8 @@ function rollback(s,id,e){
  const prior=s.modules.filter(x=>x.id===id&&x.state==="previous").sort((a,b)=>b.version-a.version)[0];
  if(!cur||!prior||e?.approved!==true||e.previousArtifactVerified!==true||e.stateRestored!==true||e.activeOperationsSafe!==true||e.policyRechecked!==true)return false;
  const others=s.modules.filter(x=>x.state==="active"&&x.id!==id),providers=new Set(others.flatMap(x=>x.provides));if(!prior.requires.every(c=>providers.has(c))||others.some(x=>x.requires.some(c=>cur.provides.includes(c)&&!prior.provides.includes(c)&&!providers.has(c))))return false;
+ // A staged upgrade was proved against the pre-rollback active release.
+ for(const pending of s.modules)if(pending.id===id&&pending.state==="staged")pending.state="retired";
  cur.state="failed";prior.state="active";s.journal.push({event:"rollback",id,version:prior.version});return true;
 }
 
@@ -115,6 +117,26 @@ function runModuleTests(){
  check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
+ tests.push(...pendingRollbackTests());
+ return tests;
+}
+
+function pendingRollbackTests(){const s=createRegistry(),tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
+ const digest="sha256:"+"a".repeat(64),m={id:"compute",version:1,api:1,digest,provides:["workspace.start"],requires:[],permissions:["vm.start"]},p={apiVersions:[1],allowedPermissions:["vm.start"]},e={signatureVerified:true,digestVerified:true,metadataFresh:true,publisherApproved:true,artifactDigest:digest,backupVerified:true,rollbackVerified:true},a={approved:true,digest,healthVerified:true,canaryVerified:true,policyRechecked:true,dependenciesRechecked:true,activeOperationsSafe:true},r={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true};
+ check("install",stage(s,m,p,e).ok&&activate(s,m.id,1,a));
+ check("upgrade",stage(s,{...m,version:2},p,e).ok&&activate(s,m.id,2,a));
+ check("pending upgrade",stage(s,{...m,version:3},p,e).ok);
+ const other={...m,id:"other",provides:["other"]};
+ check("unrelated stage",stage(s,other,p,e).ok);
+ const before=JSON.stringify(s);
+ check("denied rollback preserves stages",!rollback(s,m.id,{...r,stateRestored:false})&&JSON.stringify(s)===before);
+ check("verified rollback",rollback(s,m.id,r));
+ check("pending stage invalidated",s.modules.find(x=>x.id===m.id&&x.version===3).state==="retired");
+ const after=JSON.stringify(s);
+ check("stale activation rejected",!activate(s,m.id,3,a)&&JSON.stringify(s)===after);
+ check("unrelated stage preserved",activate(s,other.id,1,a));
+ check("fresh recovery required",!stage(s,{...m,version:3},p,{...e,backupVerified:false}).ok);
+ check("fresh stage allowed",stage(s,{...m,version:3},p,e).ok&&activate(s,m.id,3,a));
  return tests;
 }
 
