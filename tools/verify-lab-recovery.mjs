@@ -147,6 +147,23 @@ try{
  assert.equal(statSync(alteredTransfer).size,statSync(artifact).size);
  assert.throws(()=>copyVerified(alteredTransfer,rejected,artifactDigest),/backup copy digest mismatch/);
  assert.equal(existsSync(rejected),false,'a rejected altered copy must be removed');
+ // A failed exclusive copy must not remove a pre-existing directory or its contents.
+ const directoryTarget=join(isolated,'directory-target.sqlite');
+ mkdirSync(directoryTarget);
+ const marker=join(directoryTarget,'marker');
+ writeFileSync(marker,'unrelated synthetic data',{flag:'wx'});
+ assert.throws(()=>copyVerified(artifact,directoryTarget,artifactDigest));
+ assert.equal(readFileSync(marker,'utf8'),'unrelated synthetic data');
+ assert.equal(sha256(readFileSync(artifact)),artifactDigest);
+ // An unavailable source must leave no target; a subsequent good copy must succeed.
+ const missingSource=join(root,'missing-source.sqlite');
+ const retryTarget=join(isolated,'retry-target.sqlite');
+ assert.throws(()=>copyVerified(missingSource,retryTarget,artifactDigest),{code:'ENOENT'});
+ assert.equal(existsSync(retryTarget),false);
+ assert.equal(copyVerified(artifact,retryTarget,artifactDigest),retryTarget);
+ assert.equal(sha256(readFileSync(retryTarget)),artifactDigest);
+ rmSync(retryTarget);
+ rmSync(directoryTarget,{recursive:true});
  assert.equal(existsSync(restored),false);
  assert.equal(existsSync(rejected+'-wal'),false);
  assert.equal(existsSync(rejected+'-shm'),false);
