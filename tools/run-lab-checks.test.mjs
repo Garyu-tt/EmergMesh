@@ -237,3 +237,29 @@ test('synchronous gate launch exceptions fail closed with structured evidence',(
   assert.equal(logs.some(x=>x.startsWith('PASS:')),false);
  }
 });
+
+test('thrown values cannot escape launch failure reporting through traps or getters',()=>{
+ let inspected=0;
+ const trap=()=>{inspected++;throw Error('must not inspect thrown value')};
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const causes=[revoked.proxy,new Proxy({},{getPrototypeOf:trap}),
+  Object.defineProperty(Error('poisoned code'),'code',{get:trap}),
+  Object.defineProperty(Error('poisoned message'),'message',{get:trap}),
+  Object.assign(Error('misleading timeout'),{code:'ETIMEDOUT'})];
+ for(let stop=0;stop<7;stop++)for(const cause of causes){
+  let calls=0,tick=0;const reports=[],logs=[],errors=[];
+  const status=runAcceptance({runStage:()=>{if(calls++===stop)throw cause;return {status:0}},
+   now:()=>tick++,log:x=>logs.push(x),error:x=>errors.push(x),report:x=>reports.push(x)});
+  assert.equal(status,1);assert.equal(calls,stop+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(x=>x.status),[...Array(stop).fill('pass'),'fail',...Array(6-stop).fill('not_run')]);
+  assert.equal(reports[0].stages[stop].failureKind,'launch');
+  assert.equal(reports[0].stages[stop].durationMs,1);
+  assert.equal(errors.length,1);assert.match(errors[0],/FAILED:.*gate launch threw/);
+  assert.equal(logs.some(x=>x.startsWith('PASS:')),false);
+ }
+ assert.equal(inspected,0);
+ const reports=[];
+ assert.equal(runAcceptance({runStage:()=>({status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})}),log:()=>{},error:()=>{},report:r=>reports.push(r)}),1);
+ assert.equal(reports[0].stages[0].failureKind,'timeout');
+});
