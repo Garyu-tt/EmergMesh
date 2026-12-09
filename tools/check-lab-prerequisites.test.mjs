@@ -175,3 +175,33 @@ test('preflight refuses Git readiness when probe cleanup reports failure on Linu
  assert.deepEqual(readdirSync(scratch),[]);
  for(const key of ['node','sqlite','tar'])assert.equal(checks[key].ok,true);
 });
+
+
+test('preflight refuses readiness if Git probe removal never occurs and isolates retry',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-cleanup-refusal-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const preload=join(root,'cleanup.cjs');
+ writeFileSync(preload,`
+  const fs=require('node:fs'),path=require('node:path');
+  const remove=fs.rmSync;
+  fs.rmSync=function(p,...args){
+   if(typeof p==='string'&&path.dirname(p)===${JSON.stringify(scratch)}&&path.basename(p).startsWith('emergmesh-git-probe-')){
+    throw Object.assign(new Error('injected refusal before removal'),{code:'EACCES'});
+   }
+   return remove.call(this,p,...args);
+  };
+  require('node:module').syncBuiltinESMExports();
+ `);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ const checks=report(run([],{...env,NODE_OPTIONS:`--require=${JSON.stringify(preload)}`}),1);
+ assert.deepEqual(checks,{...control,git:{...control.git,ok:false,reason:'sha256-probe-EACCES'}});
+ const leftover=readdirSync(scratch);
+ assert.equal(leftover.length,1);
+ assert.match(leftover[0],/^emergmesh-git-probe-/);
+ assert.equal(existsSync(join(scratch,leftover[0],'config')),true);
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),leftover,'retry must not remove unrelated prior scratch');
+});
