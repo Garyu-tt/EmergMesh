@@ -396,3 +396,38 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('delayed thaw cannot reuse the request ID committed by a freeze of the same actor',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ const principal=who('red','a',[G,F,'workspace.thaw']);
+ const writer=Object.freeze({});
+ grants.set(writer,principal);
+ const first=freeze('a','kind-collision');
+ const thaw={...first,kind:'workspace.thaw',expectedEpoch:8};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ const active={workspaceId:'a',epoch:9,active:true};
+ let entered=false,release;
+ const gate=new Promise(resolve=>{release=resolve});
+ grants.set(ctxA,{then(resolve,reject){entered=true;gate.then(resolve,reject)}});
+ const pending=api.handle(ctxA,thaw);
+ try{
+  // setup's async verifier adds a promise turn before assimilating the thenable.
+  await Promise.resolve();
+  assert.equal(entered,true);
+  assert.deepEqual(await second.handle(writer,first),{ok:true,replayed:false,workspace:frozen});
+  assert.deepEqual(counts(),[1,1]);
+ }finally{release(principal)}
+ assert.deepEqual(await pending,conflict);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await second.handle(writer,{...thaw,requestId:'fresh-thaw'}),
+  {ok:true,replayed:false,workspace:active});
+ close(api);close(second);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(writer,thaw),conflict);
+ assert.deepEqual(await restored.handle(writer,first),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(writer,get()),{ok:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,'workspace.thaw']);
+});
