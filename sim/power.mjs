@@ -15,8 +15,26 @@ function listHas(values,expected){
 
 function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],owner:"n1",epoch:1,mode:"pinned",exclusive:true,status:"running"},{id:"w2",tenant:"t2",assigned:["u2"],owner:"n2",epoch:1,mode:"movable",exclusive:true,status:"running"}],requests:[]}}
 
+// Snapshot only the authorization inputs; never execute a caller's getter or proxy.
+function powerInput(value,fields){
+ if(!value||typeof value!=="object"||isProxy(value))return null;
+ const proto=Object.getPrototypeOf(value);
+ if(proto!==Object.prototype&&proto!==null)return null;
+ const copy=Object.create(null);
+ for(const field of fields){
+  const d=Object.getOwnPropertyDescriptor(value,field);
+  if(!d)continue;
+  if(!d.enumerable||!Object.hasOwn(d,"value"))return null;
+  copy[field]=d.value;
+ }
+ return copy;
+}
+
 function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
+ subject=powerInput(subject,["valid","id","tenant","capabilities"]);
+ r=powerInput(r,["id","workspace","action","confirmed"]);
+ if(!subject||!r)return deny("invalid_request");
  if(subject?.valid!==true||typeof subject.id!=="string"||!subject.id||typeof subject.tenant!=="string"||!subject.tenant||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.workspace!=="string"||!r.workspace||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
  const workspaces=s.workspaces.filter(w=>w.id===r.workspace);
  if(workspaces.length!==1)return deny("not_authorized");
@@ -348,6 +366,38 @@ function runPowerTests(){
   check("invalid principal refused",requestPower(state,{...u,id:value},req,e).reason==="invalid_request"&&state.requests.length===0);
  }
  check("valid identity remains accepted",requestPower(powerState(),u,r,e).status==="queued");
+ // Admission and replay must consume own inert identity/request fields only.
+ for(const [target,fields] of [["subject",["valid","id","tenant","capabilities"]],["request",["id","workspace","action","confirmed"]]]){
+  for(const field of fields)for(const replay of [false,true]){
+   const state=powerState(),req={...r,action:"force_restart",confirmed:true};
+   if(replay)check("prepare inert input replay",requestPower(state,u,req,e).status==="queued");
+   const original=target==="subject"?u:req,before=JSON.stringify(state);
+   let reads=0;
+   const getter=Object.defineProperty({...original},field,{enumerable:true,get(){reads++;return original[field]}});
+   const hidden=Object.defineProperty({...original},field,{enumerable:false,value:original[field]});
+   const inherited={...original};delete inherited[field];Object.setPrototypeOf(inherited,{[field]:original[field]});
+   for(const bad of [getter,hidden,inherited]){
+    const result=requestPower(state,target==="subject"?bad:u,target==="request"?bad:req,e);
+    check("non-own or executable power field refused",result.reason==="invalid_request"&&reads===0&&JSON.stringify(state)===before);
+   }
+   check("valid power input retry",requestPower(state,u,req,e).ok);
+  }
+  for(const replay of [false,true]){
+   const state=powerState();
+   if(replay)check("prepare proxied input replay",requestPower(state,u,r,e).ok);
+   let traps=0;const original=target==="subject"?u:r;
+   const live=new Proxy(original,{get(){traps++;throw Error("get")},getPrototypeOf(){traps++;throw Error("proto")},getOwnPropertyDescriptor(){traps++;throw Error("descriptor")}});
+   const revoked=Proxy.revocable(original,{});revoked.revoke();
+   const before=JSON.stringify(state);
+   for(const bad of [live,revoked.proxy]){
+    const result=requestPower(state,target==="subject"?bad:u,target==="request"?bad:r,e);
+    check("power input proxy refused without traps",result.reason==="invalid_request"&&traps===0&&JSON.stringify(state)===before);
+   }
+  }
+ }
+ const inert=powerState(),inertActor=Object.freeze(Object.assign(Object.create(null),u)),inertRequest=Object.freeze({...r});
+ check("frozen own power inputs admitted",requestPower(inert,inertActor,inertRequest,e).status==="queued");
+ check("frozen own power inputs replayed",requestPower(inert,inertActor,inertRequest,e).replayed===true);
  return tests;
 }
 
