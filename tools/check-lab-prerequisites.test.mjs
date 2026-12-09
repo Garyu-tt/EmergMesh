@@ -170,7 +170,7 @@ test('preflight requires tar round-trip capability and removes scratch data on L
   [fakeTar.replace("fs.copyFileSync(path.join(args[3],args[4]),args[1])","process.exitCode=7"),'archive-create-exit-7'],
   [fakeTar.replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","process.exitCode=9"),'archive-extract-exit-9'],
   [fakeTar.replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","fs.writeFileSync(path.join(args[3],'fixture.bin'),'1234567')"),'archive-content-mismatch'],
-  ["console.log('synthetic tar version')",'archive-probe-ENOENT'],
+  ["console.log('synthetic tar version')",'archive-create-invalid-output'],
   [fakeTar,null]
  ]){
   put(body);
@@ -178,6 +178,23 @@ test('preflight requires tar round-trip capability and removes scratch data on L
   assert.deepEqual(checks.tar,reason?{ok:false,version:'synthetic tar version',reason}:{ok:true,version:'synthetic tar version'});
   assert.deepEqual(checks.git,{ok:false,reason:'ENOENT'});
   assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
+
+test('preflight rejects missing, empty or nonregular tar create output before extraction',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-output-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const create of ['void 0',"fs.writeFileSync(args[1],'')",'fs.mkdirSync(args[1])','fs.symlinkSync(path.join(args[3],args[4]),args[1])']){
+  const body=fakeTar.replace('fs.copyFileSync(path.join(args[3],args[4]),args[1])',create)
+   .replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","fs.writeFileSync(path.join(args[3],'fixture.bin'),Buffer.from([0,1,10,13,127,128,255]))");
+  writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.tar,{ok:false,version:'synthetic tar version',reason:'archive-create-invalid-output'});
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });

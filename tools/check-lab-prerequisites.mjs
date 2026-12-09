@@ -57,6 +57,8 @@ function checkTar(){
    writeFileSync(join(src,'fixture.bin'),payload);
    const create=runCommand('tar',['-cf',archive,'-C',src,'fixture.bin'],options);
    if(create.error||create.status!==0)return fail('archive-create-'+failureReason(create));
+   const archiveStat=lstatSync(archive,{throwIfNoEntry:false});
+   if(!archiveStat?.isFile()||archiveStat.size===0)return fail('archive-create-invalid-output');
    const extract=runCommand('tar',['-xf',archive,'-C',dst],options);
    if(extract.error||extract.status!==0)return fail('archive-extract-'+failureReason(extract));
    const file=join(dst,'fixture.bin'),stat=lstatSync(file);
