@@ -58,7 +58,13 @@ function runEconomyTests(){
   const summary=economics(costs,revenue,desks);
   const avg=desks===0?null:Number((BigInt(cost)+BigInt(desks)-1n)/BigInt(desks));
   const margin=revenue===null?null:Number(BigInt(revenue)-BigInt(cost));
-  check("exact economics cents "+cost+"/"+revenue+"/"+desks,summary.ok&&summary.costComplete&&summary.knownCostCents===cost&&summary.averageCostCents===avg&&summary.marginCents===margin&&(revenue===null||revenue===0?summary.marginPct===null:Number.isFinite(summary.marginPct)));
+  // The rational margin uses the independently calculated integer numerator.
+  // Divide first, then scale; allow only floating-point rounding error, not sign/scale error.
+  const pct=revenue===null||revenue===0?null:(margin/revenue)*100;
+  const pctMatches=pct===null?summary.marginPct===null:
+   Number.isFinite(summary.marginPct)&&(pct===0?summary.marginPct===0:
+   Math.abs(summary.marginPct-pct)<=2*Number.EPSILON*Math.abs(pct));
+  check("exact economics cents "+cost+"/"+revenue+"/"+desks,summary.ok&&summary.costComplete&&summary.knownCostCents===cost&&summary.averageCostCents===avg&&summary.marginCents===margin&&pctMatches);
  }
  return tests;
 }
