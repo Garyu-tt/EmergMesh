@@ -303,6 +303,7 @@ if(process.argv[2]==='race-child'){
   const args=value=>({nested:[{value}]});
   const opts={initial:{},authorize:(_subject,command)=>{
    assert.equal(Object.is(command.args.nested[0].value,-0),false);
+   command.args.nested[0].value=99;
    return true;
   },transition:(state,_kind,input)=>{
    calls++;
@@ -314,7 +315,9 @@ if(process.argv[2]==='race-child'){
   const s=new ControlStore(path,opts);
   let first;
   try{
-   first=s.execute(actor,command(-0));
+   const original=command(-0);
+   first=s.execute(actor,original);
+   assert.equal(Object.is(original.args.nested[0].value,-0),true);
    assert.deepEqual(first,{ok:true,result:{ok:true,value:0},revision:1});
    assert.deepEqual(s.execute(actor,command(0)),{...first,replayed:true});
    assert.deepEqual(s.snapshot(),{revision:1,state:{value:0}});
@@ -329,6 +332,9 @@ if(process.argv[2]==='race-child'){
   const db=inspect(t,path);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
+  const fingerprint=createHash('sha256').update('{"actor":"admin","args":{"nested":[{"value":0}]},"kind":"zero","tenant":"t1"}').digest('hex');
+  assert.deepEqual({...db.prepare('SELECT * FROM operations').get()},{id:'signed-zero',tenant:'t1',actor:'admin',kind:'zero',fingerprint,result:'{"ok":true,"value":0}',revision:1});
+  assert.deepEqual({...db.prepare('SELECT * FROM outbox').get()},{id:'signed-zero',tenant:'t1',kind:'zero',revision:1,delivered:0});
  });
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
