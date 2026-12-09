@@ -335,3 +335,17 @@ test('ordinary native failure diagnostics remain unchanged',()=>{
   assert.equal(errors[0],'FAILED: architecture ('+detail+')');
  }
 });
+
+test('falsy non-null failure markers cannot report a successful gate',()=>{
+ for(let index=0;index<7;index++)for(const status of [0,null])for(const key of ['error','signal'])for(const value of [false,0,-0,0n,NaN,'']){
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status,[key]:value}:{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,key==='error'?'launch':'signal');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);
+ }
+ for(const result of [{status:0},{status:0,error:null,signal:null},{status:0,error:undefined,signal:undefined}]){
+  assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
+ }
+});
