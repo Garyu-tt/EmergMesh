@@ -222,3 +222,23 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('invalid monotonic clock cannot produce successful acceptance evidence',()=>{
+ for(const [ticks,expectedCalls] of [
+  [[NaN],0],[[Infinity],0],[[-1],0],[['0'],0],
+  [[0,NaN],1],[[0,Infinity],1],[[1,0],1],[[0,'1'],1],[[0,Symbol('clock')],1],[[0,1n],1],
+  [[0,Number.MAX_SAFE_INTEGER+1],1],[[0,1,2,NaN],2]
+ ]){
+  const logs=[], reports=[], errors=[]; let calls=0;
+  const status=runAcceptance({now:()=>ticks.shift(),runStage:()=>{calls++;return {status:0}},
+   log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(status,1);
+  assert.equal(calls,expectedCalls);
+  assert.deepEqual(reports,[]);
+  assert.ok(errors.some(s=>s.includes('invalid monotonic clock')));
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
+ }
+ const ticks=Array.from({length:14},(_,i)=>i*0.5); let report;
+ assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>({status:0}),log:()=>{},report:r=>{report=r}}),0);
+ assert.deepEqual(report.stages.map(s=>s.durationMs),Array(7).fill(1));
+});
