@@ -46,7 +46,8 @@ export function reserveDelivery(db,verify,event,consumer){
   const existing=claimRow(db,e.id);
   if(e.delivered!==0&&e.delivered!==1)throw Error('outbox_receipt_invariant');
   if(e.delivered===1){
-   if(!existing||existing.receipt_digest===null)throw Error('outbox_receipt_invariant');
+   // Version-1 migration preserves delivered rows without inventing receipts.
+   if(existing&&existing.receipt_digest===null)throw Error('outbox_receipt_invariant');
    return {ok:true,state:'delivered'};
   }
   if(existing){
