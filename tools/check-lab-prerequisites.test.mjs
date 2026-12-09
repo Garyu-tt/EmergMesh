@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -143,5 +143,27 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
+
+
+test('preflight reports an unusable Git temporary directory and recovers on retry on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-tmpdir-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const missing=join(root,'missing'),file=join(root,'not-a-directory'),scratch=join(root,'scratch');
+ writeFileSync(file,'unchanged');mkdirSync(scratch);
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const run=fixture(t,process.versions.node);
+ const expected=report(run([],{...env,TMPDIR:scratch}),0);
+ assert.deepEqual(readdirSync(scratch),[]);
+ for(const [path,reason] of [[missing,'ENOENT'],[file,'ENOTDIR']]){
+  const checks=report(run([],{...env,TMPDIR:path}),1);
+  assert.deepEqual(checks.git,{ok:false,version:expected.git.version,reason:'sha256-probe-'+reason});
+  for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],expected[key]);
+  assert.equal(existsSync(missing),false);
+  assert.equal(readFileSync(file,'utf8'),'unchanged');
+  assert.deepEqual(readdirSync(root).sort(),['not-a-directory','scratch']);
+  assert.deepEqual(report(run([],{...env,TMPDIR:scratch}),0),expected);
+  assert.deepEqual(readdirSync(scratch),[]);
  }
 });
