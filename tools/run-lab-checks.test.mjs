@@ -280,3 +280,24 @@ test('consolidated adapter boundaries reject malformed success and preserve port
  }
  assert.equal(coercions,0);
 });
+
+test('adapter result accessors are rejected without reads and with complete failure reports',()=>{
+ for(let index=0;index<7;index++)for(const key of ['status','error','signal'])for(const throws of [false,true]){
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  const value={status:0};Object.defineProperty(value,key,{get(){reads++;if(throws)throw Error('getter');return key==='status'?0:undefined;}});
+  assert.equal(runAcceptance({runStage:()=>calls++===index?value:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(reads,0);assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
+
+test('adapter result fields must not be inherited',()=>{
+ for(let index=0;index<7;index++)for(const key of ['status','error','signal']){
+  let calls=0;const reports=[];const value=Object.create({[key]:key==='status'?0:key==='error'?Error('launch'):'SIGTERM'});
+  if(key!=='status')value.status=0;
+  assert.equal(runAcceptance({runStage:()=>calls++===index?value:{status:0},log:()=>{},error:()=>{},report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].stages[index].failureKind,'launch');
+ }
+});
