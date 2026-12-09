@@ -335,3 +335,26 @@ test('ordinary native failure diagnostics remain unchanged',()=>{
   assert.equal(errors[0],'FAILED: architecture ('+detail+')');
  }
 });
+
+test('nested diagnostic hooks and thrown proxies cannot suppress failure reports',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected diagnostic hook')};
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const cases=[
+  ()=>({status:null,error:{get code(){return touch()},get message(){return touch()}}}),
+  ()=>({status:null,error:new Proxy({},{get:touch,getOwnPropertyDescriptor:touch,getPrototypeOf:touch})}),
+  ()=>({status:null,error:revoked.proxy}),
+  ()=>({status:null,error:Object.create({get message(){return touch()},get code(){return touch()}})}),
+  ()=>{throw new Proxy(Error('launch'),{getPrototypeOf:touch,get:touch})},
+  ()=>{throw revoked.proxy},
+  ()=>{const cause=Error('launch');Object.defineProperty(cause,'message',{get:touch});throw cause},
+ ];
+ for(let index=0;index<7;index++)for(const fail of cases){
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?fail():{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(hooks,0);assert.equal(reports.length,1);assert.equal(errors.length,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
