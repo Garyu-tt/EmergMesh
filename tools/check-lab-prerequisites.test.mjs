@@ -191,3 +191,36 @@ test('real dual-format Git probe preserves caller repositories on Linux',{skip:p
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('object-format Git probes bound both output streams and clean up on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-output-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ const stages=['sha1-init','sha1-format','sha256-init','sha256-format'];
+ for(const [target,stream] of [...stages.flatMap(stage=>['stdout','stderr'].map(stream=>[stage,stream])),[null,null]]){
+  writeFileSync(log,'');
+  put('git',`
+   const fs=require('node:fs'),path=require('node:path');
+   const args=process.argv.slice(2);
+   if(args[0]==='--version'){console.log('synthetic git version');}
+   else{
+    const init=args[0]==='init',format=init?args[2].split('=')[1]:path.basename(process.cwd());
+    const stage=format+'-'+(init?'init':'format');
+    fs.appendFileSync(${JSON.stringify(log)},stage+'\\n');
+    if(init)fs.mkdirSync(args[4]);
+    if(stage===${JSON.stringify(target)})process[${JSON.stringify(stream)}].write('x'.repeat(131072));
+    if(!init)console.log(format);
+   }
+  `);
+  const checks=report(run([],env),target?1:0);
+  assert.deepEqual(checks.git,target?{ok:false,version:'synthetic git version',reason:target+'-ENOBUFS'}:{ok:true,version:'synthetic git version'});
+  assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);assert.equal(checks.node.ok,true);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),target?stages.slice(0,stages.indexOf(target)+1):stages);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
