@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -85,4 +88,40 @@ test('query-only delivery cannot claim, complete or replay and can retry after w
  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
  assert.equal(calls,2);
  assert.deepEqual(db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(x=>[x.id,x.delivered]),[['first',1],['second',0]]);
+});
+
+test('read-only database refuses new delivery writes and permits writable retry',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'delivery-ro-')),path=join(dir,'delivery.sqlite');
+ let db;
+ const open=(readOnly=false)=>db=new DatabaseSync(path,{readOnly});
+ const close=()=>{db.close();db=undefined};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const check=()=>true,consumer='worker';
+ const readonly=e=>e.code==='ERR_SQLITE_ERROR'&&(e.errcode&255)===8;
+ try{
+  open();
+  db.exec("CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)");
+  db.exec(deliverySql);
+  db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  const unclaimed=snapshot();close();
+  open(true);
+  assert.throws(()=>reserveDelivery(db,check,event,consumer),readonly);
+  assert.deepEqual(snapshot(),unclaimed);
+  db.exec('BEGIN; ROLLBACK');close();
+  open();assert.deepEqual(snapshot(),unclaimed);
+  assert.deepEqual(reserveDelivery(db,check,event,consumer),{ok:true,state:'reserved'});
+  const pending=snapshot();close();
+  open(true);
+  assert.throws(()=>finishDelivery(db,check,event,consumer,digest),readonly);
+  assert.deepEqual(snapshot(),pending);
+  db.exec('BEGIN; ROLLBACK');close();
+  open();assert.deepEqual(snapshot(),pending);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+  const completed=snapshot();close();
+  open();assert.deepEqual(snapshot(),completed);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),completed);
+  assert.deepEqual(db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(x=>[x.id,x.delivered]),[['first',1],['second',0]]);
+  assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(x=>[x.id,x.consumer,x.receipt_digest]),[['first',consumer,digest]]);
+ }finally{try{if(db)close()}finally{rmSync(dir,{recursive:true,force:true})}}
 });
