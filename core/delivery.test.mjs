@@ -83,3 +83,25 @@ test('delivery requires synchronous true for completion and replay',async t=>{
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
+
+test('pending verifier promises cannot complete or replay delivery after settling',async t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const reject of [false,true]){
+   let settle,calls=0;
+   const pending=new Promise((resolve,refuse)=>{settle=reject?()=>refuse(Error('late verifier rejection')):()=>resolve(true)});
+   assert.deepEqual(finishDelivery(db,()=>{calls++;return pending},event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+   settle();
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.deepEqual(snapshot(),before);
+   assert.equal(calls,1);
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+});
