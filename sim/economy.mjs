@@ -51,6 +51,31 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ // Integer cents: exact maximum is valid; an overflowing sum must never be rounded into evidence.
+ const max=Number.MAX_SAFE_INTEGER;
+ const invoice=(id,category,cents)=>({id,category,currency:"USD",cents});
+ for(const same of [false,true]){
+  const first=invoice("max","compute",max-1),last=invoice("last",same?"compute":"sip",1);
+  for(const order of [[first,last],[last,first]]){
+   const boundary=ledger(order,"USD");
+   check("safe integer maximum retained",boundary.ok&&boundary.complete&&boundary.knownCents===max);
+   check("category sums exact",boundary.totals.compute===(same?max:max-1)&&(same?!Object.hasOwn(boundary.totals,"sip"):boundary.totals.sip===1));
+   const bad=order.map(x=>x.id==="last"?{...x,cents:2}:x);
+   check("aggregate overflow refused",ledger(bad,"USD").reason==="invalid_cost");
+   check("unknown cannot conceal overflow",ledger([...bad,invoice("unknown","license",null)],"USD").reason==="invalid_cost");
+   check("valid retry after overflow",ledger(order,"USD").knownCents===max);
+  }
+ }
+ for(const cents of [-1,0.5,NaN,Infinity,-Infinity,max+1,"1",true,undefined]){
+  check("invalid monetary amount refused",ledger([invoice("bad","compute",cents)],"USD").reason==="invalid_cost");
+ }
+ const incomplete=ledger([invoice("max","compute",max),invoice("unknown","sip",null),invoice("zero","license",0)],"USD");
+ check("unknown not zero even at safe maximum",incomplete.ok&&!incomplete.complete&&incomplete.knownCents===max&&incomplete.unknown.length===1&&incomplete.unknown[0]==="unknown"&&incomplete.totals.license===0);
+ const uncertain=economics(incomplete,max,1);
+ check("incomplete cost suppresses derived metrics",uncertain.ok&&uncertain.averageCostCents===null&&uncertain.marginCents===null&&uncertain.marginPct===null);
+ const exact=economics(ledger([invoice("max","compute",max)],"USD"),max,1);
+ check("maximum exact economics",exact.ok&&exact.averageCostCents===max&&exact.marginCents===0&&exact.marginPct===0);
+
  return tests;
 }
 
