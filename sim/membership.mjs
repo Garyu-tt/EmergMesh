@@ -48,7 +48,7 @@ function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&
 // Copy indexed own data before checking placement; caller array methods and
 // iterators cannot change the constraints used for eligibility or migration.
 function placementStrings(values){
- if(!Array.isArray(values))return null;
+ if(types.isProxy(values)||!Array.isArray(values))return null;
  const copy=[];
  for(let i=0;i<values.length;i++){
   const field=Object.getOwnPropertyDescriptor(values,String(i));
@@ -357,6 +357,21 @@ function runMembershipTests(){
   }
   check("plain join retry "+mode,join(q,request,1)&&q.revision===1&&q.invites[0].used&&q.nodes.length===1);
  }
+ }
+
+ {
+ const q=createPool(),r=req(103);
+ check("placement proxy fixture ready",invite(q,r.invite,["compute"],100)&&join(q,r,1)&&ready(q,r.id,{checksPassed:true,identity:r.identity}));
+ const before=JSON.stringify(q);
+ for(const key of ["requires","allowedDomains"])for(const mode of ["transparent","trapping","revoked"]){
+  let traps=0;
+  const values=key==="requires"?["kvm"]:[r.domain];
+  let proxy;
+  if(mode==="revoked"){const revoked=Proxy.revocable(values,{});revoked.revoke();proxy=revoked.proxy}
+  else proxy=new Proxy(values,mode==="transparent"?{}:{get(){traps++;throw Error("unexpected get")},getOwnPropertyDescriptor(){traps++;throw Error("unexpected descriptor")}});
+  check("placement proxy refused "+key+" "+mode,schedule(q,{...w(103),[key]:proxy})===null&&traps===0&&JSON.stringify(q)===before);
+ }
+ check("placement retry after proxy refusals",schedule(q,{...w(103),allowedDomains:[r.domain]})===r.id&&q.workloads.length===1&&q.revision===3);
  }
  return tests
 }
