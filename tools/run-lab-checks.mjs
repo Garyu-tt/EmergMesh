@@ -1,4 +1,5 @@
 import {spawnSync} from 'node:child_process';
+import {isProxy} from 'node:util/types';
 import {resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -22,6 +23,23 @@ const stages=[
 export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
+// Inspect only plain own-data result records, without invoking adapter hooks.
+function normalizeStageResult(result){
+ const invalid=()=>({status:null,error:Error('invalid stage result')});
+ if(!result||typeof result!=='object'||isProxy(result)||Array.isArray(result))return invalid();
+ const proto=Object.getPrototypeOf(result);
+ if(proto!==Object.prototype&&proto!==null)return invalid();
+ const snapshot={};
+ for(const key of ['status','error','signal']){
+  const desc=Object.getOwnPropertyDescriptor(result,key);
+  if(!desc){if(key==='status')return invalid();continue;}
+  if(!Object.hasOwn(desc,'value'))return invalid();
+  snapshot[key]=desc.value;
+ }
+ if(snapshot.status===null?!snapshot.error&&!snapshot.signal:!Number.isSafeInteger(snapshot.status)||snapshot.status<0)return invalid();
+ return snapshot;
+}
+
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs}));
  const finish=exitCode=>{
@@ -32,15 +50,18 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
  for(const [index,[name,args]] of stages.entries()){
   log('Checking '+name);
   const started=now();
-  const result=runStage([...args],results[index].timeoutMs);
+  let result;
+  try{result=runStage([...args],results[index].timeoutMs);}
+  catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
+  result=normalizeStageResult(result);
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
    results[index].status='fail';
    results[index].failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
    const detail=result.error?.message??result.signal??('exit '+result.status);
-   error('FAILED: '+name+' ('+detail+')');
-   return finish(Number.isInteger(result.status)&&result.status>0?result.status:1);
+   error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
+   return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
   }
   results[index].status='pass';
  }
