@@ -83,11 +83,13 @@ syncBuiltinESMExports();
 });
 
 test('recovery containment refusal removes only the owned fixture',t=>{
- for(const outside of [true,false]){
+ for(const mode of ['outside','wrong-prefix','same-prefix-sibling']){
+  const outside=mode==='outside';
   const root=mkdtempSync(join(tmpdir(),'emergmesh-containment-test-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const temp=join(root,'temp');mkdirSync(temp);
-  const foreign=outside?join(root,'emergmesh-recovery-foreign'):join(temp,'foreign');
+  const foreign=outside?join(root,'emergmesh-recovery-foreign'):
+   join(temp,mode==='same-prefix-sibling'?'emergmesh-recovery-foreign':'foreign');
   mkdirSync(foreign);writeFileSync(join(foreign,'sentinel'),'preserve');
   const preload=join(root,'containment-fault.mjs');
   writeFileSync(preload,`
@@ -113,7 +115,8 @@ syncBuiltinESMExports();
   assert.notEqual(result.status,0);
   assert.match(result.stderr,/AssertionError/);
   assert.equal(result.stdout,'');
-  assert.deepEqual(readdirSync(temp),outside?[]:['foreign']);
+  if(mode==='same-prefix-sibling')assert.match(result.stderr,/recovery fixture identity mismatch/);
+  assert.deepEqual(readdirSync(temp),outside?[]:[mode==='same-prefix-sibling'?'emergmesh-recovery-foreign':'foreign']);
   assert.deepEqual(readdirSync(foreign),['sentinel']);
   assert.equal(readFileSync(join(foreign,'sentinel'),'utf8'),'preserve');
  }
