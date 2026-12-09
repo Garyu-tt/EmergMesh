@@ -32,6 +32,23 @@ test('rejects failed, incomplete, duplicated, reordered or wrong-runtime evidenc
  }
 });
 
+
+test('passed stages reject contradictory known diagnostics but permit older v1 reports',()=>{
+ for(const [key,values] of [
+  ['failureKind',['timeout','exit','launch','signal',null]],
+  ['durationMs',[-1,0.5,'1',null,Number.MAX_SAFE_INTEGER+1]],
+  ['timeoutMs',[0,-1,0.5,'60000',null,Number.MAX_SAFE_INTEGER+1]],
+ ]) for(const value of values){
+  const r=record();r.stages[3][key]=value;
+  assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+ }
+ const r=record();
+ r.stages[0].durationMs=0;
+ r.stages[0].timeoutMs=1;
+ r.stages[0].futureDiagnostic={note:'accepted'};
+ assert.equal(checkReport(r,pin).passedStages,7);
+});
+
 test('CLI refuses malformed, oversized, non-report, or missing files without writing them',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-report-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -61,6 +78,34 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.match(result.stderr,/duplicate report key/);
   assert.deepEqual(readFileSync(file),Buffer.from(ambiguous),'ambiguous report must stay byte-identical');
  }
+ // A raw report may contain more precision than the Number parsed by JS.
+ const timings=record();
+ timings.stages[0].durationMs=1;
+ timings.stages[0].timeoutMs=60000;
+ timings.stages[0].futureDiagnostic={durationMs:0.25};
+ const canonical=JSON.stringify(timings);
+ const badTimings=[
+  canonical.replace('"durationMs":1','"durationMs":1.0000000000000001'),
+  canonical.replace('"timeoutMs":60000','"timeoutMs":6e4'),
+ ];
+ for(const raw of badTimings){
+  assert.notEqual(raw,canonical);
+  writeFileSync(file,raw);
+  const result=invoke(file);
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/stage timing must use decimal integer notation/);
+  assert.equal(readFileSync(file,'utf8'),raw);
+ }
+ writeFileSync(file,canonical);
+ assert.equal(invoke(file).status,0,'unknown nested diagnostics retain their format');
+ const deep='['.repeat(4500)+'{"durationMs":0.25}'+']'.repeat(4500);
+ const nested=canonical.replace('"futureDiagnostic":{"durationMs":0.25}','"futureDiagnostic":'+deep);
+ assert.notEqual(nested,canonical);
+ writeFileSync(file,nested);
+ const acceptedNested=invoke(file);
+ assert.equal(acceptedNested.status,0,acceptedNested.stderr);
+ assert.equal(readFileSync(file,'utf8'),nested);
  writeFileSync(file,valid);
  const ok=invoke(file);
  assert.equal(ok.status,0,ok.stderr);
@@ -85,5 +130,20 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(checked.status,0,checked.stderr);
   assert.deepEqual(JSON.parse(checked.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
   assert.equal(readFileSync(side,'utf8'),value);
+ }
+});
+
+test('every gate rejects contradictory diagnostics in a report from the clock-checked runner',()=>{
+ for(let i=0;i<7;i++){
+  for(const [key,values] of [
+   ['durationMs',[-1,0.5,'1',null,Number.MAX_SAFE_INTEGER+1]],
+   ['timeoutMs',[0,-1,0.5,'60000',null,Number.MAX_SAFE_INTEGER+1]],
+   ['failureKind',['timeout',null]]
+  ])for(const value of values){
+   const r=record();r.stages[i][key]=value;
+   assert.throws(()=>checkReport(r,pin));
+  }
+  const r=record();r.stages[i].futureDiagnostic={durationMs:0.5};
+  assert.equal(checkReport(r,pin).passedStages,7);
  }
 });
