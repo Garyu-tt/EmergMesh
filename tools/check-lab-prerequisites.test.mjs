@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -100,13 +100,13 @@ test('preflight distinguishes signal, exit, empty and excessive version output o
   assert.equal(checks.node.ok,true);
   assert.equal(checks.sqlite.ok,true);
  }
- put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="rev-parse")console.log("sha256");');
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="init")require("node:fs").mkdirSync(process.argv[6]);else if(process.argv[2]==="rev-parse")console.log(require("node:path").basename(process.cwd()));');
  const checks=report(run([],env),0);
  assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
 });
 
-test('preflight requires actual Git SHA-256 capability and cleans up isolated probes on Linux',{skip:process.platform!=='linux'},t=>{
- const root=mkdtempSync(join(tmpdir(),'emergmesh-sha256-probe-test-'));
+test('preflight requires both Git object formats and cleans isolated probes on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-object-format-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const bin=join(root,'bin'),scratch=join(root,'scratch');
  mkdirSync(bin);mkdirSync(scratch);
@@ -114,26 +114,36 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
  put('tar','console.log("synthetic tar version")');
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1'};
- for(const [init,format,reason] of [
-  ['process.exitCode=129','console.log("sha256")','sha256-init-exit-129'],
-  ['','console.log("sha1")','sha256-format-mismatch'],
-  ['','process.exitCode=3','sha256-format-exit-3'],
-  ['','console.log("sha256")',null]
+ for(const [failedFormat,mode,reason] of [
+  ['sha1','init','sha1-init-exit-129'],['sha256','init','sha256-init-exit-129'],
+  ['sha1','mismatch','sha1-format-mismatch'],['sha256','mismatch','sha256-format-mismatch'],
+  ['sha1','format','sha1-format-exit-3'],['sha256','format','sha256-format-exit-3'],
+  [null,null,null]
  ]){
+  const log=join(root,'calls');writeFileSync(log,'');
   put('git',`
    const assert=require('node:assert/strict');
+   const fs=require('node:fs');const path=require('node:path');
    const args=process.argv.slice(2);
+   const failed=${JSON.stringify(failedFormat)},mode=${JSON.stringify(mode)};
    if(args[0]==='--version')console.log('synthetic git version');
    else {
     assert.equal(process.env.GIT_DIR,undefined);
     assert.equal(process.env.GIT_DEFAULT_HASH,undefined);
     assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
     if(args[0]==='init'){
-     assert.deepEqual(args,['init','--bare','--object-format=sha256','--template=','.']);
-     ${init}
+     const format=args[2].split('=')[1];
+     assert.ok(['sha1','sha256'].includes(format));
+     assert.deepEqual(args,['init','--bare','--object-format='+format,'--template=',path.join(process.cwd(),format)]);
+     fs.appendFileSync(${JSON.stringify(log)},format+'-init\\n');
+     if(format===failed&&mode==='init')process.exitCode=129;
+     else fs.mkdirSync(args[4]);
     }else{
+     const format=path.basename(process.cwd());
      assert.deepEqual(args,['rev-parse','--show-object-format']);
-     ${format}
+     fs.appendFileSync(${JSON.stringify(log)},format+'-format\\n');
+     if(format===failed&&mode==='format')process.exitCode=3;
+     else console.log(format===failed&&mode==='mismatch'?(format==='sha1'?'sha256':'sha1'):format);
     }
    }
   `);
@@ -141,6 +151,9 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
   assert.equal(checks.tar.ok,true);
   assert.equal(checks.sqlite.ok,true);
+  const calls=['sha1-init','sha1-format','sha256-init','sha256-format'];
+  const expected=failedFormat?calls.slice(0,calls.indexOf(failedFormat+'-'+(mode==='init'?'init':'format'))+1):calls;
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),expected);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
  }
