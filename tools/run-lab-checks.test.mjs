@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,foreignCwd=false}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -159,8 +159,13 @@ function cliFixture(t,{fail=false}={}){
  // Do not propagate the parent node:test worker protocol to the fixture CLI.
  const env={...process.env};
  delete env.NODE_TEST_CONTEXT;
+ const cwd=foreignCwd?join(root,'unrelated cwd'):root;
+ if(foreignCwd){
+  mkdirSync(join(cwd,'tools'),{recursive:true});
+  writeFileSync(join(cwd,'tools','check-architecture.mjs'),'console.error("WRONG GATE"); process.exitCode=99;\n');
+ }
  return (...args)=>{
-  const result=spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  const result=spawnSync(process.execPath,[runner,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
   assert.ifError(result.error);
   assert.equal(result.signal,null);
   return result;
@@ -279,4 +284,19 @@ test('consolidated adapter boundaries reject malformed success and preserve port
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
  assert.equal(coercions,0);
+});
+
+test('CLI always resolves gates from its own checkout, not the caller cwd',t=>{
+ for(const fail of [false,true]){
+  const run=cliFixture(t,{fail,foreignCwd:true});
+  const result=run('--report');
+  assert.equal(result.status,fail?7:0);
+  assert.deepEqual(parseSingleReport(result).stages.map(s=>s.status),fail?['fail',...Array(6).fill('not_run')]:Array(7).fill('pass'));
+  assert.match(result.stderr,/fixture stdout/);
+  assert.doesNotMatch(result.stderr,/WRONG GATE/);
+  const ordinary=run();
+  assert.equal(ordinary.status,fail?7:0);
+  assert.match(ordinary.stdout,/fixture stdout/);
+  assert.doesNotMatch(ordinary.stderr,/WRONG GATE/);
+ }
 });
