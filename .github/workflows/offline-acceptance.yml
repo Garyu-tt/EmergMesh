@@ -28,6 +28,9 @@ jobs:
           package-manager-cache: false
       - name: Check offline lab prerequisites
         run: node tools/check-lab-prerequisites.mjs
+      - name: Run Git object-format probe regressions (Linux)
+        if: runner.os == 'Linux'
+        run: python3 tools/check-lab-prerequisites.test.py -v
       - name: Run all offline acceptance gates
         run: node tools/run-lab-checks.mjs --report
       - name: Repeat offline acceptance from clean source
