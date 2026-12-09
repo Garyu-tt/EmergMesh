@@ -159,3 +159,14 @@ test('direct validation requires a canonical trusted Node version even when repo
  assert.throws(()=>checkReport(missing,pin),/does not match/);
  assert.equal(checkReport(record(),pin).passedStages,7);
 });
+
+test('trusted Node versions refuse zero-padded components but allow zero itself',()=>{
+ for(const value of ['v022.16.0','v22.016.0','v22.16.00','v00.0.0','v0.00.0','v0.0.00']){
+  const r=record();r.node=value;
+  assert.throws(()=>checkReport(r,value),/invalid trusted Node version/);
+ }
+ for(const value of ['v0.0.0','v1.0.0','v22.16.0','v22.0.16']){
+  const r=record();r.node=value;
+  assert.deepEqual(checkReport(r,value),{ok:true,node:value,passedStages:7});
+ }
+});
