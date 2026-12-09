@@ -171,3 +171,29 @@ test('preflight exercises disk WAL and snapshot support and cleans up on refusal
  assert.deepEqual(absent.sqlite,{ok:false,reason:'ENOENT'});
  assert.equal(existsSync(join(root,'absent')),false);
 });
+
+test('preflight refuses failed or inconsistent SQLite snapshots and permits retry',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-snapshot-failures-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const preload=join(root,'snapshot.mjs');
+ writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ const prepare=DatabaseSync.prototype.prepare;
+ DatabaseSync.prototype.prepare=function(sql){
+  if(sql==='VACUUM INTO ?'&&process.env.PROBE_CASE==='vacuum')return {run(){throw Object.assign(new Error('injected failure'),{code:'EIO'})}};
+  if(sql==='SELECT value FROM probe'&&process.env.PROBE_CASE==='mismatch')return {get:()=>({value:2})};
+  return prepare.call(this,sql);
+ };`);
+ for(const [kind,reason] of [['vacuum','EIO'],['mismatch','sqlite-snapshot-mismatch']]){
+  const failed=report(run([],{...env,NODE_OPTIONS:'--import='+preload,PROBE_CASE:kind}),1);
+  assert.deepEqual(failed.sqlite,{ok:false,reason});
+  assert.equal(failed.node.ok,true);
+  assert.equal(failed.git.ok,true);
+  assert.equal(failed.tar.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(report(run([],env),0).sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
