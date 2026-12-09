@@ -88,7 +88,7 @@ for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','d
   assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
   const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
   const pending=snapshot();
-  db.exec(`CREATE TRIGGER ignore_delivery BEFORE UPDATE OF ${column} ON ${table} WHEN OLD.id='first' BEGIN SELECT RAISE(IGNORE); END`);
+  db.exec(`CREATE TRIGGER ignore_delivery BEFORE UPDATE OF ${column} ON ${table} WHEN OLD.id='first' BEGIN UPDATE outbox SET delivered=1 WHERE id='second'; UPDATE delivery_receipts SET consumer='changed' WHERE id='second'; SELECT RAISE(IGNORE); END`);
   let calls=0;
   const check=e=>{calls++;assert.deepEqual(e,{...event,consumer,digest});return true};
   assert.throws(()=>finishDelivery(db,check,event,consumer,digest),/outbox_receipt_invariant/);
@@ -105,5 +105,6 @@ for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','d
   assert.equal(calls,3);
   assert.deepEqual(snapshot(),completed);
   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  assert.deepEqual(finishDelivery(db,verify,second,'other',digest),{ok:true,replayed:false});
  });
 }
