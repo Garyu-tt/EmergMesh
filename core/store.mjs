@@ -19,6 +19,9 @@ function canonical(v){
   // JSON arrays must have an own data value at every index. Never call map
   // on caller-owned arrays; it can skip holes or be overridden.
   const length=v.length,items=[];
+  // A dense JSON array has exactly its indexed elements and length. Refuse
+  // extra own fields instead of silently dropping them from replay identity.
+  if(Reflect.ownKeys(v).length!==length+1)throw Error('invalid_json');
   for(let i=0;i<length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
