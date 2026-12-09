@@ -215,3 +215,19 @@ test('refuses nonportable Windows drive-qualified dependency literals on every h
   f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks file URLs with leading ASCII whitespace or tabs in the scheme',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('core/helper.test.mjs');f.source('sim/model.mjs');
+ const variants=[s=>' '+s,s=>'\t'+s,s=>s.replace('file:','fi\tle:'),s=>s.replace('file:','f\ti\tl\te:')];
+ for(const variant of variants){
+  for(const path of [join(f.root,'sim','model.mjs'),join(f.root,'core','helper.test.mjs'),join(f.root,'..','outside.mjs')]){
+   const spec=variant(pathToFileURL(path).href)+'?v=1';
+   f.source('core/store.mjs',"import '"+spec+"';");
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  const spec=variant(pathToFileURL(join(f.root,'core','helper.mjs')).href)+'?v=1';
+  f.source('core/store.mjs',"import '"+spec+"';");
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
