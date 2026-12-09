@@ -23,12 +23,13 @@ function walk(path){
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
 const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(['"])((?:\\(?:\r\n|[\s\S])|(?!\1)[^\\\r\n\u2028\u2029])*)\1`,'g');
+// No-substitution templates are also static call arguments; do not interpret ${...}.
+const templatePattern=new RegExp(String.raw`\b(?:import|require)${gap}\(${gap}`+/`((?:\\(?:\r\n|[\s\S])|(?!\$\{)[^`\\])*)`/.source,'g');
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
- for(const match of source.matchAll(dependencyPattern)){
-  const spec=match[2];
+ for(const spec of [...Array.from(source.matchAll(dependencyPattern),m=>m[2]),...Array.from(source.matchAll(templatePattern),m=>m[1])]){
   // Do not guess at JavaScript escape semantics in a text-only tripwire.
   // Require plain dependency literals; URL percent encoding remains supported.
   if(spec.includes('\\')){violations.push(relative(root,path)+' -> escaped dependency literal');continue;}
