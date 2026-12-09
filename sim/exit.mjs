@@ -338,6 +338,20 @@ function runExitTests(){
  const chain=Array.from({length:4096},(_,i)=>({id:String(i),requires:i?[String(i-1)]:[]}));
  const chainResult=recoveryOrder(chain.slice().reverse());
  check("deep recovery graph completes in dependency order",chainResult.ok&&chainResult.order.length===chain.length&&chainResult.order.every((id,i)=>id===String(i)));
+ // Recovery identifiers are opaque strings, including object-prototype names.
+ const unusual=[{id:"__proto__",requires:[]},{id:"constructor",requires:[]},{id:"toString",requires:["__proto__","constructor","constructor"]},{id:"hasOwnProperty",requires:["toString"]},{id:"0",requires:[]}];
+ const unusualExpected={ok:true,order:["0","__proto__","constructor","toString","hasOwnProperty"]};
+ for(let shift=0;shift<unusual.length;shift++){
+  const permuted=unusual.slice(shift).concat(unusual.slice(0,shift));
+  check("opaque recovery identity rotation "+shift,JSON.stringify(recoveryOrder(permuted))===JSON.stringify(unusualExpected));
+  const reversed=permuted.slice().reverse().map(c=>({...c,requires:c.requires.slice().reverse()}));
+  check("opaque recovery identity reversal "+shift,JSON.stringify(recoveryOrder(reversed))===JSON.stringify(unusualExpected));
+ }
+ check("duplicate identity precedes missing dependency",recoveryOrder([{id:"__proto__",requires:["absent"]},{id:"__proto__",requires:[]}]).reason==="duplicate");
+ check("empty recovery graph",JSON.stringify(recoveryOrder([]))===JSON.stringify({ok:true,order:[]}));
+ const fanout=Array.from({length:1024},(_,i)=>({id:"leaf-"+String(i).padStart(4,"0"),requires:["constructor","constructor"]}));
+ const star=[...fanout.slice().reverse(),{id:"constructor",requires:[]}];
+ check("high fanout repeated edges release once",JSON.stringify(recoveryOrder(star))===JSON.stringify({ok:true,order:["constructor",...fanout.map(c=>c.id)]}));
  return tests;
 }
 
