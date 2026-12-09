@@ -40,6 +40,8 @@ function rollback(s,id,e){
  const prior=s.modules.filter(x=>x.id===id&&x.state==="previous").sort((a,b)=>b.version-a.version)[0];
  if(!cur||!prior||e?.approved!==true||e.previousArtifactVerified!==true||e.stateRestored!==true||e.activeOperationsSafe!==true||e.policyRechecked!==true)return false;
  const others=s.modules.filter(x=>x.state==="active"&&x.id!==id),providers=new Set(others.flatMap(x=>x.provides));if(!prior.requires.every(c=>providers.has(c))||others.some(x=>x.requires.some(c=>cur.provides.includes(c)&&!prior.provides.includes(c)&&!providers.has(c))))return false;
+ // The staged upgrade was checked against the state being rolled back.
+ for(const pending of s.modules)if(pending.id===id&&pending.state==="staged")pending.state="failed";
  cur.state="failed";prior.state="active";s.journal.push({event:"rollback",id,version:prior.version});return true;
 }
 
@@ -101,6 +103,20 @@ function runModuleTests(){
  check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
+
+ // Staged recovery proof was obtained against the active version before rollback.
+ const rb=createRegistry();
+ check("rollback fixture install",stage(rb,m,p,e).ok&&activate(rb,m.id,1,a));
+ check("rollback fixture upgrade",stage(rb,{...m,version:2},p,e).ok&&activate(rb,m.id,2,a));
+ check("rollback fixture pending",stage(rb,{...m,version:3},p,e).ok&&stage(rb,unrelated,p,e).ok);
+ const rbBefore=JSON.stringify(rb);
+ check("denied rollback preserves staged candidate",!rollback(rb,m.id,{...rollbackProof,approved:false})&&JSON.stringify(rb)===rbBefore);
+ check("verified rollback invalidates same-ID stage",rollback(rb,m.id,rollbackProof)&&rb.modules.find(x=>x.id===m.id&&x.version===3).state==="failed");
+ const rbAfter=JSON.stringify(rb);
+ check("pre-rollback stage cannot activate",!activate(rb,m.id,3,a)&&JSON.stringify(rb)===rbAfter);
+ check("unrelated stage remains valid",activate(rb,unrelated.id,1,a));
+ check("fresh recovery proof required after rollback",!stage(rb,{...m,version:3},p,{...e,backupVerified:false}).ok);
+ check("fresh stage after rollback",stage(rb,{...m,version:3},p,e).ok&&activate(rb,m.id,3,a));
  return tests;
 }
 
