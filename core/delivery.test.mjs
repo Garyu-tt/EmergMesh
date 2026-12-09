@@ -82,3 +82,32 @@ test('reservation never invokes the receipt verifier in any durable state',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('same consumer and digest do not collapse separate tenant deliveries',t=>{
+ const db=fixture(t),consumer='worker';
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const calls=[];
+ const check=e=>{calls.push(e);return true};
+ const snapshot=()=>[db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(r=>[r.id,r.delivered]),db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts ORDER BY id').all().map(r=>[r.id,r.consumer,r.receipt_digest])];
+ for(const e of [event,second]){
+  assert.deepEqual(reserveDelivery(db,check,e,consumer),{ok:true,state:'reserved'});
+  assert.equal(db.isTransaction,false);
+ }
+ assert.deepEqual(calls,[]);
+ assert.deepEqual(snapshot(),[[['first',0],['second',0]],[['first',consumer,null],['second',consumer,null]]]);
+ assert.deepEqual(finishDelivery(db,check,second,consumer,digest),{ok:true,replayed:false});
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(snapshot(),[[['first',0],['second',1]],[['first',consumer,null],['second',consumer,digest]]]);
+ assert.deepEqual(reserveDelivery(db,check,event,consumer),{ok:true,state:'reconcile'});
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+ assert.equal(db.isTransaction,false);
+ const completed=[[['first',1],['second',1]],[['first',consumer,digest],['second',consumer,digest]]];
+ assert.deepEqual(snapshot(),completed);
+ for(const e of [second,event]){
+  assert.deepEqual(finishDelivery(db,check,e,consumer,digest),{ok:true,replayed:true});
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),completed);
+ }
+ assert.deepEqual(calls,[second,event,second,event].map(e=>({...e,consumer,digest})));
+});
