@@ -51,6 +51,15 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ // Exact cents: independently calculate ceiling and signed margin using BigInt.
+ const amounts=[0,1,2,3,99,100,2**32-1,2**32,Number.MAX_SAFE_INTEGER-2,Number.MAX_SAFE_INTEGER-1,Number.MAX_SAFE_INTEGER];
+ for(const cost of amounts)for(const revenue of [...amounts,null])for(const desks of [0,1,2,3,7,100,2**32,Number.MAX_SAFE_INTEGER]){
+  const costs=ledger([{id:"boundary",category:"compute",currency:"USD",cents:cost}],"USD");
+  const summary=economics(costs,revenue,desks);
+  const avg=desks===0?null:Number((BigInt(cost)+BigInt(desks)-1n)/BigInt(desks));
+  const margin=revenue===null?null:Number(BigInt(revenue)-BigInt(cost));
+  check("exact economics cents "+cost+"/"+revenue+"/"+desks,summary.ok&&summary.costComplete&&summary.knownCostCents===cost&&summary.averageCostCents===avg&&summary.marginCents===margin&&(revenue===null||revenue===0?summary.marginPct===null:Number.isFinite(summary.marginPct)));
+ }
  return tests;
 }
 
