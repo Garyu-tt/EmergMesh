@@ -59,3 +59,23 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('only synchronous literal true may acknowledge or replay a delivery',async t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ let reads=0;
+ const thenable={get then(){reads++;throw Error('unexpected then access')}};
+ const rejectedVerifiers=[()=>false,()=>0,()=>1,()=> 'true',()=>null,()=>undefined,()=>({}),()=>new Boolean(true),()=>thenable,()=>Promise.resolve(true),()=>Promise.reject(Error('synthetic rejection'))];
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const invalid of rejectedVerifiers){
+   assert.deepEqual(finishDelivery(db,invalid,event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.deepEqual(snapshot(),before);
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(reads,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+  assert.deepEqual(snapshot().outbox[1],before.outbox[1]);
+ }
+});
