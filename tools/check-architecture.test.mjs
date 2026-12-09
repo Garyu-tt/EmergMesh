@@ -168,3 +168,21 @@ test('refuses nonportable Windows drive-qualified dependency literals on every h
   f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('rejects existing dependency targets aliased through unscanned directories',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.dir('shared');
+ f.source('sim/model.mjs');f.source('shared/helper.mjs');
+ f.link('sim','alias');f.link('shared','good');
+ const outside=mkdtempSync(join(tmpdir(),'emergmesh-outside-'));
+ t.after(()=>rmSync(outside,{recursive:true,force:true}));
+ writeFileSync(join(outside,'model.mjs'),'export const ok=true;');
+ symlinkSync(outside,join(f.root,'external'),process.platform==='win32'?'junction':'dir');
+ for(const spec of ['../alias/model.mjs','../external/model.mjs',pathToFileURL(join(f.root,'alias','model.mjs')).href+'?v=1']){
+  f.source('core/store.mjs',"import '"+spec+"';");
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ for(const spec of ['../good/helper.mjs','../shared/helper.mjs','./missing.mjs']){
+  f.source('core/store.mjs',"import '"+spec+"';");
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
