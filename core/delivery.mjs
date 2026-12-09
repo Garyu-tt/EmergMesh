@@ -70,15 +70,16 @@ export function finishDelivery(db,verify,event,consumer,digest){
  return write(db,()=>{
   const e=eventRow(db,snapshot);
   if(!e)return rejected();
+  if(e.delivered!==0&&e.delivered!==1)throw Error('outbox_receipt_invariant');
   // Match durable identities in SQLite, not NUL-truncated JS TEXT reads.
   const c=db.prepare('SELECT receipt_digest, receipt_digest=? AS matches FROM delivery_receipts WHERE id=? AND consumer=?').get(digest,e.id,consumer);
   if(!c)return rejected();
+  if((e.delivered===1)!==(c.receipt_digest!==null))throw Error('outbox_receipt_invariant');
   const evidence=Object.freeze({id:e.id,tenant:e.tenant,kind:e.kind,revision:e.revision,consumer,digest});
   const verified=verify(evidence);
   if(isPromise(verified))Promise.prototype.then.call(verified,undefined,()=>{});
   if(verified!==true)return rejected('unverified');
   if(e.delivered===1)return c.matches===1?{ok:true,replayed:true}:rejected('receipt_conflict');
-  if(c.receipt_digest!==null)throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=? AND receipt_digest IS NULL').run(digest,e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND delivered=0').run(e.id).changes!==1)
