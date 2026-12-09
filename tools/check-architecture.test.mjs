@@ -168,3 +168,13 @@ test('refuses nonportable Windows drive-qualified dependency literals on every h
   f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+ test('refuses template dependency literals at import and require call sites',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.mjs');
+ for(const code of ['import(`../sim/model.mjs`);','require(`../sim/model.mjs`);','import /* a */ ( /* b */ `../sim/model.mjs`);','require(`./${name}.mjs`);','import(`./helper.mjs`);','import(`../sim/\nmodel.mjs`);']){
+  f.source('core/store.mjs',code);rejected(f.run(),/template dependency literal/);
+ }
+ for(const code of ["import './helper.mjs';",'const x=`ordinary ${name}`;','const x=`ordinary`; require("./helper.mjs");','import("node:fs");']){
+  f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
