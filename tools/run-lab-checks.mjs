@@ -29,10 +29,11 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   return exitCode;
  };
  log('EmergMesh offline acceptance on '+process.version);
+ let previousEnd=0;
  for(const [index,[name,args]] of stages.entries()){
   log('Checking '+name);
   const started=now();
-  if(!Number.isFinite(started)||started<0){error('FAILED: '+name+' (invalid monotonic clock)');return 1}
+  if(!Number.isFinite(started)||started<previousEnd){error('FAILED: '+name+' (invalid monotonic clock)');return 1}
   const result=runStage([...args],results[index].timeoutMs);
   // A malformed clock is an evidence failure, not a gate result. Do not emit a v1 report.
   const ended=now();
@@ -40,6 +41,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   if(!Number.isSafeInteger(duration)){
    error('FAILED: '+name+' (invalid monotonic clock)');return 1;
   }
+  previousEnd=ended;
   results[index].durationMs=duration;
   if(result.error||result.signal||result.status!==0){
    results[index].status='fail';
