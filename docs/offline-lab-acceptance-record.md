@@ -14,49 +14,105 @@ Copy this record for one disposable **synthetic** lab candidate. Use the [operat
 | Linux `Run all offline acceptance gates` and `Repeat offline acceptance from clean source` outcomes and evidence (same selected attempt) | |
 | Prior failed or interrupted attempts (separate run/attempt/job, first error and evidence location; attach history if needed) | |
 | Exported tar basename, size in bytes and independently recorded SHA-256 | |
-| Copied tar digest, embedded commit and trusted verifier result | |
+| Separately trusted expected commit and SHA-256 (record reference, outside the copied manifest) | |
+| Reviewed verifier checkout commit and tool path (or trusted verifier file digest and review reference) | |
+| Actual copied tar digest, embedded commit and byte count | |
+| Trusted verifier command, exit status and raw output location | |
 | Lab platform and exact Node, Git and tar versions | |
 
-The checksum is for the specific transferred tar, not a separate CI export. Do not take the expected checksum or commit solely from the received manifest. If copied bytes or embedded commit do not match the trusted record, stop before extraction and mark the lab **BLOCKED**.
+The checksum is for the specific transferred tar, not a separate CI export. Record the expected pins before verification and the observed values afterwards; keep the verifier's own reviewed identity separate from the candidate commit. If using the documented legacy manual check, record the trusted Git/tool versions, commands, exit results and evidence instead, and mark the newer verifier NOT RUN. Do not claim automated verification from a manual comparison. Do not take the expected checksum or commit solely from the received manifest. If copied bytes or embedded commit do not match the trusted record, stop before extraction and mark the lab **BLOCKED**.
 
 ## Independent clean-source run
 
 Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JSON document on stdout and leaves the detailed logs on stderr. It uses the same gates and exit code as the ordinary run; after the first failed stage the rest are marked `not_run`. Keep the raw logs as evidence and record the exact commit separately. The JSON is not an independent sign-off.
 
-Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. Preserve the three distinct raw files (`gates.json`, `gates.stderr`, and `exit-code.txt`) for every attempted run, including a legitimately empty `gates.stderr`. Record their locations. Missing or unreadable evidence leaves the lab BLOCKED even if other output looks successful; record a capture/transfer failure separately from a gate that actually failed. Do not reconstruct a missing file from the other two.
+Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep every file that was produced and the first error; a capture failure may leave an incomplete receipt. Preserve the three distinct raw files (`gates.json`, `gates.stderr`, and `exit-code.txt`) for every attempted run, including a legitimately empty `gates.stderr`. Record their locations. Missing or unreadable evidence leaves the lab BLOCKED even if other output looks successful; record a capture/transfer failure separately from a gate that actually failed. Do not reconstruct a missing file from the other two.
 
-PowerShell 7 (native-exit promotion is disabled only while capturing the child exit code):
+PowerShell 7: preserve the native result even when the caller promotes nonzero exits to terminating errors. The script block changes that preference only for the gate command. Node opens both output files as literal paths and writes the original byte streams without PowerShell wildcard resolution or text conversion. It creates the exit-code sidecar only after obtaining a native child exit status and closing both output streams. A wrapper failure without that status leaves incomplete evidence, not a fabricated gate exit code.
 
 ```powershell
 $evidence = New-Item -ItemType Directory -Path ../evidence -ErrorAction Stop
 $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$capture = @'
+const fs = require('node:fs');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const directory = process.argv[1];
+let status;
+const out = fs.openSync(path.join(directory, 'gates.json'), 'wx');
+try {
+  const err = fs.openSync(path.join(directory, 'gates.stderr'), 'wx');
+  try {
+    const run = spawnSync(process.execPath, ['tools/run-lab-checks.mjs', '--report'],
+                         {stdio: ['ignore', out, err], windowsHide: true});
+    if (run.error) throw run.error;
+    if (!Number.isInteger(run.status)) throw Error('Offline checks did not return an exit code');
+    status = run.status;
+  } finally {
+    fs.closeSync(err);
+  }
+} finally {
+  fs.closeSync(out);
+}
+fs.writeFileSync(path.join(directory, 'exit-code.txt'), `${status}\n`, {flag: 'wx'});
+process.exitCode = status;
+'@
 $gateExit = & {
   $PSNativeCommandUseErrorActionPreference = $false
-  & $node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
+  & $node --input-type=commonjs -e $capture -- $evidence.FullName
   $LASTEXITCODE
 }
-Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit -ErrorAction Stop
-if ($gateExit -ne 0) { throw "Offline gates exited $gateExit; retain the raw receipt." }
+if (-not (Test-Path -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -PathType Leaf)) { throw 'Capture failed before recording the native exit code; retain incomplete evidence.' }
+if ($gateExit -ne 0) { throw "Offline gates or capture exited $gateExit; retain the raw receipt." }
 ```
 
-POSIX shell:
+POSIX shell: use the same byte-preserving native capture. A missing child status leaves incomplete evidence rather than a shell-generated gate status.
 
 ```sh
 (
   mkdir ../evidence || exit 1
-  if node tools/run-lab-checks.mjs --report > ../evidence/gates.json 2> ../evidence/gates.stderr; then
-    gate_exit=0
-  else
-    gate_exit=$?
-  fi
-  printf '%s\n' "$gate_exit" > ../evidence/exit-code.txt || exit 1
-  exit "$gate_exit"
+  node --input-type=commonjs - ../evidence <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const directory = process.argv[2];
+let status;
+const out = fs.openSync(path.join(directory, 'gates.json'), 'wx');
+try {
+  const err = fs.openSync(path.join(directory, 'gates.stderr'), 'wx');
+  try {
+    const run = spawnSync(process.execPath, ['tools/run-lab-checks.mjs', '--report'],
+                         {stdio: ['ignore', out, err], windowsHide: true});
+    if (run.error) throw run.error;
+    if (!Number.isInteger(run.status)) throw Error('Offline checks did not return an exit code');
+    status = run.status;
+  } finally {
+    fs.closeSync(err);
+  }
+} finally {
+  fs.closeSync(out);
+}
+fs.writeFileSync(path.join(directory, 'exit-code.txt'), `${status}\n`, {flag: 'wx'});
+process.exitCode = status;
+NODE
 )
 ```
 
 A complete pass requires exit code zero, the expected report version, and all seven stages marked `pass`. A nonzero exit stays a failure even if a partial report has some passing stages. Record the exact tested commit in the source and transfer section; the gate report does not identify the commit.
 
 For an automated format check, run `node <trusted-checkout>/tools/check-saved-lab-report.mjs <evidence>/gates.json <evidence>/exit-code.txt` from the already reviewed tools checkout, substituting and quoting all three paths. It checks the ordered seven-stage pass, zero report exit code and the pinned Node version, and rejects duplicate JSON properties. The checker accepts a JSON-only invocation for format diagnostics, but for lab acceptance supply the second argument (`exit-code.txt`) and require the separately saved process exit code to be zero. A missing or unreadable exit-code file leaves the lab BLOCKED; a JSON-only pass is insufficient. This checks the saved files, not actual execution, archive bytes, commit or operator identity; verify those separately. Use a stable, trusted evidence directory.
+
+### Raw receipt inventory
+
+For each attempted clean-source run, keep a separate inventory of the actual files, after capture has finished. Record their byte lengths and SHA-256 digests from the preserved files (for example, `sha256sum` or PowerShell `Get-FileHash -Algorithm SHA256`). A zero-byte stderr file is valid evidence if capture actually created it; do not substitute a newly created empty file for a missing file. Recheck these values after any evidence transfer and retain the original inventory. A match establishes byte preservation relative to that inventory, not authenticity or independent execution.
+
+| Receipt or check | Evidence location | Bytes | SHA-256 |
+| --- | --- | --- | --- |
+| `gates.json` | | | |
+| `gates.stderr` | | | |
+| `exit-code.txt` | | | |
+
+Record the checker command (including both receipt arguments), reviewed checker revision, checker process exit code, and location of its raw output separately. A missing, changed, or unreadable receipt, or an unsuccessful required checker invocation, leaves acceptance BLOCKED. A receipt hash does not replace the actual report and native exit checks.
 
 Set each row to **PASS**, **FAIL**, or **NOT RUN**. Record the command and evidence location; keep the first actual error on failure. If an older commit does not include a gate, mark it NOT RUN rather than inheriting evidence.
 
@@ -148,7 +204,16 @@ the lab disposition.
 
 ## Disposition
 
+Record a lab PASS only when all of the following are true for the same selected candidate:
+
+- The accepted working-branch SHA and successful exact-push Windows and Linux jobs are identified, including both required acceptance steps in each selected attempt.
+- The copied archive passes the trusted digest and commit verification before extraction.
+- The independent clean-source run succeeds, all required stages and observations are PASS, and the raw receipt and separate exit-code check support the result.
+- The independent operator signs off on that evidence for that exact candidate.
+
+Recording a failed, interrupted, missing or unverified check is not satisfying it. Keep the lab BLOCKED when any required evidence is FAIL, NOT RUN, missing or ambiguous, or sign-off is pending. A legacy candidate's unavailable checks remain NOT RUN; a comparison against a newer candidate does not make them PASS. Record the actual blocker and next action, rather than substituting evidence from another commit.
+
 - Independent operator sign-off and time: pending.
-- Lab disposition: **BLOCKED** until the exact push, transfer verification and independent run are recorded.
-- Pilot disposition: **not authorized by this record**.
+- Lab disposition: **BLOCKED** (change to PASS only when every applicable requirement above is satisfied).
+- Pilot disposition: **not authorized by this record**, even if the synthetic lab passes.
 - First blocker and next action:
