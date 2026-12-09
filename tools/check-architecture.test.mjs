@@ -119,3 +119,17 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects special filesystem entries without opening them',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);f.dir('core/nested');f.source('core/store.mjs');
+ f.source('core/nested/ordinary.txt','not source');
+ const ordinary=f.run();assert.equal(ordinary.status,0,ordinary.stderr);
+ for(const name of ['module.mjs','module.test.mjs','notes.txt']){
+  const path=join(f.root,'core','nested',name);
+  const fifo=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:5000});
+  assert.ifError(fifo.error);assert.equal(fifo.status,0,fifo.stderr);
+  rejected(f.run(),/non-regular entry in production tree/);
+  rmSync(path);
+  assert.equal(f.run().status,0);
+ }
+});
