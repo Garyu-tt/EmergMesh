@@ -258,3 +258,27 @@ test('nested acceptance runs retain independent reports and timing',()=>{
   assert.equal(Object.hasOwn(stage,'failureKind'),false);
  }
 });
+
+test('report consumer mutation cannot contaminate later acceptance runs',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const budgets=[60000,60000,60000,120000,60000,60000,60000];
+ for(let failAt=0;failAt<=7;failAt++){
+  let calls=0,first,second,tick=0;
+  const quiet={log:()=>{},error:()=>{}};
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,
+   runStage:()=>({status:++calls===failAt?7:0}),report:r=>{
+    first=r;
+    for(const stage of r.stages){stage.name='corrupt';stage.timeoutMs=0;stage.status='fail';stage.failureKind='exit';stage.durationMs=-1;}
+    r.stages.length=0;
+   }}),failAt?7:0);
+  assert.equal(calls,failAt||7);
+  const nextBudgets=[];
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,
+   runStage:(_args,budget)=>{nextBudgets.push(budget);return {status:0}},report:r=>{second=r}}),0);
+  assert.notEqual(first,second);
+  assert.notEqual(first.stages,second.stages);
+  assert.deepEqual(first.stages,[]);
+  assert.deepEqual(nextBudgets,budgets);
+  assert.deepEqual(second.stages,names.map((name,i)=>({name,status:'pass',timeoutMs:budgets[i],durationMs:1})));
+ }
+});
