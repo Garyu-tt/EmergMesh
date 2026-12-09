@@ -237,7 +237,7 @@ test('checks single-line no-substitution template dependency calls',t=>{
  f.source('core/helper.mjs');f.source('core/helper.test.mjs');f.source('sim/model.mjs');
  for(const call of ['import','require'])for(const gap of ['', ' /* comment */ ']){
   for(const spec of ['../sim/model.mjs','./helper.test.mjs','../%73im/model.mjs',pathToFileURL(join(f.root,'sim','model.mjs')).href]){
-   f.source('core/store.mjs',call+gap+'(@'+spec+'@);');
+   f.source('core/store.mjs',call+gap+'(`'+spec+'`);');
    rejected(f.run(),/Forbidden production dependencies/);
   }
   for(const spec of ['./helper.mjs','./helper.mjs?x=1','./${name}.mjs']){
