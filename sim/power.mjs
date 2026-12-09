@@ -18,7 +18,9 @@ function powerState(){return {workspaces:[{id:"w1",tenant:"t1",assigned:["u1"],o
 function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
  if(subject?.valid!==true||!subject.id||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
- const w=s.workspaces.find(w=>w.id===r.workspace);
+ const workspaceMatches=s.workspaces.filter(w=>w.id===r.workspace);
+ if(workspaceMatches.length!==1)return deny("not_authorized");
+ const w=workspaceMatches[0];
  if(!w||subject.tenant!==w.tenant||!listHas(w.assigned,subject.id)||!listHas(subject.capabilities,"workspace.power."+r.action))return deny("not_authorized");
  if(!["start","shutdown","restart","force_restart"].includes(r.action))return deny("unsupported");
  if(r.action==="force_restart"&&r.confirmed!==true)return deny("confirmation_required");
@@ -309,6 +311,26 @@ function runPowerTests(){
     check("ambiguous receipt refused",requestPower(state,u,req,e).reason==="request_conflict"&&JSON.stringify(state)===before);
     state.requests.splice(reverse?0:1,1);
     check("unique receipt replay restored",requestPower(state,u,req,e).replayed===true);
+   }
+  }
+ }
+
+ // A duplicated workspace ID cannot establish an unambiguous authorization target.
+ for(const action of ["start","shutdown","restart","force_restart"]){
+  for(const override of [{},{tenant:"t2",assigned:["u2"]},{owner:"n2",epoch:2}]){
+   for(const reverse of [false,true]){
+    const state=powerState(),req={...r,action,confirmed:true};
+    const original=state.workspaces[0],duplicate={...original,...override};
+    if(reverse)state.workspaces.unshift(duplicate);else state.workspaces.push(duplicate);
+    const before=JSON.stringify(state);
+    check("ambiguous workspace refuses new power",requestPower(state,u,req,e).reason==="not_authorized"&&JSON.stringify(state)===before);
+    state.workspaces.splice(state.workspaces.indexOf(duplicate),1);
+    check("unique workspace admits power",requestPower(state,u,req,e).ok===true);
+    if(reverse)state.workspaces.unshift(duplicate);else state.workspaces.push(duplicate);
+    const admitted=JSON.stringify(state);
+    check("ambiguous workspace refuses replay",requestPower(state,u,req,e).reason==="not_authorized"&&JSON.stringify(state)===admitted);
+    state.workspaces.splice(state.workspaces.indexOf(duplicate),1);
+    check("unique workspace restores replay",requestPower(state,u,req,e).replayed===true);
    }
   }
  }
