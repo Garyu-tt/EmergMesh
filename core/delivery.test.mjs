@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {runInNewContext} from 'node:vm';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -58,4 +59,33 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.deepEqual(finishDelivery(db,check,row,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
+
+test('foreign-realm event records obey the explicit prototype boundary in every phase',t=>{
+ const db=fixture(t);
+ const foreign=runInNewContext('({id:"first",tenant:"t1",kind:"move",revision:1})');
+ const neutral=runInNewContext('Object.freeze(Object.assign(Object.create(null),{id:"first",tenant:"t1",kind:"move",revision:1}))');
+ assert.notEqual(Object.getPrototypeOf(foreign),Object.prototype);
+ assert.equal(Object.getPrototypeOf(neutral),null);
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const refuse=()=>{
+  const before=snapshot();
+  for(const target of [noSQL,db]){
+   assert.deepEqual(reserveDelivery(target,noVerify,foreign,'worker'),rejected);
+   assert.deepEqual(finishDelivery(target,noVerify,foreign,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+ };
+ assert.deepEqual(reserveDelivery(db,verify,{id:'second',tenant:'t2',kind:'move',revision:2},'other'),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,neutral,'worker'),{ok:true,state:'reserved'});
+ refuse();
+ const check=e=>{assert.deepEqual(e,{...event,consumer:'worker',digest});return true};
+ assert.deepEqual(finishDelivery(db,check,neutral,'worker',digest),{ok:true,replayed:false});
+ refuse();
+ const completed=snapshot();
+ assert.deepEqual(finishDelivery(db,check,neutral,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),completed);
 });
