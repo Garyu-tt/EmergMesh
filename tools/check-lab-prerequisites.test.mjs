@@ -215,7 +215,7 @@ test('preflight snapshots while a writer really holds an uncommitted row',{skip:
  import {appendFileSync} from 'node:fs';
  import {DatabaseSync} from 'node:sqlite';
  const {exec,prepare,close}=DatabaseSync.prototype;
- let writer;
+ let writer,reader;
  const values=db=>prepare.call(db,'SELECT value FROM probe ORDER BY value').all().map(row=>row.value);
  DatabaseSync.prototype.exec=function(sql){
   const result=exec.call(this,sql);
@@ -224,15 +224,25 @@ test('preflight snapshots while a writer really holds an uncommitted row',{skip:
  };
  DatabaseSync.prototype.prepare=function(sql){
   if(sql==='VACUUM INTO ?'){
-   assert.ok(writer&&writer!==this);
-   assert.equal(writer.isTransaction,true);
-   assert.deepEqual(values(writer),[1,2]);
-   assert.deepEqual(values(this),[1]);
-   appendFileSync(process.env.WRITER_EVIDENCE,'snapshot\\n');
+   reader=this;
+   const statement=prepare.call(this,sql);
+   return {run(...args){
+    assert.ok(writer&&writer!==reader);
+    assert.equal(writer.isTransaction,true);
+    assert.deepEqual(values(writer),[1,2]);
+    assert.deepEqual(values(reader),[1]);
+    appendFileSync(process.env.WRITER_EVIDENCE,'snapshot\\n');
+    if(process.env.SNAPSHOT_FAULT==='1')throw Object.assign(new Error('injected execution failure'),{code:'TEST_VACUUM_RUN'});
+    return statement.run(...args);
+   }};
   }
   return prepare.call(this,sql);
  };
  DatabaseSync.prototype.close=function(){
+  if(this===reader){
+   assert.equal(writer.isTransaction,true);
+   appendFileSync(process.env.WRITER_EVIDENCE,'reader-close\\n');
+  }
   if(this===writer){
    assert.equal(this.isTransaction,false);
    assert.deepEqual(values(this),[1]);
@@ -240,8 +250,14 @@ test('preflight snapshots while a writer really holds an uncommitted row',{skip:
   }
   return close.call(this);
  };`;
- const checks=report(fixture(t,process.versions.node)([],{...process.env,TMPDIR:scratch,NODE_OPTIONS:'--import='+preload,WRITER_EVIDENCE:evidence}),0);
- assert.equal(checks.sqlite.ok,true);
- assert.equal(readFileSync(evidence,'utf8'),'snapshot\nrollback\n');
- assert.deepEqual(readdirSync(scratch),[]);
+ const run=fixture(t,process.versions.node);
+ for(const fault of ['0','1']){
+  const checks=report(run([],{...process.env,TMPDIR:scratch,NODE_OPTIONS:'--import='+preload,WRITER_EVIDENCE:evidence,SNAPSHOT_FAULT:fault}),Number(fault));
+  if(fault==='1')assert.deepEqual(checks.sqlite,{ok:false,reason:'TEST_VACUUM_RUN'});
+  else assert.equal(checks.sqlite.ok,true);
+  for(const key of ['node','git','tar'])assert.equal(checks[key].ok,true);
+  assert.equal(readFileSync(evidence,'utf8'),'snapshot\nreader-close\nrollback\n');
+  assert.deepEqual(readdirSync(scratch),[]);
+  rmSync(evidence);
+ }
 });
