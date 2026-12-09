@@ -1,6 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
+import {types} from 'node:util';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -22,6 +23,14 @@ const stages=[
 export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
+// Only own data metadata from native launch errors may influence the report.
+// Do not execute accessors or reflect on a Proxy supplied by an injected runner.
+function errorField(value,key){
+ if(value===null||typeof value!=='object'||types.isProxy(value))return undefined;
+ const descriptor=Object.getOwnPropertyDescriptor(value,key);
+ return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
+}
+
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs}));
  const finish=exitCode=>{
@@ -40,8 +49,8 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error!=null||result.signal!=null||result.status!==0){
    results[index].status='fail';
-   results[index].failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error!=null?'launch':result.signal!=null?'signal':'exit';
-   const detail=result.error?.message??result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
+   results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error!=null?'launch':result.signal!=null?'signal':'exit';
+   const detail=errorField(result.error,'message')??result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
    error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
    // Preserve portable nonzero statuses; a larger native status can wrap to zero at the process boundary.
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
