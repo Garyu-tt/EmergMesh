@@ -185,16 +185,17 @@ test('preflight requires tar round-trip capability and removes scratch data on L
 test('preflight rejects missing, empty or nonregular tar create output before extraction',{skip:process.platform!=='linux'},t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-output-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
- const bin=join(root,'bin'),scratch=join(root,'scratch');
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),marker=join(root,'extract-called');
  mkdirSync(bin);mkdirSync(scratch);
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch};
- for(const create of ['void 0',"fs.writeFileSync(args[1],'')",'fs.mkdirSync(args[1])','fs.symlinkSync(path.join(args[3],args[4]),args[1])']){
-  const body=fakeTar.replace('fs.copyFileSync(path.join(args[3],args[4]),args[1])',create)
-   .replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))","fs.writeFileSync(path.join(args[3],'fixture.bin'),Buffer.from([0,1,10,13,127,128,255]))");
+ for(const create of ['void 0',"fs.writeFileSync(args[1],'')",'fs.mkdirSync(args[1,null])','fs.symlinkSync(path.join(args[3],args[4]),args[1])']){
+  const body=(create===null?fakeTar:fakeTar.replace('fs.copyFileSync(path.join(args[3],args[4]),args[1])',create))
+   .replace("fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))",`(()=>{fs.writeFileSync(${JSON.stringify(marker)},'');fs.writeFileSync(path.join(args[3],'fixture.bin'),Buffer.from([0,1,10,13,127,128,255]))})()`);
   writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${body}\n`,{mode:0o700});
   const checks=report(run([],env),1);
-  assert.deepEqual(checks.tar,{ok:false,version:'synthetic tar version',reason:'archive-create-invalid-output'});
+  assert.equal(existsSync(marker),create===null);
+  assert.deepEqual(checks.tar,create===null?{ok:true,version:'synthetic tar version'}:{ok:false,version:'synthetic tar version',reason:'archive-create-invalid-output'});
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
