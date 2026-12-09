@@ -107,3 +107,28 @@ test('automatic receipt rollback preserves an existing second-tenant claim',t=>{
  assert.deepEqual(snapshot(),complete);
  assert.deepEqual(finishDelivery(db,verify,second,'other','b'.repeat(64)),{ok:true,replayed:false});
 });
+
+// A reservation trigger may touch an already completed claim before auto-rollback.
+test('automatic reservation rollback preserves completed second-tenant history',t=>{
+ const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const otherDigest='b'.repeat(64);
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,second,'other',otherDigest),{ok:true,replayed:false});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const before=snapshot();
+ db.exec(`CREATE TEMP TRIGGER refuse_reservation AFTER INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN
+  UPDATE delivery_receipts SET consumer='unexpected',receipt_digest=NULL WHERE id='second';
+  UPDATE outbox SET delivered=0 WHERE id='second';
+  SELECT RAISE(ROLLBACK,'reservation history refused'); END`);
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/reservation history refused/);
+ assert.deepEqual(snapshot(),before);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ db.exec('DROP TRIGGER refuse_reservation');
+ assert.deepEqual(finishDelivery(db,verify,second,'other',otherDigest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(snapshot().receipts[1],before.receipts[0]);
+ assert.deepEqual(snapshot().outbox[1],before.outbox[1]);
+});
