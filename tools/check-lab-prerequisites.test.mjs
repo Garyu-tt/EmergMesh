@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -180,4 +180,26 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   for(const key of ['node','git','tar'])assert.equal(checks[key].ok,true);
   assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-closed').length,1);
  }
+});
+
+
+test('real Git SHA-256 preflight ignores caller repository and configuration on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-git-isolation-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),caller=join(root,'caller.git'),objects=join(root,'objects');
+ const config=join(root,'caller.config'),home=join(root,'home');
+ mkdirSync(scratch);mkdirSync(home);
+ const poison='[invalid config without closing bracket\n';
+ writeFileSync(config,poison);
+ const run=fixture(t,process.versions.node);
+ const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key))),
+  HOME:home,XDG_CONFIG_HOME:home,TMPDIR:scratch,GIT_DIR:caller,GIT_OBJECT_DIRECTORY:objects,
+  GIT_CONFIG_GLOBAL:config,GIT_CONFIG_SYSTEM:config,GIT_CONFIG_COUNT:'1',
+  GIT_CONFIG_KEY_0:'core.repositoryFormatVersion',GIT_CONFIG_VALUE_0:'invalid',GIT_DEFAULT_HASH:'invalid'};
+ const checks=report(run([],env),0);
+ for(const key of ['node','sqlite','git','tar'])assert.equal(checks[key].ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ assert.equal(existsSync(caller),false);
+ assert.equal(existsSync(objects),false);
+ assert.equal(readFileSync(config,'utf8'),poison);
 });
