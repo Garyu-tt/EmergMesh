@@ -190,9 +190,13 @@ test('preflight reports snapshot failures independently and removes scratch file
    return {get:()=>({value:2})};
   if(sql==='SELECT value FROM probe'&&process.env.SNAPSHOT_FAULT==='missing')
    return {get:()=>undefined};
+  if(sql==='SELECT count(*) AS count FROM probe'&&process.env.SNAPSHOT_FAULT==='extra')
+   return {get:()=>({count:2})};
+  if(sql==='SELECT count(*) AS count FROM probe'&&process.env.SNAPSHOT_FAULT==='missing-count')
+   return {get:()=>undefined};
   return prepare.call(this,sql);
  };`);
- for(const [mode,reason] of [['vacuum','TEST_VACUUM'],['read','TEST_READ'],['mismatch','sqlite-snapshot-mismatch'],['missing','sqlite-snapshot-mismatch'],['control',null]]){
+ for(const [mode,reason] of [['vacuum','TEST_VACUUM'],['read','TEST_READ'],['mismatch','sqlite-snapshot-mismatch'],['missing','sqlite-snapshot-mismatch'],['extra','sqlite-snapshot-mismatch'],['missing-count','sqlite-snapshot-mismatch'],['control',null]]){
   const checks=report(run([],{...env,NODE_OPTIONS:'--import='+preload,SNAPSHOT_FAULT:mode}),reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
   else {assert.equal(checks.sqlite.ok,true);assert.ok(checks.sqlite.version);}
