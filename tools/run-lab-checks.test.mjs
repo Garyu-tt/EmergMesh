@@ -301,3 +301,30 @@ test('adapter result fields must not be inherited',()=>{
   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].stages[index].failureKind,'launch');
  }
 });
+
+test('nested failure diagnostics and thrown proxies cannot interrupt the report',()=>{
+ let hooks=0;const touch=()=>{hooks++;throw Error('unexpected hook')};
+ const makeRevoked=()=>{const p=Proxy.revocable({},{});p.revoke();return p.proxy;};
+ const hostile={ [Symbol.toPrimitive]:touch };
+ const cases=[
+  [()=>({status:null,error:{get code(){return touch()},message:'launch'}}),'launch'],
+  [()=>({status:null,error:{get message(){return touch()}}}),'launch'],
+  [()=>({status:null,error:Object.create({get code(){return touch()},get message(){return touch()}})}),'launch'],
+  [()=>({status:null,error:new Proxy({},{get:touch,getOwnPropertyDescriptor:touch})}),'launch'],
+  [()=>({status:null,error:makeRevoked()}),'launch'],
+  [()=>({status:null,error:{message:hostile}}),'launch'],
+  [()=>({status:null,signal:Symbol('bad')}),'signal'],
+  [()=>({status:null,signal:hostile}),'signal'],
+  [()=>{throw new Proxy({},{getPrototypeOf:touch})},'launch'],
+  [()=>{throw makeRevoked()},'launch'],
+  [()=>({status:null,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})}),'timeout'],
+ ];
+ for(let index=0;index<7;index++)for(const [make,kind] of cases){
+  let calls=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?make():{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);assert.equal(errors.length,1);assert.equal(hooks,0);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
