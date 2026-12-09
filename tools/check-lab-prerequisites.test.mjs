@@ -43,7 +43,7 @@ test('preflight reports a version mismatch without suppressing other checks',t=>
  assert.equal(checks.sqlite.ok,true);
 });
 test('preflight reports missing and malformed pins as structured failures',t=>{
- for(const [pin,reason] of [[undefined,'pin-unreadable'],['not a version','pin-invalid']]){
+ for(const [pin,reason] of [[undefined,'pin-unreadable'],['not a version','pin-invalid'],['00.0.0','pin-invalid'],['0.01.0','pin-invalid'],['0.0.01','pin-invalid'],['01.02.03','pin-invalid'],['1.2.3-rc.1','pin-invalid'],['1.2.3.4','pin-invalid']]){
   const checks=report(fixture(t,pin)(),1);
   assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason});
   assert.equal(checks.sqlite.ok,true);
