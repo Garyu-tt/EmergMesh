@@ -467,6 +467,38 @@ if(process.argv[2]==='race-child'){
   }finally{reader.close();db.close()}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+   assert.throws(()=>requireWal(db),/wal_required/);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+  }finally{db.close()}
+ });
+ test('WAL negotiation stops on non-BUSY after a real BUSY',t=>{
+  const path=fixture(t),db=new DatabaseSync(path),reader=new DatabaseSync(path);
+  try{
+   db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(1)');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT id FROM probe').get().id,1);
+   const error=Object.assign(Error('injected non-BUSY after contention'),{code:'ERR_SQLITE_ERROR',errcode:1});
+   let attempts=0,busy=0;
+   const wrapped={exec:sql=>db.exec(sql),prepare:sql=>({get(){
+    if(++attempts>1)throw error;
+    try{return db.prepare(sql).get()}catch(e){if(e.errcode===5)busy++;throw e}
+   }})};
+   assert.throws(()=>requireWal(wrapped),e=>e===error);
+   assert.equal(attempts,2);
+   assert.equal(busy,1);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(db.prepare('SELECT id FROM probe').get().id,1);
+   reader.exec('COMMIT');
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{reader.close();db.close()}
+ });
  test('WAL negotiation propagates non-BUSY SQLite errors without retry',t=>{
   const path=fixture(t),writer=new DatabaseSync(path);
   try{
