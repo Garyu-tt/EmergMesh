@@ -247,8 +247,12 @@ export class ControlStore {
    const durableResult=JSON.parse(resultJson);
    const revision=snap.revision+1;
    if(!Number.isSafeInteger(revision))throw Error('revision_overflow');
-   const updated=this.#db.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1 AND revision=?').run(revision,canonical(snap.state),snap.revision);
+   const payload=canonical(snap.state);
+   const updated=this.#db.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1 AND revision=?').run(revision,payload,snap.revision);
    if(updated.changes!==1)throw Error('revision_conflict');
+   // A successful row count alone does not prove the resulting state survived.
+   if(!this.#db.prepare("SELECT 1 FROM control_state WHERE id=1 AND revision=? AND typeof(payload)='text' AND payload COLLATE BINARY=?").get(revision,payload))
+    throw Error('control_state_invariant');
    this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
    this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,identity.tenant,command.kind,revision);
    faultHook?.('before_commit');
