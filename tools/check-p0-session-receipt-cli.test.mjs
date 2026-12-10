@@ -290,3 +290,23 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
   expect(json,2,true,false);
  }
 });
+
+test('null candidate CLI distinguishes observed outcomes from incomplete receipts',()=>{
+ for(const required of [false,true]){
+  for(const gate of ['F','T','M','G','Recovery',...(required?['SIP']:[])]){
+   for(const status of ['PASS','FAIL']){
+    const r=make();r.candidate='0'.repeat(40);
+    const e={...r.rows.F.evidence[0],candidate:r.candidate};
+    for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+    if(required)r.sip={required:true,status:'NOT RUN',evidence:[]};
+    const row=gate==='SIP'?r.sip:r.rows[gate];
+    assert.deepEqual(expect(JSON.stringify(r),2,true,false).errors,[]);
+    row.status=status;row.evidence=[e];
+    assert.deepEqual(expect(JSON.stringify(r),1,false,false).errors,
+     ['recorded outcomes require a non-placeholder candidate']);
+    r.candidate='0'.repeat(39)+'1';row.evidence[0].candidate=r.candidate;
+    assert.deepEqual(expect(JSON.stringify(r),2,true,false).errors,[]);
+   }
+  }
+ }
+});
