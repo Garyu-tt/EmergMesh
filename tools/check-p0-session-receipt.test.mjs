@@ -356,3 +356,20 @@ test('FAIL evidence obeys the same count and final-reference boundaries as PASS'
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
  }
 });
+
+test('NOT RUN rows forbid evidence at every nonempty count and recover when cleared',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name);
+  const item=row.evidence[0];
+  row.status='NOT RUN';
+  for(const count of [1,32,33]){
+   row.evidence=Array.from({length:count},(_,i)=>({...item,ref:'not-run-'+i}));
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,
+    errors:[name+(count===33?': invalid row':': unexpected evidence')]},name+': '+count);
+  }
+  row.evidence=[];
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+  row.status='PASS';row.evidence=[item];
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
+ }
+});
