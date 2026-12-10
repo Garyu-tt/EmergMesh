@@ -373,3 +373,40 @@ test('direct validation refuses negative zero just like saved JSON validation',(
   assert.equal(checkReport(r,pin).passedStages,7);
  }
 });
+
+
+test('CLI applies canonical numeric rules to escaped field names at every stage',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-escaped-timing-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const r=record();
+ for(const entry of r.stages){entry.durationMs=123456789;entry.timeoutMs=123456789;}
+ const base=JSON.stringify(r);
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const [key,escaped,value,raws] of [
+  ['schemaVersion','schemaVersi\\u006fn',1,['1.0','1e0','1.0000000000000001']],
+  ['exitCode','exit\\u0043ode',0,['-0','0e0','1e-999']],
+  ['durationMs','duration\\u004ds',123456789,['1.0','1e0','-0']],
+  ['timeoutMs','timeout\\u004ds',123456789,['1.0','1e0','1.0000000000000001']],
+ ]){
+  const needle='"'+key+'":'+value;
+  const matches=[...base.matchAll(new RegExp(needle,'g'))];
+  assert.equal(matches.length,key.endsWith('Ms')?7:1);
+  for(const {index} of matches){
+   const source=raw=>base.slice(0,index)+'"'+escaped+'":'+raw+base.slice(index+needle.length);
+   for(const raw of raws){
+    const invalid=source(raw);
+    writeFileSync(file,invalid);
+    const result=invoke();
+    assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,/invalid report header literal|invalid stage timing literal/);
+    assert.equal(readFileSync(file,'utf8'),invalid);
+   }
+   writeFileSync(file,source(value));
+   const accepted=invoke();
+   assert.ifError(accepted.error);assert.equal(accepted.status,0,accepted.stderr);
+   assert.deepEqual(JSON.parse(accepted.stdout),{ok:true,node:pin,passedStages:7});
+  }
+ }
+});
