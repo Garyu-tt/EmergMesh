@@ -396,3 +396,31 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('Gregorian century rollover and leap days remain bound to the exact UTC session',()=>{
+ for(const year of [1900,2000,2100,2400]){
+  const [r]=receiptWithRow('SIP');
+  r.start=year+'-02-28T23:59:59.999Z';
+  r.end=year+'-03-01T00:00:00.000Z';
+  const leap=year%400===0;
+  for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=r.start;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  for(const name of rowNames){
+   const row=name==='SIP'?r.sip:r.rows[name];
+   row.evidence[0].observedAt=year+'-02-29T12:00:00.000Z';
+   assert.deepEqual(check(r),leap?{consistent:true,allRowsReportedPass:true,errors:[]}:
+    {consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']},year+' '+name);
+   row.evidence[0].observedAt=r.start;
+  }
+ }
+ const [r]=receiptWithRow('SIP');
+ r.start='1999-12-31T23:59:59.999Z';r.end='2000-01-01T00:00:00.000Z';
+ for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=r.end;
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ for(const name of rowNames){
+  const row=name==='SIP'?r.sip:r.rows[name];
+  row.evidence[0].observedAt='2000-01-01T00:00:00.001Z';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']});
+  row.evidence[0].observedAt=r.end;
+ }
+});
