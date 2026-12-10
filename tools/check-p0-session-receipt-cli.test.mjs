@@ -148,3 +148,18 @@ test('malformed UTF-8 inside otherwise valid JSON is refused before semantics',(
   assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
  }
 });
+
+test('valid UTF-8 BOM is not silently removed or misclassified as malformed UTF-8',()=>{
+ const receipt=make(),json=JSON.stringify(receipt),bom=Buffer.from([0xef,0xbb,0xbf]);
+ expect(json,0,true,true);
+ for(const count of [1,2]){
+  const input=Buffer.concat([...Array(count).fill(bom),Buffer.from(json)]);
+  const result=expect(input,1,false,false);
+  assert.deepEqual(result.errors,['invalid or excessively nested JSON']);
+ }
+ for(const value of ['\ufeffoperator-1','operator-1\ufeff','operator\ufeff-1','operator\ufffd-1']){
+  const input=JSON.stringify({...receipt,operator:value});
+  const result=expect(input,1,false,false);
+  assert.deepEqual(result.errors,['invalid operator']);
+ }
+});
