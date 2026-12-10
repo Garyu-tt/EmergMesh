@@ -125,3 +125,35 @@ test('falsy thrown verifier values propagate unchanged in both delivery phases',
   assert.deepEqual(structuredClone(snapshot()),expected);
  }
 });
+
+test('second delivery write failure rolls back the receipt and permits retry',async t=>{
+ for(const mode of ['ABORT','IGNORE'])await t.test(mode,t=>{
+  const db=fixture(t),consumer='worker';
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  const other={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+  const before=snapshot();
+  // Fire only after the first UPDATE has actually written the receipt digest.
+  const raise=mode==='ABORT'?"RAISE(ABORT,'synthetic outbox write failure')":'RAISE(IGNORE)';
+  db.exec(`CREATE TRIGGER synthetic_failure BEFORE UPDATE OF delivered ON outbox
+   WHEN OLD.id='first' AND NEW.delivered=1 AND
+    (SELECT receipt_digest FROM delivery_receipts WHERE id=OLD.id) IS NOT NULL
+   BEGIN SELECT ${raise}; END;`);
+  let calls=0;
+  const check=()=>{calls++;return true};
+  assert.throws(()=>finishDelivery(db,check,event,consumer,digest),mode==='ABORT'?/synthetic outbox write failure/:/outbox_receipt_invariant/);
+  assert.equal(calls,1);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE');db.exec('ROLLBACK');
+  db.exec('DROP TRIGGER synthetic_failure');
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+  const expected=structuredClone(before);
+  expected.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+  expected.outbox.find(row=>row.id===event.id).delivered=1;
+  assert.deepEqual(structuredClone(snapshot()),expected);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(calls,3);
+  assert.deepEqual(structuredClone(snapshot()),expected);
+ });
+});
