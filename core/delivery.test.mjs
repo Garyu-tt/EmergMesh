@@ -335,3 +335,26 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('completion compares malformed persisted UTF-8 claimant bytes exactly',t=>{
+ const db=fixture(t),consumer='worker\uFFFD',second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT hex(id),hex(consumer),hex(receipt_digest) FROM delivery_receipts ORDER BY id').all()];
+ let calls=0;
+ const check=()=>{calls++;return true};
+ for(const completed of [false,true]){
+  for(const bytes of ['FF','FE','80']){
+   db.exec("UPDATE delivery_receipts SET consumer=CAST(X'776F726B6572"+bytes+"' AS TEXT) WHERE id='first'");
+   const before=snapshot(),prior=calls;
+   assert.equal(db.prepare("SELECT consumer FROM delivery_receipts WHERE id='first'").get().consumer,consumer);
+   assert.deepEqual(finishDelivery(db,check,event,consumer,digest),rejected);
+   assert.equal(calls,prior);
+   assert.deepEqual(snapshot(),before);
+   db.prepare("UPDATE delivery_receipts SET consumer=? WHERE id='first'").run(consumer);
+  }
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:completed});
+ }
+ assert.equal(calls,2);
+ assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='second'").get().receipt_digest,null);
+});
