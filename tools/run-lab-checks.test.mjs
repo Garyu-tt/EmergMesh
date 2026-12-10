@@ -499,3 +499,16 @@ test('diagnostics preserve lone UTF-16 surrogate identity through UTF-8 output',
  }
  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
 });
+
+test('signed zero is not a canonical successful stage exit status',()=>{
+ for(let index=0;index<7;index++)for(const nullProto of [false,true]){
+  const invalid=Object.assign(nullProto?Object.create(null):{},{status:-0});
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?invalid:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');assert.equal(errors.length,1);
+  assert.match(errors[0],/invalid stage result/);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
