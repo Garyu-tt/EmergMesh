@@ -358,3 +358,25 @@ test('rebind every evidence item even within one gate',()=>{
   }
  }
 });
+
+test('every observation binds all three session identity fields',()=>{
+ for(const required of [false,true]){
+  const r=make();
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const rows=[...Object.entries(r.rows),...(required?[['SIP',r.sip]]:[])];
+  for(const [gate,row] of rows){
+   const original=row.evidence[0];
+   row.evidence=Array.from({length:3},(_,i)=>({...original,ref:'synthetic-'+gate+'-'+i}));
+  }
+  for(const [gate,row] of rows)for(const i of [0,1,2]){
+   const item=row.evidence[i];
+   for(const key of ['environment','workspace','session']){
+    const original=item[key];
+    item[key]='foreign-'+key;
+    assert.deepEqual(expect(JSON.stringify(r),1,false,false).errors,[gate+': mismatched '+key]);
+    item[key]=original;
+   }
+   assert.deepEqual(expect(JSON.stringify(r),0,true,true).errors,[]);
+  }
+ }
+});
