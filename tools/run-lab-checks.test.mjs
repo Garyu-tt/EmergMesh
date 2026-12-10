@@ -235,3 +235,29 @@ test('CLI report fails when either R19 receipt suite fails',t=>{
   assert.doesNotMatch(result.stderr,/PASS: all/);
  }
 });
+
+test('stage argument mutation and failed runs cannot contaminate the next acceptance',()=>{
+ const capture=(mutate=false,failAt=0)=>{
+  const calls=[];let report;
+  const status=runAcceptance({runStage:(args,timeout)=>{
+   calls.push({args:[...args],timeout});
+   if(mutate)args.splice(0,args.length,'unexpected-fixture.mjs');
+   return {status:calls.length===failAt?7:0};
+  },log:()=>{},error:()=>{},report:r=>{report=r}});
+  return {calls,status,report};
+ };
+ const baseline=capture();
+ assert.equal(baseline.status,0);
+ assert.equal(baseline.calls.length,7);
+ for(let gate=1;gate<=7;gate++){
+  const failed=capture(true,gate);
+  assert.equal(failed.status,7);
+  assert.deepEqual(failed.calls,baseline.calls.slice(0,gate));
+  assert.deepEqual(failed.report.stages.map(s=>s.status),[...Array(gate-1).fill('pass'),'fail',...Array(7-gate).fill('not_run')]);
+  const retry=capture(true);
+  assert.equal(retry.status,0);
+  assert.deepEqual(retry.calls,baseline.calls);
+  assert.deepEqual(retry.report.stages.map(s=>s.status),Array(7).fill('pass'));
+ }
+ assert.deepEqual(capture().calls,baseline.calls);
+});
