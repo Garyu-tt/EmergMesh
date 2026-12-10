@@ -148,3 +148,23 @@ test('malformed UTF-8 inside otherwise valid JSON is refused before semantics',(
   assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
  }
 });
+
+test('stdin short reads are accumulated and read faults never publish partial success',()=>{
+ const valid=JSON.stringify(make());
+ const transportError={consistent:false,allRowsReportedPass:false,errors:['unreadable, invalid UTF-8 or oversized receipt']};
+ const success={consistent:true,allRowsReportedPass:true,errors:[]};
+ for(const chunk of [1,7,257,4096])for(const fail of [false,true]){
+  const preload=`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const original=fs.readSync;let reads=0;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return original.apply(this,arguments);
+ if(${fail}&&reads++===1)throw Error('PRIVATE-SYNTHETIC-READ-FAULT');
+ return original.call(this,fd,buffer,offset,Math.min(length,${chunk}),position);
+};syncBuiltinESMExports();`;
+  const url='data:text/javascript;base64,'+Buffer.from(preload).toString('base64');
+  const p=spawnSync(process.execPath,['--import',url,cli],{input:valid,encoding:'utf8',timeout:5000});
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,fail?1:0);
+  assert.equal(p.stderr,'');assert.equal(p.stdout,JSON.stringify(fail?transportError:success)+'\n');
+ }
+});
