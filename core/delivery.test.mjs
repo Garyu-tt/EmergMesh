@@ -90,16 +90,21 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
 });
 
-test('falsy thrown verifier values propagate unchanged in both delivery phases',t=>{
+test('thrown verifier values propagate unchanged without inspection in both delivery phases',t=>{
  const db=fixture(t),consumer='worker';
  const other={id:'second',tenant:'t2',kind:'move',revision:2};
  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
  const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
  const pending=snapshot();
+ let inspections=0;
+ const unexpected=()=>{inspections++;throw Error('unexpected exception inspection')};
+ const opaque=new Proxy({}, {get:unexpected,ownKeys:unexpected,getPrototypeOf:unexpected,getOwnPropertyDescriptor:unexpected,has:unexpected});
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const failures=[undefined,null,false,0,-0,0n,NaN,'',true,1,1n,'failure',Symbol('failure'),new Error('failure'),Object.freeze({message:'failure'}),opaque,revoked.proxy];
  for(const replayed of [false,true]){
   const before=snapshot();
-  for(const failure of [undefined,null,false,0,-0,0n,NaN,'']){
+  for(const failure of failures){
    let caught=false,actual,calls=0;
    try{finishDelivery(db,()=>{
     calls++;
@@ -112,6 +117,7 @@ test('falsy thrown verifier values propagate unchanged in both delivery phases',
    catch(e){caught=true;actual=e}
    assert.equal(caught,true,'a thrown value must not become a return value');
    assert.ok(Object.is(actual,failure),'the original thrown value must survive rollback');
+   assert.equal(inspections,0);
    assert.equal(calls,1);
    assert.deepEqual(snapshot(),before);
    // A new transaction proves the failed one was closed, even for throw undefined.
