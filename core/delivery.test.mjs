@@ -292,3 +292,41 @@ test('completion refuses inconsistent persisted receipt or event after either UP
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reservation refuses a raw NUL suffix in the persisted consumer',t=>{
+ const db=fixture(t);
+ const snapshot=()=>db.prepare('SELECT hex(consumer) AS consumer FROM delivery_receipts ORDER BY id').all();
+ db.exec("CREATE TRIGGER raw_consumer AFTER INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id; END");
+ const before=snapshot();
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/);
+ assert.deepEqual(snapshot(),before);
+ db.exec('DROP TRIGGER raw_consumer; BEGIN IMMEDIATE; ROLLBACK');
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+});
+test('completion refuses NUL-suffixed persisted consumer and digest identities',t=>{
+ const db=fixture(t);
+ const snapshot=()=>db.prepare("SELECT hex(consumer) AS consumer,hex(receipt_digest) AS digest FROM delivery_receipts WHERE id='first'").get();
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ db.exec("UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id='first'");
+ let before=snapshot(),calls=0;
+ const check=()=>{calls++;return true};
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected);
+ assert.equal(calls,0);
+ assert.deepEqual(snapshot(),before);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='first'").get().delivered,0);
+ db.exec("UPDATE delivery_receipts SET consumer='worker' WHERE id='first'");
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+ db.exec("UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id='first'");
+ before=snapshot();
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ db.exec("UPDATE delivery_receipts SET consumer='worker',receipt_digest=receipt_digest||char(0)||'suffix' WHERE id='first'");
+ before=snapshot();
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:false,reason:'receipt_conflict'});
+ assert.deepEqual(snapshot(),before);
+ db.prepare("UPDATE delivery_receipts SET receipt_digest=? WHERE id='first'").run(digest);
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,3);
+});
