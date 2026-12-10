@@ -311,3 +311,19 @@ test('CLI report fails closed when the standalone WAL regression fails',t=>{
  assert.equal(recovered.status,0,recovered.stderr);
  assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('CLI reports only the earliest failed gate when WAL and receipt suites fail together',t=>{
+ const wal='core/sqlite-wal.test.mjs';
+ const receipt='tools/check-p0-session-receipt-cli.test.mjs';
+ for(const [failPaths,index] of [[[wal,receipt],3],[[receipt],6],[[],7]]){
+  const result=cliFixture(t,{fail:true,failPaths,outsideCwd:true})('--report');
+  assert.equal(result.status,index===7?0:1,result.stderr);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),Array.from({length:7},(_,i)=>i<index?'pass':i===index?'fail':'not_run'));
+  assert.ok(report.stages.every((s,i)=>i===index?s.failureKind==='exit':!Object.hasOwn(s,'failureKind')));
+  assert.equal((result.stderr.match(/FAILED: /g)||[]).length,index===7?0:1);
+  if(index===3)assert.doesNotMatch(result.stderr,/Checking candidate evidence|PASS: all/);
+  if(index===6)assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  if(index===7)assert.match(result.stderr,/PASS: all 7 offline gates/);
+ }
+});
