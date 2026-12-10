@@ -240,6 +240,33 @@ function runAutonomyTests(){
   check("valid replay after descriptor refusals / "+vm+" / "+action,
    localAction(state,request).replayed===true&&JSON.stringify(state)===before);
  }
+
+ // Replay accepts only own mandatory fields and never runs proxy traps.
+ for(const vm of ["vm1","vm2"])for(const action of ["inspect","stop","start","restart"]){
+  const state=localState();state.globalAvailable=true;
+  const request={...r,vm,epoch:vm==="vm1"?1:2,action,currentOwnerGrant:true};
+  check("inherited/proxy replay setup / "+vm+" / "+action,localAction(state,request).ok);
+  const before=JSON.stringify(state);
+  for(const key of ["operationId","vm","epoch","authorized","action"]){
+   let hits=0;
+   const proto=Object.create(null);
+   Object.defineProperty(proto,key,{get(){hits++;throw Error("inherited getter")}});
+   const inherited=Object.assign(Object.create(proto),Object.fromEntries(Object.entries(request).filter(([k])=>k!==key)));
+   const result=localAction(state,inherited);
+   check("inherited getter refused on replay / "+vm+" / "+action+" / "+key,
+    !result.ok&&hits===0&&JSON.stringify(state)===before);
+  }
+  let traps=0;
+  const hostile=new Proxy(request,{get(){traps++;throw Error("get")},getOwnPropertyDescriptor(){traps++;throw Error("descriptor")},ownKeys(){traps++;throw Error("keys")}});
+  const revoked=Proxy.revocable(request,{});revoked.revoke();
+  for(const bad of [hostile,revoked.proxy]){
+   const result=localAction(state,bad);
+   check("proxy refused on replay / "+vm+" / "+action,
+    !result.ok&&result.reason==="local_auth_or_core"&&traps===0&&JSON.stringify(state)===before);
+  }
+  check("valid own replay after inherited/proxy refusal / "+vm+" / "+action,
+   localAction(state,Object.assign(Object.create(null),request)).replayed===true&&JSON.stringify(state)===before);
+ }
  return tests;
 }
 
