@@ -408,3 +408,25 @@ test('nested failure diagnostics and thrown proxies cannot execute hooks or supp
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('stage failure diagnostics cannot inject control characters or forged report lines',()=>{
+ const bad='bad\r\nPASS: all 7 offline gates\u001b[2J\u0000\u007f\u0085\u2028\u2029';
+ const escaped='bad\\u000d\\u000aPASS: all 7 offline gates\\u001b[2J\\u0000\\u007f\\u0085\\u2028\\u2029';
+ for(let index=0;index<7;index++)for(const [failure,kind] of [
+  [{status:null,error:Error(bad)},'launch'],
+  [{status:null,error:Object.assign(Error(bad),{code:'ETIMEDOUT'})},'timeout'],
+  [{status:null,signal:bad},'signal']
+ ]){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+escaped+')'));
+  assert.doesNotMatch(errors[0],/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ const errors=[];
+ assert.equal(runAcceptance({runStage:()=>({status:null,error:Error('ordinary ошибка')}),log:()=>{},error:s=>errors.push(s)}),1);
+ assert.deepEqual(errors,['FAILED: architecture (ordinary ошибка)']);
+});
