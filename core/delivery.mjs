@@ -47,8 +47,8 @@ export function reserveDelivery(db,verify,event,consumer){
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
   if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
    throw Error('outbox_receipt_invariant');
-  const persisted=claimRow(db,e.id),pending=eventRow(db,snapshot);
-  if(!persisted||persisted.consumer!==consumer||persisted.receipt_digest!==null||!pending||pending.delivered!==0)
+  const persisted=db.prepare('SELECT 1 AS ok FROM delivery_receipts WHERE id=? AND consumer=? AND receipt_digest IS NULL').get(e.id,consumer),pending=eventRow(db,snapshot);
+  if(!persisted||!pending||pending.delivered!==0)
    throw Error('outbox_receipt_invariant');
   return {ok:true,state:'reserved'};
  });
@@ -61,13 +61,14 @@ export function finishDelivery(db,verify,event,consumer,digest){
  return write(db,()=>{
   const e=eventRow(db,snapshot);
   if(!e)return rejected();
-  const c=claimRow(db,e.id);
-  if(!c||c.consumer!==consumer)return rejected();
+  // Match durable identities in SQLite, not NUL-truncated JS TEXT reads.
+  const c=db.prepare('SELECT receipt_digest, receipt_digest=? AS matches FROM delivery_receipts WHERE id=? AND consumer=?').get(digest,e.id,consumer);
+  if(!c)return rejected();
   const evidence=Object.freeze({id:e.id,tenant:e.tenant,kind:e.kind,revision:e.revision,consumer,digest});
   const verified=verify(evidence);
   if(isPromise(verified))Promise.prototype.then.call(verified,undefined,()=>{});
   if(verified!==true)return rejected('unverified');
-  if(e.delivered===1)return c.receipt_digest===digest?{ok:true,replayed:true}:rejected('receipt_conflict');
+  if(e.delivered===1)return c.matches===1?{ok:true,replayed:true}:rejected('receipt_conflict');
   if(c.receipt_digest!==null)throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=? AND receipt_digest IS NULL').run(digest,e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
