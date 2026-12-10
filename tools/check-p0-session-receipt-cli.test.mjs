@@ -248,3 +248,25 @@ fs.readSync=function(fd,buffer,offset,length,position){
   check(Buffer.concat([prefix,Buffer.from('é'),suffix]),1,['invalid operator']);
  }
 });
+
+test('UTF-8 BOM is not stripped before receipt validation',()=>{
+ const json=JSON.stringify(make()),bom=Buffer.from([0xef,0xbb,0xbf]);
+ const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ return read.call(this,fd,buffer,offset,Math.min(length,1),position);
+};syncBuiltinESMExports();`;
+ for(const args of [[],['--import=data:text/javascript,'+encodeURIComponent(preload)]]){
+  const check=(input,status,errors)=>{
+   const p=spawnSync(process.execPath,[...args,cli],{input,encoding:'utf8',timeout:5000});
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);assert.equal(p.stderr,'');
+   assert.equal(p.stdout,JSON.stringify({consistent:status===0,allRowsReportedPass:status===0,errors})+'\n');
+  };
+  check(json,0,[]);
+  check(Buffer.concat([bom,Buffer.from(json)]),1,['invalid or excessively nested JSON']);
+  check(Buffer.concat([bom,bom,Buffer.from(json)]),1,['invalid or excessively nested JSON']);
+  check(Buffer.concat([Buffer.from(json),bom]),1,['invalid or excessively nested JSON']);
+  check(json.replace('operator-1','operator\uFEFF-1'),1,['invalid operator']);
+ }
+});
