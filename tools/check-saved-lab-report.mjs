@@ -10,10 +10,11 @@ const stages=[
 ];
 const maxBytes=16_384;
 
-function ownData(object,key){
+// Required record fields must survive JSON serialization; array indices are different.
+function ownData(object,key,requireEnumerable=true){
  if(!object||typeof object!=='object'||types.isProxy(object))return undefined;
  const descriptor=Object.getOwnPropertyDescriptor(object,key);
- return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
+ return descriptor&&(!requireEnumerable||descriptor.enumerable)&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
 }
 export function checkReport(report,expectedNode) {
  if(typeof expectedNode!=='string' || !/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(expectedNode)) throw Error('invalid trusted Node version');
@@ -25,7 +26,7 @@ export function checkReport(report,expectedNode) {
  if (!entries || types.isProxy(entries) || !Array.isArray(entries) || entries.length!==stages.length)
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
-  const entry=ownData(entries,String(index));
+  const entry=ownData(entries,String(index),false);
   if (ownData(entry,'name')!==name || ownData(entry,'status')!=='pass' || Array.isArray(entry))
    throw Error('expected passed stage: '+name);
   // Optional known diagnostics must be own data properties if present.
