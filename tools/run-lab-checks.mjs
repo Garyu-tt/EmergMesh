@@ -67,7 +67,10 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    results[index].status='fail';
    results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
    const detail=result.error?(errorField(result.error,'message')??'invalid failure detail'):result.signal??('exit '+result.status);
-   error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
+   // Keep one diagnostic line even for adapter-controlled control characters.
+   const safeDetail=(typeof detail==='string'?detail:'invalid failure detail')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+   error('FAILED: '+name+' ('+safeDetail+')');
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
   }
   results[index].status='pass';
