@@ -335,3 +335,28 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+for(const field of ['id','tenant','kind'])for(const phase of ['unreserved','pending','completed'])test(`exact persisted ${field} in ${phase} delivery`,t=>{
+ const db=fixture(t);
+ // Simulate storage damage, including a primary key with an embedded NUL.
+ db.exec('PRAGMA foreign_keys=OFF');
+ if(phase!=='unreserved')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ if(phase==='completed')assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const before=()=>[db.prepare('SELECT hex(id),hex(tenant),hex(kind),revision,delivered FROM outbox ORDER BY revision').all(),db.prepare('SELECT hex(id),hex(consumer),hex(receipt_digest) FROM delivery_receipts ORDER BY hex(id)').all()];
+ const good=before();
+ db.exec(`UPDATE outbox SET ${field}=${field}||char(0)||'suffix' WHERE revision=1`);
+ const damaged=before();
+ let calls=0;
+ const check=()=>{calls++;return true};
+ assert.deepEqual(reserveDelivery(db,check,event,'worker'),rejected);
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected);
+ assert.equal(calls,0);
+ assert.deepEqual(before(),damaged);
+ db.prepare(`UPDATE outbox SET ${field}=? WHERE revision=1`).run(event[field]);
+ assert.deepEqual(before(),good);
+ assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:phase==='unreserved'?'reserved':phase==='pending'?'reconcile':'delivered'});
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:phase==='completed'});
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,2);
+ assert.deepEqual(before()[0][1],good[0][1]);
+});
