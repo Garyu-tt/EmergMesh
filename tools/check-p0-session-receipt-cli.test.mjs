@@ -119,3 +119,16 @@ test('stdin byte limit is inclusive for structurally valid receipts',()=>{
   if(status===1)assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
  }
 });
+
+test('stdin limit counts UTF-8 bytes before structural validation',()=>{
+ // Receipt identifiers are ASCII-only: deliberately use a compact invalid object
+ // to distinguish the read limit diagnostic from the structural diagnostic.
+ const overhead=Buffer.byteLength(JSON.stringify({x:''}));
+ for(const glyph of ['é','€','😀'])for(const bytes of [65535,65536,65537]){
+  const width=Buffer.byteLength(glyph),payload=bytes-overhead;
+  const json=JSON.stringify({x:glyph.repeat(Math.floor(payload/width))+'a'.repeat(payload%width)});
+  assert.equal(Buffer.byteLength(json),bytes);assert.ok(json.length<65536);
+  const result=expect(json,1,false,false);
+  assert.deepEqual(result.errors,[bytes>65536?'unreadable, invalid UTF-8 or oversized receipt':'invalid receipt fields']);
+ }
+});
