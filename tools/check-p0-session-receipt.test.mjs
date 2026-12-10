@@ -410,3 +410,26 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('a reported FAIL without evidence still requires a real candidate in either SIP scope',()=>{
+ const guard='recorded outcomes require a non-placeholder candidate';
+ const incomplete={consistent:true,allRowsReportedPass:false,errors:[]};
+ for(const required of [false,true])for(const name of rowNames){
+  if(!required&&name==='SIP')continue;
+  const r=make();r.candidate='0'.repeat(40);
+  for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+  if(required)r.sip={required:true,status:'NOT RUN',evidence:[]};
+  const row=name==='SIP'?r.sip:r.rows[name];
+  assert.deepEqual(check(r),incomplete);
+  row.status='FAIL';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[guard]},name);
+  r.reviewer=r.operator;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['operator and reviewer must differ',guard]},name);
+  r.candidate='0'.repeat(39)+'1';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['operator and reviewer must differ']},name);
+  r.reviewer='reviewer-2';
+  assert.deepEqual(check(r),incomplete,name);
+  r.candidate='0'.repeat(40);row.status='NOT RUN';
+  assert.deepEqual(check(r),incomplete,name);
+ }
+});
