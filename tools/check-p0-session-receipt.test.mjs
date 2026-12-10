@@ -381,3 +381,23 @@ test('independent receipt errors survive multiple failures and partial correctio
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
  }
 });
+
+test('NOT RUN evidence is rejected and still checked for session binding in every required row',()=>{
+ for(const name of rowNames){
+  for(const key of ['candidate','environment','workspace','session','observedAt']){
+   const [r,row]=receiptWithRow(name);
+   const item=row.evidence[0], original=item[key];
+   row.status='NOT RUN';
+   item[key]='wrong';
+   const diagnostic=key==='observedAt'?'observation outside session':'mismatched '+key;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': unexpected evidence',name+': '+diagnostic]},name+' '+key);
+   item[key]=original;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': unexpected evidence']},name);
+   row.evidence=[];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+   row.status='PASS';
+   row.evidence=[item];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
+  }
+ }
+});
