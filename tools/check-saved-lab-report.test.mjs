@@ -414,3 +414,19 @@ test('CLI applies canonical numeric rules to escaped field names at every stage'
   }
  }
 });
+
+test('direct validation requires record objects at the root and every stage',()=>{
+ for(const i of [-1,0,1,2,3,4,5,6]){
+  const r=record(),target=i===-1?r:r.stages[i];
+  const input=value=>i===-1?value:{...r,stages:r.stages.map((entry,j)=>i===j?value:entry)};
+  for(const arr of [[],[42]]){
+   Object.assign(arr,target);
+   assert.throws(()=>checkReport(input(arr),pin),/expected a version-1|expected passed stage/);
+  }
+  const revoked=Proxy.revocable([],{});revoked.revoke();
+  assert.throws(()=>checkReport(input(revoked.proxy),pin),/expected a version-1|expected passed stage/);
+  for(const object of [target,Object.assign(Object.create(null),target)]){
+   assert.equal(checkReport(input(object),pin).passedStages,7);
+  }
+ }
+});
