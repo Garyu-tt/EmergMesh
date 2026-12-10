@@ -90,17 +90,21 @@ if(process.argv[2]==='race-child'){
  process.exit(0);
 }else{
  test('nested accessor values never run during initialization or transition serialization',t=>{
-  const path=fixture(t);let reads=0;
+  const path=fixture(t);let reads=0,writes=0;
   const getter=()=>{reads++;throw Error('unexpected_getter')};
-  const record=Object.defineProperty({},'value',{enumerable:true,get:getter});
-  const array=Object.defineProperty([0],'0',{enumerable:true,get:getter});
+  const setter=()=>{writes++;throw Error('unexpected_setter')};
+  const malformedValues=[];
+  for(const enumerable of [true,false])for(const access of [{get:getter},{set:setter},{get:getter,set:setter}]){
+   malformedValues.push(Object.defineProperty({},'value',{enumerable,...access}));
+   malformedValues.push(Object.defineProperty([0],'0',{enumerable,...access}));
+  }
   let malformed=null,target='state';
   const initial={nested:[{value:0}]};
   const opts={authorize:()=>true,transition:state=>{
    state.nested=[{value:target==='state'&&malformed?malformed:1}];
    return {ok:true,nested:[{value:target==='result'&&malformed?malformed:1}]};
   }};
-  for(const value of [record,array]){
+  for(const value of malformedValues){
    assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
    const db=new DatabaseSync(path);try{
     assert.deepEqual(meta(db),[0,0]);
@@ -114,14 +118,14 @@ if(process.argv[2]==='race-child'){
     const tables=['control_state','operations','outbox','delivery_receipts'];
     const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
     const before=rows();
-    for(target of ['state','result'])for(malformed of [record,array]){
+    for(target of ['state','result'])for(malformed of malformedValues){
      assert.throws(()=>s.execute(actor,command),/invalid_json/);
      assert.deepEqual(rows(),before);
      assert.deepEqual(s.snapshot(),{revision:0,state:initial});
      assert.deepEqual(s.pending(),[]);
     }
    }finally{db.close()}
-   assert.equal(reads,0);malformed=null;
+   assert.equal(reads,0);assert.equal(writes,0);malformed=null;
    assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,nested:[{value:1}]},revision:1});
   }finally{s.close()}
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
