@@ -552,3 +552,31 @@ test('canonically equivalent Unicode delivery identities remain distinct in all 
   {id:b.id,consumer:b.id,receipt_digest:otherDigest},{id:a.id,consumer:a.id,receipt_digest:digest}
  ]);
 });
+
+
+test('invalid consumer and digest inputs fail before SQL in every delivery phase',t=>{
+ const db=fixture(t),other={id:'second',tenant:'t2',kind:'move',revision:2};
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const never=()=>{throw Error('unexpected verifier')};
+ const badConsumers=[null,undefined,0,true,{},new String('worker'),'','x'.repeat(129),'worker\0suffix','\ud800','\udc00'];
+ const badDigests=[null,undefined,0,true,{},new String(digest),'','a'.repeat(63),'a'.repeat(65),'A'.repeat(64),'g'.repeat(64),'a'.repeat(63)+'\n','a'.repeat(63)+'\0'];
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ assert.deepEqual(reserveDelivery(db,verify,other,'other'),{ok:true,state:'reserved'});
+ for(let phase=0;phase<3;phase++){
+  const before=snapshot();
+  for(const consumer of badConsumers){
+   assert.deepEqual(reserveDelivery(noSQL,never,event,consumer),rejected);
+   assert.deepEqual(finishDelivery(noSQL,never,event,consumer,digest),rejected);
+   assert.deepEqual(reserveDelivery(db,never,event,consumer),rejected);
+   assert.deepEqual(finishDelivery(db,never,event,consumer,digest),rejected);
+  }
+  for(const bad of badDigests){
+   assert.deepEqual(finishDelivery(noSQL,never,event,'worker',bad),rejected);
+   assert.deepEqual(finishDelivery(db,never,event,'worker',bad),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+  if(phase===0)assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  else assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:phase===2});
+ }
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
