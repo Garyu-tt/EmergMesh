@@ -4,7 +4,7 @@ This is a blank acceptance record for gate G of the [R19 architecture](master-ar
 
 ## Start an operator receipt
 
-Copy `examples/pilot-session-not-run.json` to a private working directory. This synthetic template has placeholder identifiers, an all-zero candidate SHA and an illustrative UTC interval. Every gate starts at `NOT RUN`, including SIP. Replace the placeholders with values from the authorized session and record observations as they occur. Keep the completed file private. To omit SIP, use the explicit approved scope decision described below.
+Copy `examples/pilot-session-not-run.json` to a private working directory. This synthetic template has placeholder identifiers, an all-zero candidate SHA and an illustrative UTC interval. The all-zero Git object ID is valid only while no gate or required SIP check reports PASS or FAIL. Every gate starts at `NOT RUN`, including SIP. Replace the placeholders with values from the authorized session and record observations as they occur. Keep the completed file private. To omit SIP, use the explicit approved scope decision described below.
 
 From the repository root, check the untouched template with:
 
