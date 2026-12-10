@@ -483,3 +483,17 @@ test('escaped diagnostics distinguish literal escape text from controls',()=>{
  assert.equal(errors[0],'FAILED: architecture (C:\\\\lab\\\\work)');
  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
 });
+
+test('stage diagnostics survive UTF-8 encoding without losing lone surrogates',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal']){
+  for(const [detail,expected] of [['\ud800','\\ud800'],['\udfff','\\udfff'],['x\ud800y','x\\ud800y'],['\ufffd','\ufffd'],['\ud83d\ude80','\ud83d\ude80'],['\\ud800','\\\\ud800']]){
+   const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),kind==='timeout'?{code:'ETIMEDOUT'}:{})};
+   let calls=0;const reports=[],errors=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:()=>{},error:s=>errors.push(Buffer.from(s,'utf8').toString('utf8')),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+expected+')'),JSON.stringify({index,kind,detail,actual:errors[0]}));
+   assert.ok(reports[0].stages.slice(index+1).every(s=>s.status==='not_run'));
+  }
+ }
+ assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+});
