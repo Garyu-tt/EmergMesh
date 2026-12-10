@@ -74,7 +74,8 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    error('FAILED: '+name+' (invalid monotonic clock)');return 1;
   }
   previousEnd=ended;
-  results[index].durationMs=duration;
+  // A valid zero elapsed interval has one canonical representation in v1 evidence.
+  results[index].durationMs=duration===0?0:duration;
   if(result.error||result.signal||result.status!==0){
    results[index].status='fail';
    results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
