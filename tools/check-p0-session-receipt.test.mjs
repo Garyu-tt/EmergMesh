@@ -427,3 +427,34 @@ test('null candidate guard holds at the exact receipt budget in both SIP scopes'
   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']});
  }
 });
+
+test('null candidate diagnostics survive malformed rows and partial recovery',()=>{
+ const guard='recorded outcomes require a non-placeholder candidate';
+ for(const name of rowNames)for(const status of ['PASS','FAIL']){
+  const r=make();
+  r.candidate='0'.repeat(40);
+  for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  const row=name==='SIP'?r.sip:r.rows[name];
+  row.status=status;
+  row.evidence=null;
+  const other=name==='F'?'T':'F';
+  r.rows[other]=null;
+  const expected=[name+': invalid row',other+': invalid row',guard].sort();
+  const verify=errors=>{
+   const result=check(r);
+   assert.equal(result.consistent,false);
+   assert.equal(result.allRowsReportedPass,false);
+   assert.deepEqual([...result.errors].sort(),[...errors].sort());
+  };
+  verify(expected);
+  r.rows[other]={status:'NOT RUN',evidence:[]};
+  verify([name+': invalid row',guard]);
+  row.evidence=[{ref:'synthetic-observation',candidate:r.candidate,environment:r.environment,workspace:r.workspace,session:r.session,observedAt:r.start}];
+  verify([guard]);
+  r.candidate='0'.repeat(39)+'1';
+  verify([name+': mismatched candidate']);
+  row.evidence[0].candidate=r.candidate;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+ }
+});
