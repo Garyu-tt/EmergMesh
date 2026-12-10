@@ -54,17 +54,19 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   return exitCode;
  };
  log('EmergMesh offline acceptance on '+process.version);
+ // Clock adapters may throw; treat that exactly like invalid timing evidence.
+ const sampleClock=()=>{try{return now()}catch{return NaN}};
  let previousEnd=0;
  for(const [index,[name,args]] of stages.entries()){
   log('Checking '+name);
-  const started=now();
+  const started=sampleClock();
   if(!Number.isFinite(started)||started<previousEnd){error('FAILED: '+name+' (invalid monotonic clock)');return 1}
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:isNativeError(cause)?cause:Error('stage runner threw')};}
   result=normalizeStageResult(result);
   // A malformed clock is an evidence failure, not a gate result. Do not emit a v1 report.
-  const ended=now();
+  const ended=sampleClock();
   const duration=Number.isFinite(ended)&&ended>=started?Math.round(ended-started):NaN;
   if(!Number.isSafeInteger(duration)){
    error('FAILED: '+name+' (invalid monotonic clock)');return 1;
