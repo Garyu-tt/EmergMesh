@@ -141,3 +141,28 @@ for(const completed of [false,true])test('verifier refuses non-boolean evidence 
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
 });
+
+test('delivery rejects mismatched reservation evidence before calling verifier',t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ let calls=0;
+ const check=()=>{calls++;return true};
+ const refuse=(record,claimant)=>{
+  const before=snapshot(),priorCalls=calls;
+  assert.deepEqual(finishDelivery(db,check,record,claimant,digest),rejected);
+  assert.equal(calls,priorCalls);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ };
+ refuse(event,consumer); // no reservation yet
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  refuse(event,'other-worker');
+  refuse({...event,tenant:'t2'},consumer);
+  refuse({...event,kind:'other-kind'},consumer);
+  refuse({...event,revision:2},consumer);
+  refuse({id:'second',tenant:'t2',kind:'move',revision:2},consumer);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed});
+ }
+ assert.equal(calls,2);
+});
