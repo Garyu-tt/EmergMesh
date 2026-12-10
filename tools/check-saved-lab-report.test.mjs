@@ -117,3 +117,36 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI rejects duplicate diagnostic keys at any depth but permits distinct objects',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-duplicate-depth-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const base=JSON.stringify(record());
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ writeFileSync(side,'0\n');
+ const diagnostics=[
+  ['{"a":1,"a":2}',false],
+  ['{"outer":[{"a":1,"\\u0061":2}]}',false],
+  ['{"😀":1,"\\ud83d\\ude00":2}',false],
+  ['{"__proto__":1,"__proto__":2}',false],
+  ['{"outer":{"quote\\\"brace}":1,"quote\\\"brace}":2}}',false],
+  ['{"outer":[{"a":1},{"a":2}],"a":3}',true],
+  ['{"text":"{\\\"a\\\":1,\\\"a\\\":2}","a":1}',true],
+  ['{"😀":1,"😃":2,"__proto__":3}',true],
+ ];
+ for(const [diagnostic,pass] of diagnostics){
+  const source=base.slice(0,-1)+',"diagnostics":'+diagnostic+'}\n';
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=invoke();
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/duplicate report key/);
+  }
+  assert.deepEqual(readFileSync(file),Buffer.from(source));
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
