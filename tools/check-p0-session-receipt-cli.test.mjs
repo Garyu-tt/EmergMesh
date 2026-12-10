@@ -335,3 +335,23 @@ test('complete receipt recovery requires rebinding every observation to the non-
    [...rows.map(([gate])=>gate+': mismatched candidate'),'recorded outcomes require a non-placeholder candidate']);
  }
 });
+
+test('one stale observation among multiple evidence entries blocks structural PASS',()=>{
+ const stale='0'.repeat(40);
+ for(const required of [false,true]){
+  const r=make();
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const rows=[...Object.entries(r.rows),...(required?[['SIP',r.sip]]:[])];
+  for(const [,row] of rows){
+   const first=row.evidence[0];
+   row.evidence=Array.from({length:3},(_,i)=>({...first,ref:first.ref+'-'+i}));
+  }
+  assert.deepEqual(expect(JSON.stringify(r),0,true,true).errors,[]);
+  for(const [gate,row] of rows)for(const item of row.evidence){
+   item.candidate=stale;
+   assert.deepEqual(expect(JSON.stringify(r),1,false,false).errors,[gate+': mismatched candidate']);
+   item.candidate=r.candidate;
+   assert.deepEqual(expect(JSON.stringify(r),0,true,true).errors,[]);
+  }
+ }
+});
