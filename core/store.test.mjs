@@ -419,6 +419,28 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('SELECT value FROM wal_probe').get().value,42);
   }finally{db.close()}
  });
+ test('WAL negotiation retries real BUSY until the competing reader releases',t=>{
+  const path=fixture(t),db=new DatabaseSync(path),reader=new DatabaseSync(path);
+  try{
+   db.exec('CREATE TABLE wal_probe(value INTEGER); INSERT INTO wal_probe VALUES(42)');
+   assert.equal(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT value FROM wal_probe').get().value,42);
+   let attempts=0,busy=0;
+   // Adapt the deterministic two-BUSY fixture from #172; real SQLite errors.
+   const wrapped={exec:sql=>db.exec(sql),prepare:sql=>({get(){
+    if(++attempts===3)reader.exec('COMMIT');
+    try{return db.prepare(sql).get()}catch(e){if(e.errcode===5)busy++;throw e}
+   }})};
+   requireWal(wrapped);
+   assert.equal(attempts,3);
+   assert.equal(busy,2);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('SELECT value FROM wal_probe').get().value,42);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{reader.close();db.close()}
+ });
  test('WAL BUSY exhaustion restores timeout on the same connection before retry',t=>{
   const path=fixture(t),reader=new DatabaseSync(path),opener=new DatabaseSync(path);
   try{
