@@ -1,3 +1,5 @@
+import {isProxy} from 'node:util/types';
+
 function localState(){return {node:"n1",globalAvailable:false,localAvailable:true,storageAvailable:true,policyFresh:true,bootGuardValid:true,workspaces:[{id:"vm1",owner:"n1",epoch:1,mode:"pinned",running:true,transferPending:false,exclusiveLocalStorage:true},{id:"vm2",owner:"n1",epoch:2,mode:"movable",running:true,transferPending:false,exclusiveLocalStorage:true}],journal:[]}}
 
 function isRecordList(items){
@@ -10,10 +12,23 @@ function isRecordList(items){
  return true;
 }
 
+function snapshotRequest(req){
+ if(req===null||typeof req!=="object"||isProxy(req)||Array.isArray(req))return null;
+ const snapshot=Object.create(null);
+ for(const key of ["operationId","vm","epoch","authorized","action","currentOwnerGrant"]){
+  const d=Object.getOwnPropertyDescriptor(req,key);
+  if(!d)continue;
+  if(!d.enumerable||!Object.hasOwn(d,"value"))return null;
+  snapshot[key]=d.value;
+ }
+ return snapshot;
+}
+
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
  if(s===null||typeof s!=="object"||Array.isArray(s))return no("invalid_local_state");
- if(req===null||typeof req!=="object"||Array.isArray(req))return no("local_auth_or_core");
+ req=snapshotRequest(req);
+ if(!req)return no("local_auth_or_core");
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
  if(typeof req.vm!=="string"||!req.vm||!Number.isSafeInteger(req.epoch)||req.epoch<0||typeof s.node!=="string"||!s.node)return no("ownership");
  if(!isRecordList(s.workspaces)||!isRecordList(s.journal))return no("invalid_local_state");
@@ -158,6 +173,32 @@ function runAutonomyTests(){
   const state=localState(),before=JSON.stringify(state),result=localAction(state,bad);
   check("invalid top-level request refused",!result.ok&&result.reason==="local_auth_or_core"&&JSON.stringify(state)===before);
  }
+ // Request authority and identity must come from the same inert own data.
+ const movable={...r,vm:"vm2",epoch:2,currentOwnerGrant:true};
+ for(const key of Object.keys(movable)){
+  const state=localState();state.globalAvailable=true;
+  const before=JSON.stringify(state);
+  let hits=0;
+  const getter={...movable};
+  Object.defineProperty(getter,key,{enumerable:true,get(){hits++;return movable[key]}});
+  check("request accessor refused / "+key,!localAction(state,getter).ok&&hits===0&&JSON.stringify(state)===before);
+  const hidden={...movable};
+  Object.defineProperty(hidden,key,{enumerable:false});
+  check("hidden request field refused / "+key,!localAction(state,hidden).ok&&JSON.stringify(state)===before);
+  const inherited=Object.assign(Object.create({[key]:movable[key]}),movable);
+  delete inherited[key];
+  check("inherited request field refused / "+key,!localAction(state,inherited).ok&&JSON.stringify(state)===before);
+  const valid=Object.assign(Object.create(null),movable);
+  check("valid own-data retry / "+key,localAction(state,valid).ok&&state.journal.length===1&&state.journal[0].vm==="vm2");
+  check("valid replay / "+key,localAction(state,valid).replayed===true&&state.journal.length===1);
+ }
+ const proxyState=localState();proxyState.globalAvailable=true;
+ const proxyBefore=JSON.stringify(proxyState);let traps=0;
+ const hostile=new Proxy(movable,{get(){traps++;throw Error("get")},getOwnPropertyDescriptor(){traps++;throw Error("descriptor")}});
+ check("proxy request refused without traps",!localAction(proxyState,hostile).ok&&traps===0&&JSON.stringify(proxyState)===proxyBefore);
+ const revoked=Proxy.revocable(movable,{});revoked.revoke();
+ check("revoked proxy request refused",!localAction(proxyState,revoked.proxy).ok&&JSON.stringify(proxyState)===proxyBefore);
+ check("valid request after proxy refusal",localAction(proxyState,movable).ok&&proxyState.journal.length===1);
  return tests;
 }
 
