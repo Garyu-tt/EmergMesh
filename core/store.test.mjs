@@ -486,6 +486,33 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   }finally{db.close()}
  });
+ test('WAL retry stops on a non-BUSY error after genuine contention',t=>{
+  const path=fixture(t),db=new DatabaseSync(path),reader=new DatabaseSync(path);
+  try{
+   db.exec('CREATE TABLE wal_probe(value INTEGER); INSERT INTO wal_probe VALUES(42)');
+   assert.equal(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT value FROM wal_probe').get().value,42);
+   const failure=Object.assign(Error('injected IO failure after BUSY'),{code:'ERR_SQLITE_ERROR',errcode:10});
+   let attempts=0,busy=0;
+   const wrapped={exec:sql=>db.exec(sql),prepare:sql=>({get(){
+    const timeout=db.prepare('PRAGMA busy_timeout').get().timeout;
+    assert.ok(timeout>=0&&timeout<=20,'individual WAL attempt exceeded the short wait budget');
+    if(++attempts===2){reader.exec('ROLLBACK');throw failure}
+    try{return db.prepare(sql).get()}catch(e){
+     assert.equal(e.code,'ERR_SQLITE_ERROR');assert.equal(e.errcode,5);busy++;throw e;
+    }
+   }})};
+   assert.throws(()=>requireWal(wrapped),e=>e===failure);
+   assert.equal(attempts,2);assert.equal(busy,1);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(db.prepare('SELECT value FROM wal_probe').get().value,42);
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{reader.close();db.close()}
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
