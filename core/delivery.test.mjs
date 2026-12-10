@@ -516,3 +516,39 @@ test('mixed valid delivery identities never bind to either durable event',t=>{
   }
  }
 });
+
+test('canonically equivalent Unicode delivery identities remain distinct in all phases',t=>{
+ const db=fixture(t),nfc='\u00e9',nfd='e\u0301';
+ assert.notEqual(nfc,nfd);assert.equal(nfc,nfd.normalize('NFC'));
+ const a={id:nfc,tenant:nfc,kind:nfc,revision:3},b={id:nfd,tenant:nfd,kind:nfd,revision:4};
+ for(const e of [a,b])db.prepare('INSERT INTO outbox (id,tenant,kind,revision) VALUES (?,?,?,?)').run(e.id,e.tenant,e.kind,e.revision);
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const never=()=>{throw Error('unexpected verifier')};
+ const refuse=()=>{
+  const before=snapshot();
+  for(const [e,other] of [[a,b],[b,a]]){
+   for(const field of ['id','tenant','kind']){
+    const bad={...e,[field]:other[field]};
+    assert.deepEqual(reserveDelivery(db,never,bad,e.id),rejected);
+    assert.deepEqual(finishDelivery(db,never,bad,e.id,digest),rejected);
+   }
+   assert.deepEqual(finishDelivery(db,never,e,other.id,digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+ };
+ let calls=0;
+ const check=(e,hash)=>evidence=>{calls++;assert.deepEqual(evidence,{...e,consumer:e.id,digest:hash});return true};
+ const otherDigest='b'.repeat(64);
+ refuse();
+ for(const e of [a,b])assert.deepEqual(reserveDelivery(db,verify,e,e.id),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(finishDelivery(db,check(a,digest),a,a.id,digest),{ok:true,replayed:false});
+ assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(b.id).delivered,0);
+ assert.deepEqual(finishDelivery(db,check(b,otherDigest),b,b.id,otherDigest),{ok:true,replayed:false});
+ refuse();
+ for(const [e,hash] of [[a,digest],[b,otherDigest]])assert.deepEqual(finishDelivery(db,check(e,hash),e,e.id,hash),{ok:true,replayed:true});
+ assert.equal(calls,4);
+ assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts ORDER BY id').all().map(row=>({...row})),[
+  {id:b.id,consumer:b.id,receipt_digest:otherDigest},{id:a.id,consumer:a.id,receipt_digest:digest}
+ ]);
+});
