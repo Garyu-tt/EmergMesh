@@ -459,3 +459,26 @@ test('direct report and stage records require a plain or null prototype',()=>{
  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
  assert.equal(calls,0);
 });
+
+
+test('saved report CLI escapes error details without creating additional diagnostic lines',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-diagnostic-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record());writeFileSync(file,valid);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const ch of ['\n','\r','\x1b','\x00','\u0085','\u2028','\u2029','\u202e','\u2066','\ud800','\\']){
+  const detail='synthetic '+ch+' tail é😀';
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const lstat=fs.lstatSync;",
+   "fs.lstatSync=(path,...args)=>{if(path==="+JSON.stringify(file)+")throw Error("+JSON.stringify(detail)+");return lstat(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  const escaped=ch==='\\'?'\\\\':'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0');
+  assert.equal(result.stderr.replace(/\r\n/g,'\n'),'Saved lab report not accepted: synthetic '+escaped+' tail é😀\n');
+  assert.equal(readFileSync(file,'utf8'),valid);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ }
+});
