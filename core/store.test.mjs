@@ -956,7 +956,9 @@ if(process.argv[2]==='race-child'){
   ['nul suffix', "UPDATE control_state SET payload=NEW.payload||char(0) WHERE id=1"],
   ['blob storage', 'UPDATE control_state SET payload=CAST(NEW.payload AS BLOB) WHERE id=1'],
   ['noncanonical whitespace', "UPDATE control_state SET payload=NEW.payload||' ' WHERE id=1"]
- ])test('command refuses inconsistent state update: '+name,t=>{
+   ,['numeric exponent', "UPDATE control_state SET payload=replace(NEW.payload,'\"epoch\":2','\"epoch\":2e0') WHERE id=1"],
+  ['duplicate key', "UPDATE control_state SET payload=replace(NEW.payload,'\"active\":false','\"active\":true,\"active\":false') WHERE id=1"]
+])test('command refuses inconsistent state update: '+name,t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   const tables=['control_state','operations','outbox','delivery_receipts'];
   const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
