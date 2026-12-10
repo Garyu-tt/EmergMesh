@@ -381,3 +381,21 @@ test('independent receipt errors survive multiple failures and partial correctio
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
  }
 });
+
+test('zero candidate is a template sentinel, not an observed session identity',()=>{
+ const gates=['F','T','M','G','Recovery','SIP'];
+ for(const gate of gates)for(const status of ['PASS','FAIL']){
+  const r=make(),original=r.rows.F.evidence[0];
+  r.candidate='0'.repeat(40);
+  for(const name of gates.slice(0,-1))r.rows[name]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+  const row=gate==='SIP'?r.sip:r.rows[gate];
+  row.status=status;
+  row.evidence=[{...original,candidate:r.candidate}];
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[gate+': placeholder candidate']});
+  r.candidate='a'.repeat(40);
+  row.evidence[0].candidate=r.candidate;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+ }
+});
