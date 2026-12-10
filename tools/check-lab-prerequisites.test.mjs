@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -222,5 +222,34 @@ test('preflight rejects extra tar output and a replaced output directory',{skip:
   assert.deepEqual(checks.tar,ok?{ok:true,version:'synthetic tar version'}:{ok:false,version:'synthetic tar version',reason:'archive-content-mismatch'});
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
+
+test('Git capability probes stop after failure and clean scratch on signal or output overflow',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-stage-failure-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar',fakeTar);
+ const run=fixture(t,process.versions.node),env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const stage of ['init','rev-parse'])for(const [failure,reason] of [
+  ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+  ['process.stderr.write("x".repeat(131072))','ENOBUFS']
+ ]){
+  writeFileSync(trace,'');
+  put('git',`
+   const {appendFileSync}=require('node:fs');
+   const stage=process.argv[2];
+   appendFileSync(${JSON.stringify(trace)},stage+'\\n');
+   if(stage==='--version')console.log('synthetic git version');
+   else if(stage===${JSON.stringify(stage)}){${failure}}
+   else if(stage==='rev-parse')console.log('sha256');
+  `);
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.git,{ok:false,version:'synthetic git version',reason:`sha256-${stage==='init'?'init':'format'}-${reason}`});
+  assert.equal(readFileSync(trace,'utf8'),stage==='init'?'--version\ninit\n':'--version\ninit\nrev-parse\n');
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
  }
 });
