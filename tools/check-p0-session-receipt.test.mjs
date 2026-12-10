@@ -199,7 +199,7 @@ test('receipt envelope requires exact fields and canonical candidate and version
   assert.equal(check(r).allRowsReportedPass,false);
   assert.ok(check(r).errors.includes('invalid version or candidate'));
  }
- for(const candidate of ['0'.repeat(40),'0123456789abcdef'.repeat(2)+'01234567','f'.repeat(40)]){
+ for(const candidate of ['0123456789abcdef'.repeat(2)+'01234567','f'.repeat(40)]){
   const r=make();r.candidate=candidate;
   for(const row of Object.values(r.rows))for(const item of row.evidence)item.candidate=candidate;
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
@@ -379,5 +379,23 @@ test('independent receipt errors survive multiple failures and partial correctio
   assertErrors([other+': missing evidence']);
   r.rows[other].evidence=make().rows[other].evidence;
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
+ }
+});
+
+test('zero candidate is a template sentinel, not an observed session identity',()=>{
+ const gates=['F','T','M','G','Recovery','SIP'];
+ for(const gate of gates)for(const status of ['PASS','FAIL']){
+  const r=make(),original=r.rows.F.evidence[0];
+  r.candidate='0'.repeat(40);
+  for(const name of gates.slice(0,-1))r.rows[name]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+  const row=gate==='SIP'?r.sip:r.rows[gate];
+  row.status=status;
+  row.evidence=[{...original,candidate:r.candidate}];
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[gate+': placeholder candidate']});
+  r.candidate='a'.repeat(40);
+  row.evidence[0].candidate=r.candidate;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
  }
 });

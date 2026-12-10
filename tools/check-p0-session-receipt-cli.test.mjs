@@ -303,6 +303,7 @@ test('committed pilot receipt template is conservative and cannot report PASS wi
  assert.deepEqual(expect(input,2,true,false).errors,[]);
  for(const gate of [...Object.keys(receipt.rows),'SIP']){
   const changed=structuredClone(receipt);
+  changed.candidate='a'.repeat(40);
   (gate==='SIP'?changed.sip:changed.rows[gate]).status='PASS';
   assert.deepEqual(expect(JSON.stringify(changed),1,false,false).errors,[gate+': missing evidence']);
  }
