@@ -266,3 +266,29 @@ test('reservation verifies the actual pending claim and event after INSERT',asyn
   db.exec('BEGIN IMMEDIATE; ROLLBACK');
  });
 });
+
+test('completion refuses inconsistent persisted receipt or event after either UPDATE',t=>{
+ const db=fixture(t);
+ const tables=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const before=tables();
+ const faults=[
+  ['delivery_receipts',"UPDATE delivery_receipts SET receipt_digest='"+'b'.repeat(64)+"' WHERE id=NEW.id"],
+  ['delivery_receipts',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+  ['delivery_receipts',"UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id"],
+  ['delivery_receipts',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['outbox',"UPDATE outbox SET delivered=0 WHERE id=NEW.id"],
+  ['outbox',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"],
+  ['outbox',"UPDATE delivery_receipts SET receipt_digest=NULL WHERE id=NEW.id"],
+ ];
+ for(const [table,statement] of faults){
+  db.exec('CREATE TRIGGER inconsistent AFTER UPDATE ON '+table+" WHEN NEW.id='first' BEGIN "+statement+'; END');
+  assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/,statement);
+  assert.deepEqual(tables(),before,statement);
+  db.exec('DROP TRIGGER inconsistent');
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
