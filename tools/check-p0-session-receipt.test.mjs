@@ -337,3 +337,22 @@ test('shared references must remain consistent even when either row reports FAIL
   }
  }
 });
+
+test('FAIL evidence obeys the same count and final-reference boundaries as PASS',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name);
+  row.status='FAIL';
+  const item=row.evidence[0];
+  row.evidence=[];
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+  row.evidence=Array.from({length:32},(_,i)=>({...item,ref:'failed-'+i}));
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+  row.evidence.push({...item,ref:'failed-32'});
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': invalid row']},name);
+  row.evidence.pop();
+  row.evidence[31]={...row.evidence[0],observedAt:r.end};
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']},name);
+  row.evidence[31].observedAt=r.start;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+ }
+});
