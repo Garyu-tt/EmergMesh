@@ -276,6 +276,21 @@ function runAutonomyTests(){
   const before=JSON.stringify(state);
   check("receipt replay does not execute grant hooks / "+vm+" / "+action,localAction(state,{...request,currentOwnerGrant:hostile}).replayed===true&&hits===0&&JSON.stringify(state)===before);
  }
+ // A receipt is not authority after ownership or local authorization is lost.
+ for(const vm of ["vm1","vm2"])for(const action of ["inspect","stop","start","restart"]){
+  const state=localState();state.globalAvailable=true;
+  const request={...r,vm,epoch:vm==="vm1"?1:2,action,currentOwnerGrant:true};
+  check("fenced replay setup / "+vm+" / "+action,localAction(state,request).ok);
+  const ws=state.workspaces.find(w=>w.id===vm);
+  for(const [target,key,value,reason] of [[ws,"owner","n2","ownership"],[ws,"epoch",request.epoch+1,"ownership"],[state,"node","n2","ownership"],[state,"localAvailable",false,"local_auth_or_core"],[request,"authorized",false,"local_auth_or_core"]]){
+   const old=target[key];target[key]=value;
+   const before=JSON.stringify(state),result=localAction(state,request);
+   check("fenced receipt replay / "+vm+" / "+action+" / "+key,!result.ok&&result.reason===reason&&JSON.stringify(state)===before);
+   target[key]=old;
+   const restored=JSON.stringify(state);
+   check("restored authority replays / "+vm+" / "+action+" / "+key,localAction(state,request).replayed===true&&JSON.stringify(state)===restored);
+  }
+ }
  return tests;
 }
 
