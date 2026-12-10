@@ -462,3 +462,27 @@ test('bidirectional formatting controls are escaped in stage diagnostics',()=>{
  assert.equal(errors[0],'FAILED: architecture (שלום العربية)');
  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
 });
+
+test('bidirectional controls in thrown and timeout diagnostics cannot obscure failure',()=>{
+ for(let index=0;index<7;index++)for(const cp of [0x061c,0x200e,0x200f,0x202a,0x202b,0x202c,0x202d,0x202e,0x2066,0x2067,0x2068,0x2069]){
+  const detail='left'+String.fromCodePoint(cp)+'right';
+  const escaped='left\\u'+cp.toString(16).padStart(4,'0')+'right';
+  for(const [throws,timeout] of [[false,true],[true,false],[true,true]]){
+   const cause=Error(detail);if(timeout)cause.code='ETIMEDOUT';
+   let calls=0;const reports=[],errors=[],logs=[];
+   assert.equal(runAcceptance({runStage:()=>{
+    if(calls++!==index)return {status:0};
+    if(throws)throw cause;
+    return {status:null,error:cause};
+   },log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+   const stages=reports[0].stages;
+   assert.deepEqual(stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(stages[index].failureKind,timeout?'timeout':'launch');
+   assert.deepEqual(errors,['FAILED: '+stages[index].name+' ('+escaped+')']);
+   assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+   const retry=[];assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>retry.push(r)}),0);
+   assert.ok(retry[0].stages.every(s=>s.status==='pass'));
+  }
+ }
+});
