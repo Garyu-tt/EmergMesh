@@ -15,7 +15,7 @@ test('local lab runner includes every gate and reports success only at the end',
   ['--test','tools/check-architecture.test.mjs'],
   ['sim/test.mjs'],
   ['--test','core/store.test.mjs','api/workspace-gateway.test.mjs',
-   'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],
+   'core/wal-snapshot.test.mjs','core/sqlite-wal.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],
   ['tools/verify-workspace-walkthrough.mjs'],
   ['tools/verify-lab-recovery.mjs'],
   ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']
@@ -295,4 +295,14 @@ test('CLI report fails closed at every gate after architecture from a different 
   assert.doesNotMatch(result.stderr,/PASS: all/);
   for(const later of names.slice(index+1))assert.ok(!result.stderr.includes(`Checking ${later}`));
  }
+});
+
+test('CLI fails closed when the dedicated WAL handshake test fails',t=>{
+ const result=cliFixture(t,{fail:true,failPath:'core/sqlite-wal.test.mjs',outsideCwd:true})('--report');
+ assert.equal(result.status,1);
+ const report=parseSingleReport(result);
+ assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','pass','fail','not_run','not_run','not_run']);
+ assert.equal(report.stages[3].failureKind,'exit');
+ assert.match(result.stderr,/FAILED: storage and gateway \(exit 1\)/);
+ assert.doesNotMatch(result.stderr,/PASS: all/);
 });
