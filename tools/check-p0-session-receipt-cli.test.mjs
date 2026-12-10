@@ -155,3 +155,23 @@ test('stdin refuses parse-equivalent noncanonical receipt spellings',()=>{
   assert.deepEqual(expect(input,1,false,false).errors,['receipt must be compact JSON.stringify output']);
  }
 });
+
+test('CLI redacts shared evidence conflicts across gates and required SIP',()=>{
+ const gates=['F','T','M','G','Recovery'];
+ const secret='PRIVATE-SYNTHETIC-SHARED';
+ for(const first of gates)for(const second of [...gates,'SIP']){
+  const r=make();
+  const original=r.rows[first].evidence[0];
+  original.ref=secret;
+  const duplicate={...original};
+  if(second==='SIP')r.sip={required:true,status:'PASS',evidence:[duplicate]};
+  else r.rows[second].evidence.push(duplicate);
+  const ok=expect(JSON.stringify(r),0,true,true);
+  assert.deepEqual(ok.errors,[]);
+  duplicate.observedAt=r.end;
+  const bad=expect(JSON.stringify(r),1,false,false);
+  const later=second==='SIP'||gates.indexOf(first)<=gates.indexOf(second)?second:first;
+  assert.deepEqual(bad.errors,[later+': conflicting observation time for evidence ref']);
+  assert.ok(!JSON.stringify(bad).includes(secret));
+ }
+});
