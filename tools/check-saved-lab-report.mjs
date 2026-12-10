@@ -59,7 +59,8 @@ function readText(path,limit,ignoreBOM=false) {
   const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
   if(!opened.isFile()||!sameMetadata(stat,opened)||
      (posix&&(opened.dev!==stat.dev||opened.ino!==stat.ino)))throw Error('evidence file changed');
-  const data=Buffer.alloc(limit+1);
+  // Read at most one byte beyond the observed size to detect growth.
+  const data=Buffer.alloc(opened.size+1);
   let size=0;
   while(size<data.length){
    const count=readSync(fd,data,size,data.length-size,null);
