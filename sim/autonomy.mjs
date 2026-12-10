@@ -257,6 +257,25 @@ function runAutonomyTests(){
   }
   check("valid replay after coercion refusals / "+vm+" / "+action,localAction(state,request).replayed===true&&state.journal.length===1);
  }
+ // Only literal true authorizes a fresh movable start; unused grants stay inert.
+ for(const vm of ["vm1","vm2"])for(const action of ["inspect","stop","start","restart"]){
+  const state=localState();state.globalAvailable=true;
+  const request={...r,vm,epoch:vm==="vm1"?1:2,action};
+  let hits=0;const fail=()=>{hits++;throw Error("grant coercion")};
+  const hostile={valueOf:fail,toString:fail,[Symbol.toPrimitive]:fail};
+  const needsGrant=vm==="vm2"&&(action==="start"||action==="restart");
+  if(needsGrant){
+   const before=JSON.stringify(state);
+   for(const grant of [undefined,null,false,0,1,"true",new Boolean(true),hostile]){
+    const result=localAction(state,{...request,currentOwnerGrant:grant});
+    check("nonliteral grant refused / "+vm+" / "+action,!result.ok&&result.reason==="owner_grant_required"&&hits===0&&JSON.stringify(state)===before);
+   }
+  }
+  const result=localAction(state,{...request,currentOwnerGrant:needsGrant?true:hostile});
+  check("fresh action with applicable grant / "+vm+" / "+action,result.ok&&result.replayed===false&&hits===0&&state.journal.length===1);
+  const before=JSON.stringify(state);
+  check("receipt replay does not execute grant hooks / "+vm+" / "+action,localAction(state,{...request,currentOwnerGrant:hostile}).replayed===true&&hits===0&&JSON.stringify(state)===before);
+ }
  return tests;
 }
 
