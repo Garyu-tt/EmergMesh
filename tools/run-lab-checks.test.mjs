@@ -235,3 +235,28 @@ test('CLI report fails when either R19 receipt suite fails',t=>{
   assert.doesNotMatch(result.stderr,/PASS: all/);
  }
 });
+
+test('CLI report preserves fail-fast evidence at each intermediate gate',t=>{
+ const cases=[
+  ['tools/check-architecture.test.mjs',1,1],
+  ['sim/test.mjs',2,7],
+  ['core/store.test.mjs',3,1],
+  ['tools/verify-workspace-walkthrough.mjs',4,7],
+  ['tools/verify-lab-recovery.mjs',5,7],
+ ];
+ for(const [failPath,index,exitCode] of cases){
+  const result=cliFixture(t,{fail:true,failPath})('--report');
+  assert.equal(result.status,exitCode,failPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[
+   ...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')
+  ],failPath);
+  assert.equal(report.stages[index].failureKind,'exit',failPath);
+  assert.ok(report.stages.filter((_,i)=>i!==index).every(s=>!Object.hasOwn(s,'failureKind')),failPath);
+  for(const stage of report.stages.slice(index+1)){
+   assert.ok(!result.stderr.includes('Checking '+stage.name),stage.name);
+  }
+  assert.ok(result.stderr.includes('FAILED: '+report.stages[index].name+' (exit '+exitCode+')'),failPath);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+ }
+});
