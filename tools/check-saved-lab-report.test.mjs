@@ -459,3 +459,32 @@ test('direct report and stage records require a plain or null prototype',()=>{
  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
  assert.equal(calls,0);
 });
+
+test('CLI closes opened evidence descriptors on stat and read failures, then permits retry',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-close-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const phase of ['initial-stat','read','final-stat','path-stat']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const {openSync,closeSync,fstatSync,readSync,lstatSync}=fs;",
+   "const target="+JSON.stringify(target)+",phase="+JSON.stringify(phase)+";let watched,stats=0,closed=0,faults=0;",
+   "const fail=()=>{faults++;throw Error('injected '+phase);};",
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched){stats++;if((phase==='initial-stat'&&stats===1)||(phase==='final-stat'&&stats===2))fail();}return fstatSync(fd,...args);};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&phase==='read')fail();return readSync(fd,...args);};",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&watched!==undefined&&phase==='path-stat')fail();return lstatSync(path,...args);};",
+   "fs.closeSync=fd=>{if(fd===watched)closed++;return closeSync(fd);};",
+   "process.on('exit',()=>{if(faults!==1||closed!==1){console.error('descriptor audit failed',faults,closed);process.exitCode=97;}});",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);assert.ifError(refused.error);
+  assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,new RegExp('injected '+phase));
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
