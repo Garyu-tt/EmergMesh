@@ -140,6 +140,38 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.pending().length,1);
   assert.deepEqual([policies,transitions],[2,1]);
  });
+ test('nonfinite principal metadata is refused before authorization even during replay',t=>{
+  const path=fixture(t);let policies=0,transitions=0;
+  const opts={initial:{},authorize:()=>{policies++;return true},transition:()=>{
+   transitions++;return {ok:true};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const command={id:'principal-numeric',kind:'numeric',expectedRevision:0,args:{}};
+  const valid={...actor,metadata:null};
+  const invalid=[NaN,Infinity,-Infinity].flatMap(value=>[value,[value],{value},{values:[value]}]);
+  const refuse=store=>{
+   const before=rows(),counts=[policies,transitions];
+   for(const metadata of invalid){
+    assert.deepEqual(store.execute({...valid,metadata},command),{ok:false,reason:'invalid'});
+    assert.deepEqual(rows(),before);
+    assert.deepEqual([policies,transitions],counts);
+   }
+  };
+  refuse(s);
+  assert.deepEqual(s.execute(valid,command),{ok:true,result:{ok:true},revision:1});
+  refuse(s);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  refuse(reopened);
+  for(const metadata of [null,0,Number.MAX_VALUE,Number.MIN_VALUE])
+   assert.deepEqual(reopened.execute({...valid,metadata},command),
+    {ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{}});
+  assert.equal(reopened.pending().length,1);
+  assert.deepEqual([policies,transitions],[5,1]);
+ });
  test('dense nested arrays preserve canonical identity without calling custom map',t=>{
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
