@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',failPaths=[failPath]}={}){
+function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',failPaths=[failPath],outsideCwd=false}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -159,8 +159,10 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',failPa
  // Do not propagate the parent node:test worker protocol to the fixture CLI.
  const env={...process.env};
  delete env.NODE_TEST_CONTEXT;
+ const cwd=outsideCwd?join(root,'operator cwd'):root;
+ mkdirSync(cwd,{recursive:true});
  return (...args)=>{
-  const result=spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  const result=spawnSync(process.execPath,[runner,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
   assert.ifError(result.error);
   assert.equal(result.signal,null);
   return result;
@@ -251,4 +253,19 @@ test('CLI report fails once when both R19 receipt suites fail',t=>{
  assert.equal(recovered.status,0);
  assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
  assert.match(recovered.stderr,/PASS: all 7 offline gates/);
+});
+
+test('CLI resolves gates relative to its script from a different working directory',t=>{
+ const run=cliFixture(t,{outsideCwd:true});
+ const ordinary=run();
+ assert.equal(ordinary.status,0);
+ assert.match(ordinary.stdout,/PASS: all 7 offline gates/);
+ const structured=run('--report');
+ assert.equal(structured.status,0);
+ assert.deepEqual(parseSingleReport(structured).stages.map(s=>s.status),Array(7).fill('pass'));
+ const failed=cliFixture(t,{outsideCwd:true,fail:true})('--report');
+ assert.equal(failed.status,7);
+ assert.deepEqual(parseSingleReport(failed).stages.map(s=>s.status),['fail',...Array(6).fill('not_run')]);
+ assert.match(failed.stderr,/FAILED: architecture \(exit 7\)/);
+ assert.doesNotMatch(failed.stderr,/PASS: all/);
 });
