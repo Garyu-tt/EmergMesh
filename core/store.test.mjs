@@ -419,6 +419,25 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('SELECT value FROM wal_probe').get().value,42);
   }finally{db.close()}
  });
+ test('WAL retry stops on a foreign BUSY-shaped error and preserves its identity',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+   const busy=Object.assign(Error('injected SQLite contention'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const foreign=Object.assign(Error('injected adapter error'),{code:'EIO',errcode:5});
+   let attempts=0;
+   const tracked={exec:sql=>db.exec(sql),prepare:sql=>({get(){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    assert.ok(db.prepare('PRAGMA busy_timeout').get().timeout<=20);
+    if(++attempts===1)throw busy;
+    if(attempts===2)throw foreign;
+    throw Error('unexpected third attempt');
+   }})};
+   assert.throws(()=>requireWal(tracked),e=>e===foreign);
+   assert.equal(attempts,2);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+  }finally{db.close()}
+ });
  test('WAL BUSY exhaustion restores timeout on the same connection before retry',t=>{
   const path=fixture(t),reader=new DatabaseSync(path),opener=new DatabaseSync(path);
   try{
