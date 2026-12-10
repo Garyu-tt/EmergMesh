@@ -275,3 +275,20 @@ test('non-object stage results fail closed and produce one report',()=>{
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));
  }
 });
+
+test('malformed adapter results and out-of-range exit codes fail closed',()=>{
+ const failures=[
+  [Object.assign([],{status:0}),'launch',1],[Object.create({status:0}),'launch',1],
+  [{},'launch',1],[{status:null},'launch',1],[{status:-1},'launch',1],
+  [{status:1.5},'launch',1],[{status:'0'},'launch',1],[{status:NaN},'launch',1],
+  [{status:256},'exit',1],[{status:512},'exit',1],[{status:255},'exit',255],
+ ];
+ for(let index=0;index<7;index++)for(const [failure,kind,exitCode] of failures){
+  let calls=0;const reports=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:()=>{},error:()=>{},report:r=>reports.push(r)}),exitCode);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,exitCode);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
