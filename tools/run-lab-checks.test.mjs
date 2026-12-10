@@ -235,3 +235,16 @@ test('CLI report fails when either R19 receipt suite fails',t=>{
   assert.doesNotMatch(result.stderr,/PASS: all/);
  }
 });
+
+test('default CLI fails closed on every candidate evidence suite',t=>{
+ for(const failPath of ['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+  const result=cliFixture(t,{fail:true,failPath})();
+  assert.equal(result.status,1,failPath);
+  assert.match(result.stdout,/Checking candidate evidence/);
+  assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(result.stdout+result.stderr,/PASS: all/);
+ }
+ const retry=cliFixture(t)();
+ assert.equal(retry.status,0);
+ assert.match(retry.stdout,/PASS: all 7 offline gates/);
+});
