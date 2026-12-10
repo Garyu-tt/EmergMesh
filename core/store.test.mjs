@@ -102,6 +102,32 @@ if(process.argv[2]==='crash-child'){
   db.exec('BEGIN IMMEDIATE; ROLLBACK');
  }finally{db.close()}
 });
+ for(const [id,version,reason] of [
+ [0,1,'unsupported_control_schema'],[0,-1,'unsupported_control_schema'],
+ [CONTROL_APPLICATION_ID,0,'unsupported_control_schema'],[CONTROL_APPLICATION_ID,-1,'unsupported_control_schema'],
+ [CONTROL_APPLICATION_ID,2,'unsupported_control_schema'],[123,0,'foreign_control_database'],
+ [123,1,'foreign_control_database'],[123,99,'foreign_control_database']
+ ])test(`schema header refusal: ${id}/${version}`,()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+   initializeSchema(db,()=>'{"original":true}');
+   db.exec("INSERT INTO operations VALUES('op','t','a','move','hash','{}',1); INSERT INTO outbox(id,tenant,kind,revision) VALUES('op','t','move',1);");
+   db.exec(`PRAGMA application_id=${id}; PRAGMA user_version=${version};`);
+   const snapshot=()=>[
+    db.prepare('PRAGMA application_id').get(),db.prepare('PRAGMA user_version').get(),
+    db.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY name').all(),
+    ...['control_state','operations','outbox'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all())
+   ];
+   const before=snapshot();let calls=0;
+   assert.equal(before[0].application_id,id);assert.equal(before[1].user_version,version);
+   assert.throws(()=>initializeSchema(db,()=>{calls++;return '{}'}),{message:reason});
+   assert.deepEqual(snapshot(),before);assert.equal(calls,0);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+   db.exec(`PRAGMA application_id=${CONTROL_APPLICATION_ID}; PRAGMA user_version=${CONTROL_SCHEMA_VERSION};`);
+   const restored=snapshot();initializeSchema(db,()=>{calls++;return '{}'});
+   assert.deepEqual(snapshot(),restored);assert.equal(calls,0);
+  }finally{db.close()}
+ });
  test('adopt exact v0 without replacing the persisted journal or outbox',t=>{
   const path=fixture(t);
   const initialStore=new ControlStore(path,handlers);
