@@ -428,3 +428,23 @@ test('direct report and stage records cannot be arrays with named properties',()
   assert.equal(checkReport(r,pin).passedStages,7);
  }
 });
+
+test('all direct report proxy boundaries fail with controlled diagnostics and no traps',()=>{
+ const locations=['report','stages',...Array.from({length:7},(_,i)=>i)];
+ for(const location of locations){
+  for(const revoked of [false,true]){
+   const r=record();let calls=0;
+   const target=location==='report'?r:location==='stages'?r.stages:r.stages[location];
+   const trap=()=>{calls++;throw Error('unexpected proxy trap');};
+   const {proxy,revoke}=Proxy.revocable(target,{get:trap,getOwnPropertyDescriptor:trap,getPrototypeOf:trap,ownKeys:trap,has:trap});
+   if(revoked)revoke();
+   let input=r,expected;
+   if(location==='report'){input=proxy;expected='expected a version-1 synthetic offline report';}
+   else if(location==='stages'){r.stages=proxy;expected='report does not cover exactly seven stages';}
+   else{expected='expected passed stage: '+target.name;r.stages[location]=proxy;}
+   assert.throws(()=>checkReport(input,pin),{name:'Error',message:expected});
+   assert.equal(calls,0);
+   assert.equal(checkReport(record(),pin).passedStages,7);
+  }
+ }
+});
