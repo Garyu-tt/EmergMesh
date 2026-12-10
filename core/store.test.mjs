@@ -89,6 +89,46 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ // A fulfilled native Promise can still throw while attaching the rejection
+ // observer. Refuse atomically in policy, transition and historical replay.
+ test('promise observer construction failure rolls back command and replay',t=>{
+  const path=fixture(t);let mode=null,malformed=null,calls=0;
+  const opts={initial:{value:0},authorize:()=>mode==='policy'?malformed:true,transition:state=>{
+   calls++;state.value++;return mode==='transition'?malformed:{ok:true,value:state.value};
+  }};
+  const command={id:'promise-observer',kind:'check',expectedRevision:0,args:{}};
+  const s=new ControlStore(path,opts);let db;
+  try{
+   db=new DatabaseSync(path,{readOnly:true});
+   const tables=['control_state','operations','outbox','delivery_receipts'];
+   const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+   const before=rows(),failure=Error('promise_observer');
+   for(const phase of ['policy','transition'])for(const field of ['constructor','species']){
+    mode=phase;let reads=0;const getter=()=>{reads++;throw failure};
+    malformed=Promise.resolve(true);
+    if(field==='constructor')Object.defineProperty(malformed,'constructor',{get:getter});
+    else Object.defineProperty(malformed,'constructor',{value:Object.defineProperty({},Symbol.species,{get:getter})});
+    const priorCalls=calls;
+    assert.throws(()=>s.execute(actor,command),e=>e===failure);
+    assert.equal(reads,1);assert.equal(calls,priorCalls+(phase==='transition'?1:0));
+    assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),{revision:0,state:{value:0}});assert.deepEqual(s.pending(),[]);
+   }
+   mode=null;assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,value:1},revision:1});
+   const committed=rows(),priorCalls=calls;
+   mode='policy';
+   for(const field of ['constructor','species']){
+    let reads=0;const getter=()=>{reads++;throw failure};malformed=Promise.resolve(true);
+    if(field==='constructor')Object.defineProperty(malformed,'constructor',{get:getter});
+    else Object.defineProperty(malformed,'constructor',{value:Object.defineProperty({},Symbol.species,{get:getter})});
+    assert.throws(()=>s.execute(actor,command),e=>e===failure);assert.equal(reads,1);
+    assert.equal(calls,priorCalls);assert.deepEqual(rows(),committed);
+   }
+   mode=null;assert.equal(s.execute(actor,command).replayed,true);
+  }finally{db?.close();s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,value:1},revision:1});
+  assert.equal(reopened.pending().length,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
