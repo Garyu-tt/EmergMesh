@@ -483,3 +483,21 @@ test('escaped diagnostics distinguish literal escape text from controls',()=>{
  assert.equal(errors[0],'FAILED: architecture (C:\\\\lab\\\\work)');
  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
 });
+
+test('escaped diagnostics distinguish lone surrogates on the UTF-8 channel',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal']){
+  for(const cp of [0xd800,0xdbff,0xdc00,0xdfff]){
+   const detail='left'+String.fromCharCode(cp)+'right';
+   const token='left\\u'+cp.toString(16).padStart(4,'0')+'right';
+   const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),kind==='timeout'?{code:'ETIMEDOUT'}:{})};
+   let calls=0;const reports=[],errors=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:()=>{},error:s=>errors.push(Buffer.from(s).toString()),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+token+')'));
+  }
+ }
+ const errors=[];
+ assert.equal(runAcceptance({runStage:()=>({status:null,error:Error('valid '+String.fromCodePoint(0x1f600)+' \ufffd')}),log:()=>{},error:s=>errors.push(Buffer.from(s).toString())}),1);
+ assert.equal(errors[0],'FAILED: architecture (valid '+String.fromCodePoint(0x1f600)+' \ufffd)');
+ assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+});
