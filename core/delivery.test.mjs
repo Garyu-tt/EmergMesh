@@ -59,3 +59,33 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('throwing verifier rolls back delivery and permits a verified retry',t=>{
+ const db=fixture(t),consumer='worker';
+ const failure=new Error('synthetic verifier failure');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const before=snapshot();
+ let calls=0;
+ assert.throws(()=>finishDelivery(db,e=>{
+  calls++;
+  assert.deepEqual(e,{...event,consumer,digest});
+  assert.equal(Object.isFrozen(e),true);
+  throw failure;
+ },event,consumer,digest),e=>e===failure);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const completed=snapshot();
+ const expected=structuredClone(before);
+ expected.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+ expected.outbox.find(row=>row.id===event.id).delivered=1;
+ assert.deepEqual(structuredClone(completed),expected);
+ assert.throws(()=>finishDelivery(db,()=>{throw failure},event,consumer,digest),e=>e===failure);
+ assert.deepEqual(snapshot(),completed);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),completed);
+});
