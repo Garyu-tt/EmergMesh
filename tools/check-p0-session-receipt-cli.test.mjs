@@ -222,3 +222,24 @@ fs.readSync=function(fd,buffer,offset,length,position){
   assert.equal(p.stdout,JSON.stringify({consistent:ok,allRowsReportedPass:ok,errors:ok?[]:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
  }
 });
+
+test('stdin incomplete UTF-8 at EOF is a transport error even across single-byte reads',()=>{
+ const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ return read.call(this,fd,buffer,offset,Math.min(length,1),position);
+};syncBuiltinESMExports();`;
+ const cases=[
+  [[0xc2],[0xc2,0xa2]],[[0xe2],[0xe2,0x82,0xac]],[[0xe2,0x82],[0xe2,0x82,0xac]],
+  [[0xf0],[0xf0,0x9f,0x98,0x80]],[[0xf0,0x9f],[0xf0,0x9f,0x98,0x80]],[[0xf0,0x9f,0x98],[0xf0,0x9f,0x98,0x80]]
+ ];
+ for(const [partial,complete] of cases)for(const [bytes,diagnostic] of [
+  [partial,'unreadable, invalid UTF-8 or oversized receipt'],[complete,'invalid or excessively nested JSON']
+ ]){
+  const input=Buffer.concat([Buffer.from('{"x":"'),Buffer.from(bytes)]);
+  const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,1);assert.equal(p.stderr,'');
+  assert.equal(p.stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:[diagnostic]})+'\n');
+ }
+});
