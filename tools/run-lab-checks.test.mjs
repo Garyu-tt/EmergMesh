@@ -396,3 +396,32 @@ test('stage normalization never invokes inherited result field accessors',()=>{
   assert.deepEqual(report.stages.map(s=>s.status),wanted===0?Array(7).fill('pass'):['fail',...Array(6).fill('not_run')]);
  }
 });
+
+test('report fields are own data even with inherited duration or failure accessors',()=>{
+ for(const key of ['durationMs','failureKind'])for(const [value,wanted,kind] of [
+  [{status:0},0,undefined],[{status:7},7,'exit'],[{},1,'launch'],
+  [{status:null,signal:'SIGTERM'},1,'signal'],[{status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})},1,'timeout']
+ ]){
+  let hooks=0,calls=0,report,result,clock=0;
+  const previous=Object.getOwnPropertyDescriptor(Object.prototype,key);
+  try{
+   Object.defineProperty(Object.prototype,key,{configurable:true,
+    get(){hooks++;throw Error('inherited report getter')},
+    set(){hooks++;throw Error('inherited report setter')}
+   });
+   result=runAcceptance({runStage:()=>{calls++;return value},log:()=>{},error:()=>{},now:()=>clock++,report:r=>{report=r}});
+  }finally{
+   if(previous)Object.defineProperty(Object.prototype,key,previous);
+   else delete Object.prototype[key];
+  }
+  assert.equal(hooks,0);assert.equal(result,wanted);assert.equal(calls,wanted===0?7:1);
+  assert.equal(report.exitCode,wanted);
+  for(const [i,stage] of report.stages.entries()){
+   const ran=wanted===0||i===0;
+   assert.equal(Object.hasOwn(stage,'durationMs'),ran);
+   if(ran)assert.equal(stage.durationMs,1);
+   assert.equal(Object.hasOwn(stage,'failureKind'),wanted!==0&&i===0);
+   if(wanted!==0&&i===0)assert.equal(stage.failureKind,kind);
+  }
+ }
+});
