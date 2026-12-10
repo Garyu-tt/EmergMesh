@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
 import {DatabaseSync} from 'node:sqlite';
-import {CONTROL_APPLICATION_ID,CONTROL_SCHEMA_VERSION} from './schema.mjs';
+import {initializeSchema,CONTROL_APPLICATION_ID,CONTROL_SCHEMA_VERSION} from './schema.mjs';
 
 const actor={id:'admin',tenant:'t1',allowed:true};
 const handlers={
@@ -78,6 +78,30 @@ if(process.argv[2]==='crash-child'){
   try{s.execute(actor,req());assert.equal(s.acknowledge('move',2),false);assert.equal(s.acknowledge('move',1),true)}finally{s.close()}
   const r=use(t,path);assert.equal(r.pending().length,0);assert.equal(r.acknowledge('move',1),true);
  });
+ for(const tagged of [false,true])for(const [damage,sql,reason] of [
+ ['missing singleton','DELETE FROM control_state','missing_control_state'],
+ ['extra index','CREATE INDEX extra ON operations(tenant)','unrecognized_control_layout'],
+ ['extra trigger','CREATE TRIGGER extra AFTER INSERT ON operations BEGIN SELECT 1; END','unrecognized_control_layout']
+])test(`schema refusal: ${tagged?'v1':'v0'} ${damage}`,()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  initializeSchema(db,()=>'{"original":true}');
+  db.exec("INSERT INTO operations VALUES('op','t','a','move','hash','{}',1); INSERT INTO outbox(id,tenant,kind,revision) VALUES('op','t','move',1);");
+  if(!tagged)db.exec('PRAGMA application_id=0; PRAGMA user_version=0;');
+  db.exec(sql);
+  const snapshot=()=>[
+   db.prepare('PRAGMA application_id').get(),db.prepare('PRAGMA user_version').get(),
+   db.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY name').all(),
+   ...['control_state','operations','outbox'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all())
+  ];
+  const before=snapshot();let calls=0;
+  assert.throws(()=>initializeSchema(db,()=>{calls++;return '{}'}),new RegExp(reason));
+  assert.deepEqual(snapshot(),before);assert.equal(calls,0);
+  assert.equal(before[0].application_id,tagged?CONTROL_APPLICATION_ID:0);
+  assert.equal(before[1].user_version,tagged?CONTROL_SCHEMA_VERSION:0);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }finally{db.close()}
+});
  test('adopt exact v0 without replacing the persisted journal or outbox',t=>{
   const path=fixture(t);
   const initialStore=new ControlStore(path,handlers);
