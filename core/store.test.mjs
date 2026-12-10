@@ -89,6 +89,33 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('nested initial proxies refuse schema creation and permit cold retry',t=>{
+  const path=fixture(t);let traps=0;
+  const trap={get(){traps++;throw Error('unexpected_get')},
+   getPrototypeOf(){traps++;throw Error('unexpected_prototype')},
+   ownKeys(){traps++;throw Error('unexpected_keys')}};
+  const revoked=Proxy.revocable([],{});revoked.revoke();
+  const opts={authorize:()=>true,transition:()=>({ok:true})};
+  for(const value of [new Proxy({},trap),new Proxy([1],trap),revoked.proxy]){
+   assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
+   const db=new DatabaseSync(path);try{
+    assert.deepEqual(meta(db),[0,0]);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   }finally{db.close()}
+  }
+  assert.equal(traps,0);
+  const initial={nested:[{value:[1,null]}]};
+  const command={id:'proxy-retry',kind:'check',expectedRevision:0,args:{}};
+  const s=new ControlStore(path,{...opts,initial});
+  try{
+   assert.deepEqual(s.snapshot(),{revision:0,state:initial});
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:initial});
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.equal(reopened.pending().length,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
