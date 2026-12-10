@@ -396,3 +396,77 @@ test('stage normalization never invokes inherited result field accessors',()=>{
   assert.deepEqual(report.stages.map(s=>s.status),wanted===0?Array(7).fill('pass'):['fail',...Array(6).fill('not_run')]);
  }
 });
+
+test('invalid monotonic clock cannot produce successful acceptance evidence',()=>{
+ for(const [ticks,expectedCalls] of [
+  [[NaN],0],[[Infinity],0],[[-1],0],[['0'],0],
+  [[0,NaN],1],[[0,Infinity],1],[[1,0],1],[[0,'1'],1],[[0,Symbol('clock')],1],[[0,1n],1],
+  [[0,Number.MAX_SAFE_INTEGER+1],1],[[0,1,2,NaN],2]
+ ]){
+  const logs=[], reports=[], errors=[]; let calls=0;
+  const status=runAcceptance({now:()=>ticks.shift(),runStage:()=>{calls++;return {status:0}},
+   log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(status,1);
+  assert.equal(calls,expectedCalls);
+  assert.deepEqual(reports,[]);
+  assert.ok(errors.some(s=>s.includes('invalid monotonic clock')));
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
+ }
+ const ticks=Array.from({length:14},(_,i)=>i*0.5); let report;
+ assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>({status:0}),log:()=>{},report:r=>{report=r}}),0);
+ assert.deepEqual(report.stages.map(s=>s.durationMs),Array(7).fill(1));
+});
+
+test('clock cannot move backward between successful gates',()=>{
+ for(let index=1;index<7;index++){
+  const ticks=Array.from({length:14},(_,i)=>i+1);
+  ticks[2*index]=ticks[2*index-1]-0.25;
+  const logs=[],errors=[],reports=[];let calls=0;
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>{calls++;return {status:0}},
+   log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index);
+  assert.equal(ticks.length,13-2*index);
+  assert.deepEqual(reports,[]);
+  assert.match(errors[0],/invalid monotonic clock/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ for(const ticks of [Array(14).fill(0),Array.from({length:14},(_,i)=>Math.ceil(i/2)*0.5)]){
+  let report;assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>({status:0}),log:()=>{},report:r=>{report=r}}),0);
+  assert.equal(report.stages.length,7);
+  assert.ok(report.stages.every(s=>s.status==='pass'));
+ }
+});
+
+test('clock evidence failure takes precedence over every gate failure kind',()=>{
+ const failures=[
+  [{status:7},'exit',7],
+  [{status:null,signal:'SIGTERM'},'signal',1],
+  [{status:null,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},'timeout',1],
+  [{status:null,error:Object.assign(Error('unavailable'),{code:'ENOENT'})},'launch',1]
+ ];
+ for(let index=0;index<7;index++)for(const [failure,kind,exitCode] of failures){
+  for(const invalid of [NaN,Infinity,-Infinity,'1',undefined,Symbol('clock'),1n,2*index+0.75,Number.MAX_SAFE_INTEGER+32]){
+   const ticks=Array.from({length:14},(_,i)=>i+1);
+   ticks[2*index+1]=invalid;
+   let calls=0;const reports=[],logs=[],errors=[];
+   assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>++calls===index+1?failure:{status:0},
+    log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);
+   assert.equal(ticks.length,12-2*index);
+   assert.deepEqual(reports,[]);
+   assert.equal(errors.length,1);
+   assert.match(errors[0],/invalid monotonic clock/);
+   assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  }
+  const ticks=Array.from({length:14},(_,i)=>i+1);
+  let calls=0;const reports=[];
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>++calls===index+1?failure:{status:0},
+   log:()=>{},error:()=>{},report:r=>reports.push(r)}),exitCode);
+  assert.equal(calls,index+1);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,exitCode);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.equal(reports[0].stages[index].durationMs,1);
+ }
+});
