@@ -401,6 +401,27 @@ if(process.argv[2]==='race-child'){
    assert.equal(disk.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
   }finally{disk.close();memory.close()}
  });
+ test('WAL negotiation does not retry non-BUSY SQLite errors and allows recovery',t=>{
+  const db=new DatabaseSync(fixture(t));
+  try{
+   db.exec('CREATE TABLE probe(value INTEGER); PRAGMA busy_timeout=123; INSERT INTO probe VALUES(42); BEGIN IMMEDIATE');
+   let attempts=0,original;
+   const observed={exec:sql=>db.exec(sql),prepare:sql=>({get:()=>{
+    attempts++;
+    try{return db.prepare(sql).get()}catch(e){original=e;throw e}
+   }})};
+   assert.throws(()=>requireWal(observed),e=>e===original&&e.code==='ERR_SQLITE_ERROR'&&e.errcode===1);
+   assert.equal(attempts,1);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(db.prepare('SELECT value FROM probe').get().value,42);
+   db.exec('ROLLBACK');
+   assert.equal(db.prepare('SELECT count(*) AS n FROM probe').get().n,1);
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
