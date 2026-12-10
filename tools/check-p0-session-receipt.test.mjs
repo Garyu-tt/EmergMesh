@@ -126,3 +126,33 @@ test('compact receipt budget accepts exactly 65536 ASCII characters and rejects 
  assert.equal(oversized.length,65537);
  assert.deepEqual(checkSessionReceipt(oversized),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']});
 });
+
+test('receipt identifiers are bounded ASCII tokens without implicit coercion',()=>{
+ const fields=['environment','workspace','session','authorizationRef','operator','reviewer'];
+ const binding=['environment','workspace','session'];
+ const setField=(r,key,value)=>{
+  r[key]=value;
+  if(binding.includes(key))for(const row of Object.values(r.rows))for(const item of row.evidence)item[key]=value;
+ };
+ const invalid=['','a'.repeat(129),'-first','.first','_first','a b','a\n','a\r','a\0','é','a/b',null,1,true,[],{}];
+ for(const key of fields){
+  for(const value of ['a','A0._-','z'.repeat(128)]){
+   const r=make();setField(r,key,value);assert.equal(check(r).allRowsReportedPass,true,key);
+  }
+  for(const value of invalid){
+   const r=make();setField(r,key,value);const result=check(r);
+   assert.equal(result.consistent,false,key);
+   assert.equal(result.allRowsReportedPass,false,key);
+  }
+ }
+ for(const value of invalid){
+  const r=make();r.rows.F.evidence[0].ref=value;
+  assert.equal(check(r).consistent,false);
+  r.rows.F.evidence[0].ref='synthetic-F';r.sip.scopeApprovalRef=value;
+  assert.equal(check(r).consistent,false);
+ }
+ for(const value of ['a','A0._-','z'.repeat(128)]){
+  const r=make();r.rows.F.evidence[0].ref=value;r.sip.scopeApprovalRef=value;
+  assert.equal(check(r).allRowsReportedPass,true);
+ }
+});
