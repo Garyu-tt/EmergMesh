@@ -264,3 +264,33 @@ test('POSIX CLI refuses a FIFO substituted at open without waiting for a writer'
  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
  assert.equal(readFileSync(file,'utf8'),valid);
 });
+
+
+// Isolate the final path identity check from the descriptor metadata checks.
+test('POSIX CLI refuses a different final path identity even with identical metadata',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-final-path-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),replacement=join(dir,'replacement'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',timeout:5000});
+ for(const target of [file,side]){
+  writeFileSync(file,valid);writeFileSync(side,'0\n');
+  const good=target===file?valid:'0\n';
+  writeFileSync(replacement,good);
+  const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+  // Simulate a path rebound after the descriptor has been read. Use the
+  // replacement's real dev/ino, but hide metadata differences deliberately.
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const lstat=fs.lstatSync;let observed;",
+   "const target="+JSON.stringify(target)+",replacement="+JSON.stringify(replacement)+";",
+   "fs.lstatSync=(path,...args)=>{if(path!==target)return lstat(path,...args);if(!observed){observed=lstat(path,...args);return observed;}const other=lstat(replacement,...args);if(other.dev===observed.dev&&other.ino===observed.ino)throw Error('fixture inode collision');other.mtimeMs=observed.mtimeMs;other.ctimeMs=observed.ctimeMs;return other;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,/evidence file changed/);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  assert.equal(readFileSync(replacement,'utf8'),good);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ }
+});
