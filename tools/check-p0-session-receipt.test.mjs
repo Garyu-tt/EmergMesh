@@ -145,3 +145,30 @@ test('failed rows still require every evidence field and exact session binding',
   }
  }
 });
+
+test('every required row refuses noncanonical shapes and extra fields',()=>{
+ for(const name of rowNames){
+  for(const variant of ['null','array','string','missing-status','missing-evidence','extra','proto','status-array','evidence-object']){
+   const [r,row]=receiptWithRow(name);
+   let replacement=row;
+   switch(variant){
+    case 'null':replacement=null;break;
+    case 'array':replacement=[];break;
+    case 'string':replacement='PASS';break;
+    case 'missing-status':delete row.status;break;
+    case 'missing-evidence':delete row.evidence;break;
+    case 'extra':row.extra=true;break;
+    case 'proto':Object.defineProperty(row,'__proto__',{value:{status:'PASS'},enumerable:true});break;
+    case 'status-array':row.status=['PASS'];break;
+    case 'evidence-object':row.evidence={0:row.evidence[0],length:1};break;
+   }
+   if(name==='SIP')r.sip=replacement;else r.rows[name]=replacement;
+   const result=check(r);
+   assert.equal(result.consistent,false,name+': '+variant);
+   assert.equal(result.allRowsReportedPass,false);
+   assert.ok(result.errors.some(e=>e.startsWith(name+':')));
+  }
+  const [valid]=receiptWithRow(name);
+  assert.equal(check(valid).allRowsReportedPass,true,name);
+ }
+});
