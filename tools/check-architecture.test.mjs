@@ -119,3 +119,27 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects malformed UTF-8 production sources without rejecting valid Unicode',t=>{
+ const f=fixture(t);f.dir('core');
+ for(const bytes of [
+  Buffer.from('export const ok=true;'),
+  Buffer.from('export const text="\ufffd\u00e9\u{1f600}";'),
+  Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),Buffer.from('export const ok=true;')])
+ ]){
+  f.source('core/store.mjs',bytes);
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+ for(const bytes of [
+  Buffer.from([0x2f,0x2f,0xff,0x0a]),
+  Buffer.from([0x2f,0x2f,0xc0,0xaf,0x0a]),
+  Buffer.from([0x2f,0x2f,0xed,0xa0,0x80,0x0a]),
+  Buffer.from([0x2f,0x2f,0xf0,0x9f]),
+  Buffer.concat([Buffer.from('export const text="'),Buffer.from([0x80]),Buffer.from('";')])
+ ]){
+  f.source('core/store.mjs',bytes);
+  const result=f.run();
+  rejected(result,/invalid UTF-8 in production source: core/);
+  assert.equal(result.stdout,'');
+ }
+});
