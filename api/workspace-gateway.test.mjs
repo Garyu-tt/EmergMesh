@@ -396,3 +396,40 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('a denied pending verifier cannot affect another tenant completing the same request ID',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ let releaseRed,releaseBlue,redEntered=false,blueEntered=false;
+ const redGate=new Promise(resolve=>{releaseRed=resolve});
+ const blueGate=new Promise(resolve=>{releaseBlue=resolve});
+ grants.set(ctxA,{then(resolve,reject){redEntered=true;redGate.then(resolve,reject)}});
+ grants.set(ctxB,{then(resolve,reject){blueEntered=true;blueGate.then(resolve,reject)}});
+ const red=freeze('a','parallel-verifier'),blue=freeze('b','parallel-verifier');
+ const pendingRed=api.handle(ctxA,red),pendingBlue=api.handle(ctxB,blue);
+ const changedBlue={workspaceId:'b',epoch:8,active:false};
+ try{
+  await Promise.resolve();
+  assert.equal(redEntered,true);
+  assert.equal(blueEntered,true);
+  releaseBlue(who('blue','b'));
+  assert.deepEqual(await pendingBlue,{ok:true,replayed:false,workspace:changedBlue});
+  assert.deepEqual(await api.handle(viewer,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+  assert.deepEqual(counts(),[1,1]);
+ }finally{
+  releaseBlue(who('blue','b'));
+  releaseRed(null);
+ }
+ assert.deepEqual(await pendingRed,denial);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(api);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a'));
+ grants.set(ctxB,who('blue','b'));
+ assert.deepEqual(await restored.handle(ctxB,blue),{ok:true,replayed:true,workspace:changedBlue});
+ const changedRed={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await restored.handle(ctxA,red),{ok:true,replayed:false,workspace:changedRed});
+ assert.deepEqual(await restored.handle(ctxA,red),{ok:true,replayed:true,workspace:changedRed});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+});
