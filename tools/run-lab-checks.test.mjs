@@ -296,3 +296,18 @@ test('CLI report fails closed at every gate after architecture from a different 
   for(const later of names.slice(index+1))assert.ok(!result.stderr.includes(`Checking ${later}`));
  }
 });
+
+test('CLI report fails closed when the standalone WAL regression fails',t=>{
+ const result=cliFixture(t,{fail:true,failPath:'core/sqlite-wal.test.mjs',outsideCwd:true})('--report');
+ assert.equal(result.status,1,result.stderr);
+ const report=parseSingleReport(result);
+ assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','pass','fail','not_run','not_run','not_run']);
+ assert.equal(report.stages[3].name,'storage and gateway');
+ assert.equal(report.stages[3].failureKind,'exit');
+ assert.equal(report.stages[3].timeoutMs,120_000);
+ assert.match(result.stderr,/FAILED: storage and gateway \(exit 1\)/);
+ assert.doesNotMatch(result.stderr,/Checking operator walkthrough|Checking standalone recovery|Checking candidate evidence|PASS: all/);
+ const recovered=cliFixture(t,{outsideCwd:true})('--report');
+ assert.equal(recovered.status,0,recovered.stderr);
+ assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
+});
