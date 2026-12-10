@@ -396,3 +396,18 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('each observation must retain environment, workspace and session binding',()=>{
+ for(const required of [false,true]){
+  const r=make();
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const all=[...Object.entries(r.rows),...(required?[['SIP',r.sip]]:[])];
+  for(const [gate,row] of all)row.evidence=Array.from({length:3},(_,i)=>({...row.evidence[0],ref:`synthetic-${gate}-${i}`}));
+  for(const [gate,row] of all)for(const key of ['environment','workspace','session'])for(const i of [0,1,2]){
+   row.evidence[i][key]='stale-'+key;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[gate+': mismatched '+key]});
+   row.evidence[i][key]=r[key];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+});
