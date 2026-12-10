@@ -119,3 +119,16 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects a simulator reached through a non-production directory alias',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.link('sim','shared');
+ for(const spec of ['../shared/model.mjs','../shared/model.mjs?cache=1']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+});
+test('accepts a non-production alias to an ordinary production directory',t=>{
+ const f=fixture(t);f.dir('core');f.dir('domain');f.source('domain/model.mjs');f.link('domain','shared');
+ f.source('core/store.mjs',"import '../shared/model.mjs';");
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
