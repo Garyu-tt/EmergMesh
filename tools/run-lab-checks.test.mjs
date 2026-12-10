@@ -408,3 +408,26 @@ test('nested failure diagnostics and thrown proxies cannot execute hooks or supp
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('falsy non-null failure markers cannot report a successful gate',()=>{
+ for(let index=0;index<7;index++)for(const key of ['error','signal'])for(const value of [false,0,-0,0n,NaN,'']){
+  let calls=0,report;
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status:0,[key]:value}:{status:0},log:()=>{},error:()=>{},report:r=>{report=r}}),1);
+  assert.equal(calls,index+1);assert.equal(report.exitCode,1);
+  assert.equal(report.stages[index].failureKind,key==='error'?'launch':'signal');
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+ }
+ for(const result of [{status:0},{status:0,error:null,signal:null},{status:0,error:undefined,signal:undefined}]){
+  assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
+ }
+});
+
+test('null status preserves the kind of a present falsy failure marker',()=>{
+ for(let index=0;index<7;index++)for(const key of ['error','signal'])for(const value of [false,0,-0,0n,NaN,'']){
+  let calls=0,report;
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status:null,[key]:value}:{status:0},log:()=>{},error:()=>{},report:r=>{report=r}}),1);
+  assert.equal(calls,index+1);assert.equal(report.exitCode,1);
+  assert.equal(report.stages[index].failureKind,key==='error'?'launch':'signal');
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+ }
+});
