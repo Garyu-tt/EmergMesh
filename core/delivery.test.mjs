@@ -459,3 +459,31 @@ for(const [flag,receipt] of [[1,null],[0,digest],[2,null],[-1,digest]]){
   assert.deepEqual(rows().map(table=>table.filter(row=>row.id==='second')),before.map(table=>table.filter(row=>row.id==='second')));
  });
 }
+
+for(const [flag,storage] of [[0.5,'real'],[1.5,'real'],['invalid','text'],[Uint8Array.of(0x30),'blob'],[Uint8Array.of(0x31),'blob']]){
+ test(`noninteger delivered flag ${storage}/${String(flag)} fails closed across both phases`,t=>{
+  const db=fixture(t),other={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,other,'other'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  const rows=()=>[db.prepare('SELECT id,typeof(delivered),hex(delivered) FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  let calls=0;
+  const check=()=>{calls++;return true};
+  for(const expected of [0,1]){
+   const valid=rows(),prior=calls;
+   db.prepare('UPDATE outbox SET delivered=? WHERE id=?').run(flag,event.id);
+   assert.equal(db.prepare('SELECT typeof(delivered) AS storage FROM outbox WHERE id=?').get(event.id).storage,storage);
+   const before=rows();
+   assert.throws(()=>reserveDelivery(db,check,event,'worker'),/outbox_receipt_invariant/);
+   assert.throws(()=>finishDelivery(db,check,event,'worker',digest),/outbox_receipt_invariant/);
+   assert.equal(calls,prior);
+   assert.deepEqual(rows(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+   db.prepare('UPDATE outbox SET delivered=? WHERE id=?').run(expected,event.id);
+   assert.deepEqual(rows(),valid);
+   assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:expected?'delivered':'reconcile'});
+   assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:expected===1});
+  }
+  assert.equal(calls,2);
+  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ });
+}
