@@ -119,3 +119,16 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('unresolvable absolute file specifiers fail closed and valid imports recover',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.mjs');
+ const valid=pathToFileURL(join(f.root,'core','helper.mjs'));
+ const encoded=valid.href.replace('/core/helper.mjs','/core%2Fhelper.mjs');
+ assert.notEqual(encoded,valid.href);
+ for(const spec of [encoded,encoded.replace('%2F','%2f'),valid.pathname.replace('/core/helper.mjs','/core%2Fhelper.mjs'),'file://[invalid']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',`import '${valid.href}';`);
+  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+ }
+});
