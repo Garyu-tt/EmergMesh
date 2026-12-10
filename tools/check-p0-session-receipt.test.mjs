@@ -396,3 +396,23 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('null candidate diagnostics remain independent of reviewer and evidence identity errors',()=>{
+ for(const required of [false,true])for(const name of required?rowNames:rowNames.slice(0,-1))for(const status of ['PASS','FAIL']){
+  const r=make();
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...r.rows.M.evidence[0],ref:'synthetic-SIP'}]};
+  const rows=[...Object.values(r.rows),...(required?[r.sip]:[])];
+  const row=name==='SIP'?r.sip:r.rows[name];
+  const rebind=candidate=>{r.candidate=candidate;for(const x of rows)for(const item of x.evidence)item.candidate=candidate;};
+  const invalid=errors=>({consistent:false,allRowsReportedPass:false,errors});
+  rebind('0'.repeat(40));row.status=status;row.evidence[0].workspace='other-workspace';r.reviewer=r.operator;
+  const identity=name+': mismatched workspace',review='operator and reviewer must differ',placeholder='recorded outcomes require a non-placeholder candidate';
+  assert.deepEqual(check(r),invalid([review,identity,placeholder]),name+' '+status);
+  rebind('0'.repeat(39)+'1');
+  assert.deepEqual(check(r),invalid([review,identity]));
+  r.reviewer='reviewer-2';
+  assert.deepEqual(check(r),invalid([identity]));
+  row.evidence[0].workspace=r.workspace;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
