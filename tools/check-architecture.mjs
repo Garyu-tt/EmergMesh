@@ -40,8 +40,9 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   const fileSpec=/^file:/i.test(spec)||(URL.canParse(spec)&&new URL(spec).protocol==='file:');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
-  // Retain the literal relative path check for CommonJS and conservative coverage.
-  const targets=relativeSpec?[relative(root,resolve(dirname(path),spec))]:[];
+  // CommonJS also resolves slash-prefixed absolute paths literally, including # and ?.
+  const literalPath=relativeSpec||(absoluteSpec&&match[0].startsWith('require'));
+  const targets=literalPath?[relative(root,resolve(dirname(path),spec))]:[];
   try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
    const parts=target.split(sep);
