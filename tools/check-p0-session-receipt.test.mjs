@@ -337,3 +337,23 @@ test('shared references must remain consistent even when either row reports FAIL
   }
  }
 });
+
+test('canonical receipt rejects duplicate fields at nested positions in either order',()=>{
+ const variants=[
+  ['"status":"PASS"','"status":"FAIL"'],
+  ['"ref":"synthetic-F"','"ref":"different"'],
+  ['"observedAt":"2026-01-01T00:00:00.000Z"','"observedAt":"2026-01-01T00:01:00.000Z"'],
+  ['"scopeApprovalRef":"synthetic-scope"','"scopeApprovalRef":"different"']
+ ];
+ for(const [valid,other] of variants){
+  const json=JSON.stringify(make());
+  assert.ok(json.includes(valid));
+  const escaped=valid.replace(/^"([a-z])/,(_,c)=>'"\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+  for(const duplicate of [valid+','+other,other+','+valid,valid+','+valid,escaped+','+valid,valid+','+escaped]){
+   const raw=json.replace(valid,duplicate);
+   assert.notEqual(raw,json);
+   assert.deepEqual(checkSessionReceipt(raw),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']});
+  }
+  assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
