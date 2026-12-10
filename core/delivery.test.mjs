@@ -90,16 +90,21 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
 });
 
-test('falsy thrown verifier values propagate unchanged in both delivery phases',t=>{
+test('thrown verifier values propagate unchanged in both delivery phases',t=>{
  const db=fixture(t),consumer='worker';
  const other={id:'second',tenant:'t2',kind:'move',revision:2};
  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
  const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
  const pending=snapshot();
+ let inspections=0;
+ const trap=()=>{inspections++;throw Error('unexpected inspection of thrown value')};
+ const proxy=new Proxy({}, {get:trap,ownKeys:trap,getPrototypeOf:trap});
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const failures=[undefined,null,false,0,-0,0n,NaN,'',true,42,1n,'failure',Symbol('failure'),Object.freeze({reason:'failure'}),()=>{},proxy,revoked.proxy];
  for(const replayed of [false,true]){
   const before=snapshot();
-  for(const failure of [undefined,null,false,0,-0,0n,NaN,'']){
+  for(const failure of failures){
    let caught=false,actual,calls=0;
    try{finishDelivery(db,()=>{
     calls++;
@@ -124,4 +129,5 @@ test('falsy thrown verifier values propagate unchanged in both delivery phases',
   expected.outbox.find(row=>row.id===event.id).delivered=1;
   assert.deepEqual(structuredClone(snapshot()),expected);
  }
+ assert.equal(inspections,0);
 });
