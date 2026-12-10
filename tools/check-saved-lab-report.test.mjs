@@ -200,7 +200,11 @@ test('known optional stage diagnostics must not contradict success or execute ac
   const r=record(),entry=r.stages[i];delete entry.durationMs;delete entry.timeoutMs;
   Object.setPrototypeOf(entry,{get failureKind(){calls++;return 'timeout';},get durationMs(){calls++;return -1;}});
   Object.defineProperty(entry,'futureDiagnostic',{get(){calls++;return 'ignored';}});
-  assert.equal(checkReport(r,pin).passedStages,7);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  for(const proto of [Object.prototype,null]){
+   Object.setPrototypeOf(entry,proto);
+   assert.equal(checkReport(r,pin).passedStages,7);
+  }
   Object.defineProperty(entry,'durationMs',{value:0});entry.timeoutMs=Number.MAX_SAFE_INTEGER;
   assert.equal(checkReport(r,pin).passedStages,7);
  }
