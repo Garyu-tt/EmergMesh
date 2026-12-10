@@ -89,3 +89,28 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),completed);
 });
+
+// A SQLite FAIL trigger does not undo prior writes in the failed statement.
+// Reservation must roll the entire transaction back, including other tenants.
+test('reservation INSERT failure rolls back trigger side effects and permits retry',t=>{
+ const db=fixture(t),consumer='worker';
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,other,'other-worker',digest),{ok:true,replayed:false});
+ const snapshot=()=>structuredClone({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const before=snapshot();
+ db.exec(`CREATE TRIGGER fail_reservation AFTER INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN
+  UPDATE delivery_receipts SET consumer='corrupted' WHERE id='second';
+  UPDATE outbox SET delivered=0 WHERE id='second';
+  SELECT RAISE(FAIL,'synthetic reservation failure');
+ END;`);
+ assert.throws(()=>reserveDelivery(db,verify,event,consumer),/synthetic reservation failure/);
+ assert.deepEqual(snapshot(),before);
+ db.exec('DROP TRIGGER fail_reservation');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const expected=structuredClone(before);
+ expected.receipts.unshift({id:event.id,consumer,receipt_digest:null});
+ assert.deepEqual(snapshot(),expected);
+ assert.deepEqual(finishDelivery(db,verify,other,'other-worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),expected);
+});
