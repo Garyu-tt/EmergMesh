@@ -335,3 +335,29 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('persisted NUL-suffixed event identities never authorize delivery',async t=>{
+ for(const field of ['tenant','kind'])for(const completed of [false,true])await t.test(`${field} ${completed?'completed':'pending'}`,sub=>{
+  const db=fixture(sub),consumer='worker';
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const snapshot=()=>[db.prepare('SELECT hex(id),hex(tenant),hex(kind),revision,delivered FROM outbox ORDER BY id').all(),db.prepare('SELECT hex(id),hex(consumer),hex(receipt_digest) FROM delivery_receipts ORDER BY id').all()];
+  const original=snapshot();
+  db.exec(`UPDATE outbox SET ${field}=${field}||char(0)||'suffix' WHERE id='first'`);
+  const corrupted=snapshot();
+  assert.notDeepEqual(corrupted,original);
+  let calls=0;
+  const check=()=>{calls++;return true};
+  assert.deepEqual(reserveDelivery(db,check,event,consumer),rejected);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),rejected);
+  assert.equal(calls,0);
+  assert.deepEqual(snapshot(),corrupted);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.prepare(`UPDATE outbox SET ${field}=? WHERE id='first'`).run(event[field]);
+  assert.deepEqual(snapshot(),original);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:completed});
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(calls,2);
+  assert.deepEqual(snapshot()[0][1],original[0][1]);
+ });
+});
