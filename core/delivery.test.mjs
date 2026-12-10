@@ -369,3 +369,26 @@ test('reservation and completion refuse lossy persisted outbox identities at eve
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('delivery postconditions reject invalid UTF-8 TEXT aliases of replacement characters',t=>{
+ const db=fixture(t),alias='\ufffd',input={...event,tenant:alias,kind:alias};
+ db.prepare("UPDATE outbox SET tenant=?,kind=? WHERE id='first'").run(alias,alias);
+ const snapshot=()=>[
+  db.prepare('SELECT hex(id),hex(tenant),hex(kind),revision,delivered FROM outbox ORDER BY id').all(),
+  db.prepare('SELECT hex(id),hex(consumer),hex(receipt_digest),typeof(receipt_digest) FROM delivery_receipts ORDER BY id').all(),
+ ];
+ for(const phase of ['INSERT','UPDATE']){
+  if(phase==='UPDATE')assert.deepEqual(reserveDelivery(db,verify,input,alias),{ok:true,state:'reserved'});
+  const before=snapshot();
+  for(const [table,column] of [['outbox','tenant'],['outbox','kind'],['delivery_receipts','consumer']])for(const bytes of ['80','FF']){
+   const target=phase==='INSERT'?'delivery_receipts':'outbox';
+   db.exec(`CREATE TRIGGER invalid_utf8 AFTER ${phase} ON ${target} WHEN NEW.id='first' BEGIN UPDATE ${table} SET ${column}=CAST(X'${bytes}' AS TEXT) WHERE id=NEW.id; END`);
+   assert.throws(()=>phase==='INSERT'?reserveDelivery(db,verify,input,alias):finishDelivery(db,verify,input,alias,digest),/outbox_receipt_invariant/);
+   assert.deepEqual(snapshot(),before);
+   db.exec('DROP TRIGGER invalid_utf8; BEGIN IMMEDIATE; ROLLBACK');
+  }
+ }
+ assert.deepEqual(finishDelivery(db,verify,input,alias,digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,input,alias,digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
