@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs'}={}){
+function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',missingPath}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -148,6 +148,7 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs'}={}){
  runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
  for(const args of gates){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+   if(path===missingPath)continue;
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
    const code=path===failPath&&fail
@@ -232,6 +233,20 @@ test('CLI report fails when either R19 receipt suite fails',t=>{
   assert.equal(report.stages[6].name,'candidate evidence');
   assert.equal(report.stages[6].failureKind,'exit');
   assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+ }
+});
+
+test('CLI report fails closed when a required R19 receipt suite is absent',t=>{
+ for(const missingPath of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+  const result=cliFixture(t,{missingPath})('--report');
+  assert.equal(result.status,1);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'launch');
+  assert.match(result.stderr,/FAILED: candidate evidence \(Required test file unavailable:/);
+  assert.ok(result.stderr.includes(missingPath.split('/').at(-1)));
   assert.doesNotMatch(result.stderr,/PASS: all/);
  }
 });
