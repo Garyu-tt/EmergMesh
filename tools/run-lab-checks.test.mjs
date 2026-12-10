@@ -374,3 +374,25 @@ test('consolidated adapter refuses falsy non-null failure markers',()=>{
   assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
  }
 });
+
+test('stage normalization never invokes inherited result field accessors',()=>{
+ for(const key of ['status','error','signal'])for(const [value,wanted,kind] of [
+  [{status:0},0,undefined],[{status:7},7,'exit'],[{},1,'launch'],[{status:null,signal:'SIGTERM'},1,'signal']
+ ]){
+  let hooks=0,calls=0,report,result;
+  const previous=Object.getOwnPropertyDescriptor(Object.prototype,key);
+  try{
+   Object.defineProperty(Object.prototype,key,{configurable:true,
+    get(){hooks++;throw Error('inherited stage getter')},
+    set(){hooks++;throw Error('inherited stage setter')}
+   });
+   result=runAcceptance({runStage:()=>{calls++;return value},log:()=>{},error:()=>{},report:r=>{report=r}});
+  }finally{
+   if(previous)Object.defineProperty(Object.prototype,key,previous);
+   else delete Object.prototype[key];
+  }
+  assert.equal(hooks,0);assert.equal(result,wanted);assert.equal(calls,wanted===0?7:1);
+  assert.equal(report.exitCode,wanted);assert.equal(report.stages[0].failureKind,kind);
+  assert.deepEqual(report.stages.map(s=>s.status),wanted===0?Array(7).fill('pass'):['fail',...Array(6).fill('not_run')]);
+ }
+});
