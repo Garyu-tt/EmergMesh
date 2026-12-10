@@ -310,3 +310,28 @@ test('null candidate CLI distinguishes observed outcomes from incomplete receipt
   }
  }
 });
+
+test('complete receipt recovery requires rebinding every observation to the non-null candidate',()=>{
+ const nullCandidate='0'.repeat(40), nextCandidate='0'.repeat(39)+'1';
+ for(const required of [false,true]){
+  const r=make();
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const rows=[...Object.entries(r.rows),...(required?[['SIP',r.sip]]:[])];
+  const evidence=rows.flatMap(([,row])=>row.evidence);
+  r.candidate=nullCandidate;
+  for(const item of evidence)item.candidate=nullCandidate;
+  assert.deepEqual(expect(JSON.stringify(r),1,false,false).errors,
+   ['recorded outcomes require a non-placeholder candidate']);
+  r.candidate=nextCandidate;
+  assert.deepEqual(expect(JSON.stringify(r),1,false,false).errors,
+   rows.map(([gate])=>gate+': mismatched candidate'));
+  for(let i=0;i<evidence.length;i++){
+   evidence[i].candidate=nextCandidate;
+   const remaining=rows.slice(i+1).map(([gate])=>gate+': mismatched candidate');
+   assert.deepEqual(expect(JSON.stringify(r),remaining.length?1:0,!remaining.length,!remaining.length).errors,remaining);
+  }
+  r.candidate=nullCandidate;
+  assert.deepEqual(expect(JSON.stringify(r),1,false,false).errors,
+   [...rows.map(([gate])=>gate+': mismatched candidate'),'recorded outcomes require a non-placeholder candidate']);
+ }
+});
