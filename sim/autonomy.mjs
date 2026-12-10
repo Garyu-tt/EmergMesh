@@ -240,6 +240,23 @@ function runAutonomyTests(){
   check("valid replay after descriptor refusals / "+vm+" / "+action,
    localAction(state,request).replayed===true&&JSON.stringify(state)===before);
  }
+
+ // A stored receipt must not turn a proxy into an accepted request.
+ for(const vm of ["vm1","vm2"])for(const action of ["inspect","stop","start","restart"]){
+  const state=localState();state.globalAvailable=true;
+  const request={...r,vm,epoch:vm==="vm1"?1:2,action,currentOwnerGrant:true};
+  check("proxy replay setup / "+vm+" / "+action,localAction(state,request).ok);
+  const before=JSON.stringify(state);let hits=0;
+  const trap=()=>{hits++;throw Error("request trap")};
+  const revoked=Proxy.revocable(request,{});revoked.revoke();
+  for(const [kind,bad] of [["transparent",new Proxy(request,{})],["hostile",new Proxy(request,{get:trap,getOwnPropertyDescriptor:trap,ownKeys:trap,getPrototypeOf:trap,has:trap})],["revoked",revoked.proxy]]){
+   const result=localAction(state,bad);
+   check("proxy replay refused / "+vm+" / "+action+" / "+kind,
+    !result.ok&&result.reason==="local_auth_or_core"&&hits===0&&JSON.stringify(state)===before);
+   check("valid replay after proxy refusal / "+vm+" / "+action+" / "+kind,
+    localAction(state,request).replayed===true&&JSON.stringify(state)===before);
+  }
+ }
  return tests;
 }
 
