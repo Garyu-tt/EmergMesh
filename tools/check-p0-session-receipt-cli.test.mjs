@@ -119,3 +119,23 @@ test('stdin byte limit is inclusive for structurally valid receipts',()=>{
   if(status===1)assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
  }
 });
+
+test('semantic aliases cannot bypass the compact receipt representation',()=>{
+ const receipt=make(),json=JSON.stringify(receipt);
+ const aliases=[
+  json.replace('"schemaVersion":1','"schemaVersion":1.0'),
+  json.replace('"schemaVersion":1','"schemaVersion":1e0'),
+  json.replace('"schemaVersion":1','"schemaVersion":10e-1'),
+  json.replace('"schemaVersion"','"\\u0073chemaVersion"'),
+  json.replace('"synthetic-auth"','"\\u0073ynthetic-auth"'),
+  json.replace('"PASS"','"P\\u0041SS"'),
+  json.replace('"required":false','"required" : false'),
+ ];
+ assert.equal(new Set(aliases).size,aliases.length);
+ expect(json,0,true,true);
+ for(const alias of aliases){
+  assert.notEqual(alias,json);assert.deepEqual(JSON.parse(alias),receipt);
+  assert.deepEqual(expect(alias,1,false,false).errors,['receipt must be compact JSON.stringify output']);
+ }
+ expect(json,0,true,true);
+});
