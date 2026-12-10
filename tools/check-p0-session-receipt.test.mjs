@@ -381,3 +381,21 @@ test('independent receipt errors survive multiple failures and partial correctio
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
  }
 });
+
+test('NOT RUN rows reject even valid evidence and recover without reporting PASS prematurely',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name);
+  const item=row.evidence[0];
+  row.status='NOT RUN';
+  for(const n of [1,32]){
+   row.evidence=Array.from({length:n},(_,i)=>({...item,ref:'not-run-'+i}));
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': unexpected evidence']},name);
+  }
+  row.evidence=[];
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+  row.status='PASS';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': missing evidence']},name);
+  row.evidence=[item];
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
+ }
+});
