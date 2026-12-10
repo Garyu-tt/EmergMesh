@@ -76,6 +76,8 @@ function parseReport(source){
   // even ignored diagnostics and can exhaust the stack below the byte limit.
   // Track only root and direct stage objects for canonical numeric literals.
   const frames=[];
+  let invalidLiteral;
+  // Duplicate keys take precedence over literal diagnostics, as in the original parser.
   for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g)){
    const raw=token[0],parent=frames.at(-1);
    if(raw==='{'){
@@ -95,11 +97,12 @@ function parseReport(source){
    }else if(parent?.keys){
     const key=parent.key;
     if(parent.kind==='root'&&((key==='schemaVersion'&&raw!=='1')||(key==='exitCode'&&raw!=='0')))
-     throw Error('invalid report header literal');
+     invalidLiteral ??= 'invalid report header literal';
     if(parent.kind==='stage'&&(key==='durationMs'||key==='timeoutMs')&&!/^(?:0|[1-9]\d*)$/.test(raw))
-     throw Error('invalid stage timing literal');
+     invalidLiteral ??= 'invalid stage timing literal';
    }
   }
+  if(invalidLiteral)throw Error(invalidLiteral);
   return report;
 }
 
