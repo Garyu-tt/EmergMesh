@@ -20,7 +20,7 @@ export function checkReport(report,expectedNode) {
  if (ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline')
   throw Error('expected a version-1 synthetic offline report');
  if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
- if (ownData(report,'exitCode')!==0) throw Error('report exit code is not zero');
+ if (!Object.is(ownData(report,'exitCode'),0)) throw Error('report exit code is not zero');
  const entries=ownData(report,'stages');
  if (!entries || types.isProxy(entries) || !Array.isArray(entries) || entries.length!==stages.length)
   throw Error('report does not cover exactly seven stages');
@@ -33,7 +33,7 @@ export function checkReport(report,expectedNode) {
   if(Object.hasOwn(entry,'failureKind'))throw Error('passed stage contains failureKind: '+name);
   for(const [key,min,label] of [['durationMs',0,'duration'],['timeoutMs',1,'timeout']]){
    const descriptor=Object.getOwnPropertyDescriptor(entry,key);
-   if(descriptor&&(!Object.hasOwn(descriptor,'value')||!Number.isSafeInteger(descriptor.value)||descriptor.value<min))
+   if(descriptor&&(!Object.hasOwn(descriptor,'value')||!Number.isSafeInteger(descriptor.value)||descriptor.value<min||Object.is(descriptor.value,-0)))
     throw Error('invalid stage '+label+': '+name);
   }
  }
