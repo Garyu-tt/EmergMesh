@@ -46,9 +46,13 @@ function localAction(s,req){
   if(w.mode!=="pinned"&&s.globalAvailable!==true)return no("movable_requires_authority");
   if(w.mode!=="pinned"&&req.currentOwnerGrant!==true)return no("owner_grant_required");
  }
- if(req.action==="stop")w.running=false;
- if(req.action==="start"||req.action==="restart")w.running=true;
- s.journal.push({id:req.operationId,vm:w.id,epoch:w.epoch,action:req.action});
+ // A fresh action must be able to record its receipt before changing VM state.
+ const journal=s.journal,mutates=req.action!=="inspect";
+ const running=Object.getOwnPropertyDescriptor(w,"running");
+ if(isProxy(journal)||!Object.isExtensible(journal)||!Object.getOwnPropertyDescriptor(journal,"length").writable||journal.length===0xffffffff||
+    (mutates&&(isProxy(w)||!running||!Object.hasOwn(running,"value")||!running.writable)))return no("invalid_local_state");
+ Object.defineProperty(journal,journal.length,{value:{id:req.operationId,vm:w.id,epoch:w.epoch,action:req.action},writable:true,enumerable:true,configurable:true});
+ if(mutates)Object.defineProperty(w,"running",{value:req.action!=="stop"});
  return {ok:true,replayed:false};
 }
 
@@ -307,6 +311,27 @@ function runAutonomyTests(){
    target[key]=old;
   }
   check("fresh start after restoration / "+vm+" / "+action,localAction(state,{...request,operationId:"fresh-start"}).replayed===false&&ws.running===true&&state.journal.length===3);
+ }
+ // Read-only local state must never leave a fresh action partially committed.
+ for(const vm of ["vm1","vm2"])for(const action of ["inspect","stop","start","restart"]){
+  const request={...r,vm,epoch:vm==="vm1"?1:2,action,currentOwnerGrant:true};
+  for(const lock of [Object.freeze,Object.seal,Object.preventExtensions,j=>Object.defineProperty(j,"length",{writable:false})]){
+   const state=localState();state.globalAvailable=true;
+   const ws=state.workspaces.find(w=>w.id===vm);ws.running=action==="stop";
+   lock(state.journal);
+   const before=JSON.stringify(state),result=localAction(state,request);
+   check("read-only journal refuses fresh action / "+vm+" / "+action,!result.ok&&result.reason==="invalid_local_state"&&JSON.stringify(state)===before);
+  }
+  const state=localState();state.globalAvailable=true;
+  const ws=state.workspaces.find(w=>w.id===vm);ws.running=action==="stop";
+  const control=localState();control.globalAvailable=true;
+  check("mutable state accepts fresh action / "+vm+" / "+action,localAction(control,request).ok);
+  Object.freeze(control.journal);
+  const committed=JSON.stringify(control);
+  check("read-only journal still allows inert replay / "+vm+" / "+action,localAction(control,request).replayed===true&&JSON.stringify(control)===committed);
+  Object.freeze(ws);
+  const before=JSON.stringify(state),result=localAction(state,request);
+  check("read-only workspace contract / "+vm+" / "+action,action==="inspect"?result.ok&&state.journal.length===1:!result.ok&&result.reason==="invalid_local_state"&&JSON.stringify(state)===before);
  }
  return tests;
 }
