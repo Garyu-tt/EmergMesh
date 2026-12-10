@@ -430,3 +430,37 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('a delayed list with a malformed resolved principal refuses all grants and recovers',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ const second=reopen(),list={version:1,kind:'workspace.list'};
+ const valid=who('red','a',[G]),read=valid.grants[0];
+ let reads=0;
+ const malformed=[{...valid,grants:[read,,read]},
+  {...valid,grants:[read,{kind:'unknown',workspaceId:'a'}]},
+  {...valid,grants:[read,{kind:G,get workspaceId(){reads++;return 'a'}}]}];
+ const workspace={workspaceId:'a',epoch:8,active:false};
+ for(const [i,principal] of malformed.entries()){
+  let entered=false,release;
+  const gate=new Promise(resolve=>{release=resolve});
+  grants.set(ctxA,{then(resolve,reject){entered=true;gate.then(resolve,reject)}});
+  const pending=api.handle(ctxA,list);
+  try{
+   await Promise.resolve();
+   assert.equal(entered,true);
+   if(i===0){
+    const writer=Object.freeze({});
+    grants.set(writer,{...who('red','a',[F]),id:'writer'});
+    assert.deepEqual(await second.handle(writer,freeze('a','while-list-malformed')),
+     {ok:true,replayed:false,workspace});
+   }
+   assert.deepEqual(counts(),[1,1]);
+  }finally{release(principal)}
+  assert.deepEqual(await pending,denial);
+  grants.set(ctxA,valid);
+  assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[workspace]});
+ }
+ assert.equal(reads,0);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
