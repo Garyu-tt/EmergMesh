@@ -25,11 +25,11 @@ const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
 // Inspect only plain own-data result records, without invoking adapter hooks.
 function normalizeStageResult(result){
- const invalid=()=>({status:null,error:Error('invalid stage result')});
+ const invalid=()=>({__proto__:null,status:null,error:Error('invalid stage result')});
  if(!result||typeof result!=='object'||isProxy(result)||Array.isArray(result))return invalid();
  const proto=Object.getPrototypeOf(result);
  if(proto!==Object.prototype&&proto!==null)return invalid();
- const snapshot={};
+ const snapshot=Object.create(null);
  for(const key of ['status','error','signal']){
   const desc=Object.getOwnPropertyDescriptor(result,key);
   if(!desc){if(key==='status')return invalid();continue;}
