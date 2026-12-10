@@ -483,3 +483,19 @@ test('escaped diagnostics distinguish literal escape text from controls',()=>{
  assert.equal(errors[0],'FAILED: architecture (C:\\\\lab\\\\work)');
  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
 });
+
+test('diagnostics preserve lone UTF-16 surrogate identity through UTF-8 output',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal']){
+  const messages=[];
+  for(const detail of ['\ud800','\udbff','\udc00','\udfff','\ufffd','\\ud800','\ud83d\ude00']){
+   const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),kind==='timeout'?{code:'ETIMEDOUT'}:{})};
+   let calls=0;const reports=[],errors=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:()=>{},error:s=>errors.push(Buffer.from(s,'utf8').toString('utf8')),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.equal(errors.length,1);messages.push(errors[0]);
+  }
+  assert.equal(new Set(messages).size,7);
+  for(const [i,token] of ['\\ud800','\\udbff','\\udc00','\\udfff','\ufffd','\\\\ud800','😀'].entries())assert.ok(messages[i].endsWith('('+token+')'));
+ }
+ assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+});

@@ -72,7 +72,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    // Keep one diagnostic line even for adapter-controlled control characters.
    const safeDetail=(typeof detail==='string'?detail:'invalid failure detail')
     .replaceAll('\\','\\\\')
-    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/gu,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
    error('FAILED: '+name+' ('+safeDetail+')');
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
   }
