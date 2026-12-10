@@ -308,6 +308,24 @@ function runAutonomyTests(){
   }
   check("fresh start after restoration / "+vm+" / "+action,localAction(state,{...request,operationId:"fresh-start"}).replayed===false&&ws.running===true&&state.journal.length===3);
  }
+ // A historical stop must not stop a VM started by a later operation.
+ for(const vm of ["vm1","vm2"])for(const action of ["start","restart"]){
+  const state=localState();state.globalAvailable=true;
+  const stop={...r,vm,epoch:vm==="vm1"?1:2,action:"stop",currentOwnerGrant:true};
+  const ws=state.workspaces.find(w=>w.id===vm);
+  check("historical stop setup / "+vm+" / "+action,localAction(state,stop).replayed===false&&ws.running===false);
+  check("later start / "+vm+" / "+action,localAction(state,{...stop,operationId:"later-start",action}).replayed===false&&ws.running===true);
+  for(const [target,key,value] of [[state,"policyFresh",false],[state,"storageAvailable",false],[state,"bootGuardValid",false],[ws,"transferPending",true],[ws,"exclusiveLocalStorage",false],[state,"globalAvailable",false],[stop,"currentOwnerGrant",false]]){
+   const old=target[key];target[key]=value;
+   const before=JSON.stringify(state),replay=localAction(state,stop);
+   check("historical stop leaves later start intact / "+vm+" / "+action+" / "+key,replay.ok&&replay.replayed===true&&ws.running===true&&JSON.stringify(state)===before);
+   const inspect=localAction(state,{...stop,action:"inspect"});
+   check("historical stop id cannot inspect / "+vm+" / "+action+" / "+key,!inspect.ok&&inspect.reason==="operation_id_conflict"&&JSON.stringify(state)===before);
+   target[key]=old;
+  }
+  state.policyFresh=false;state.globalAvailable=false;stop.currentOwnerGrant=false;
+  check("fresh degraded stop still works / "+vm+" / "+action,localAction(state,{...stop,operationId:"fresh-stop"}).replayed===false&&ws.running===false&&state.journal.length===3);
+ }
  return tests;
 }
 
