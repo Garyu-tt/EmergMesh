@@ -499,3 +499,21 @@ test('diagnostics preserve lone UTF-16 surrogate identity through UTF-8 output',
  }
  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
 });
+
+test('stage adapter signed zero cannot be published as a successful gate',()=>{
+ for(let index=0;index<7;index++)for(const proto of [Object.prototype,null]){
+  let calls=0;const reports=[],errors=[],logs=[];
+  const bad=Object.assign(Object.create(proto),{status:-0});
+  assert.equal(runAcceptance({runStage:()=>calls++===index?bad:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.ok(reports[0].stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.equal(errors.length,1);assert.match(errors[0],/invalid stage result/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  const retry=[];
+  assert.equal(runAcceptance({runStage:()=>Object.assign(Object.create(proto),{status:0}),log:()=>{},report:r=>retry.push(r)}),0);
+  assert.equal(retry.length,1);assert.ok(retry[0].stages.every(s=>s.status==='pass'));
+ }
+});
