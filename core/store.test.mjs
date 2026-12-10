@@ -128,6 +128,34 @@ if(process.argv[2]==='crash-child'){
    assert.deepEqual(snapshot(),restored);assert.equal(calls,0);
   }finally{db.close()}
  });
+ for(const mode of ['same connection','competing connection'])test(`schema BEGIN refusal preserves ${mode} transaction and allows retry`,()=>{
+  const dir=mkdtempSync(join(tmpdir(),'emergmesh-schema-lock-'));
+  let writer,reader;
+  try{
+   const path=join(dir,'control.sqlite');
+   writer=new DatabaseSync(path);
+   reader=mode==='same connection'?writer:new DatabaseSync(path);
+   reader.exec('PRAGMA busy_timeout=0');
+   writer.exec('BEGIN IMMEDIATE');
+   writer.exec('CREATE TABLE transient(v TEXT); INSERT INTO transient VALUES (\'keep\');');
+   let calls=0;
+   assert.throws(()=>initializeSchema(reader,()=>{calls++;return '{}'}),mode==='same connection'?/transaction within a transaction/:/database is locked/);
+   assert.equal(calls,0);
+   assert.equal(writer.prepare('SELECT v FROM transient').get().v,'keep');
+   writer.exec('ROLLBACK');
+   assert.equal(reader.prepare('SELECT count(*) AS n FROM sqlite_schema').get().n,0);
+   assert.equal(reader.prepare('PRAGMA application_id').get().application_id,0);
+   assert.equal(reader.prepare('PRAGMA user_version').get().user_version,0);
+   initializeSchema(reader,()=>{calls++;return '{"retry":true}'});
+   assert.equal(calls,1);
+   assert.equal(reader.prepare('SELECT payload FROM control_state').get().payload,'{"retry":true}');
+   assert.equal(reader.prepare('PRAGMA application_id').get().application_id,CONTROL_APPLICATION_ID);
+   assert.equal(reader.prepare('PRAGMA user_version').get().user_version,CONTROL_SCHEMA_VERSION);
+   reader.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }finally{
+   try{if(reader&&reader!==writer)reader.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+  }
+ });
  test('adopt exact v0 without replacing the persisted journal or outbox',t=>{
   const path=fixture(t);
   const initialStore=new ControlStore(path,handlers);
