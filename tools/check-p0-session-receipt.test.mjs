@@ -172,3 +172,28 @@ test('every required row refuses noncanonical shapes and extra fields',()=>{
   assert.equal(check(valid).allRowsReportedPass,true,name);
  }
 });
+
+test('every required evidence object refuses invalid shapes and extra own keys',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL']){
+  for(const variant of ['null','array','string','extra','proto','ref-array']){
+   const [r,row]=receiptWithRow(name);
+   row.status=status;
+   const item=row.evidence[0];
+   switch(variant){
+    case 'null':row.evidence[0]=null;break;
+    case 'array':row.evidence[0]=[];break;
+    case 'string':row.evidence[0]=item.ref;break;
+    case 'extra':item.extra=true;break;
+    case 'proto':Object.defineProperty(item,'__proto__',{value:{ref:item.ref},enumerable:true});break;
+    case 'ref-array':item.ref=[item.ref];break;
+   }
+   const result=check(r);
+   assert.equal(result.consistent,false,name+': '+status+' '+variant);
+   assert.equal(result.allRowsReportedPass,false);
+   assert.ok(result.errors.some(e=>e===name+': invalid evidence fields'));
+  }
+  const [r,row]=receiptWithRow(name);row.status=status;
+  assert.equal(check(r).consistent,true);
+  assert.equal(check(r).allRowsReportedPass,status==='PASS');
+ }
+});
