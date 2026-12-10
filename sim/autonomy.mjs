@@ -3,11 +3,11 @@ import {isProxy} from 'node:util/types';
 function localState(){return {node:"n1",globalAvailable:false,localAvailable:true,storageAvailable:true,policyFresh:true,bootGuardValid:true,workspaces:[{id:"vm1",owner:"n1",epoch:1,mode:"pinned",running:true,transferPending:false,exclusiveLocalStorage:true},{id:"vm2",owner:"n1",epoch:2,mode:"movable",running:true,transferPending:false,exclusiveLocalStorage:true}],journal:[]}}
 
 function isRecordList(items){
- if(!Array.isArray(items))return false;
+ if(isProxy(items)||!Array.isArray(items))return false;
  for(let i=0;i<items.length;i++){
   if(!Object.hasOwn(items,i))return false;
   const item=items[i];
-  if(item===null||typeof item!=="object"||Array.isArray(item))return false;
+  if(item===null||typeof item!=="object"||isProxy(item)||Array.isArray(item))return false;
  }
  return true;
 }
@@ -46,9 +46,16 @@ function localAction(s,req){
   if(w.mode!=="pinned"&&s.globalAvailable!==true)return no("movable_requires_authority");
   if(w.mode!=="pinned"&&req.currentOwnerGrant!==true)return no("owner_grant_required");
  }
- if(req.action==="stop")w.running=false;
- if(req.action==="start"||req.action==="restart")w.running=true;
- s.journal.push({id:req.operationId,vm:w.id,epoch:w.epoch,action:req.action});
+ // Preflight both writes before changing either mutable record.
+ const writesRunning=req.action!=="inspect";
+ const running=Object.getOwnPropertyDescriptor(w,"running");
+ const journal=s.journal;
+ if(!Object.isExtensible(journal)||!Object.getOwnPropertyDescriptor(journal,"length").writable||
+    journal.length===0xffffffff||
+    (writesRunning&&(!running||!Object.hasOwn(running,"value")||!running.writable)))return no("invalid_local_state");
+ // Ordinary arrays/records only: bypass inherited index setters and custom push.
+ Object.defineProperty(journal,journal.length,{value:{id:req.operationId,vm:w.id,epoch:w.epoch,action:req.action},writable:true,enumerable:true,configurable:true});
+ if(writesRunning)Object.defineProperty(w,"running",{value:req.action!=="stop"});
  return {ok:true,replayed:false};
 }
 
@@ -199,6 +206,28 @@ function runAutonomyTests(){
  const revoked=Proxy.revocable(movable,{});revoked.revoke();
  check("revoked proxy request refused",!localAction(proxyState,revoked.proxy).ok&&JSON.stringify(proxyState)===proxyBefore);
  check("valid request after proxy refusal",localAction(proxyState,movable).ok&&proxyState.journal.length===1);
+
+ // Failed journal append or a readonly running slot must not partially apply.
+ for(const action of ["inspect","stop","start","restart"]){
+  for(const lock of [Object.freeze,Object.seal,Object.preventExtensions,a=>Object.defineProperty(a,"length",{writable:false})]){
+   const state=localState();state.workspaces[0].running=action==="stop";
+   lock(state.journal);
+   const before=JSON.stringify(state),res=localAction(state,{...r,action});
+   check("unwritable journal refuses before mutation / "+action,!res.ok&&res.reason==="invalid_local_state"&&JSON.stringify(state)===before);
+   state.journal=[];
+   check("retry with writable journal / "+action,localAction(state,{...r,action}).ok&&state.journal.length===1);
+   Object.freeze(state.journal);
+   check("readonly journal replay / "+action,localAction(state,{...r,action}).replayed===true&&state.journal.length===1);
+  }
+  if(action!=="inspect"){
+   const state=localState();state.workspaces[0].running=action==="stop";
+   Object.defineProperty(state.workspaces[0],"running",{writable:false});
+   const before=JSON.stringify(state),res=localAction(state,{...r,action});
+   check("readonly running refuses without receipt / "+action,!res.ok&&res.reason==="invalid_local_state"&&JSON.stringify(state)===before);
+   Object.defineProperty(state.workspaces[0],"running",{writable:true});
+   check("retry writable running / "+action,localAction(state,{...r,action}).ok&&state.journal.length===1);
+  }
+ }
  return tests;
 }
 
