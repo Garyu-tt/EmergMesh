@@ -32,6 +32,23 @@ test('rejects failed, incomplete, duplicated, reordered or wrong-runtime evidenc
  }
 });
 
+
+test('passed stages reject contradictory known diagnostics but permit older v1 reports',()=>{
+ for(const [key,values] of [
+  ['failureKind',['timeout','exit','launch','signal',null]],
+  ['durationMs',[-1,0.5,'1',null,Number.MAX_SAFE_INTEGER+1]],
+  ['timeoutMs',[0,-1,0.5,'60000',null,Number.MAX_SAFE_INTEGER+1]],
+ ]) for(const value of values){
+  const r=record();r.stages[3][key]=value;
+  assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+ }
+ const r=record();
+ r.stages[0].durationMs=0;
+ r.stages[0].timeoutMs=1;
+ r.stages[0].futureDiagnostic={note:'accepted'};
+ assert.equal(checkReport(r,pin).passedStages,7);
+});
+
 test('CLI refuses malformed, oversized, non-report, or missing files without writing them',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-report-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
