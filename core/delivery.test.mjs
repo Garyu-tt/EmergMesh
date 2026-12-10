@@ -89,3 +89,32 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),completed);
 });
+
+test('falsy thrown verifier values propagate unchanged in both delivery phases',t=>{
+ const db=fixture(t),consumer='worker';
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const pending=snapshot();
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const failure of [undefined,null,false,0,-0,0n,NaN,'']){
+   let caught=false,actual,calls=0;
+   try{finishDelivery(db,()=>{calls++;throw failure},event,consumer,digest)}
+   catch(e){caught=true;actual=e}
+   assert.equal(caught,true,'a thrown value must not become a return value');
+   assert.ok(Object.is(actual,failure),'the original thrown value must survive rollback');
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   // A new transaction proves the failed one was closed, even for throw undefined.
+   db.exec('BEGIN IMMEDIATE');
+   db.exec('ROLLBACK');
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+  const expected=structuredClone(pending);
+  expected.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+  expected.outbox.find(row=>row.id===event.id).delivered=1;
+  assert.deepEqual(structuredClone(snapshot()),expected);
+ }
+});
