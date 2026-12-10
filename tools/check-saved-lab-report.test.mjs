@@ -471,3 +471,32 @@ test('revoked proxies fail with contextual evidence diagnostics at every boundar
   assert.equal(checkReport(record(),pin).passedStages,7);
  }
 });
+
+test('CLI reads one byte beyond the observed evidence size and refuses growth',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-proportional-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()), padded=valid+' '.repeat(16_384-Buffer.byteLength(valid));
+ for(const [target,good] of [[file,valid],[file,JSON.stringify({...record(),futureDiagnostic:'é😀'})],[file,padded],[side,'0\r\n']]){
+  writeFileSync(file,valid);writeFileSync(side,'0\n');writeFileSync(target,good);
+  const run=grow=>{
+   writeFileSync(preload,[
+    "const fs=require('node:fs'),assert=require('node:assert/strict');",
+    "const open=fs.openSync,read=fs.readSync;let watched,first=true;",
+    "const target="+JSON.stringify(target)+",grow="+JSON.stringify(grow)+";",
+    "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+    "fs.readSync=(fd,buffer,offset,length,position)=>{if(fd===watched&&first){first=false;assert.equal(length,fs.fstatSync(fd).size+1);if(grow)fs.appendFileSync(target,' ');}return read(fd,buffer,offset,length,position);};",
+    "require('node:module').syncBuiltinESMExports();",
+   ].join('\n'));
+   return spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  };
+  const ok=run(false);assert.ifError(ok.error);assert.equal(ok.status,0,ok.stderr);
+  assert.deepEqual(JSON.parse(ok.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  const bad=run(true);assert.ifError(bad.error);assert.equal(bad.status,1,bad.stderr);
+  assert.equal(bad.stdout,'');assert.match(bad.stderr,/evidence file changed|evidence file exceeds/);
+  assert.equal(readFileSync(target,'utf8'),good+' ');
+  writeFileSync(target,good);
+  const retry=run(false);assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(retry.stdout,ok.stdout);
+ }
+});
