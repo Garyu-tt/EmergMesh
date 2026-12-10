@@ -240,3 +240,21 @@ test('combines normalized file URLs and drive refusal with quoted and template l
   for(const spec of ['node:fs','./helper.mjs']){const result=check(spec);assert.equal(result.status,0,result.stderr)}
  }
 });
+
+test('checks literal absolute CommonJS paths as well as URL interpretations',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.cjs','module.exports=7');f.source('sim/model.cjs','module.exports=42');
+ for(const marker of ['#','?'])for(const quote of ["'",String.fromCharCode(96)]){
+  f.dir('core/safe'+marker+'x');
+  for(const [suffix,expected] of [['../../sim/model.cjs',42],['../helper.cjs',7]]){
+   const spec=f.root+'/core/safe'+marker+'x/'+suffix;
+   f.source('core/store.cjs','console.log(require /*gap*/ ('+quote+spec+quote+'));');
+   const actual=spawnSync(process.execPath,[join(f.root,'core','store.cjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   assert.equal(actual.stdout.trim(),String(expected));
+   const result=f.run();
+   if(expected===42)rejected(result,/Forbidden production dependencies/);
+   else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
