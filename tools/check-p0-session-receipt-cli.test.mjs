@@ -119,3 +119,16 @@ test('stdin byte limit is inclusive for structurally valid receipts',()=>{
   if(status===1)assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
  }
 });
+
+test('stdin byte budget precedes semantic validation for multibyte receipts',()=>{
+ for(const char of ['\u00e9','\u20ac','\u{1f600}'])for(const bytes of [65535,65536,65537]){
+  const receipt=make();receipt.operator='';
+  const remaining=bytes-Buffer.byteLength(JSON.stringify(receipt));
+  const width=Buffer.byteLength(char);
+  receipt.operator=char.repeat(Math.floor(remaining/width))+'x'.repeat(remaining%width);
+  const json=JSON.stringify(receipt);
+  assert.equal(Buffer.byteLength(json),bytes);assert.ok(json.length<65536);
+  const result=expect(json,1,false,false);
+  assert.deepEqual(result.errors,bytes>65536?['unreadable, invalid UTF-8 or oversized receipt']:['invalid operator']);
+ }
+});
