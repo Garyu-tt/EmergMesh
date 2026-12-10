@@ -256,3 +256,31 @@ test('out-of-scope SIP requires an exact decision without evidence or coercion',
  r.sip.scopeApprovalRef='synthetic-scope';
  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: missing explicit scope decision']});
 });
+
+test('every required row refuses malformed evidence records and unexpected fields',()=>{
+ for(const name of rowNames){
+  for(const status of ['PASS','FAIL']){
+   for(const variant of ['null','array','string','number','extra','proto','ref-array']){
+    const [r,row]=receiptWithRow(name);
+    row.status=status;
+    const item=row.evidence[0];
+    switch(variant){
+     case 'null':row.evidence[0]=null;break;
+     case 'array':row.evidence[0]=[item];break;
+     case 'string':row.evidence[0]='evidence';break;
+     case 'number':row.evidence[0]=1;break;
+     case 'extra':item.extra=true;break;
+     case 'proto':Object.defineProperty(item,'__proto__',{value:'unexpected',enumerable:true});break;
+     case 'ref-array':item.ref=[item.ref];break;
+    }
+    const result=check(r);
+    assert.equal(result.consistent,false,name+': '+status+' '+variant);
+    assert.equal(result.allRowsReportedPass,false);
+    assert.ok(result.errors.includes(name+': invalid evidence fields'));
+   }
+   const [r,row]=receiptWithRow(name);
+   row.status=status;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
