@@ -270,3 +270,22 @@ fs.readSync=function(fd,buffer,offset,length,position){
   check(json.replace('operator-1','operator\uFEFF-1'),1,['invalid operator']);
  }
 });
+
+test('unexpected arguments reject before any stdin read',()=>{
+ const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;
+fs.readSync=function(fd,...args){
+ if(fd===0){process.stderr.write('UNEXPECTED-STDIN-READ\\n');throw Error('unexpected stdin read');}
+ return read.call(this,fd,...args);
+};syncBuiltinESMExports();`;
+ for(const args of [[''],['--help'],['PRIVATE-SYNTHETIC-ARG','other']]){
+  const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli,...args],{input:Buffer.from([0xff]),encoding:'utf8',timeout:5000});
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,64);
+  assert.equal(p.stdout,'');assert.equal(p.stderr,'Usage: node tools/check-p0-session-receipt-cli.mjs < receipt.json\n');
+ }
+ // Positive instrumentation control: without arguments the read must be attempted.
+ const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input:Buffer.from([0xff]),encoding:'utf8',timeout:5000});
+ assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,1);
+ assert.equal(p.stderr,'UNEXPECTED-STDIN-READ\n');
+ assert.equal(p.stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
+});
