@@ -356,3 +356,30 @@ test('FAIL evidence obeys the same count and final-reference boundaries as PASS'
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
  }
 });
+
+test('receipt failure aggregation is deterministic and isolated between invocations',()=>{
+ const [r]=receiptWithRow('SIP');
+ r.rows.F.evidence[0].ref='shared';
+ r.rows.T.evidence[0].ref='shared';
+ r.rows.T.evidence[0].observedAt=r.end;
+ r.rows.M.evidence[0].candidate='b'.repeat(40);
+ r.rows.G.status='NOT RUN';
+ r.rows.Recovery.evidence=[];
+ r.sip.evidence[0].workspace='wrong-workspace';
+ const expected={consistent:false,allRowsReportedPass:false,errors:[
+  'T: conflicting observation time for evidence ref',
+  'M: mismatched candidate',
+  'G: unexpected evidence',
+  'Recovery: missing evidence',
+  'SIP: mismatched workspace'
+ ]};
+ for(const order of [Object.keys(r.rows),Object.keys(r.rows).reverse()]){
+  r.rows=Object.fromEntries(order.map(k=>[k,r.rows[k]]));
+  assert.deepEqual(check(r),expected);
+  const [valid]=receiptWithRow('SIP');
+  valid.rows.F.evidence[0].ref='shared';
+  valid.rows.F.evidence[0].observedAt=valid.end;
+  assert.deepEqual(check(valid),{consistent:true,allRowsReportedPass:true,errors:[]});
+  assert.deepEqual(check(r),expected);
+ }
+});
