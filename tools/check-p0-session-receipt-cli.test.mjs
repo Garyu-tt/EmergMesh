@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {readFileSync} from 'node:fs';
 const cli=fileURLToPath(new URL('./check-p0-session-receipt-cli.mjs',import.meta.url));
 const make=()=>{
  const candidate='a'.repeat(40),environment='synthetic-lab',workspace='ws-1',session='run-1';
@@ -289,4 +290,21 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
   }
   expect(json,2,true,false);
  }
+});
+
+test('operator example is a conservative NOT RUN receipt, never a pass',()=>{
+ const input=readFileSync(new URL('../examples/pilot-session-not-run.json',import.meta.url));
+ const receipt=JSON.parse(input);
+ assert.equal(receipt.candidate,'0'.repeat(40));
+ assert.equal(receipt.sip.required,true);
+ for(const gate of ['F','T','M','G','Recovery','SIP']){
+  const row=gate==='SIP'?receipt.sip:receipt.rows[gate];
+  assert.equal(row.status,'NOT RUN',gate);
+  assert.deepEqual(row.evidence,[],gate);
+  const edited=structuredClone(receipt);
+  (gate==='SIP'?edited.sip:edited.rows[gate]).status='PASS';
+  assert.deepEqual(expect(JSON.stringify(edited),1,false,false).errors,[gate+': missing evidence']);
+ }
+ assert.deepEqual(expect(input,2,true,false).errors,[]);
+ assert.deepEqual(expect(Buffer.concat([input,Buffer.from('\n')]),1,false,false).errors,['receipt must be compact JSON.stringify output']);
 });
