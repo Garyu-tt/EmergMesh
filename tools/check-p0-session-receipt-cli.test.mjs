@@ -172,3 +172,21 @@ fs.readSync=function(fd,buffer,offset,length,position){
   assert.equal(p.stdout,JSON.stringify({consistent:ok,allRowsReportedPass:ok,errors:ok?[]:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
  }
 });
+
+test('stdin byte cap and split UTF-8 survive short reads',()=>{
+ const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ return read.call(this,fd,buffer,offset,Math.min(length,7),position);
+};syncBuiltinESMExports();`;
+ const overhead=Buffer.byteLength(JSON.stringify({x:''}));
+ for(const glyph of ['é','€','😀'])for(const bytes of [65535,65536,65537]){
+  const width=Buffer.byteLength(glyph),payload=bytes-overhead;
+  const input=JSON.stringify({x:glyph.repeat(Math.floor(payload/width))+'a'.repeat(payload%width)});
+  assert.equal(Buffer.byteLength(input),bytes);
+  const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,1);assert.equal(p.stderr,'');
+  assert.equal(p.stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:[bytes>65536?'unreadable, invalid UTF-8 or oversized receipt':'invalid receipt fields']})+'\n');
+ }
+});
