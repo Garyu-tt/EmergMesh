@@ -1,0 +1,398 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {checkSessionReceipt} from './check-p0-session-receipt.mjs';
+const make=()=>{
+ const candidate='a'.repeat(40),environment='synthetic-lab',workspace='ws-1',session='run-1';
+ const start='2026-01-01T00:00:00.000Z',end='2026-01-01T00:01:00.000Z';
+ const rows=Object.fromEntries(['F','T','M','G','Recovery'].map(g=>[g,{status:'PASS',evidence:[{ref:'synthetic-'+g,candidate,environment,workspace,session,observedAt:start}]}]));
+ return {schemaVersion:1,candidate,environment,workspace,session,start,end,authorizationRef:'synthetic-auth',operator:'operator-1',reviewer:'reviewer-2',rows,sip:{required:false,status:'OUT OF SCOPE',scopeApprovalRef:'synthetic-scope'}};
+};
+const check=r=>checkSessionReceipt(JSON.stringify(r));
+test('a structurally complete synthetic receipt reports all rows PASS, not authorization',()=>assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]}));
+test('a missing or failed gate cannot report all rows PASS',()=>{
+ for(const status of ['FAIL','NOT RUN']){const r=make();r.rows.G={status,evidence:[]};assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});}
+});
+test('each gate requires evidence and an exact identity and time binding',()=>{
+ for(const gate of ['F','T','M','G','Recovery']){
+  const empty=make();empty.rows[gate].evidence=[];assert.equal(check(empty).consistent,false);
+  for(const key of ['candidate','environment','workspace','session','observedAt']){const r=make();r.rows[gate].evidence[0][key]='wrong';assert.equal(check(r).consistent,false,gate+': '+key);}
+ }
+});
+test('reject malformed UTC interval, extra/missing gate, same reviewer, optional whole row',()=>{
+ for(const change of [r=>r.start=r.end,r=>r.start='2026-02-30T00:00:00.000Z',r=>delete r.rows.F,r=>r.rows.Other=r.rows.F,r=>r.reviewer=r.operator,r=>r.rows.M.status='OUT OF SCOPE',r=>r.rows.F.status='NOT RUN',r=>r.candidate='a',r=>r.authorizationRef='']){const r=make();change(r);assert.equal(check(r).consistent,false);}
+});
+test('SIP may be omitted only by explicit scope decision; if required, it must report PASS',()=>{
+ const r=make();delete r.sip.scopeApprovalRef;assert.equal(check(r).consistent,false);
+ r.sip={required:true,status:'NOT RUN',evidence:[]};assert.equal(check(r).allRowsReportedPass,false);
+ r.sip.status='PASS';assert.equal(check(r).consistent,false);
+ r.sip.evidence=r.rows.M.evidence;assert.equal(check(r).allRowsReportedPass,true);
+});
+test('malformed or oversized text never passes',()=>{for(const json of [null,{},'null','{',' '.repeat(65537),'['.repeat(15000)+'0'+']'.repeat(15000)])assert.equal(checkSessionReceipt(json).consistent,false);});
+test('ambiguous duplicate fields and noncanonical text fail closed',()=>{
+ const json=JSON.stringify(make());assert.equal(checkSessionReceipt(json.replace('"schemaVersion":1','"schemaVersion":2,"schemaVersion":1')).consistent,false);
+ assert.equal(checkSessionReceipt(' '+json).consistent,false);
+});
+
+test('a shared evidence reference must describe the same observation time',()=>{
+ const gates=['F','T','M','G','Recovery'];
+ for(const first of gates)for(const second of gates){
+  const r=make();
+  const shared={...r.rows[first].evidence[0]};
+  r.rows[second].evidence.push(shared);
+  assert.equal(check(r).allRowsReportedPass,true);
+  shared.observedAt=r.end;
+  const bad=check(r);
+  assert.equal(bad.consistent,false);
+  assert.equal(bad.allRowsReportedPass,false);
+  assert.ok(bad.errors.some(x=>x.includes('conflicting observation time')));
+ }
+ for(const gate of gates){
+  const r=make();
+  r.sip={required:true,status:'PASS',evidence:[{...r.rows[gate].evidence[0]}]};
+  assert.equal(check(r).allRowsReportedPass,true);
+  r.sip.evidence[0].observedAt=r.end;
+  assert.equal(check(r).consistent,false);
+  assert.equal(check(r).allRowsReportedPass,false);
+ }
+ const distinct=make();
+ distinct.rows.T.evidence.push({...distinct.rows.T.evidence[0],ref:'synthetic-T-after',observedAt:distinct.end});
+ assert.equal(check(distinct).allRowsReportedPass,true);
+});
+
+
+// Treat required SIP like each ordinary gate, including exact time and count bounds.
+const rowNames=['F','T','M','G','Recovery','SIP'];
+function receiptWithRow(name){
+ const r=make();
+ if(name==='SIP')r.sip={required:true,status:'PASS',evidence:[{...r.rows.M.evidence[0],ref:'synthetic-SIP'}]};
+ return [r,name==='SIP'?r.sip:r.rows[name]];
+}
+test('every required gate accepts both UTC endpoints and rejects a valid timestamp one millisecond outside',()=>{
+ for(const name of rowNames){
+  for(const [delta,expected] of [[-1,false],[0,true],[1,true],[59999,true],[60000,true],[60001,false]]){
+   const [r,row]=receiptWithRow(name);
+   row.evidence[0].observedAt=new Date(Date.parse(r.start)+delta).toISOString();
+   const result=check(r);
+   assert.equal(result.consistent,expected,name+': '+delta);
+   assert.equal(result.allRowsReportedPass,expected,name+': '+delta);
+  }
+ }
+});
+test('every required gate accepts 32 evidence entries and rejects 33 or an invalid final entry',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name),item=row.evidence[0];
+  row.evidence=Array.from({length:32},(_,i)=>({...item,ref:'synthetic-ref-'+i}));
+  assert.equal(check(r).allRowsReportedPass,true,name);
+  row.evidence.push({...item,ref:'synthetic-ref-32'});
+  assert.equal(check(r).consistent,false,name);
+  row.evidence.pop();
+  row.evidence[31].session='another-session';
+  assert.equal(check(r).consistent,false,name);
+ }
+});
+test('FAIL and NOT RUN in any required gate never report complete success',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name);
+  row.status='FAIL';
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+  row.status='NOT RUN';
+  assert.equal(check(r).consistent,false,name);
+  row.evidence=[];
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+ }
+});
+
+
+test('compact receipt budget accepts exactly 65536 ASCII characters and rejects 65537',()=>{
+ const [r]=receiptWithRow('SIP');
+ r.environment='e'.repeat(128);
+ const rows=[...Object.values(r.rows),r.sip];
+ for(const row of rows){
+  const item={...row.evidence[0],environment:r.environment};
+  row.evidence=Array.from({length:32},()=>({...item,ref:'r'}));
+ }
+ let budget=65536-JSON.stringify(r).length;
+ assert.ok(budget>=0);
+ for(const row of rows)for(const item of row.evidence){
+  const n=Math.min(budget,126);
+  item.ref+='x'.repeat(n);budget-=n;
+ }
+ assert.equal(budget,0);
+ const json=JSON.stringify(r);
+ assert.equal(json.length,65536);
+ assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+ r.sip.evidence[31].ref+='x';
+ const oversized=JSON.stringify(r);
+ assert.equal(oversized.length,65537);
+ assert.deepEqual(checkSessionReceipt(oversized),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']});
+});
+
+test('failed rows still require every evidence field and exact session binding',()=>{
+ for(const name of rowNames){
+  for(const status of ['PASS','FAIL']){
+   for(const key of ['ref','candidate','environment','workspace','session','observedAt']){
+    for(const kind of ['missing','wrong']){
+     const [r,row]=receiptWithRow(name);
+     row.status=status;
+     if(kind==='missing')delete row.evidence[0][key];
+     else row.evidence[0][key]=key==='ref'?'invalid ref':key==='observedAt'?'2026-01-01T00:01:00.001Z':'different';
+     const result=check(r);
+     assert.equal(result.consistent,false,name+': '+status+' '+key+' '+kind);
+     assert.equal(result.allRowsReportedPass,false);
+     assert.ok(result.errors.some(e=>e.startsWith(name+':')));
+    }
+   }
+  }
+ }
+});
+
+test('every required row refuses noncanonical shapes and extra fields',()=>{
+ for(const name of rowNames){
+  for(const variant of ['null','array','string','missing-status','missing-evidence','extra','proto','status-array','evidence-object']){
+   const [r,row]=receiptWithRow(name);
+   let replacement=row;
+   switch(variant){
+    case 'null':replacement=null;break;
+    case 'array':replacement=[];break;
+    case 'string':replacement='PASS';break;
+    case 'missing-status':delete row.status;break;
+    case 'missing-evidence':delete row.evidence;break;
+    case 'extra':row.extra=true;break;
+    case 'proto':Object.defineProperty(row,'__proto__',{value:{status:'PASS'},enumerable:true});break;
+    case 'status-array':row.status=['PASS'];break;
+    case 'evidence-object':row.evidence={0:row.evidence[0],length:1};break;
+   }
+   if(name==='SIP')r.sip=replacement;else r.rows[name]=replacement;
+   const result=check(r);
+   assert.equal(result.consistent,false,name+': '+variant);
+   assert.equal(result.allRowsReportedPass,false);
+   assert.ok(result.errors.some(e=>e.startsWith(name+':')));
+  }
+  const [valid]=receiptWithRow(name);
+  assert.equal(check(valid).allRowsReportedPass,true,name);
+ }
+});
+
+
+test('receipt envelope requires exact fields and canonical candidate and version',()=>{
+ const invalidEnvelope=r=>{
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt fields']});
+ };
+ const original=make();
+ for(const key of Object.keys(original)){
+  const r=make();delete r[key];invalidEnvelope(r);
+ }
+ for(const key of ['extra','constructor','__proto__']){
+  const r=make();
+  Object.defineProperty(r,key,{value:'unexpected',enumerable:true});
+  invalidEnvelope(r);
+ }
+ for(const r of [null,[],true,1,'receipt'])invalidEnvelope(r);
+ for(const version of [0,2,'1',true,null,[],{}]){
+  const r=make();r.schemaVersion=version;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid version or candidate']});
+ }
+ for(const candidate of ['','a'.repeat(39),'a'.repeat(41),'A'.repeat(40),'g'.repeat(40),'a'.repeat(39)+'\n',null,1,true,[],{}]){
+  const r=make();r.candidate=candidate;
+  for(const row of Object.values(r.rows))for(const item of row.evidence)item.candidate=candidate;
+  assert.equal(check(r).consistent,false);
+  assert.equal(check(r).allRowsReportedPass,false);
+  assert.ok(check(r).errors.includes('invalid version or candidate'));
+ }
+ for(const candidate of ['0'.repeat(39)+'1','0123456789abcdef'.repeat(2)+'01234567','f'.repeat(40)]){
+  const r=make();r.candidate=candidate;
+  for(const row of Object.values(r.rows))for(const item of row.evidence)item.candidate=candidate;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
+
+test('UTC timestamps require canonical calendar dates and millisecond precision',()=>{
+ const invalid=['2026-02-29T00:00:00.000Z','2026-01-01T00:00:00Z','2026-01-01T00:00:00.00Z','2026-01-01T00:00:00.000+00:00','2026-01-01t00:00:00.000z','2025-12-31T24:00:00.000Z','2026-01-01T00:00:60.000Z','2026-01-01T00:00:00.000Z\n',null,0];
+ for(const value of invalid){
+  for(const key of ['start','end']){
+   const r=make();r[key]=value;
+   const result=check(r);
+   assert.equal(result.consistent,false,key);
+   assert.equal(result.allRowsReportedPass,false,key);
+   assert.ok(result.errors.includes('invalid UTC interval'),key);
+  }
+  for(const name of rowNames){
+   const [r,row]=receiptWithRow(name);
+   // Wide valid interval prevents an out-of-range date from masking a format defect.
+   r.start='2025-12-30T00:00:00.000Z';r.end='2026-03-01T00:00:00.000Z';
+   row.evidence[0].observedAt=value;
+   const result=check(r);
+   assert.equal(result.consistent,false,name);
+   assert.equal(result.allRowsReportedPass,false,name);
+   assert.ok(result.errors.includes(name+': observation outside session'),name);
+  }
+ }
+ const [r]=receiptWithRow('SIP');
+ r.start='2024-02-29T00:00:00.000Z';r.end='2024-03-01T00:00:00.000Z';
+ for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=r.start;
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+});
+
+test('out-of-scope SIP requires an exact decision without evidence or coercion',()=>{
+ const variants=[
+  s=>delete s.required,s=>delete s.status,s=>delete s.scopeApprovalRef,
+  s=>s.required=0,s=>s.required='false',s=>s.required=null,s=>s.required=true,
+  s=>s.status='PASS',s=>s.status='FAIL',s=>s.status='NOT RUN',s=>s.status=['OUT OF SCOPE'],
+  s=>s.evidence=[],s=>s.extra=true,
+  s=>Object.defineProperty(s,'__proto__',{value:{required:false},enumerable:true})
+ ];
+ for(const change of variants){
+  const r=make();change(r.sip);
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: missing explicit scope decision']});
+ }
+ for(const value of [null,false,[],{},'OUT OF SCOPE']){
+  const r=make();r.sip=value;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: missing explicit scope decision']});
+ }
+ const r=make();
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0]}]};
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ r.sip.scopeApprovalRef='synthetic-scope';
+ assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: missing explicit scope decision']});
+});
+
+test('every required row refuses malformed evidence records and unexpected fields',()=>{
+ for(const name of rowNames){
+  for(const status of ['PASS','FAIL']){
+   for(const variant of ['null','array','string','number','extra','proto','ref-array']){
+    const [r,row]=receiptWithRow(name);
+    row.status=status;
+    const item=row.evidence[0];
+    switch(variant){
+     case 'null':row.evidence[0]=null;break;
+     case 'array':row.evidence[0]=[item];break;
+     case 'string':row.evidence[0]='evidence';break;
+     case 'number':row.evidence[0]=1;break;
+     case 'extra':item.extra=true;break;
+     case 'proto':Object.defineProperty(item,'__proto__',{value:'unexpected',enumerable:true});break;
+     case 'ref-array':item.ref=[item.ref];break;
+    }
+    const result=check(r);
+    assert.equal(result.consistent,false,name+': '+status+' '+variant);
+    assert.equal(result.allRowsReportedPass,false);
+    assert.ok(result.errors.includes(name+': invalid evidence fields'));
+   }
+   const [r,row]=receiptWithRow(name);
+   row.status=status;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
+
+test('receipt identifiers are bounded ASCII tokens without implicit coercion',()=>{
+ const fields=['environment','workspace','session','authorizationRef','operator','reviewer'];
+ const binding=['environment','workspace','session'];
+ const setField=(r,key,value)=>{
+  r[key]=value;
+  if(binding.includes(key))for(const row of Object.values(r.rows))for(const item of row.evidence)item[key]=value;
+ };
+ const invalid=['','a'.repeat(129),'-first','.first','_first','a b','a\n','a\r','a\0','é','a/b',null,1,true,[],{}];
+ for(const key of fields){
+  for(const value of ['a','A0._-','z'.repeat(128)]){
+   const r=make();setField(r,key,value);assert.equal(check(r).allRowsReportedPass,true,key);
+  }
+  for(const value of invalid){
+   const r=make();setField(r,key,value);const result=check(r);
+   assert.equal(result.consistent,false,key);
+   assert.equal(result.allRowsReportedPass,false,key);
+  }
+ }
+ for(const value of invalid){
+  const r=make();r.rows.F.evidence[0].ref=value;
+  assert.equal(check(r).consistent,false);
+  r.rows.F.evidence[0].ref='synthetic-F';r.sip.scopeApprovalRef=value;
+  assert.equal(check(r).consistent,false);
+ }
+ for(const value of ['a','A0._-','z'.repeat(128)]){
+  const r=make();r.rows.F.evidence[0].ref=value;r.sip.scopeApprovalRef=value;
+  assert.equal(check(r).allRowsReportedPass,true);
+ }
+});
+
+test('shared references must remain consistent even when either row reports FAIL',()=>{
+ for(const first of rowNames)for(const second of rowNames){
+  if(first===second)continue;
+  for(const firstStatus of ['PASS','FAIL'])for(const secondStatus of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const a=first==='SIP'?r.sip:r.rows[first],b=second==='SIP'?r.sip:r.rows[second];
+   a.status=firstStatus;b.status=secondStatus;
+   a.evidence[0].ref='constructor';
+   b.evidence[0]={...a.evidence[0]};
+   const allPass=firstStatus==='PASS'&&secondStatus==='PASS';
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:allPass,errors:[]});
+   b.evidence[0].observedAt=r.end;
+   const bad=check(r);
+   assert.equal(bad.consistent,false);
+   assert.equal(bad.allRowsReportedPass,false);
+   assert.ok(bad.errors.some(x=>x.includes('conflicting observation time')));
+   // References are opaque and case-sensitive, not object property keys.
+   b.evidence[0].ref='Constructor';
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:allPass,errors:[]});
+  }
+ }
+});
+
+test('FAIL evidence obeys the same count and final-reference boundaries as PASS',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name);
+  row.status='FAIL';
+  const item=row.evidence[0];
+  row.evidence=[];
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+  row.evidence=Array.from({length:32},(_,i)=>({...item,ref:'failed-'+i}));
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+  row.evidence.push({...item,ref:'failed-32'});
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': invalid row']},name);
+  row.evidence.pop();
+  row.evidence[31]={...row.evidence[0],observedAt:r.end};
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']},name);
+  row.evidence[31].observedAt=r.start;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
+ }
+});
+
+test('independent receipt errors survive multiple failures and partial correction',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name);
+  const item=row.evidence[0];
+  const originalRef=item.ref;
+  item.ref='invalid ref';
+  r.reviewer=r.operator;
+  const other=name==='F'?'T':'F';
+  r.rows[other].evidence=[];
+  const expected=['operator and reviewer must differ',name+': invalid evidence fields',other+': missing evidence'].sort();
+  const assertErrors=errors=>{
+   const result=check(r);
+   assert.deepEqual(result,{consistent:false,allRowsReportedPass:false,errors:result.errors});
+   assert.deepEqual([...result.errors].sort(),[...errors].sort(),name);
+  };
+  assertErrors(expected);
+  item.ref=originalRef;
+  assertErrors(expected.filter(e=>e!==name+': invalid evidence fields'));
+  r.reviewer='reviewer-2';
+  assertErrors([other+': missing evidence']);
+  r.rows[other].evidence=make().rows[other].evidence;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
+ }
+});
+
+test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
+ for(const gate of rowNames)for(const status of ['PASS','FAIL']){
+  const r=make();
+  const candidate='0'.repeat(40);
+  r.candidate=candidate;
+  for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  assert.equal(check(r).consistent,true);
+  const row=gate==='SIP'?r.sip:r.rows[gate];
+  row.status=status;
+  row.evidence=[{ref:'observation',candidate,environment:r.environment,workspace:r.workspace,session:r.session,observedAt:r.start}];
+  assert.equal(check(r).consistent,false,gate+' '+status);
+ }
+});
