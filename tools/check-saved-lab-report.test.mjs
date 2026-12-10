@@ -357,3 +357,19 @@ test('CLI handles deeply nested bounded diagnostics without losing duplicate-key
   }
  }
 });
+
+
+test('direct validation refuses negative zero just like saved JSON validation',()=>{
+ const root=record();root.exitCode=-0;
+ assert.throws(()=>checkReport(root,pin),/report exit code is not zero/);
+ root.exitCode=0;
+ assert.equal(checkReport(root,pin).passedStages,7);
+ for(let i=0;i<7;i++){
+  const r=record();r.stages[i].durationMs=-0;
+  assert.throws(()=>checkReport(r,pin),/invalid stage duration/);
+  r.stages[i].durationMs=0;
+  assert.equal(checkReport(r,pin).passedStages,7);
+  r.stages[i].durationMs=Number.MAX_SAFE_INTEGER;
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+});
