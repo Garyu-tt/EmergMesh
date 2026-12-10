@@ -128,6 +128,40 @@ if(process.argv[2]==='crash-child'){
    assert.deepEqual(snapshot(),restored);assert.equal(calls,0);
   }finally{db.close()}
  });
+ for(const outcome of ['commit','rollback'])test(`schema bootstrap contention then ${outcome}`,t=>{
+  const path=fixture(t),writer=new DatabaseSync(path),peer=new DatabaseSync(path);
+  try{
+   peer.exec('PRAGMA busy_timeout=0');
+   let writerCalls=0,peerCalls=0;
+   const readHeader=()=>[peer.prepare('PRAGMA application_id').get().application_id,
+    peer.prepare('PRAGMA user_version').get().user_version];
+   const peerPayload=()=>{peerCalls++;return '{"peer":true}'};
+   const initializeWriter=()=>initializeSchema(writer,()=>{
+    writerCalls++;
+    assert.deepEqual(readHeader(),[0,0]);
+    assert.equal(peer.prepare('SELECT count(*) AS n FROM sqlite_schema').get().n,0);
+    assert.throws(()=>initializeSchema(peer,peerPayload),error=>error.errcode===5);
+    assert.equal(peerCalls,0);
+    if(outcome==='rollback')throw Error('injected bootstrap rollback');
+    return '{"writer":true}';
+   });
+   if(outcome==='rollback'){
+    assert.throws(initializeWriter,{message:'injected bootstrap rollback'});
+    assert.deepEqual(readHeader(),[0,0]);
+    assert.equal(peer.prepare('SELECT count(*) AS n FROM sqlite_schema').get().n,0);
+   }else initializeWriter();
+   assert.equal(writerCalls,1);
+   initializeSchema(peer,peerPayload);
+   assert.deepEqual(readHeader(),[CONTROL_APPLICATION_ID,CONTROL_SCHEMA_VERSION]);
+   assert.equal(peerCalls,outcome==='rollback'?1:0);
+   const state=peer.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();
+   assert.equal(state.revision,0);
+   assert.equal(state.payload,outcome==='rollback'?'{"peer":true}':'{"writer":true}');
+   assert.equal(peer.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+   assert.equal(peer.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+   initializeSchema(writer,()=>{assert.fail('must not reinitialize')});
+  }finally{peer.close();writer.close()}
+ });
  test('adopt exact v0 without replacing the persisted journal or outbox',t=>{
   const path=fixture(t);
   const initialStore=new ControlStore(path,handlers);
