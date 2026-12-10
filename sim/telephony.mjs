@@ -80,7 +80,23 @@ function health(s,id,now,maxAge=90){
  return "healthy"
 }
 
+function changeData(r){
+ if(!r||typeof r!=="object"||types.isProxy(r)||Array.isArray(r))return null;
+ const fields=["id","revision","targetVerified","secretAvailable","ownershipVerified","rollbackVerified","now"];
+ if(Reflect.ownKeys(r).length!==fields.length)return null;
+ const record={};
+ for(const key of fields){
+  const d=Object.getOwnPropertyDescriptor(r,key);
+  if(!d||!d.enumerable||!Object.hasOwn(d,"value"))return null;
+  const value=d.value;
+  if(key==="id"?typeof value!=="string"||!value:key==="revision"?!Number.isSafeInteger(value)||value<1:key==="now"?!Number.isFinite(value):value!==true)return null;
+  record[key]=value;
+ }
+ return record;
+}
+
 function reconcile(s,id,r,auth){
+ r=changeData(r);
  const a=s.accounts.find(x=>x.id===id),o=s.observations.find(x=>x.account===id);
  if(!a||!a.enabled||!r||!r.id||ownData(auth,"verified")!==true||ownData(auth,"tenant")!==a.tenant||!hasScope(auth,"workspaces",a.workspace)||!hasScope(auth,"actions","sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
@@ -169,6 +185,28 @@ function runSipTests(){
  check("disabled account refuses current revision observation",!observe(disabled,{...o,revision:2})&&disabled.observations.length===0);
  const plainObs=createSip();addAccount(plainObs,a,auth);
  check("own null-prototype observation accepted",observe(plainObs,Object.assign(Object.create(null),o)));
+ // Apply authority and the persisted change must use one inert request snapshot.
+ let changeHooks=0;
+ const changeTrap=()=>{changeHooks++;throw Error("unexpected change request hook")};
+ const invalidChanges=[null,undefined,42,Object.assign([],r),Object.assign(()=>{},r),new Proxy(r,{get:changeTrap,ownKeys:changeTrap,getOwnPropertyDescriptor:changeTrap}),{...r,extra:1},{...r,[Symbol("extra")]:1}];
+ const revokedChange=Proxy.revocable(r,{});revokedChange.revoke();invalidChanges.push(revokedChange.proxy);
+ for(const key of Object.keys(r)){
+  const missing=Object.fromEntries(Object.entries(r).filter(([k])=>k!==key));
+  invalidChanges.push(missing,Object.assign(Object.create(r),missing),Object.defineProperty({...r},key,{get:changeTrap}),Object.defineProperty({...r},key,{enumerable:false}),{...r,[key]:null},{...r,[key]:{}},{...r,[key]:""});
+ }
+ invalidChanges.push({...r,id:42},{...r,revision:1.5},{...r,now:Infinity},{...r,now:NaN});
+ for(const [i,bad] of invalidChanges.entries()){
+  const sample=createSip();
+  if(!addAccount(sample,a,auth)||!observe(sample,o))throw Error("SIP setup failed");
+  const before=JSON.stringify(sample),rejected=reconcile(sample,a.id,bad,auth);
+  check("invalid change request "+i,!rejected.ok&&rejected.reason==="authority_or_recovery"&&JSON.stringify(sample)===before);
+  check("valid retry "+i,reconcile(sample,a.id,r,auth).ok&&sample.changes.length===1&&sample.changes[0].id===r.id);
+  check("exact replay "+i,reconcile(sample,a.id,r,auth).replayed===true&&sample.changes.length===1);
+ }
+ const inertChange=createSip();
+ if(!addAccount(inertChange,a,auth)||!observe(inertChange,o))throw Error("SIP setup failed");
+ check("null-prototype apply request accepted",reconcile(inertChange,a.id,Object.assign(Object.create(null),r),auth).ok);
+ check("no change request hooks executed",changeHooks===0);
  return tests
 }
 
