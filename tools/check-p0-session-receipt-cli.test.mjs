@@ -222,3 +222,29 @@ fs.readSync=function(fd,buffer,offset,length,position){
   assert.equal(p.stdout,JSON.stringify({consistent:ok,allRowsReportedPass:ok,errors:ok?[]:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
  }
 });
+
+test('malformed embedded UTF-8 is rejected before semantics even across single-byte reads',()=>{
+ const json=JSON.stringify(make()),parts=json.split('operator-1');
+ assert.equal(parts.length,2);
+ const prefix=Buffer.from(parts[0]),suffix=Buffer.from(parts[1]);
+ const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ return read.call(this,fd,buffer,offset,Math.min(length,1),position);
+};syncBuiltinESMExports();`;
+ for(const args of [[],['--import=data:text/javascript,'+encodeURIComponent(preload)]]){
+  const check=(input,status,errors)=>{
+   const p=spawnSync(process.execPath,[...args,cli],{input,encoding:'utf8',timeout:5000});
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);assert.equal(p.stderr,'');
+   assert.equal(p.stdout,JSON.stringify({consistent:status===0,allRowsReportedPass:status===0,errors})+'\n');
+  };
+  check(json,0,[]);
+  for(const sequence of [[0xc0,0xaf],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80],[0x80],[0xe2,0x82],[0xf0,0x9f,0x98]]){
+   const input=Buffer.concat([prefix,Buffer.from(sequence),suffix]);
+   assert.doesNotThrow(()=>JSON.parse(input.toString('utf8')));
+   check(input,1,['unreadable, invalid UTF-8 or oversized receipt']);
+  }
+  check(Buffer.concat([prefix,Buffer.from('é'),suffix]),1,['invalid operator']);
+ }
+});
