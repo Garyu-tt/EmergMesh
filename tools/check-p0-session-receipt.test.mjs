@@ -172,3 +172,29 @@ test('every required row refuses noncanonical shapes and extra fields',()=>{
   assert.equal(check(valid).allRowsReportedPass,true,name);
  }
 });
+
+test('out-of-scope SIP requires literal false and exactly the explicit scope fields',()=>{
+ const cases=[
+  r=>delete r.sip.required,r=>delete r.sip.status,r=>delete r.sip.scopeApprovalRef,
+  r=>r.sip.required=0,r=>r.sip.required=null,r=>r.sip.required='false',
+  r=>r.sip.required=[],r=>r.sip.required={},r=>r.sip.required=true,
+  r=>r.sip.status='PASS',r=>r.sip.status='FAIL',r=>r.sip.status='NOT RUN',
+  r=>r.sip.status=['OUT OF SCOPE'],r=>r.sip.evidence=[],
+  r=>r.sip.extra=true,r=>r.sip.scopeApprovalRef=null,
+  r=>r.sip.scopeApprovalRef='',r=>r.sip.scopeApprovalRef=['synthetic-scope'],
+  r=>Object.defineProperty(r.sip,'__proto__',{value:{required:false},enumerable:true})
+ ];
+ for(const change of cases){
+  const r=make();change(r);
+  const result=check(r);
+  assert.equal(result.consistent,false,String(change));
+  assert.equal(result.allRowsReportedPass,false);
+  assert.ok(result.errors.some(e=>e.startsWith('SIP:')));
+ }
+ for(const ref of ['a','a'+'.-_'.repeat(42)+'z']){
+  const r=make();r.sip.scopeApprovalRef=ref;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  r.rows.F.status='FAIL';
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+ }
+});
