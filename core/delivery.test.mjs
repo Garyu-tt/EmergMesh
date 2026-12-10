@@ -59,3 +59,27 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+for(const completed of [false,true])for(const kind of ['false','thenable','promise','conflict']){
+ if(kind==='conflict'&&!completed)continue;
+ test(`refused delivery rolls back verifier writes (${completed}/${kind})`,t=>{
+  const db=fixture(t);
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+  const before=snapshot();let calls=0;
+  const refusal=finishDelivery(db,()=>{
+   calls++;
+   db.exec("INSERT INTO delivery_receipts(id,consumer) VALUES ('second','other'); UPDATE outbox SET delivered=1 WHERE id='second'");
+   assert.notDeepEqual(snapshot(),before);
+   return kind==='false'?false:kind==='thenable'?{then(){throw Error('unexpected then')}}:kind==='promise'?Promise.resolve(true):true;
+  },event,'worker',kind==='conflict'?'b'.repeat(64):digest);
+  assert.deepEqual(refusal,{ok:false,reason:kind==='conflict'?'receipt_conflict':'unverified'});
+  assert.equal(calls,1);assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+  const after=snapshot();assert.deepEqual(after.outbox[1],before.outbox[1]);
+  assert.equal(after.receipts.length,1);assert.equal(after.receipts[0].receipt_digest,digest);
+  assert.equal(after.outbox[0].delivered,1);
+ });
+}
