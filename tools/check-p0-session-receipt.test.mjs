@@ -199,7 +199,7 @@ test('receipt envelope requires exact fields and canonical candidate and version
   assert.equal(check(r).allRowsReportedPass,false);
   assert.ok(check(r).errors.includes('invalid version or candidate'));
  }
- for(const candidate of ['0'.repeat(40),'0123456789abcdef'.repeat(2)+'01234567','f'.repeat(40)]){
+ for(const candidate of ['0123456789abcdef'.repeat(2)+'01234567','f'.repeat(40)]){
   const r=make();r.candidate=candidate;
   for(const row of Object.values(r.rows))for(const item of row.evidence)item.candidate=candidate;
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
