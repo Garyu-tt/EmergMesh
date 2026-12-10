@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const cli=fileURLToPath(new URL('./check-p0-session-receipt-cli.mjs',import.meta.url));
 const make=()=>{
@@ -288,5 +289,27 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
    assert.deepEqual(expect(alias,1,false,false).errors,['receipt must be compact JSON.stringify output']);
   }
   expect(json,2,true,false);
+ }
+});
+
+test('committed NOT RUN template cannot bind recorded outcomes to the null candidate',()=>{
+ const input=readFileSync(new URL('../examples/pilot-session-not-run.json',import.meta.url));
+ const receipt=JSON.parse(input.toString('utf8'));
+ assert.equal(receipt.candidate,'0'.repeat(40));
+ assert.deepEqual(Object.keys(receipt.rows).sort(),['F','G','M','Recovery','T']);
+ assert.deepEqual(receipt.sip,{required:true,status:'NOT RUN',evidence:[]});
+ for(const row of Object.values(receipt.rows))assert.deepEqual(row,{status:'NOT RUN',evidence:[]});
+ assert.deepEqual(expect(input,2,true,false).errors,[]);
+ for(const gate of [...Object.keys(receipt.rows),'SIP'])for(const status of ['PASS','FAIL']){
+  const changed=structuredClone(receipt);
+  const row=gate==='SIP'?changed.sip:changed.rows[gate];
+  row.status=status;
+  const missing=status==='PASS'?[gate+': missing evidence']:[];
+  assert.deepEqual(expect(JSON.stringify(changed),1,false,false).errors,[...missing,'recorded outcomes require a non-placeholder candidate']);
+  row.evidence=[{ref:'observation',candidate:changed.candidate,environment:changed.environment,workspace:changed.workspace,session:changed.session,observedAt:changed.start}];
+  assert.deepEqual(expect(JSON.stringify(changed),1,false,false).errors,['recorded outcomes require a non-placeholder candidate']);
+  changed.candidate='0'.repeat(39)+'1';
+  row.evidence[0].candidate=changed.candidate;
+  assert.deepEqual(expect(JSON.stringify(changed),2,true,false).errors,[]);
  }
 });
