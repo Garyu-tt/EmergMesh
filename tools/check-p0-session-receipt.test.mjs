@@ -232,3 +232,27 @@ test('UTC timestamps require canonical calendar dates and millisecond precision'
  for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=r.start;
  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
 });
+
+test('out-of-scope SIP requires an exact decision without evidence or coercion',()=>{
+ const variants=[
+  s=>delete s.required,s=>delete s.status,s=>delete s.scopeApprovalRef,
+  s=>s.required=0,s=>s.required='false',s=>s.required=null,s=>s.required=true,
+  s=>s.status='PASS',s=>s.status='FAIL',s=>s.status='NOT RUN',s=>s.status=['OUT OF SCOPE'],
+  s=>s.evidence=[],s=>s.extra=true,
+  s=>Object.defineProperty(s,'__proto__',{value:{required:false},enumerable:true})
+ ];
+ for(const change of variants){
+  const r=make();change(r.sip);
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: missing explicit scope decision']});
+ }
+ for(const value of [null,false,[],{},'OUT OF SCOPE']){
+  const r=make();r.sip=value;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: missing explicit scope decision']});
+ }
+ const r=make();
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0]}]};
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ r.sip.scopeApprovalRef='synthetic-scope';
+ assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: missing explicit scope decision']});
+});
