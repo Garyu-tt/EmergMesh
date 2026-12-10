@@ -396,3 +396,19 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('direct receipt preflight enforces the UTF-8 byte cap before parsing',()=>{
+ const overhead=Buffer.byteLength(JSON.stringify({x:''}));
+ for(const glyph of ['a','é','€','😀'])for(const bytes of [65535,65536,65537]){
+  const width=Buffer.byteLength(glyph),payload=bytes-overhead;
+  const json=JSON.stringify({x:glyph.repeat(Math.floor(payload/width))+'a'.repeat(payload%width)});
+  assert.equal(Buffer.byteLength(json),bytes);
+  assert.deepEqual(checkSessionReceipt(json),{consistent:false,allRowsReportedPass:false,
+   errors:[bytes>65536?'invalid receipt input':'invalid receipt fields']},`${glyph} ${bytes}`);
+ }
+ // The oversized input must be rejected even if it is also malformed JSON.
+ const malformed='"'+'😀'.repeat(16384);
+ assert.equal(malformed.length,32769);
+ assert.equal(Buffer.byteLength(malformed),65537);
+ assert.deepEqual(checkSessionReceipt(malformed),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']});
+});
