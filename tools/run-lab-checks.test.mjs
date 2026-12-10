@@ -462,3 +462,24 @@ test('bidirectional formatting controls are escaped in stage diagnostics',()=>{
  assert.equal(errors[0],'FAILED: architecture (שלום العربية)');
  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
 });
+
+test('escaped diagnostics distinguish literal escape text from controls',()=>{
+ for(let index=0;index<7;index++)for(const cp of [0,10,27,0x85,0x2028,0x202e,0x2069])for(const kind of ['launch','timeout','signal']){
+  const token='\\u'+cp.toString(16).padStart(4,'0');
+  const messages=[];
+  for(const detail of [String.fromCodePoint(cp),token]){
+   const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),kind==='timeout'?{code:'ETIMEDOUT'}:{})};
+   let calls=0;const reports=[],errors=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.equal(errors.length,1);messages.push(errors[0]);
+  }
+  assert.notEqual(messages[0],messages[1]);
+  assert.ok(messages[0].endsWith('('+token+')'));
+  assert.ok(messages[1].endsWith('(\\'+token+')'));
+ }
+ const errors=[];const path='C:\\lab\\work';
+ assert.equal(runAcceptance({runStage:()=>({status:null,error:Error(path)}),log:()=>{},error:s=>errors.push(s)}),1);
+ assert.equal(errors[0],'FAILED: architecture (C:\\\\lab\\\\work)');
+ assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+});
