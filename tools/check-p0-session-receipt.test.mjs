@@ -396,3 +396,26 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('placeholder rejection and recovery across every required status combination',()=>{
+ const states=['NOT RUN','PASS','FAIL'];
+ for(const required of [false,true]){
+  const names=required?['F','T','M','G','Recovery','SIP']:['F','T','M','G','Recovery'];
+  for(let mask=0;mask<3**names.length;mask++){
+   const r=make();
+   if(required)r.sip={required:true,status:'NOT RUN',evidence:[]};
+   const statuses=names.map((_,i)=>states[Math.floor(mask/3**i)%3]);
+   for(const candidate of ['0'.repeat(40),'0'.repeat(39)+'1']){
+    r.candidate=candidate;
+    for(let i=0;i<names.length;i++){
+     const name=names[i],row=name==='SIP'?r.sip:r.rows[name];
+     row.status=statuses[i];
+     row.evidence=row.status==='PASS'?[{ref:'synthetic-'+name,candidate,environment:r.environment,workspace:r.workspace,session:r.session,observedAt:r.start}]:[];
+    }
+    const placeholder=candidate==='0'.repeat(40),observed=statuses.some(s=>s!=='NOT RUN');
+    const consistent=!placeholder||!observed;
+    assert.deepEqual(check(r),{consistent,allRowsReportedPass:consistent&&statuses.every(s=>s==='PASS'),errors:consistent?[]:['recorded outcomes require a non-placeholder candidate']},`${required}/${mask}/${candidate}`);
+   }
+  }
+ }
+});
