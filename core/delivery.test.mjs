@@ -435,3 +435,26 @@ test('historical delivered row without receipt stays closed without fabricated e
  assert.deepEqual(rows(),before);
  db.exec('BEGIN IMMEDIATE; ROLLBACK');
 });
+
+for(const [flag,completed] of [[1,false],[0,true],[2,false],[-1,true]]){
+ test(`completion refuses contradictory state before verification ${flag}/${completed}`,t=>{
+  const db=fixture(t),consumer='worker';
+  const second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  db.prepare('INSERT INTO delivery_receipts VALUES (?,?,?)').run(event.id,consumer,completed?digest:null);
+  db.prepare('UPDATE outbox SET delivered=? WHERE id=?').run(flag,event.id);
+  const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();let calls=0;
+  const check=()=>{calls++;return true};
+  assert.throws(()=>finishDelivery(db,check,event,consumer,digest),/outbox_receipt_invariant/);
+  assert.equal(calls,0);
+  assert.deepEqual(rows(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec("UPDATE outbox SET delivered=0 WHERE id='first'; UPDATE delivery_receipts SET receipt_digest=NULL WHERE id='first'");
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(calls,2);
+  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+  assert.equal(db.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='second'").get().receipt_digest,null);
+ });
+}
