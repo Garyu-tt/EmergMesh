@@ -401,6 +401,28 @@ if(process.argv[2]==='race-child'){
    assert.equal(disk.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
   }finally{disk.close();memory.close()}
  });
+ test('WAL negotiation preserves readonly errors and restores timeout without changing data',t=>{
+  const path=fixture(t),writer=new DatabaseSync(path);
+  try{
+   assert.equal(writer.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   writer.exec('CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES(42)');
+  }finally{writer.close()}
+  const bytes=readFileSync(path),reader=new DatabaseSync(path,{readOnly:true});
+  try{
+   reader.exec('PRAGMA busy_timeout=123');
+   assert.throws(()=>requireWal(reader),{code:'ERR_SQLITE_ERROR',errcode:8});
+   assert.equal(reader.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(reader.prepare('SELECT value FROM sample').get().value,42);
+  }finally{reader.close()}
+  assert.deepEqual(readFileSync(path),bytes);
+  const retry=new DatabaseSync(path);
+  try{
+   requireWal(retry);
+   assert.equal(retry.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(retry.prepare('SELECT value FROM sample').get().value,42);
+  }finally{retry.close()}
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
