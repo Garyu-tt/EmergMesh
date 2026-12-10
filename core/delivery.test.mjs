@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -291,4 +294,50 @@ test('completion refuses inconsistent persisted receipt or event after either UP
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
+
+test('delivery contention refuses before verification and permits retry after lock release',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-delivery-lock-'));
+ const path=join(dir,'fixture.sqlite');
+ const event={id:'locked-event',tenant:'t1',kind:'freeze',revision:1};
+ const consumer='worker',digest='a'.repeat(64);
+ let db,locker,calls=0;
+ const verify=()=>{calls++;return true};
+ const busy=error=>error?.code==='ERR_SQLITE_ERROR'&&error.errcode===5;
+ try{
+  db=new DatabaseSync(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=0');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  db.exec("INSERT INTO outbox VALUES ('other','t2','move',2,1); INSERT INTO delivery_receipts VALUES ('other','other-worker','"+'b'.repeat(64)+"')");
+  locker=new DatabaseSync(path);
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  for(const phase of ['unreserved','pending','completed']){
+   const before=snapshot(),priorCalls=calls;
+   locker.exec('BEGIN IMMEDIATE');
+   assert.throws(()=>reserveDelivery(db,verify,event,consumer),busy);
+   assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),busy);
+   assert.equal(calls,priorCalls);
+   assert.equal(db.isTransaction,false);
+   assert.equal(locker.isTransaction,true);
+   assert.deepEqual(snapshot(),before);
+   locker.exec('ROLLBACK');
+   if(phase==='unreserved')assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+   else if(phase==='pending')assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+   else{
+    assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'delivered'});
+    assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+    assert.deepEqual(snapshot(),before);
+   }
+  }
+  assert.equal(calls,2);
+  assert.equal(locker.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,digest);
+  assert.equal(locker.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+  assert.equal(locker.prepare("SELECT receipt_digest FROM delivery_receipts WHERE id='other'").get().receipt_digest,'b'.repeat(64));
+  assert.equal(locker.prepare("SELECT delivered FROM outbox WHERE id='other'").get().delivered,1);
+ }finally{
+  try{locker?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
 });
