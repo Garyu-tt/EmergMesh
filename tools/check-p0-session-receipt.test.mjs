@@ -396,3 +396,15 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('direct checker applies its byte budget before receipt semantics',()=>{
+ const overhead=Buffer.byteLength(JSON.stringify({x:''}));
+ for(const glyph of ['é','€','😀'])for(const bytes of [65535,65536,65537]){
+  const width=Buffer.byteLength(glyph),payload=bytes-overhead;
+  const json=JSON.stringify({x:glyph.repeat(Math.floor(payload/width))+'a'.repeat(payload%width)});
+  assert.equal(Buffer.byteLength(json),bytes);
+  assert.ok(json.length<65536);
+  assert.deepEqual(checkSessionReceipt(json),{consistent:false,allRowsReportedPass:false,
+   errors:[bytes>65536?'invalid receipt input':'invalid receipt fields']});
+ }
+});
