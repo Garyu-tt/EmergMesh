@@ -473,3 +473,18 @@ test('clock evidence failure takes precedence over every gate failure kind',()=>
   assert.equal(reports[0].stages[index].durationMs,1);
  }
 });
+
+test('throwing clock refuses evidence without leaking the cause',()=>{
+ for(let sample=0;sample<14;sample++)for(const cause of [Error('private clock detail'),null,Symbol('private clock detail')]){
+  let reads=0,calls=0;const logs=[],errors=[],reports=[];
+  const status=runAcceptance({now:()=>{const n=reads++;if(n===sample)throw cause;return n},
+   runStage:()=>{calls++;return {status:0}},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(status,1);
+  assert.equal(reads,sample+1);
+  assert.equal(calls,Math.ceil(sample/2));
+  assert.deepEqual(reports,[]);
+  assert.equal(errors.length,1);
+  assert.match(errors[0],/^FAILED: .+ \(invalid monotonic clock\)$/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+});
