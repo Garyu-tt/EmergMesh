@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 
@@ -310,4 +310,44 @@ test('CLI report fails closed when the standalone WAL regression fails',t=>{
  const recovered=cliFixture(t,{outsideCwd:true})('--report');
  assert.equal(recovered.status,0,recovered.stderr);
  assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('CLI reached through a linked directory executes gates and preserves failures',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh linked runner '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ runAcceptance({runStage:args=>{
+  for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+   const target=join(root,path);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,'');
+  }
+  return {status:0};
+ },log:()=>{}});
+ const alias=join(root,'linked tools');
+ symlinkSync(dirname(runner),alias,process.platform==='win32'?'junction':'dir');
+ const failing=join(root,'tools','check-architecture.mjs');
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const run=(...args)=>{
+  const result=spawnSync(process.execPath,[join(alias,'run-lab-checks.mjs'),...args],{cwd:tmpdir(),env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  return result;
+ };
+ writeFileSync(failing,'process.exitCode=7;');
+ const failure=run('--report');
+ assert.equal(failure.status,7,failure.stderr);
+ assert.deepEqual(JSON.parse(failure.stdout).stages.map(s=>s.status),['fail',...Array(6).fill('not_run')]);
+ assert.match(failure.stderr,/FAILED: architecture/);
+ assert.doesNotMatch(failure.stderr,/PASS: all/);
+ assert.equal(run().status,7);
+ writeFileSync(failing,'');
+ const recovery=run('--report');
+ assert.equal(recovery.status,0,recovery.stderr);
+ assert.deepEqual(JSON.parse(recovery.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.match(run('--help').stdout,/Usage:/);
+ assert.equal(run('--bogus').status,2);
 });
