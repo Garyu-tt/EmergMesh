@@ -148,3 +148,20 @@ test('malformed UTF-8 inside otherwise valid JSON is refused before semantics',(
   assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
  }
 });
+
+
+test('valid UTF-8 with invalid identifier values reaches semantic refusal',()=>{
+ for(const key of ['operator','reviewer','authorizationRef']){
+  for(const value of ['\ufeff','\ufffd','\u00e9','\u{1f600}','\ud800','\udfff','\u0000','\u2028']){
+   const receipt=make();receipt[key]='synthetic-'+value;
+   const json=JSON.stringify(receipt),input=Buffer.from(json);
+   // JSON.stringify escapes lone surrogates; all these inputs are valid UTF-8.
+   assert.equal(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(input),json);
+   assert.equal(JSON.parse(json)[key],receipt[key]);
+   const result=expect(input,1,false,false);
+   assert.deepEqual(result.errors,['invalid '+key]);
+  }
+  const receipt=make();receipt[key]='valid_'+key;
+  expect(JSON.stringify(receipt),0,true,true);
+ }
+});
