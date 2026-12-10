@@ -441,6 +441,25 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   }finally{reader.close();db.close()}
  });
+ test('already-WAL opener succeeds while another connection holds a write transaction',t=>{
+  const path=fixture(t),writer=new DatabaseSync(path),reader=new DatabaseSync(path);
+  try{
+   requireWal(writer);
+   writer.exec('CREATE TABLE wal_probe(value INTEGER); INSERT INTO wal_probe VALUES(42)');
+   writer.exec('BEGIN IMMEDIATE; UPDATE wal_probe SET value=99');
+   reader.exec('PRAGMA busy_timeout=123');
+   let attempts=0;
+   const tracked={exec:sql=>reader.exec(sql),prepare:sql=>{attempts++;return reader.prepare(sql)}};
+   requireWal(tracked);
+   assert.equal(attempts,1);
+   assert.equal(reader.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(reader.prepare('SELECT value FROM wal_probe').get().value,42);
+   writer.exec('COMMIT');
+   assert.equal(reader.prepare('SELECT value FROM wal_probe').get().value,99);
+   assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{reader.close();writer.close()}
+ });
  test('WAL BUSY exhaustion restores timeout on the same connection before retry',t=>{
   const path=fixture(t),reader=new DatabaseSync(path),opener=new DatabaseSync(path);
   try{
