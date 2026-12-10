@@ -471,3 +471,34 @@ test('revoked proxies fail with contextual evidence diagnostics at every boundar
   assert.equal(checkReport(record(),pin).passedStages,7);
  }
 });
+
+test('CLI closes each evidence descriptor on fragmented reads, premature EOF and read errors',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-read-cleanup-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs'),marker=join(dir,'closed');
+ const report=Buffer.from(JSON.stringify({...record(),diagnostics:{note:'é界😀'}})+'\n'),status=Buffer.from('0\r\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ for(const target of [file,side]){
+  for(const mode of ['split','eof','error']){
+   rmSync(marker,{force:true});
+   writeFileSync(hook,[
+    "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched,calls=0;",
+    "const target="+JSON.stringify(target)+",mode="+JSON.stringify(mode)+",marker="+JSON.stringify(marker)+";",
+    "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+    "fs.readSync=(fd,buffer,offset,length,position)=>{if(fd!==watched)return read(fd,buffer,offset,length,position);calls++;if(calls===2){if(mode==='eof')return 0;if(mode==='error')throw Error('injected evidence read failure');}return read(fd,buffer,offset,Math.min(length,1),position);};",
+    "fs.closeSync=fd=>{if(fd!==watched)return close(fd);const result=close(fd);watched=undefined;fs.appendFileSync(marker,String(calls)+'\\n');return result;};",
+    "require('node:module').syncBuiltinESMExports();",
+   ].join('\n'));
+   const result=spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.signal,null);
+   assert.equal(result.status,mode==='split'?0:1,result.stderr);
+   assert.equal(readFileSync(marker,'utf8'),String(mode==='split'?(target===file?report:status).length+1:2)+'\n');
+   if(mode==='split')assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else{assert.equal(result.stdout,'');assert.match(result.stderr,mode==='eof'?/evidence file changed/:/injected evidence read failure/);}
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+   const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  }
+ }
+});
