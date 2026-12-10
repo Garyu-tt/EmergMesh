@@ -199,6 +199,25 @@ function runAutonomyTests(){
  const revoked=Proxy.revocable(movable,{});revoked.revoke();
  check("revoked proxy request refused",!localAction(proxyState,revoked.proxy).ok&&JSON.stringify(proxyState)===proxyBefore);
  check("valid request after proxy refusal",localAction(proxyState,movable).ok&&proxyState.journal.length===1);
+ // Stored receipts must not bypass request descriptor checks; unrelated metadata stays inert.
+ for(const action of ["inspect","stop","start","restart"]){
+  for(const key of ["operationId","vm","epoch","authorized","action","currentOwnerGrant"]){
+   const state=localState(),request={...r,action,currentOwnerGrant:true};
+   check("initial receipt / "+action+" / "+key,localAction(state,request).ok);
+   const before=JSON.stringify(state);let hits=0;
+   const hostile={...request};
+   Object.defineProperty(hostile,key,{enumerable:true,get(){hits++;throw Error("request getter")}});
+   const refused=localAction(state,hostile);
+   check("receipt cannot bypass accessor refusal / "+action+" / "+key,!refused.ok&&refused.reason==="local_auth_or_core"&&hits===0&&JSON.stringify(state)===before);
+   check("valid replay after refusal / "+action+" / "+key,localAction(state,request).replayed===true&&JSON.stringify(state)===before);
+  }
+  const state=localState(),request={...r,action};let hits=0;
+  Object.defineProperty(request,"metadata",{enumerable:true,get(){hits++;throw Error("metadata")}});
+  Object.defineProperty(request,Symbol("metadata"),{enumerable:true,get(){hits++;throw Error("symbol metadata")}});
+  check("unrelated metadata is ignored / "+action,localAction(state,request).ok&&hits===0);
+  const before=JSON.stringify(state);
+  check("metadata remains inert on replay / "+action,localAction(state,request).replayed===true&&hits===0&&JSON.stringify(state)===before);
+ }
  return tests;
 }
 
