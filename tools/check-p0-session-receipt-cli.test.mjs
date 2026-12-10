@@ -159,3 +159,27 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
   expect(json,2,true,false);
  }
 });
+
+test('duplicate SIP decisions cannot masquerade as canonical scope or incomplete reports',()=>{
+ const receipt=make();
+ for(const [sip,status] of [
+  [{required:true,status:'FAIL',evidence:[]},2],
+  [{required:true,status:'NOT RUN',evidence:[]},2],
+  [receipt.sip,0],
+ ]){
+  const record={...receipt,sip},json=JSON.stringify(record),canonicalSip=JSON.stringify(sip);
+  const marker='"sip":'+canonicalSip;
+  const aliases=[
+   json.replace(marker,'"sip":null,'+marker),
+   json.replace(marker,'"sip":'+canonicalSip.replace('{','{"required":'+!sip.required+',') ),
+   json.replace(marker,'"sip":'+canonicalSip.replace('{','{"status":"PASS",')),
+  ];
+  expect(json,status,true,status===0);
+  assert.equal(new Set(aliases).size,aliases.length);
+  for(const alias of aliases){
+   assert.notEqual(alias,json);assert.deepEqual(JSON.parse(alias),record);
+   assert.deepEqual(expect(alias,1,false,false).errors,['receipt must be compact JSON.stringify output']);
+  }
+  expect(json,status,true,status===0);
+ }
+});
