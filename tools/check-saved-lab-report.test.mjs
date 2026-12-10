@@ -373,3 +373,31 @@ test('direct validation refuses negative zero just like saved JSON validation',(
   assert.equal(checkReport(r,pin).passedStages,7);
  }
 });
+
+
+test('duplicate report keys take precedence over noncanonical numeric tokens',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-duplicate-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const r=record();r.stages[0].durationMs=0;
+ const valid=JSON.stringify(r);
+ for(const [key,replacement] of [
+  ['"exitCode":0','"exitCode":7,"exitCode":0'],
+  ['"exitCode":0','"exitCode":-0,"ex\\u0069tCode":0'],
+  ['"schemaVersion":1','"schemaVersion":1.0,"schemaVersion":1'],
+  ['"exitCode":0','"exitCode":7,"extra":{"x":1,"x":2}'],
+  ['"durationMs":0','"durationMs":-0,"durationMs":0'],
+  ['"timeoutMs":60000','"timeoutMs":6e4,"timeoutMs":60000'],
+ ]){
+  const source=valid.replace(key,replacement);
+  assert.notEqual(source,valid);
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',timeout:5000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);
+  assert.equal(readFileSync(file,'utf8'),source);
+ }
+ writeFileSync(file,valid);
+ const ok=spawnSync(process.execPath,[cli,file],{encoding:'utf8',timeout:5000,windowsHide:true});
+ assert.ifError(ok.error);assert.equal(ok.status,0,ok.stderr);
+});
