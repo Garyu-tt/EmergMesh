@@ -31,3 +31,32 @@ test('WAL retry stops at the first non-BUSY error after contention',()=>{
   }finally{db.close()}
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+// An existing WAL database needs no mode transition. A read-only opener
+// must retain its snapshot even when another connection holds a write lock.
+test('existing WAL handshake preserves an active read-only snapshot',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'wal-existing-'));
+ let writer,reader;
+ try{
+  const path=join(dir,'lab.sqlite');
+  writer=new DatabaseSync(path);
+  requireWal(writer);
+  writer.exec('CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES(1)');
+  reader=new DatabaseSync(path,{readOnly:true});
+  reader.exec('BEGIN');
+  const values=()=>reader.prepare('SELECT value FROM sample ORDER BY value').all().map(row=>row.value);
+  assert.deepEqual(values(),[1]);
+  writer.exec('BEGIN IMMEDIATE; INSERT INTO sample VALUES(2)');
+  requireWal(reader);
+  assert.equal(reader.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+  assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  assert.deepEqual(values(),[1]);
+  writer.exec('COMMIT');
+  assert.deepEqual(values(),[1]);
+  reader.exec('COMMIT');
+  assert.deepEqual(values(),[1,2]);
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{
+  try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
