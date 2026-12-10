@@ -209,3 +209,23 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+test('distinguishes malformed CLI arguments from a missing evidence directory',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-verify-argv-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const absent=join(root,'absent'),commit='a'.repeat(40),digest='b'.repeat(64);
+ const run=args=>spawnSync(process.execPath,[script,...args],{encoding:'utf8',timeout:10000,windowsHide:true});
+ const invalid=[[],[absent],[absent,commit],['',commit,digest],
+  [absent,commit,digest,'extra'],[absent,commit,digest,''],
+  ...[commit.slice(1),commit+'a',commit.toUpperCase(),'g'.repeat(40),'a'.repeat(63),'a'.repeat(65),commit+'\n'].map(c=>[absent,c,digest]),
+  ...[digest.slice(1),digest+'b',digest.toUpperCase(),'g'.repeat(64),digest+'\n'].map(h=>[absent,commit,h])];
+ for(const args of invalid){
+  const r=run(args);assert.ifError(r.error);assert.equal(r.status,2,JSON.stringify(args));
+  assert.equal(r.stdout,'');assert.match(r.stderr,/^Usage:/);assert.doesNotMatch(r.stderr,/ENOENT/);
+ }
+ for(const c of [commit,'a'.repeat(64)]){
+  const r=run([absent,c,digest]);assert.ifError(r.error);assert.equal(r.status,1,r.stderr);
+  assert.equal(r.stdout,'');assert.match(r.stderr,/ENOENT/);
+ }
+ assert.equal(existsSync(absent),false);
+});
