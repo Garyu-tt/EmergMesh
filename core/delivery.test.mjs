@@ -369,3 +369,36 @@ test('reservation and completion refuse lossy persisted outbox identities at eve
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('completion refuses byte-equivalent BLOB receipt identities and recovers after repair',t=>{
+ const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const snapshot=()=>[
+  db.prepare('SELECT * FROM outbox ORDER BY id').all(),
+  db.prepare('SELECT id,hex(consumer),typeof(consumer),hex(receipt_digest),typeof(receipt_digest) FROM delivery_receipts ORDER BY id').all()
+ ];
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ let calls=0;
+ const check=()=>{calls++;return true};
+ for(const phase of ['reserved','delivered']){
+  const valid=snapshot(),priorCalls=calls;
+  db.exec("UPDATE delivery_receipts SET consumer=CAST(consumer AS BLOB) WHERE id='first'");
+  const corrupt=snapshot();
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected,phase);
+  assert.equal(calls,priorCalls);
+  assert.deepEqual(snapshot(),corrupt);
+  db.exec("UPDATE delivery_receipts SET consumer='worker' WHERE id='first'");
+  assert.deepEqual(snapshot(),valid);
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:phase==='delivered'});
+ }
+ const valid=snapshot();
+ db.exec("UPDATE delivery_receipts SET receipt_digest=CAST(receipt_digest AS BLOB) WHERE id='first'");
+ const corrupt=snapshot();
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:false,reason:'receipt_conflict'});
+ assert.deepEqual(snapshot(),corrupt);
+ db.prepare("UPDATE delivery_receipts SET receipt_digest=? WHERE id='first'").run(digest);
+ assert.deepEqual(snapshot(),valid);
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,4);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
