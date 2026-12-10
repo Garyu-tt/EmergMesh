@@ -132,3 +132,26 @@ test('stdin limit counts UTF-8 bytes before structural validation',()=>{
   assert.deepEqual(result.errors,[bytes>65536?'unreadable, invalid UTF-8 or oversized receipt':'invalid receipt fields']);
  }
 });
+
+
+test('stdin refuses parse-equivalent noncanonical receipt spellings',()=>{
+ const json=JSON.stringify(make());
+ expect(json,0,true,true);
+ const cases=[
+  ['"schemaVersion":1','"schemaVersion":1.0'],
+  ['"schemaVersion":1','"schemaVersion":1e0'],
+  ['"F":',String.raw`"\u0046":`],
+  ['"status":"PASS"',String.raw`"st\u0061tus":"PASS"`],
+  ['"status":"PASS"',String.raw`"status":"FAIL","st\u0061tus":"PASS"`],
+  ['"ref":"synthetic-F"',String.raw`"ref":"private-synthetic","r\u0065f":"synthetic-F"`],
+  ['"synthetic-F"',String.raw`"synthetic-\u0046"`],
+  ['"required":false','"required":true,"required":false'],
+  ['"operator":','"operator" :']
+ ];
+ for(const [from,to] of cases){
+  const input=json.replace(from,to);
+  assert.notEqual(input,json);
+  assert.equal(JSON.stringify(JSON.parse(input)),json);
+  assert.deepEqual(expect(input,1,false,false).errors,['receipt must be compact JSON.stringify output']);
+ }
+});
