@@ -396,3 +396,21 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('evidence-free FAIL still requires a real candidate with either SIP scope',()=>{
+ const gates=['F','T','M','G','Recovery'];
+ const check=r=>checkSessionReceipt(JSON.stringify(r));
+ for(const required of [true,false])for(const gate of required?[...gates,'SIP']:gates){
+  const r={schemaVersion:1,candidate:'0'.repeat(40),environment:'env',workspace:'ws',session:'session',start:'2026-01-01T00:00:00.000Z',end:'2026-01-01T00:01:00.000Z',authorizationRef:'auth',operator:'operator',reviewer:'reviewer',rows:Object.fromEntries(gates.map(g=>[g,{status:'NOT RUN',evidence:[]}])),sip:required?{required:true,status:'NOT RUN',evidence:[]}:{required:false,status:'OUT OF SCOPE',scopeApprovalRef:'scope'}};
+  const row=gate==='SIP'?r.sip:r.rows[gate];
+  const incomplete={consistent:true,allRowsReportedPass:false,errors:[]};
+  assert.deepEqual(check(r),incomplete);
+  row.status='FAIL';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['recorded outcomes require a non-placeholder candidate']},gate);
+  r.candidate='0'.repeat(39)+'1';
+  assert.deepEqual(check(r),incomplete,gate);
+  r.candidate='0'.repeat(40);
+  row.status='NOT RUN';
+  assert.deepEqual(check(r),incomplete,gate);
+ }
+});
