@@ -459,3 +459,15 @@ test('direct report and stage records require a plain or null prototype',()=>{
  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
  assert.equal(calls,0);
 });
+
+test('revoked proxies fail with contextual evidence diagnostics at every boundary',()=>{
+ const revoked=value=>{const {proxy,revoke}=Proxy.revocable(value,{});revoke();return proxy;};
+ assert.throws(()=>checkReport(revoked(record()),pin),/expected a version-1/);
+ const wrapped=record();wrapped.stages=revoked(wrapped.stages);
+ assert.throws(()=>checkReport(wrapped,pin),/exactly seven stages/);
+ for(let i=0;i<7;i++){
+  const r=record();r.stages[i]=revoked(r.stages[i]);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  assert.equal(checkReport(record(),pin).passedStages,7);
+ }
+});
