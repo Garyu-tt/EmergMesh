@@ -205,3 +205,30 @@ test('receipt envelope requires exact fields and canonical candidate and version
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
  }
 });
+
+test('UTC timestamps require canonical calendar dates and millisecond precision',()=>{
+ const invalid=['2026-02-29T00:00:00.000Z','2026-01-01T00:00:00Z','2026-01-01T00:00:00.00Z','2026-01-01T00:00:00.000+00:00','2026-01-01t00:00:00.000z','2025-12-31T24:00:00.000Z','2026-01-01T00:00:60.000Z','2026-01-01T00:00:00.000Z\n',null,0];
+ for(const value of invalid){
+  for(const key of ['start','end']){
+   const r=make();r[key]=value;
+   const result=check(r);
+   assert.equal(result.consistent,false,key);
+   assert.equal(result.allRowsReportedPass,false,key);
+   assert.ok(result.errors.includes('invalid UTC interval'),key);
+  }
+  for(const name of rowNames){
+   const [r,row]=receiptWithRow(name);
+   // Wide valid interval prevents an out-of-range date from masking a format defect.
+   r.start='2025-12-30T00:00:00.000Z';r.end='2026-03-01T00:00:00.000Z';
+   row.evidence[0].observedAt=value;
+   const result=check(r);
+   assert.equal(result.consistent,false,name);
+   assert.equal(result.allRowsReportedPass,false,name);
+   assert.ok(result.errors.includes(name+': observation outside session'),name);
+  }
+ }
+ const [r]=receiptWithRow('SIP');
+ r.start='2024-02-29T00:00:00.000Z';r.end='2024-03-01T00:00:00.000Z';
+ for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=r.start;
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+});
