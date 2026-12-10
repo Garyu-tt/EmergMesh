@@ -284,3 +284,27 @@ test('every required row refuses malformed evidence records and unexpected field
   }
  }
 });
+
+
+test('nested duplicate keys and escaped aliases never pass compact receipt validation',()=>{
+ const [r]=receiptWithRow('SIP');
+ const json=JSON.stringify(r);
+ const cases=[
+  ['"F":','"F":'+JSON.stringify(r.rows.F)+',"F":'],
+  ['"status":"PASS"','"status":"PASS","status":"PASS"'],
+  ['"ref":"synthetic-F"','"ref":"synthetic-F","ref":"synthetic-F"'],
+  ['"ref":"synthetic-F"','"ref":"synthetic-F","r\\u0065f":"synthetic-F"'],
+  ['"ref":"synthetic-F"','"r\\u0065f":"synthetic-F"'],
+  ['"ref":"synthetic-F"','"ref":"synthetic-\\u0046"'],
+  ['"required":true','"required":true,"required":true'],
+  ['"schemaVersion":1','"schemaVersion":1e0']
+ ];
+ for(const [before,after] of cases){
+  assert.ok(json.includes(before),before);
+  const altered=json.replace(before,after);
+  // Every case decodes to exactly the same value as the positive control.
+  assert.deepEqual(JSON.parse(altered),r);
+  assert.deepEqual(checkSessionReceipt(altered),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']});
+ }
+ assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+});
