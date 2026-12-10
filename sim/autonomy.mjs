@@ -218,6 +218,28 @@ function runAutonomyTests(){
   const before=JSON.stringify(state);
   check("metadata remains inert on replay / "+action,localAction(state,request).replayed===true&&hits===0&&JSON.stringify(state)===before);
  }
+
+ // Hidden relevant fields must also fail before replay, regardless of VM mode.
+ for(const vm of ["vm1","vm2"])for(const action of ["inspect","stop","start","restart"]){
+  const state=localState();state.globalAvailable=true;
+  const request={...r,vm,epoch:vm==="vm1"?1:2,action,currentOwnerGrant:true};
+  check("descriptor replay setup / "+vm+" / "+action,localAction(state,request).ok);
+  const before=JSON.stringify(state);
+  for(const key of Object.keys(request)){
+   const hidden={...request};Object.defineProperty(hidden,key,{enumerable:false});
+   const result=localAction(state,hidden);
+   check("hidden field refused on replay / "+vm+" / "+action+" / "+key,
+    !result.ok&&result.reason==="local_auth_or_core"&&JSON.stringify(state)===before);
+  }
+  for(const key of ["operationId","vm","epoch","authorized","action"]){
+   const missing={...request};delete missing[key];
+   const result=localAction(state,missing);
+   check("missing field refused on replay / "+vm+" / "+action+" / "+key,
+    !result.ok&&JSON.stringify(state)===before);
+  }
+  check("valid replay after descriptor refusals / "+vm+" / "+action,
+   localAction(state,request).replayed===true&&JSON.stringify(state)===before);
+ }
  return tests;
 }
 
