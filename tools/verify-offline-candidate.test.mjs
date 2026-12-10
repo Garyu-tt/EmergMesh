@@ -209,3 +209,26 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+test('refuses rounded or noncanonical manifest numbers before trusting the projection',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest,'utf8'),n=f.m.bytes;
+ for(const [key,lexeme] of [
+  ['version','1.00000000000000001'],['version','0.99999999999999999'],
+  ['version','1e0'],['bytes',n+'.00000000000000001'],
+  ['bytes',n+'e0'],['bytes',n+'.0'],['bytes',(n-1)+'.99999999999999999']
+ ]){
+  const candidate=original.replace('"'+key+'":'+f.m[key],'"'+key+'":'+lexeme);
+  assert.notEqual(candidate,original);
+  assert.deepEqual(JSON.parse(candidate),f.m);
+  writeFileSync(f.manifest,candidate);
+  f.refuse(f.run(),/manifest numeric fields must be canonical/);
+  assert.equal(readFileSync(f.manifest,'utf8'),candidate);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+ for(const candidate of [original,original.replace('"version":1','"\\u0076ersion" : 1'),
+  original.replace('"bytes":'+n,'"bytes" : \n '+n+' ')]){
+  writeFileSync(f.manifest,candidate);
+  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+  assert.equal(JSON.parse(valid.stdout).bytes,n);
+ }
+});

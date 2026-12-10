@@ -49,6 +49,12 @@ async function verify(dir, commit, sha256) {
    const key = JSON.parse(token[0]);
    if (seen.has(key)) throw Error('duplicate manifest key');
    seen.add(key);
+   // Reject numeric spellings that JSON.parse could round to a valid integer.
+   if (key === 'version' || key === 'bytes') {
+    const tail = source.slice(token.index + token[0].length);
+    if (!/^[\x20\t\r\n]*:[\x20\t\r\n]*[1-9][0-9]*(?=[\x20\t\r\n]*[,}])/.test(tail))
+     throw Error('manifest numeric fields must be canonical positive decimal integers');
+   }
   }
   if (seen.size !== fields.length) throw Error('manifest mismatch');
  } finally { await manifest.close(); }
