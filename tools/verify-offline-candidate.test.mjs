@@ -207,5 +207,10 @@ test('documented Windows extraction handles literal paths and refuses reused des
  const retry=run(fresh);
  assert.ifError(retry.error);assert.notEqual(retry.status,0);
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
-
+ // The failed destination is quarantined; a clean destination can recover.
+ const recovered=join(f.dir,"recovered [copy] O'Brien");
+ const clean=run(recovered);assert.ifError(clean.error);assert.equal(clean.status,0,clean.stderr);
+ assert.equal(readFileSync(join(recovered,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ assert.equal(existsSync(join(fresh,'EmergMesh')),false);
+ assert.deepEqual(readFileSync(archive),f.bytes);
 });
