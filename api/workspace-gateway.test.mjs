@@ -456,3 +456,32 @@ test('a rejected delayed list verifier never exposes a committed workspace',asyn
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('closing a gateway during verified reads prevents late disclosure after reopen',async t=>{
+ const {api,reopen,close,grants,counts}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const principal=who('red','a',[G]);
+ const workspace={workspaceId:'a',epoch:7,active:true};
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[workspace]});
+ let entered=0,release;
+ const gate=new Promise(resolve=>{release=resolve});
+ grants.set(ctxA,{then(resolve,reject){entered++;gate.then(resolve,reject)}});
+ const pending=[api.handle(ctxA,get()),api.handle(ctxA,list)];
+ let restored;
+ try{
+  await Promise.resolve();
+  assert.equal(entered,2);
+  close(api);
+  restored=reopen();
+  grants.set(ctxA,who('red','c',[G]));
+  assert.deepEqual(await restored.handle(ctxA,get()),denial);
+  assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[{workspaceId:'c',epoch:7,active:true}]});
+  assert.deepEqual(counts(),[0,0]);
+ }finally{release(principal)}
+ assert.deepEqual(await Promise.all(pending),Array(2).fill({ok:false,reason:'unavailable'}));
+ grants.set(ctxA,principal);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace});
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[workspace]});
+ assert.deepEqual(counts(),[0,0]);
+});
