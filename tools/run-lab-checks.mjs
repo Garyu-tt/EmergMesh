@@ -35,7 +35,11 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
-  if(result===null||typeof result!=='object')result={status:null,error:Error('invalid stage runner result')};
+  // Reject malformed synchronous adapter results before interpreting exit status.
+  if(!result||typeof result!=='object'||Array.isArray(result)||!Object.hasOwn(result,'status')||
+     (result.status===null?!result.error&&!result.signal:!Number.isSafeInteger(result.status)||result.status<0)){
+   result={status:null,error:Error('invalid stage runner result')};
+  }
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
@@ -43,7 +47,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    results[index].failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
    const detail=result.error?.message??result.signal??('exit '+result.status);
    error('FAILED: '+name+' ('+detail+')');
-   return finish(Number.isInteger(result.status)&&result.status>0?result.status:1);
+   return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
   }
   results[index].status='pass';
  }
