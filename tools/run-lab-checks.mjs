@@ -1,5 +1,6 @@
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
+import {realpathSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
@@ -48,7 +49,16 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
  return finish(0);
 }
 
-if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
+// Node normally resolves linked entry paths before assigning import.meta.url.
+function isMain(){
+ if(!process.argv[1])return false;
+ const entry=resolve(process.argv[1]);
+ if(pathToFileURL(entry).href===import.meta.url)return true;
+ try{return pathToFileURL(realpathSync(entry)).href===import.meta.url;}
+ catch{return false;} // An imported module need not have a resolvable entry path.
+}
+
+if(isMain()){
  const args=process.argv.slice(2);
  if(!args.length){
   process.exitCode=runAcceptance();
