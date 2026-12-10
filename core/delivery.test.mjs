@@ -88,3 +88,30 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+
+test('noncallable verifier refuses reserve and finish in every persisted delivery phase',t=>{
+ const db=fixture(t);
+ let reads=0;
+ const poison=new Proxy({}, {get(){reads++;throw Error('unexpected verifier property')}});
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const invalid=[null,undefined,false,0,1n,Symbol('verify'),[],{},poison,revoked.proxy];
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ for(const phase of ['unreserved','pending','completed']){
+  const before=snapshot();
+  for(const bad of invalid){
+   assert.deepEqual(reserveDelivery(db,bad,event,'worker'),rejected);
+   assert.deepEqual(finishDelivery(db,bad,event,'worker',digest),rejected);
+   assert.deepEqual(snapshot(),before);
+   assert.equal(db.isTransaction,false);
+  }
+  assert.equal(reads,0);
+  if(phase==='unreserved')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  else if(phase==='pending')assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  else{
+   assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'delivered'});
+   assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+   assert.deepEqual(snapshot(),before);
+  }
+ }
+});
