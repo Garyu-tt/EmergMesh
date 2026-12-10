@@ -35,6 +35,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
+  if(result===null||typeof result!=='object')result={status:null,error:Error('invalid stage runner result')};
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
