@@ -264,3 +264,30 @@ test('POSIX CLI refuses a FIFO substituted at open without waiting for a writer'
  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
  assert.equal(readFileSync(file,'utf8'),valid);
 });
+
+test('POSIX missing safe-open capability refuses before opening evidence',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-flags-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),preload=join(dir,'flags.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);
+ for(const missing of [null,'O_NOFOLLOW','O_NONBLOCK']){
+  const substitute=[
+   "export {closeSync,fstatSync,lstatSync,readFileSync,readSync} from 'node:fs';",
+   "import {constants as real,openSync as open} from 'node:fs';",
+   "export const constants={...real};",
+   missing?"delete constants["+JSON.stringify(missing)+"];":"",
+   missing?"export function openSync(){throw Error('unexpected evidence open');}":"export const openSync=open;",
+  ].join('\n');
+  writeFileSync(preload,[
+   "import {registerHooks} from 'node:module';",
+   "const url='data:text/javascript,'+encodeURIComponent("+JSON.stringify(substitute)+");",
+   "registerHooks({resolve(specifier,context,next){if(specifier==='node:fs'&&context.parentURL?.endsWith('/check-saved-lab-report.mjs'))return {url,shortCircuit:true};return next(specifier,context);}});",
+  ].join('\n'));
+  const result=spawnSync(process.execPath,['--import',preload,cli,file],{encoding:'utf8',timeout:5000});
+  assert.ifError(result.error);
+  if(missing){assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');assert.match(result.stderr,/safe evidence open flags unavailable/);}
+  else{assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).passedStages,7);}
+  assert.equal(readFileSync(file,'utf8'),valid);
+ }
+});
