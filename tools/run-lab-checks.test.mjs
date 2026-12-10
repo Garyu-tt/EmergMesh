@@ -408,3 +408,15 @@ test('nested failure diagnostics and thrown proxies cannot execute hooks or supp
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('falsey non-null stage diagnostics cannot authorize a successful gate',()=>{
+ for(let index=0;index<7;index++)for(const key of ['error','signal'])for(const value of [false,0,-0,0n,'',NaN]){
+  let calls=0;const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status:0,[key]:value}:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');assert.equal(errors.length,1);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  for(const absent of [null,undefined])assert.equal(runAcceptance({runStage:()=>({status:0,[key]:absent}),log:()=>{}}),0);
+ }
+});
