@@ -224,3 +224,22 @@ test('combines template dependencies with lexical gaps and escape refusal',t=>{
   }
  }
 });
+
+test('rejects literal dependencies traversing linked directories outside production roots',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim/nested');f.source('sim/nested/model.mjs');
+ f.dir('shared');f.link('sim','shared/alias');
+ for(const spec of ['../shared/alias/nested/model.mjs','../shared/%61lias/nested/model.mjs?x=1',pathToFileURL(join(f.root,'shared','alias','nested','model.mjs')).href]){
+  f.source('core/store.mjs',`import '${spec}';`);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ // Even a dangling alias must not silently become an allowed dependency.
+ rmSync(join(f.root,'sim'),{recursive:true});
+ f.source('core/store.mjs',"import '../shared/alias/nested/model.mjs';");
+ rejected(f.run(),/Forbidden production dependencies/);
+ // Keep the existing lexical tripwire behavior for ordinary unresolved imports.
+ f.source('shared/helper.mjs');
+ for(const spec of ['../shared/helper.mjs','../shared/not-created.mjs']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
