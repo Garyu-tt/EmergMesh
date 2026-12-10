@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 function fixture(t,pin){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-'));
@@ -187,4 +188,21 @@ const result=run(process.argv.slice(2));process.exitCode=result.status??1;
  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
  assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
  assert.deepEqual(readdirSync(scratch),[]);
+});
+
+test('Git discovery fixture survives hostile inherited Git configuration',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-discovery-inherited-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const global=join(root,'bad-config'),gitDir=join(root,'unwanted.git');
+ const bad='[unterminated\n';writeFileSync(global,bad);
+ const name='Git preflight isolates ancestor discovery and fallback global config';
+ const env={...process.env,GIT_CONFIG_GLOBAL:global,GIT_DIR:gitDir};delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,['--test','--test-name-pattern=^'+name+'$',fileURLToPath(import.meta.url)],{
+  cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true
+ });
+ assert.ifError(result.error);assert.equal(result.signal,null);
+ assert.equal(result.status,0,result.stdout+'\n'+result.stderr);
+ assert.match(result.stdout,/^ok \d+ - Git preflight isolates ancestor discovery and fallback global config$/m);
+ assert.equal(readFileSync(global,'utf8'),bad);
+ assert.equal(existsSync(gitDir),false);
 });
