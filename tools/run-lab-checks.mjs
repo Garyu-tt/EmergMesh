@@ -47,6 +47,11 @@ function errorField(value,key){
  return desc&&Object.hasOwn(desc,'value')?desc.value:undefined;
 }
 
+// Clock exceptions are invalid evidence, just like non-finite samples.
+function readClock(now){
+ try{return now();}catch{return NaN;}
+}
+
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs}));
  const finish=exitCode=>{
@@ -57,14 +62,14 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
  let previousEnd=0;
  for(const [index,[name,args]] of stages.entries()){
   log('Checking '+name);
-  const started=now();
+  const started=readClock(now);
   if(!Number.isFinite(started)||started<previousEnd){error('FAILED: '+name+' (invalid monotonic clock)');return 1}
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:isNativeError(cause)?cause:Error('stage runner threw')};}
   result=normalizeStageResult(result);
   // A malformed clock is an evidence failure, not a gate result. Do not emit a v1 report.
-  const ended=now();
+  const ended=readClock(now);
   const duration=Number.isFinite(ended)&&ended>=started?Math.round(ended-started):NaN;
   if(!Number.isSafeInteger(duration)){
    error('FAILED: '+name+' (invalid monotonic clock)');return 1;
