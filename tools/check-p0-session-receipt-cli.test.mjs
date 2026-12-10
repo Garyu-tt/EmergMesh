@@ -190,3 +190,35 @@ fs.readSync=function(fd,buffer,offset,length,position){
   assert.equal(p.stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:[bytes>65536?'unreadable, invalid UTF-8 or oversized receipt':'invalid receipt fields']})+'\n');
  }
 });
+
+test('stdin exact byte cap still requires a successful EOF read',()=>{
+ const receipt=make();
+ receipt.environment='e'.repeat(40);receipt.workspace='w'.repeat(40);receipt.session='s'.repeat(40);
+ receipt.sip={required:true,status:'PASS',evidence:[]};
+ const rows=[...Object.values(receipt.rows),receipt.sip];
+ for(const [g,row] of rows.entries())row.evidence=Array.from({length:32},(_,i)=>({
+  ref:`r${g}-${i}`,candidate:receipt.candidate,environment:receipt.environment,
+  workspace:receipt.workspace,session:receipt.session,observedAt:receipt.start
+ }));
+ let remaining=65536-Buffer.byteLength(JSON.stringify(receipt));
+ assert.ok(remaining>=0);
+ for(const row of rows.flatMap(row=>row.evidence)){
+  const extra=Math.min(remaining,128-row.ref.length);
+  row.ref+='_'.repeat(extra);remaining-=extra;
+ }
+ assert.equal(remaining,0);
+ const json=JSON.stringify(receipt);assert.equal(Buffer.byteLength(json),65536);
+ for(const [input,fail,ok] of [[json,false,true],[json,true,false],[json+' ',false,false]]){
+  const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;let total=0;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ if(${fail}&&total===65536)throw Error('PRIVATE-SYNTHETIC-EOF-FAILURE');
+ const n=read.call(this,fd,buffer,offset,Math.min(length,257,total<65536?65536-total:1),position);
+ total+=n;return n;
+};syncBuiltinESMExports();`;
+  const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,ok?0:1);assert.equal(p.stderr,'');
+  assert.equal(p.stdout,JSON.stringify({consistent:ok,allRowsReportedPass:ok,errors:ok?[]:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
+ }
+});
