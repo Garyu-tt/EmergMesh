@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join} from 'node:path';
@@ -9,6 +11,18 @@ if (process.argv.length !== 2) {
  process.exitCode = 2;
 } else {
  await walkthrough();
+}
+
+function verifyFootprint(database, freeze) {
+ const db = new DatabaseSync(database,{readOnly:true});
+ try {
+  const operationId = createHash('sha256').update(JSON.stringify([1,'red','operator-red',freeze.requestId])).digest('hex');
+  const expected = {id:operationId,tenant:'red',kind:'workspace.freeze',revision:1};
+  assert.deepEqual(db.prepare('SELECT id,tenant,actor,kind,revision FROM operations').all().map(row=>({...row})),[{...expected,actor:'operator-red'}]);
+  assert.deepEqual(db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox').all().map(row=>({...row})),[{...expected,delivered:0}]);
+  assert.equal(db.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+ } finally {db.close()}
 }
 
 async function walkthrough() {
@@ -55,6 +69,10 @@ async function walkthrough() {
   assert.deepEqual(persisted,{ok:true,workspace:redAfter});
   const otherTenant = await gateway.handle(blue,get('lab-blue'));
   assert.deepEqual(otherTenant,{ok:true,workspace:blueBefore});
+  gateway.close();
+  gateway = undefined;
+  // Inspect durable state only after the replay and before reporting success.
+  verifyFootprint(database, freeze);
   results = {version:1, mode:'synthetic-offline', read, crossTenantRead,
    desiredStateFreeze:frozen, replayAfterReopen:replay, persisted, otherTenant};
  } finally {
