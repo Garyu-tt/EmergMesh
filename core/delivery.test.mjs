@@ -59,3 +59,30 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('delivery revision is a positive safe integer without coercion',t=>{
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT, kind TEXT, revision INTEGER, delivered INTEGER NOT NULL DEFAULT 0)');
+ db.exec(deliverySql);
+ const max=Number.MAX_SAFE_INTEGER,edge={...event,revision:max};
+ db.prepare('INSERT INTO outbox (id,tenant,kind,revision) VALUES (?,?,?,?)').run(edge.id,edge.tenant,edge.kind,max);
+ db.prepare('INSERT INTO outbox (id,tenant,kind,revision) VALUES (?,?,?,?)').run('unsafe','t1','move',BigInt(max)+1n);
+ let calls=0,coercions=0;
+ const check=()=>{calls++;return true};
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const invalid=[0,-1,0.5,NaN,Infinity,-Infinity,max+1,String(max),BigInt(max),null,undefined,true,{valueOf(){coercions++;return max}}];
+ for(const revision of invalid){
+  const input={...edge,revision};
+  assert.deepEqual(reserveDelivery(noSQL,check,input,'worker'),rejected);
+  assert.deepEqual(finishDelivery(noSQL,check,input,'worker',digest),rejected);
+ }
+ assert.deepEqual(reserveDelivery(db,check,{...edge,id:'unsafe',revision:max+1},'worker'),rejected);
+ assert.deepEqual(reserveDelivery(db,check,edge,'worker'),{ok:true,state:'reserved'});
+ for(const revision of [1,max-1])assert.deepEqual(finishDelivery(db,check,{...edge,revision},'worker',digest),rejected);
+ assert.equal(calls,0);assert.equal(coercions,0);
+ assert.equal(db.prepare('SELECT receipt_digest FROM delivery_receipts').get().receipt_digest,null);
+ assert.deepEqual(finishDelivery(db,e=>{assert.equal(e.revision,max);return check()},edge,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,check,edge,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,2);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='unsafe'").get().delivered,0);
+});
