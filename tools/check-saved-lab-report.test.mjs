@@ -282,3 +282,28 @@ test('POSIX CLI refuses a FIFO substituted at open without waiting for a writer'
  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
  assert.equal(readFileSync(file,'utf8'),valid);
 });
+
+test('CLI refuses noncanonical raw timing tokens without rejecting unrelated diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-timing-source-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const key of ['durationMs','timeoutMs']){
+  const r=record();r.stages[0][key]=123456789;
+  const valid=JSON.stringify(r);
+  for(const raw of ['1.0000000000000001','1e-999','1.0','1e0','-0','0.00000000000000001']){
+   const source=valid.replace('"'+key+'":123456789','"'+key+'":'+raw);
+   assert.notEqual(source,valid);
+   writeFileSync(file,source);
+   const result=invoke();
+   assert.equal(result.status,1,result.stderr);
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/invalid stage timing literal/);
+   assert.equal(readFileSync(file,'utf8'),source);
+  }
+ }
+ const r=record();r.stages[0].durationMs=0;r.stages[0].timeoutMs=1;
+ r.stages[0].futureDiagnostic={durationMs:1.5};
+ writeFileSync(file,JSON.stringify(r));
+ const result=invoke();assert.equal(result.status,0,result.stderr);
+});
