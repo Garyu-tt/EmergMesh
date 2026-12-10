@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
 const digest='a'.repeat(64);
 const verify=()=>true;
@@ -88,4 +92,40 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),completed);
+});
+
+test('WAL reader cannot observe a partially completed delivery',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'delivery-visibility-'));
+ let writer,reader;
+ try{
+  const file=join(dir,'lab.sqlite');
+  writer=new DatabaseSync(file);
+  assert.equal(writer.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  writer.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  const other={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(writer,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(writer,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  reader=new DatabaseSync(file,{readOnly:true});
+  const snapshot=()=>structuredClone({receipts:reader.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:reader.prepare('SELECT * FROM outbox ORDER BY id').all()});
+  const before=snapshot();
+  const seen=[];
+  writer.function('observe_delivery',()=>{seen.push(snapshot());return 0});
+  writer.exec("CREATE TRIGGER observe_receipt AFTER UPDATE OF receipt_digest ON delivery_receipts BEGIN SELECT observe_delivery(); END");
+  writer.exec("CREATE TRIGGER observe_outbox BEFORE UPDATE OF delivered ON outbox BEGIN SELECT observe_delivery(); END");
+  assert.deepEqual(finishDelivery(writer,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(seen,[before,before]);
+  const expected=structuredClone(before);
+  expected.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+  expected.outbox.find(row=>row.id===event.id).delivered=1;
+  assert.deepEqual(snapshot(),expected);
+  assert.deepEqual(finishDelivery(writer,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(seen,[before,before]);
+  assert.deepEqual(snapshot(),expected);
+ }finally{
+  reader?.close();
+  writer?.close();
+  rmSync(dir,{recursive:true,force:true});
+ }
 });
