@@ -373,3 +373,16 @@ test('direct validation refuses negative zero just like saved JSON validation',(
   assert.equal(checkReport(r,pin).passedStages,7);
  }
 });
+
+test('direct validation requires records, not arrays with named report properties',()=>{
+ for(let i=-1;i<7;i++){
+  const r=record();
+  const bad=i===-1?Object.assign([],r):(r.stages[i]=Object.assign([],r.stages[i]),r);
+  assert.throws(()=>checkReport(bad,pin),i===-1?/version-1 synthetic offline report/:/expected passed stage/);
+  const good=record();
+  assert.equal(checkReport(good,pin).passedStages,7);
+  if(i===-1)Object.setPrototypeOf(good,null);
+  else Object.setPrototypeOf(good.stages[i],null);
+  assert.equal(checkReport(good,pin).passedStages,7);
+ }
+});
