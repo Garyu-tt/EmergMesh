@@ -152,7 +152,7 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs'}={}){
    mkdirSync(dirname(target),{recursive:true});
    const code=path===failPath&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
-    : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
+    : `console.log(${JSON.stringify('fixture stdout '+path)}); console.error(${JSON.stringify('fixture stderr '+path)});\n`;
    writeFileSync(target,code);
   }
  }
@@ -233,5 +233,19 @@ test('CLI report fails when either R19 receipt suite fails',t=>{
   assert.equal(report.stages[6].failureKind,'exit');
   assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
   assert.doesNotMatch(result.stderr,/PASS: all/);
+ }
+});
+
+test('both R19 receipt suites actually execute and keep their diagnostics off report stdout',t=>{
+ const result=cliFixture(t)('--report');
+ assert.equal(result.status,0);
+ const report=parseSingleReport(result);
+ assert.deepEqual(report.stages.map(s=>s.status),Array(7).fill('pass'));
+ for(const path of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+  for(const stream of ['stdout','stderr']){
+   const marker='fixture '+stream+' '+path;
+   assert.equal(result.stderr.split(marker).length-1,1,marker);
+   assert.ok(!result.stdout.includes(marker));
+  }
  }
 });
