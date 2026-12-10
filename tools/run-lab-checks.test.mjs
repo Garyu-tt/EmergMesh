@@ -374,3 +374,26 @@ test('consolidated adapter refuses falsy non-null failure markers',()=>{
   assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
  }
 });
+
+test('simultaneous launch and signal markers preserve launch diagnostic precedence',()=>{
+ let hooks=0;
+ const hostile={ [Symbol.toPrimitive](){hooks++;throw Error('unexpected signal conversion')} };
+ const timeout=Object.assign(Error('elapsed'),{code:'ETIMEDOUT'});
+ for(let index=0;index<7;index++)for(const [failure,kind,detail] of [
+  [{status:null,error:timeout,signal:'SIGKILL'},'timeout','elapsed'],
+  [{status:null,error:timeout,signal:hostile},'timeout','elapsed'],
+  [{status:null,error:Error('launch failed'),signal:'SIGTERM'},'launch','launch failed'],
+  [{status:null,error:false,signal:hostile},'launch','invalid failure detail'],
+  [{status:null,error:null,signal:'SIGTERM'},'signal','SIGTERM']
+ ]){
+  let calls=0;const reports=[],errors=[],logs=[];
+  const record=Object.assign(Object.create(null),failure);
+  assert.equal(runAcceptance({runStage:()=>calls++===index?record:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+detail+')']);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ assert.equal(hooks,0);
+});
