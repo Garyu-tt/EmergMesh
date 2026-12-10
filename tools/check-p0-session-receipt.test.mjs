@@ -399,3 +399,24 @@ test('zero candidate is a template sentinel, not an observed session identity',(
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
  }
 });
+
+test('zero candidate refuses empty FAIL rows without suppressing other gate errors',()=>{
+ const gates=['F','T','M','G','Recovery','SIP'];
+ for(const gate of gates)for(const other of gates.filter(g=>g!==gate)){
+  const r=make();
+  r.candidate='0'.repeat(40);
+  for(const name of gates.slice(0,-1))r.rows[name]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  const row=name=>name==='SIP'?r.sip:r.rows[name];
+  row(gate).status='FAIL';
+  row(other).status='PASS';
+  const errors=gates.flatMap(name=>name===gate?[name+': placeholder candidate']:name===other?[name+': placeholder candidate',name+': missing evidence']:[]);
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors});
+  r.candidate='a'.repeat(40);
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[other+': missing evidence']});
+  row(other).status='NOT RUN';
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+  row(gate).status='NOT RUN';
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+ }
+});
