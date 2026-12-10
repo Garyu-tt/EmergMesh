@@ -71,7 +71,16 @@ function readText(path,limit,ignoreBOM=false) {
 }
 
 function parseReport(source){
-  const report=JSON.parse(source);
+  // Preserve raw number tokens before IEEE-754 rounding loses precision.
+  // Only direct fields of actual stage objects are part of the v1 timing contract.
+  const invalidTimings=new WeakSet();
+  const report=JSON.parse(source,function(key,value,context){
+   if((key==='durationMs'||key==='timeoutMs')&&typeof value==='number'&&
+      !/^(?:0|[1-9]\d*)$/.test(context.source??''))invalidTimings.add(this);
+   return value;
+  });
+  if(Array.isArray(report?.stages)&&report.stages.some(stage=>invalidTimings.has(stage)))
+   throw Error('invalid stage timing literal');
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
   // while allowing identical names in different stage or diagnostic objects.
   const objects=[];
