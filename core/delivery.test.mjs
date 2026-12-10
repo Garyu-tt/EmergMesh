@@ -335,3 +335,37 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('reservation and completion refuse lossy persisted outbox identities at every phase',t=>{
+ const db=fixture(t);
+ const rows=()=>[
+  db.prepare('SELECT hex(id),typeof(id),hex(tenant),typeof(tenant),hex(kind),typeof(kind),revision,delivered FROM outbox ORDER BY revision').all(),
+  db.prepare('SELECT hex(id),hex(consumer),hex(receipt_digest),typeof(receipt_digest) FROM delivery_receipts ORDER BY id').all()
+ ];
+ let calls=0;
+ const check=()=>{calls++;return true};
+ for(const phase of ['fresh','reserved','delivered']){
+  const valid=rows(),priorCalls=calls;
+  // Do not modify a referenced primary key after reservation.
+  for(const field of phase==='fresh'?['id','tenant','kind']:['tenant','kind']){
+   for(const expr of [`${field}||char(0)||'suffix'`,`CAST(${field} AS BLOB)`]){
+    db.exec(`UPDATE outbox SET ${field}=${expr} WHERE revision=1`);
+    const before=rows();
+    assert.deepEqual(reserveDelivery(db,check,event,'worker'),rejected,phase+': '+expr);
+    assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected,phase+': '+expr);
+    assert.equal(calls,priorCalls);
+    assert.deepEqual(rows(),before);
+    db.prepare(`UPDATE outbox SET ${field}=? WHERE revision=1`).run(event[field]);
+    assert.deepEqual(rows(),valid);
+   }
+  }
+  if(phase==='fresh')assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'reserved'});
+  else if(phase==='reserved')assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+  else {
+   assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'delivered'});
+   assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+  }
+ }
+ assert.equal(calls,2);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
