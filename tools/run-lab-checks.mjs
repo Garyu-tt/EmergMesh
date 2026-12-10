@@ -62,10 +62,12 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   catch(cause){result={status:null,error:isNativeError(cause)?cause:Error('stage runner threw')};}
   result=normalizeStageResult(result);
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
-  results[index].durationMs=Math.max(0,Math.round(now()-started));
+  const durationMs=Math.max(0,Math.round(now()-started));
+  Object.defineProperty(results[index],'durationMs',{value:durationMs,enumerable:true,writable:true,configurable:true});
   if(result.error!=null||result.signal!=null||result.status!==0){
    results[index].status='fail';
-   results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error!=null?'launch':result.signal!=null?'signal':'exit';
+   const failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error!=null?'launch':result.signal!=null?'signal':'exit';
+   Object.defineProperty(results[index],'failureKind',{value:failureKind,enumerable:true,writable:true,configurable:true});
    const detail=result.error!=null?(errorField(result.error,'message')??'invalid failure detail'):result.signal??('exit '+result.status);
    error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
