@@ -270,3 +270,24 @@ fs.readSync=function(fd,buffer,offset,length,position){
   check(json.replace('operator-1','operator\uFEFF-1'),1,['invalid operator']);
  }
 });
+
+test('canonical escaped invalid identifiers and opaque shared refs retain exact private diagnostics',()=>{
+ const verify=(receipt,status,errors,privateValues=[])=>{
+  const json=JSON.stringify(receipt);
+  const p=spawnSync(process.execPath,[cli],{input:json,encoding:'utf8',timeout:5000});
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);assert.equal(p.stderr,'');
+  assert.equal(p.stdout,JSON.stringify({consistent:status===0,allRowsReportedPass:status===0,errors})+'\n');
+  for(const value of privateValues)assert.ok(!p.stdout.includes(value));
+ };
+ for(const suffix of ['\u0000','\n','\r','\t','\ud800','\udfff','\ufffd']){
+  const receipt=make();receipt.operator='PRIVATE-OPERATOR'+suffix;
+  verify(receipt,1,['invalid operator'],['PRIVATE-OPERATOR']);
+ }
+ for(const ref of ['constructor','toString','hasOwnProperty','A'.repeat(128)]){
+  const receipt=make();receipt.rows.F.evidence[0].ref=ref;
+  receipt.sip={required:true,status:'PASS',evidence:[{...receipt.rows.F.evidence[0]}]};
+  verify(receipt,0,[]);
+  receipt.sip.evidence[0].observedAt=receipt.end;
+  verify(receipt,1,['SIP: conflicting observation time for evidence ref'],[ref]);
+ }
+});
