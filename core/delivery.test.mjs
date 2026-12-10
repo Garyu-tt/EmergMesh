@@ -115,3 +115,29 @@ test('outbox write failure rolls back an already updated receipt',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),expected);
 });
+
+// Receipt verification is a strict synchronous boolean contract, including replay.
+for(const completed of [false,true])test('verifier refuses non-boolean evidence on '+(completed?'completed':'reserved')+' receipt',t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ if(completed)assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();let reads=0,calls=0;
+ const trap=()=>{reads++;throw Error('unexpected result inspection')};
+ const thenable={get then(){return trap()}};
+ const proxy=new Proxy({},{get:trap,getPrototypeOf:trap,ownKeys:trap});
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const results=[false,undefined,null,0,1,'true',new Boolean(true),{ok:true},thenable,proxy,revoked.proxy];
+ for(const value of results){
+  const check=e=>{
+   calls++;assert.deepEqual(e,{...event,consumer:'worker',digest});
+   assert.equal(Object.isFrozen(e),true);
+   return value;
+  };
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:false,reason:'unverified'});
+  assert.deepEqual(snapshot(),before);
+ }
+ assert.equal(reads,0);assert.equal(calls,results.length);
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+});
