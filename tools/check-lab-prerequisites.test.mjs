@@ -83,8 +83,9 @@ test('preflight forcibly stops a version probe that ignores SIGTERM on Linux', {
 test('preflight distinguishes signal, exit, empty and excessive version output on Linux', {skip:process.platform!=='linux'}, t=>{
  const bin=mkdtempSync(join(tmpdir(),'emergmesh-probe-errors-'));
  t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const scratch=join(bin,'scratch');mkdirSync(scratch);
  const run=fixture(t,process.versions.node);
- const env={...process.env,PATH:bin};
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
  const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
  put('tar','console.log("synthetic tar version")');
  for(const [body,reason] of [
@@ -99,10 +100,12 @@ test('preflight distinguishes signal, exit, empty and excessive version output o
   assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
   assert.equal(checks.node.ok,true);
   assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[],'version failure must clean up the probe directory');
  }
  put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="rev-parse")console.log("sha256");');
  const checks=report(run([],env),0);
  assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
+ assert.deepEqual(readdirSync(scratch),[],'successful retry must clean up the probe directory');
 });
 
 test('preflight requires actual Git SHA-256 capability and cleans up isolated probes on Linux',{skip:process.platform!=='linux'},t=>{
