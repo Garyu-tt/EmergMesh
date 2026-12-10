@@ -275,3 +275,20 @@ test('non-object stage results fail closed and produce one report',()=>{
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));
  }
 });
+
+test('stage exit status cannot wrap a failed acceptance to process success',()=>{
+ const moduleUrl=new URL('./run-lab-checks.mjs',import.meta.url).href;
+ for(const [status,wanted] of [[1,1],[7,7],[255,255],[256,1],[512,1],[257,1],[4294967295,1]]){
+  for(let index=0;index<7;index++){
+   let calls=0;const reports=[];
+   const result=runAcceptance({runStage:()=>({status:calls++===index?status:0}),log:()=>{},error:()=>{},report:r=>reports.push(r)});
+   assert.equal(result,wanted);assert.equal(calls,index+1);assert.equal(reports.length,1);
+   assert.equal(reports[0].exitCode,wanted);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(reports[0].stages[index].failureKind,'exit');
+  }
+  const child=spawnSync(process.execPath,['--input-type=module','-e',`import {runAcceptance} from ${JSON.stringify(moduleUrl)};process.exitCode=runAcceptance({runStage:()=>({status:${status}}),log:()=>{},error:()=>{},report:r=>console.log(JSON.stringify(r))});`],{encoding:'utf8',timeout:10000});
+  assert.ifError(child.error);assert.equal(child.status,wanted,child.stderr);
+  assert.equal(JSON.parse(child.stdout).exitCode,wanted);
+ }
+});
