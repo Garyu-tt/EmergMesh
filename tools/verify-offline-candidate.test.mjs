@@ -209,3 +209,20 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+test('rejects noncanonical trusted CLI inputs before opening the candidate',t=>{
+ for(const format of ['sha1','sha256']){
+  const f=fixture(t,format),before=readFileSync(f.manifest),absent=join(f.dir,'absent');
+  const run=(...args)=>spawnSync(process.execPath,[script,...args],{encoding:'utf8',timeout:15000,windowsHide:true});
+  const badCommits=['', 'HEAD', 'a'.repeat(39),'a'.repeat(41),'a'.repeat(63),'a'.repeat(65),'A'.repeat(f.commit.length),'g'.repeat(f.commit.length),f.commit+'\n',' '+f.commit];
+  const badDigests=['','a'.repeat(63),'a'.repeat(65),'A'.repeat(64),'g'.repeat(64),f.sha256+'\n',' '+f.sha256];
+  const cases=[[],[absent],[absent,f.commit],['',f.commit,f.sha256],[absent,f.commit,f.sha256,''],[absent,f.commit,f.sha256,'extra'],
+   ...badCommits.map(c=>[absent,c,f.sha256]),...badDigests.map(h=>[absent,f.commit,h])];
+  for(const args of cases) f.refuse(run(...args),/Usage:/,2);
+  // Valid syntax must reach the file check rather than the argument guard.
+  f.refuse(run(absent,f.commit,f.sha256),/ENOENT/);
+  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+  assert.equal(existsSync(absent),false);
+  assert.deepEqual(readFileSync(f.manifest),before);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
