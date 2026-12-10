@@ -145,3 +145,22 @@ test('failed rows still require every evidence field and exact session binding',
   }
  }
 });
+
+test('shared observation references retain one timestamp even in failed gates',()=>{
+ for(const first of rowNames)for(const second of rowNames){
+  for(const firstStatus of ['PASS','FAIL'])for(const secondStatus of ['PASS','FAIL']){
+   if(first===second&&firstStatus!==secondStatus)continue;
+   const [r]=receiptWithRow('SIP');
+   const get=name=>name==='SIP'?r.sip:r.rows[name];
+   const a=get(first),b=get(second);
+   a.status=firstStatus;b.status=secondStatus;
+   b.evidence.push({...a.evidence[0]});
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:firstStatus==='PASS'&&secondStatus==='PASS',errors:[]});
+   b.evidence.at(-1).observedAt=r.end;
+   const result=check(r);
+   assert.equal(result.consistent,false,first+'/'+second);
+   assert.equal(result.allRowsReportedPass,false);
+   assert.ok(result.errors.some(e=>e.includes('conflicting observation time')));
+  }
+ }
+});
