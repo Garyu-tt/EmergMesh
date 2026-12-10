@@ -414,3 +414,17 @@ test('CLI applies canonical numeric rules to escaped field names at every stage'
   }
  }
 });
+
+
+test('direct report and stage records cannot be arrays with named properties',()=>{
+ const root=record();
+ assert.throws(()=>checkReport(Object.assign([],root),pin),/expected a version-1/);
+ assert.equal(checkReport(Object.assign(Object.create(null),root),pin).passedStages,7);
+ for(let i=0;i<7;i++){
+  const r=record(),entry=r.stages[i];
+  r.stages[i]=Object.assign([],entry);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  r.stages[i]=Object.assign(Object.create(null),entry);
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+});
