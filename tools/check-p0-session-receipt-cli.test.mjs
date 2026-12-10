@@ -132,3 +132,19 @@ test('stdin byte budget precedes semantic validation for multibyte receipts',()=
   assert.deepEqual(result.errors,bytes>65536?['unreadable, invalid UTF-8 or oversized receipt']:['invalid operator']);
  }
 });
+
+test('malformed UTF-8 inside otherwise valid JSON is refused before semantics',()=>{
+ const json=JSON.stringify(make());
+ expect(json,0,true,true);
+ const parts=json.split('operator-1');
+ assert.equal(parts.length,2);
+ const prefix=Buffer.from(parts[0]),suffix=Buffer.from(parts[1]);
+ for(const sequence of [[0xc0,0xaf],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80],[0x80],[0xe2,0x82],[0xf0,0x9f,0x98]]){
+  const input=Buffer.concat([prefix,Buffer.from(sequence),suffix]);
+  // A replacement decoder would produce valid JSON, so merely checking
+  // status 1 would not prove fatal UTF-8 validation.
+  assert.doesNotThrow(()=>JSON.parse(input.toString('utf8')));
+  const result=expect(input,1,false,false);
+  assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
+ }
+});
