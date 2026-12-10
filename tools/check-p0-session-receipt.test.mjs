@@ -58,3 +58,31 @@ test('a shared evidence reference must describe the same observation time',()=>{
  distinct.rows.T.evidence.push({...distinct.rows.T.evidence[0],ref:'synthetic-T-after',observedAt:distinct.end});
  assert.equal(check(distinct).allRowsReportedPass,true);
 });
+
+test('opaque identity bounds apply even when every evidence binding agrees',()=>{
+ const cases=[['Z',true],['A._-9',true],['A'+'z'.repeat(127),true],['',false],['A'+'z'.repeat(128),false],['_A',false],['A\n',false],['A\r',false],['A\u0000',false],['A\u2028',false],['Aé',false],['A😀',false],['A B',false],['A/B',false]];
+ for(const [value,valid] of cases){
+  for(const key of ['environment','workspace','session','authorizationRef','operator','reviewer','scopeApprovalRef','ref','sipRef']){
+   const r=make();
+   if(key==='scopeApprovalRef')r.sip.scopeApprovalRef=value;
+   else if(key==='ref')r.rows.F.evidence[0].ref=value;
+   else if(key==='sipRef')r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:value}]};
+   else{
+    r[key]=value;
+    if(['environment','workspace','session'].includes(key))for(const row of Object.values(r.rows))row.evidence[0][key]=value;
+   }
+   const result=check(r);
+   assert.equal(result.consistent,valid,key+': '+JSON.stringify(value));
+   assert.equal(result.allRowsReportedPass,valid);
+  }
+ }
+});
+test('candidate must be an exact lowercase hexadecimal commit identity',()=>{
+ for(const [value,valid] of [['0'.repeat(40),true],['abcdef0123'.repeat(4),true],['a'.repeat(39),false],['a'.repeat(41),false],['A'.repeat(40),false],['g'.repeat(40),false],['a'.repeat(40)+'\n',false],['a'.repeat(39)+'\u0000',false]]){
+  const r=make();r.candidate=value;
+  for(const row of Object.values(r.rows))row.evidence[0].candidate=value;
+  const result=check(r);
+  assert.equal(result.consistent,valid,JSON.stringify(value));
+  assert.equal(result.allRowsReportedPass,valid);
+ }
+});
