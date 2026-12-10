@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -114,6 +114,125 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
    assert.match(result.stderr,/evidence file within 16384 bytes/);
   }
   assert.deepEqual(readFileSync(file),Buffer.from(source));
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
+
+test('direct report validation refuses inherited and accessor evidence without executing user code',()=>{
+ let calls=0;
+ const getter=value=>({get(){calls++;return value;},configurable:true});
+ for(const key of ['schemaVersion','mode','node','exitCode','stages']){
+  const r=record(),v=r[key];delete r[key];Object.setPrototypeOf(r,{[key]:v});
+  assert.throws(()=>checkReport(r,pin));
+  Object.defineProperty(r,key,getter(v));assert.throws(()=>checkReport(r,pin));
+ }
+ for(const key of ['name','status']){
+  const r=record(),entry=r.stages[0],v=entry[key];delete entry[key];Object.setPrototypeOf(entry,{[key]:v});
+  assert.throws(()=>checkReport(r,pin));
+  Object.defineProperty(entry,key,getter(v));assert.throws(()=>checkReport(r,pin));
+ }
+ const r=record(),entry=r.stages[0];delete r.stages[0];
+ const prototype=Object.create(Array.prototype);prototype[0]=entry;Object.setPrototypeOf(r.stages,prototype);
+ assert.throws(()=>checkReport(r,pin));
+ Object.defineProperty(r.stages,'0',getter(entry));assert.throws(()=>checkReport(r,pin));
+ for(const level of ['report','stages','entry']){
+  const candidate=record();const proxy=value=>new Proxy(value,{get(target,key){calls++;return Reflect.get(target,key);},getOwnPropertyDescriptor(target,key){calls++;return Reflect.getOwnPropertyDescriptor(target,key);}});
+  const wrap=level==='report'?proxy(candidate):candidate;
+  if(level==='stages')candidate.stages=proxy(candidate.stages);
+  if(level==='entry')candidate.stages[0]=proxy(candidate.stages[0]);
+  assert.throws(()=>checkReport(wrap,pin));
+ }
+ const revoked=Proxy.revocable(record(),{});revoked.revoke();assert.throws(()=>checkReport(revoked.proxy,pin));
+ const valid=record();Object.defineProperty(valid,'diagnostics',getter('ignored'));
+ assert.equal(checkReport(valid,pin).passedStages,7);
+ assert.equal(calls,0);
+});
+
+test('direct validation requires a canonical trusted Node version even when report agrees',()=>{
+ const invalid=[undefined,null,0,{},[],new String(pin),'','22.16.0','v22.16','v22.16.0\n','v22.16.0-rc.1','v22.16.0 '];
+ for(const value of invalid){
+  const r=record();r.node=value;
+  assert.throws(()=>checkReport(r,value),/invalid trusted Node version/);
+ }
+ const missing=record();delete missing.node;
+ assert.throws(()=>checkReport(missing,undefined),/invalid trusted Node version/);
+ assert.throws(()=>checkReport(missing,pin),/does not match/);
+ assert.equal(checkReport(record(),pin).passedStages,7);
+});
+
+test('direct and CLI validation reject zero-padded Node version components',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-pin-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');
+ writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json');
+ for(const [version,valid] of [['022.16.0',false],['22.016.0',false],['22.16.00',false],['00.0.0',false],['0.00.0',false],['0.0.00',false],['0.0.0',true],['22.16.0',true],['102.103.104',true]]){
+  const r=record();r.node='v'+version;
+  if(valid)assert.equal(checkReport(r,r.node).passedStages,7);
+  else assert.throws(()=>checkReport(r,r.node),/invalid trusted Node version/);
+  const source=JSON.stringify(r)+'\n';writeFileSync(pinFile,version+'\n');writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[isolated,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,valid?0:1,result.stderr);
+  if(valid)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:r.node,passedStages:7});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);}
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(pinFile,'utf8'),version+'\n');
+ }
+});
+
+test('known optional stage diagnostics must not contradict success or execute accessors',()=>{
+ let calls=0;
+ for(let i=0;i<7;i++){
+  for(const [key,values] of [
+   ['failureKind',['timeout','exit','launch','signal',null,undefined]],
+   ['durationMs',[-1,0.5,'1',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+   ['timeoutMs',[0,-1,0.5,'60000',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+  ]){
+   for(const value of values){const r=record();r.stages[i][key]=value;assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);}
+   const r=record();Object.defineProperty(r.stages[i],key,{get(){calls++;return 1;}});
+   assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+  }
+  const r=record(),entry=r.stages[i];delete entry.durationMs;delete entry.timeoutMs;
+  Object.setPrototypeOf(entry,{get failureKind(){calls++;return 'timeout';},get durationMs(){calls++;return -1;}});
+  Object.defineProperty(entry,'futureDiagnostic',{get(){calls++;return 'ignored';}});
+  assert.equal(checkReport(r,pin).passedStages,7);
+  Object.defineProperty(entry,'durationMs',{value:0});entry.timeoutMs=Number.MAX_SAFE_INTEGER;
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(calls,0);
+});
+
+test('saved report CLI refuses contradictory diagnostics even with canonical process exit evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-diagnostics-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(let i=0;i<7;i++){
+  for(const [key,value,reason] of [
+   ['failureKind',null,/passed stage contains failureKind/],
+   ['failureKind','exit',/passed stage contains failureKind/],
+   ['durationMs',-1,/invalid stage duration/],
+   ['durationMs',{},/invalid stage duration/],
+   ['timeoutMs',0,/invalid stage timeout/],
+   ['timeoutMs',[],/invalid stage timeout/],
+  ]){
+   const r=record();r.stages[i][key]=value;
+   const source=JSON.stringify(r)+'\n';writeFileSync(file,source);
+   const result=invoke();assert.equal(result.status,1,result.stderr);
+   assert.equal(result.stdout,'');assert.match(result.stderr,reason);
+   assert.ok(result.stderr.includes(r.stages[i].name));
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  }
+  const r=record();const entry=r.stages[i];
+  delete entry.durationMs;delete entry.timeoutMs;
+  entry.futureDiagnostic={failureKind:null,durationMs:-1,timeoutMs:0};
+  const source=JSON.stringify(r)+'\n';writeFileSync(file,source);
+  const result=invoke();assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),source);
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
