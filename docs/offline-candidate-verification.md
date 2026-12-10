@@ -12,15 +12,17 @@ Focused acceptance: `node --test tools/verify-offline-candidate.test.mjs`.
 
 ## Extract a verified copy on Windows
 
-In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. Replace both example absolute paths below with the actual path to the already verified tar and a new, nonexistent extraction directory whose parent exists. Run only after verification succeeded; do not reuse even an empty destination.
+In a native PowerShell session, use the Windows system tar explicitly. A different tar earlier on PATH can interpret the colon in a drive-letter path as a remote archive. Keep the verified tar and the extracted tree separate, and give tar a fresh, empty destination. Enter the absolute local drive paths when prompted, without surrounding quotes (for example, `C:\lab\verified copy\candidate.tar` and `C:\lab\extracted candidate`). Apostrophes and square brackets are literal input characters. Choose a new, nonexistent extraction directory whose parent exists. Run only after verification succeeded; do not reuse even an empty destination. Use a trusted, stable lab directory without concurrent writers. Node's non-recursive directory creation fails if another process has already created the destination, but does not protect against later replacement or changes to the archive or parent directory.
 
-    $archive = 'C:\lab\verified copy\candidate.tar'
-    $destination = 'C:\lab\extracted candidate'
+    $archive = Read-Host 'Absolute verified archive path'
+    $destination = Read-Host 'Absolute new extraction directory path'
+    if ($archive -notmatch '^[A-Za-z]:\\' -or $destination -notmatch '^[A-Za-z]:\\') { throw 'Use absolute local drive paths' }
     $nativeTar = Join-Path $env:SystemRoot 'System32\tar.exe'
     if (-not (Test-Path -LiteralPath $archive -PathType Leaf -ErrorAction Stop)) { throw 'Verified archive not found' }
     if (-not (Test-Path -LiteralPath $nativeTar -PathType Leaf -ErrorAction Stop)) { throw 'Windows system tar not found' }
     if (Test-Path -LiteralPath $destination -ErrorAction Stop) { throw 'Choose a new extraction directory' }
-    New-Item -ItemType Directory -Path $destination -ErrorAction Stop | Out-Null
+    node -e "require('node:fs').mkdirSync(process.argv[1])" -- $destination
+    if ($LASTEXITCODE -ne 0) { throw 'Could not exclusively create extraction directory' }
     & $nativeTar -xf $archive -C $destination
     if ($LASTEXITCODE -ne 0) { throw "Candidate extraction failed: $LASTEXITCODE" }
 
