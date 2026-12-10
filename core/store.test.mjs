@@ -128,6 +128,42 @@ if(process.argv[2]==='crash-child'){
    assert.deepEqual(snapshot(),restored);assert.equal(calls,0);
   }finally{db.close()}
  });
+ for(const mode of ['empty','v0','v1'])test(`schema busy retry: ${mode}`,()=>{
+  const dir=mkdtempSync(join(tmpdir(),'schema-busy-'));
+  const path=join(dir,'control.db');
+  let writer,reader;
+  try{
+   writer=new DatabaseSync(path);reader=new DatabaseSync(path);
+   reader.exec('PRAGMA busy_timeout=0');
+   if(mode!=='empty'){
+    initializeSchema(writer,()=>'{"original":true}');
+    if(mode==='v0')writer.exec('PRAGMA application_id=0; PRAGMA user_version=0');
+   }
+   const snapshot=db=>[
+    db.prepare('PRAGMA application_id').get(),db.prepare('PRAGMA user_version').get(),
+    db.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY name').all(),
+    ...(mode==='empty'?[]:[db.prepare('SELECT * FROM control_state').all()])
+   ];
+   const before=snapshot(reader);let calls=0;
+   const payload=()=>{calls++;return '{"fresh":true}'};
+   writer.exec('BEGIN IMMEDIATE');
+   if(mode!=='empty')writer.exec("UPDATE control_state SET revision=7,payload='{}' WHERE id=1");
+   assert.throws(()=>initializeSchema(reader,payload),/database is locked/);
+   assert.equal(calls,0);assert.deepEqual(snapshot(reader),before);
+   assert.throws(()=>reader.exec('BEGIN IMMEDIATE'),/database is locked/);
+   if(mode!=='empty')assert.equal(writer.prepare('SELECT revision FROM control_state').get().revision,7);
+   writer.exec('ROLLBACK');assert.deepEqual(snapshot(reader),before);
+   initializeSchema(reader,payload);
+   assert.equal(calls,mode==='empty'?1:0);
+   assert.equal(reader.prepare('PRAGMA application_id').get().application_id,CONTROL_APPLICATION_ID);
+   assert.equal(reader.prepare('PRAGMA user_version').get().user_version,CONTROL_SCHEMA_VERSION);
+   assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+   assert.equal(reader.prepare('SELECT payload FROM control_state').get().payload,mode==='empty'?'{"fresh":true}':'{"original":true}');
+   reader.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }finally{
+   try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+  }
+ });
  test('adopt exact v0 without replacing the persisted journal or outbox',t=>{
   const path=fixture(t);
   const initialStore=new ControlStore(path,handlers);
