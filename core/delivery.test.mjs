@@ -125,3 +125,29 @@ test('falsy thrown verifier values propagate unchanged in both delivery phases',
   assert.deepEqual(structuredClone(snapshot()),expected);
  }
 });
+
+test('receipt verifier receives immutable evidence bound to the reserved event',t=>{
+ const db=fixture(t);
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ const caller={...event};
+ const otherDigest='b'.repeat(64);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,other,'worker'),{ok:true,state:'reserved'});
+ const rows=()=>db.prepare('SELECT o.id,o.delivered,r.receipt_digest FROM outbox o JOIN delivery_receipts r ON r.id=o.id ORDER BY o.id').all().map(x=>({...x}));
+ const pending=[{id:'first',delivered:0,receipt_digest:null},{id:'second',delivered:0,receipt_digest:null}];
+ assert.throws(()=>finishDelivery(db,e=>{e.digest=otherDigest;return true},caller,'worker',digest),TypeError);
+ assert.deepEqual(rows(),pending);
+ assert.deepEqual(finishDelivery(db,e=>{
+  assert.equal(Object.isFrozen(e),true);
+  assert.deepEqual(e,{...event,consumer:'worker',digest});
+  assert.equal(Reflect.set(e,'id',other.id),false);
+  assert.equal(Reflect.set(e,'digest',otherDigest),false);
+  Object.assign(caller,other);
+  return true;
+ },caller,'worker',digest),{ok:true,replayed:false});
+ const completed=[{...pending[0],delivered:1,receipt_digest:digest},pending[1]];
+ assert.deepEqual(rows(),completed);
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',otherDigest),{ok:false,reason:'receipt_conflict'});
+ assert.deepEqual(rows(),completed);
+});
