@@ -36,7 +36,7 @@ function normalizeStageResult(result){
   if(!Object.hasOwn(desc,'value'))return invalid();
   snapshot[key]=desc.value;
  }
- if(snapshot.status===null?!snapshot.error&&!snapshot.signal:!Number.isSafeInteger(snapshot.status)||snapshot.status<0)return invalid();
+ if(snapshot.status===null?snapshot.error==null&&snapshot.signal==null:!Number.isSafeInteger(snapshot.status)||snapshot.status<0)return invalid();
  return snapshot;
 }
 
@@ -63,10 +63,10 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   result=normalizeStageResult(result);
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
-  if(result.error||result.signal||result.status!==0){
+  if(result.error!=null||result.signal!=null||result.status!==0){
    results[index].status='fail';
-   results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
-   const detail=result.error?(errorField(result.error,'message')??'invalid failure detail'):result.signal??('exit '+result.status);
+   results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error!=null?'launch':result.signal!=null?'signal':'exit';
+   const detail=result.error!=null?(errorField(result.error,'message')??'invalid failure detail'):result.signal??('exit '+result.status);
    error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
   }
