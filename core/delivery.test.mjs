@@ -308,3 +308,22 @@ test('reservation rejects a NUL-suffixed persisted consumer',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot()[1].filter(r=>r['hex(id)']==='7365636F6E64'),before[1]);
 });
+
+test('delivery postconditions reject byte-identical BLOB substitutions',async t=>{
+ for(const [phase,table,column] of [['reserve','delivery_receipts','consumer'],['reserve','outbox','tenant'],['reserve','outbox','kind'],['complete','delivery_receipts','consumer'],['complete','delivery_receipts','receipt_digest'],['complete','outbox','tenant'],['complete','outbox','kind']])await t.test(`${phase} ${table}.${column}`,sub=>{
+  const db=fixture(sub),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  if(phase==='complete')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();
+  const trigger=phase==='reserve'?'AFTER INSERT ON delivery_receipts':'AFTER UPDATE ON outbox';
+  db.exec(`CREATE TRIGGER corrupt_blob ${trigger} WHEN NEW.id='first' BEGIN UPDATE ${table} SET ${column}=CAST(${column} AS BLOB) WHERE id=NEW.id; END`);
+  assert.throws(()=>phase==='reserve'?reserveDelivery(db,verify,event,'worker'):finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/);
+  assert.deepEqual(snapshot(),before);
+  db.exec('DROP TRIGGER corrupt_blob; BEGIN IMMEDIATE; ROLLBACK');
+  if(phase==='reserve')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot().map(rows=>rows.filter(row=>row.id==='second')),before.map(rows=>rows.filter(row=>row.id==='second')));
+ });
+});
