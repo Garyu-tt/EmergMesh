@@ -145,11 +145,13 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',failPa
  mkdirSync(dirname(runner),{recursive:true});
  copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
  const gates=[];
+ const failingTargets=[];
  runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
  for(const args of gates){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
+   if(failPaths.includes(path)&&fail)failingTargets.push(target);
    const code=failPaths.includes(path)&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
@@ -161,12 +163,17 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',failPa
  delete env.NODE_TEST_CONTEXT;
  const cwd=outsideCwd?join(root,'operator cwd'):root;
  mkdirSync(cwd,{recursive:true});
- return (...args)=>{
+ const run=(...args)=>{
   const result=spawnSync(process.execPath,[runner,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
   assert.ifError(result.error);
   assert.equal(result.signal,null);
   return result;
  };
+ run.repair=()=>{
+  assert.ok(failingTargets.length>0,'fixture must contain a failing gate');
+  for(const target of failingTargets)writeFileSync(target,'console.log("fixture stdout"); console.error("fixture stderr");\n');
+ };
+ return run;
 }
 
 function parseSingleReport(result){
@@ -298,7 +305,8 @@ test('CLI report fails closed at every gate after architecture from a different 
 });
 
 test('CLI report fails closed when the standalone WAL regression fails',t=>{
- const result=cliFixture(t,{fail:true,failPath:'core/sqlite-wal.test.mjs',outsideCwd:true})('--report');
+ const run=cliFixture(t,{fail:true,failPath:'core/sqlite-wal.test.mjs',outsideCwd:true});
+ const result=run('--report');
  assert.equal(result.status,1,result.stderr);
  const report=parseSingleReport(result);
  assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','pass','fail','not_run','not_run','not_run']);
@@ -307,7 +315,12 @@ test('CLI report fails closed when the standalone WAL regression fails',t=>{
  assert.equal(report.stages[3].timeoutMs,120_000);
  assert.match(result.stderr,/FAILED: storage and gateway \(exit 1\)/);
  assert.doesNotMatch(result.stderr,/Checking operator walkthrough|Checking standalone recovery|Checking candidate evidence|PASS: all/);
- const recovered=cliFixture(t,{outsideCwd:true})('--report');
+ const stillFailed=run('--report');
+ assert.equal(stillFailed.status,1,stillFailed.stderr);
+ assert.deepEqual(parseSingleReport(stillFailed).stages.map(s=>s.status),report.stages.map(s=>s.status));
+ run.repair();
+ const recovered=run('--report');
  assert.equal(recovered.status,0,recovered.stderr);
  assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.match(recovered.stderr,/PASS: all 7 offline gates/);
 });
