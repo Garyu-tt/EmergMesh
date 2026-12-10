@@ -396,3 +396,33 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+/* The public list uses deterministic code-unit ordering, not locale or numeric sorting. */
+test('workspace list keeps mixed ASCII identifiers in lexical order across grant permutations',async t=>{
+ const ids=['2','10','A','a','a-','a.','a0','a_','aa','z'];
+ const ordered=['10','2','A','a','a-','a.','a0','a_','aa','z'];
+ const workspaces=Object.fromEntries([...ids,'foreign','write-only'].map((workspaceId,i)=>[workspaceId,{
+  tenant:workspaceId==='foreign'?'blue':'red',epoch:i+1,active:i%2===0,secretRef:'synthetic'
+ }]));
+ const expected=ordered.map(workspaceId=>({workspaceId,epoch:ids.indexOf(workspaceId)+1,active:ids.indexOf(workspaceId)%2===0}));
+ const read=workspaceId=>({kind:G,workspaceId});
+ const grantList=[...ids.map(read),read('foreign'),read('missing'),read('a'),{kind:F,workspaceId:'write-only'}];
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-list-ascii-'));
+ const path=join(dir,'db');
+ let grants=grantList,api;
+ t.after(()=>{try{api?.close()}finally{rmSync(dir,{recursive:true,force:true})}});
+ api=openWorkspaceGateway(path,{initial:{workspaces},verifyPrincipal:()=>({id:'operator',tenant:'red',grants})});
+ const list={version:1,kind:'workspace.list'};
+ for(let i=0;i<grantList.length;i++){
+  const rotated=[...grantList.slice(i),...grantList.slice(0,i)];
+  for(const permutation of [rotated,[...rotated].reverse()]){
+   grants=permutation;
+   assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:expected});
+  }
+ }
+ const db=new DatabaseSync(path,{readOnly:true});
+ try{
+  for(const table of ['operations','outbox','delivery_receipts'])assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
+  assert.equal(db.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,0);
+ }finally{db.close()}
+});
