@@ -314,3 +314,26 @@ test('receipt identifiers are bounded ASCII tokens without implicit coercion',()
   assert.equal(check(r).allRowsReportedPass,true);
  }
 });
+
+test('shared references must remain consistent even when either row reports FAIL',()=>{
+ for(const first of rowNames)for(const second of rowNames){
+  if(first===second)continue;
+  for(const firstStatus of ['PASS','FAIL'])for(const secondStatus of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const a=first==='SIP'?r.sip:r.rows[first],b=second==='SIP'?r.sip:r.rows[second];
+   a.status=firstStatus;b.status=secondStatus;
+   a.evidence[0].ref='constructor';
+   b.evidence[0]={...a.evidence[0]};
+   const allPass=firstStatus==='PASS'&&secondStatus==='PASS';
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:allPass,errors:[]});
+   b.evidence[0].observedAt=r.end;
+   const bad=check(r);
+   assert.equal(bad.consistent,false);
+   assert.equal(bad.allRowsReportedPass,false);
+   assert.ok(bad.errors.some(x=>x.includes('conflicting observation time')));
+   // References are opaque and case-sensitive, not object property keys.
+   b.evidence[0].ref='Constructor';
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:allPass,errors:[]});
+  }
+ }
+});
