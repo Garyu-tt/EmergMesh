@@ -442,3 +442,23 @@ test('stage failure diagnostics cannot inject control characters or forged repor
  assert.equal(runAcceptance({runStage:()=>({status:null,error:Error('ordinary ошибка')}),log:()=>{},error:s=>errors.push(s)}),1);
  assert.deepEqual(errors,['FAILED: architecture (ordinary ошибка)']);
 });
+
+test('bidirectional formatting controls are escaped in stage diagnostics',()=>{
+ for(let index=0;index<7;index++)for(const cp of [0x061c,0x200e,0x200f,0x202a,0x202b,0x202c,0x202d,0x202e,0x2066,0x2067,0x2068,0x2069]){
+  const detail='left'+String.fromCodePoint(cp)+'right';
+  const escaped='left\\u'+cp.toString(16).padStart(4,'0')+'right';
+  for(const [failure,kind] of [[{status:null,error:Error(detail)},'launch'],[{status:null,signal:detail},'signal']]){
+   let calls=0;const reports=[],errors=[],logs=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+   const stages=reports[0].stages;
+   assert.deepEqual(stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(stages[index].failureKind,kind);
+   assert.deepEqual(errors,['FAILED: '+stages[index].name+' ('+escaped+')']);
+   assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  }
+ }
+ const errors=[];assert.equal(runAcceptance({runStage:()=>({status:null,error:Error('שלום العربية')}),log:()=>{},error:s=>errors.push(s)}),1);
+ assert.equal(errors[0],'FAILED: architecture (שלום العربية)');
+ assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+});
