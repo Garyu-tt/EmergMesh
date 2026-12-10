@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,chmodSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -186,4 +186,22 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  const marker=join(dest,'marker');writeFileSync(marker,'untouched');
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
+});
+
+test('verifies a literal Unicode copy path without writing evidence',t=>{
+ const f=fixture(t),dir=join(f.dir,'..',"verified [one] ' копия"),before=readFileSync(f.manifest);
+ renameSync(f.dir,dir);
+ const manifest=join(dir,'manifest.json'),archive=join(dir,f.m.archive),paths=[manifest,archive,dir];
+ const original=paths.map(p=>lstatSync(p).mode&0o777),posix=process.platform!=='win32';
+ try {
+  if(posix){chmodSync(manifest,0o444);chmodSync(archive,0o444);chmodSync(dir,0o555);}
+  const modes=paths.map(p=>lstatSync(p).mode&0o777);
+  const run=hash=>spawnSync(process.execPath,[script,dir,f.commit,hash],{cwd:dir,encoding:'utf8',timeout:15000,windowsHide:true});
+  const good=run(f.sha256);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
+  assert.deepEqual(JSON.parse(good.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  const bad=run('0'.repeat(64));assert.ifError(bad.error);assert.equal(bad.status,1,bad.stderr);assert.equal(bad.stdout,'');assert.match(bad.stderr,/manifest mismatch/);
+  assert.deepEqual(readFileSync(manifest),before);assert.deepEqual(readFileSync(archive),f.bytes);
+  assert.deepEqual(readdirSync(dir).sort(),['manifest.json',f.m.archive].sort());
+  assert.deepEqual(paths.map(p=>lstatSync(p).mode&0o777),modes);
+ } finally {if(posix){chmodSync(dir,original[2]);chmodSync(manifest,original[0]);chmodSync(archive,original[1]);}}
 });
