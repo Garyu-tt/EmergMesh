@@ -499,3 +499,19 @@ test('diagnostics preserve lone UTF-16 surrogate identity through UTF-8 output',
  }
  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
 });
+
+test('all sampled Unicode format controls are visible and unambiguous in failure diagnostics',()=>{
+ const controls=[0x00ad,0x0600,0x061c,0x06dd,0x070f,0x0890,0x08e2,0x180e,0x200b,0x200c,0x200d,0x200e,0x202e,0x2060,0x2066,0xfeff,0xfff9,0x110bd,0x13430,0x1bca0,0x1d173,0xe0001,0xe0020,0xe007f];
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal'])for(const cp of controls){
+  const char=String.fromCodePoint(cp),token=cp<=0xffff?'\\u'+cp.toString(16).padStart(4,'0'):'\\u{'+cp.toString(16)+'}';
+  const detail='A'+char+'😀'+token+'Z';
+  const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),kind==='timeout'?{code:'ETIMEDOUT'}:{})};
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:s=>logs.push(s),error:s=>errors.push(Buffer.from(s).toString()),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('(A'+token+'😀'+'\\'+token+'Z)'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
