@@ -155,3 +155,20 @@ test('stdin refuses parse-equivalent noncanonical receipt spellings',()=>{
   assert.deepEqual(expect(input,1,false,false).errors,['receipt must be compact JSON.stringify output']);
  }
 });
+
+test('stdin short reads require EOF and read errors never report PASS',()=>{
+ const input=JSON.stringify(make()),length=Buffer.byteLength(input);
+ for(const failAfter of [null,0,7,length]){
+  const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;let total=0;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ if(${failAfter}!==null&&total>=${failAfter})throw Error('PRIVATE-SYNTHETIC-READ-FAILURE');
+ const n=read.call(this,fd,buffer,offset,Math.min(length,7),position);total+=n;return n;
+};syncBuiltinESMExports();`;
+  const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
+  const ok=failAfter===null;
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,ok?0:1);assert.equal(p.stderr,'');
+  assert.equal(p.stdout,JSON.stringify({consistent:ok,allRowsReportedPass:ok,errors:ok?[]:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
+ }
+});
