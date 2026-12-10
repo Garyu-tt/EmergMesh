@@ -61,3 +61,48 @@ for(const [name,fault,expected] of [
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// Unlike a statement failure, a deferred foreign key violation is detected
+// at COMMIT, after both receipt and delivery flag writes have succeeded.
+test('receipt transaction rolls back on deferred constraint failure at commit',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-commit-'));
+ const path=join(dir,'fixture.sqlite');
+ const event={id:'event',tenant:'t1',kind:'freeze',revision:1};
+ const consumer='worker',digest='a'.repeat(64),verify=()=>true;
+ let db;
+ const open=()=>{db=new DatabaseSync(path);db.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL');};
+ const state=()=>[
+  db.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,
+  db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,
+  db.prepare('SELECT count(*) AS n FROM commit_guard').get().n
+ ];
+ try{
+  open();
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.exec('CREATE TABLE guard_parent (id INTEGER PRIMARY KEY); CREATE TABLE commit_guard (id INTEGER REFERENCES guard_parent(id) DEFERRABLE INITIALLY DEFERRED)');
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  db.exec(`CREATE TEMP TRIGGER fail_commit AFTER UPDATE OF delivered ON outbox
+    BEGIN
+      SELECT CASE WHEN NEW.delivered<>1 OR (SELECT receipt_digest FROM delivery_receipts WHERE id=NEW.id) IS NOT '${digest}'
+        THEN RAISE(ABORT,'delivery_writes_missing') END;
+      INSERT INTO commit_guard VALUES(1);
+    END`);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/FOREIGN KEY constraint failed/);
+  assert.deepEqual(state(),[null,0,0]);
+  // Prove rollback ended the failed transaction, not merely that close undid it.
+  db.exec('BEGIN IMMEDIATE; COMMIT');
+  db.close();db=undefined;open();
+  assert.deepEqual(state(),[null,0,0]);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(state(),[digest,1,0]);
+  db.close();db=undefined;open();
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(state(),[digest,1,0]);
+ }finally{
+  try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
