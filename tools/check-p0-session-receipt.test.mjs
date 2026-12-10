@@ -399,3 +399,21 @@ test('zero candidate is a template sentinel, not an observed session identity',(
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
  }
 });
+
+test('zero candidate refuses evidence-free failures even with SIP explicitly out of scope',()=>{
+ for(const required of [false,true]){
+  const names=required?rowNames:rowNames.slice(0,-1);
+  for(const name of names){
+   const r=make();
+   r.candidate='0'.repeat(40);
+   for(const gate of rowNames.slice(0,-1))r.rows[gate]={status:'NOT RUN',evidence:[]};
+   if(required)r.sip={required:true,status:'NOT RUN',evidence:[]};
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+   const row=name==='SIP'?r.sip:r.rows[name];
+   row.status='FAIL';
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': placeholder candidate']});
+   r.candidate='b'.repeat(40);
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+  }
+ }
+});
