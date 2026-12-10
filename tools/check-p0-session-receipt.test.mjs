@@ -172,3 +172,30 @@ test('every required row refuses noncanonical shapes and extra fields',()=>{
   assert.equal(check(valid).allRowsReportedPass,true,name);
  }
 });
+
+test('nested evidence records must have exactly the declared fields even after a valid entry',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL']){
+  for(const variant of ['null','array','string','number','extra','proto']){
+   const [r,row]=receiptWithRow(name);
+   row.status=status;
+   let item={...row.evidence[0]};
+   switch(variant){
+    case 'null':item=null;break;
+    case 'array':item=[];break;
+    case 'string':item='synthetic';break;
+    case 'number':item=1;break;
+    case 'extra':item.extra=true;break;
+    case 'proto':Object.defineProperty(item,'__proto__',{value:{},enumerable:true});break;
+   }
+   row.evidence.push(item);
+   const result=check(r);
+   assert.equal(result.consistent,false,name+': '+status+' '+variant);
+   assert.equal(result.allRowsReportedPass,false);
+   assert.deepEqual(result.errors,[name+': invalid evidence fields']);
+  }
+  const [valid,row]=receiptWithRow(name);
+  row.status=status;
+  row.evidence.push({...row.evidence[0]});
+  assert.deepEqual(check(valid),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
