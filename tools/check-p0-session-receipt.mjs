@@ -43,6 +43,10 @@ export function checkSessionReceipt(json){
   if(!statuses.includes(sip.status)||!Array.isArray(sip.evidence)||sip.evidence.length>32)fail('SIP: invalid row');
   else{if(sip.status==='PASS'&&!sip.evidence.length)fail('SIP: missing evidence');if(sip.status==='NOT RUN'&&sip.evidence.length)fail('SIP: unexpected evidence');for(const item of sip.evidence)evidence(item,'SIP');}
  }else if(!exact(sip,['required','status','scopeApprovalRef'])||sip.required!==false||sip.status!=='OUT OF SCOPE'||!id(sip.scopeApprovalRef))fail('SIP: missing explicit scope decision');
+ if(receipt.candidate==='0'.repeat(40) && (
+  gates.some(g=>['PASS','FAIL'].includes(receipt.rows?.[g]?.status)) ||
+  (sip?.required===true && ['PASS','FAIL'].includes(sip.status))
+ ))fail('recorded outcomes require a non-placeholder candidate');
  const consistent=errors.length===0;
  const allRowsReportedPass=consistent&&gates.every(g=>receipt.rows[g].status==='PASS')&&(!sip.required||sip.status==='PASS');
  return {consistent,allRowsReportedPass,errors};

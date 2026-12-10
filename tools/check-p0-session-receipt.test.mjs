@@ -199,7 +199,7 @@ test('receipt envelope requires exact fields and canonical candidate and version
   assert.equal(check(r).allRowsReportedPass,false);
   assert.ok(check(r).errors.includes('invalid version or candidate'));
  }
- for(const candidate of ['0'.repeat(40),'0123456789abcdef'.repeat(2)+'01234567','f'.repeat(40)]){
+ for(const candidate of ['0'.repeat(39)+'1','0123456789abcdef'.repeat(2)+'01234567','f'.repeat(40)]){
   const r=make();r.candidate=candidate;
   for(const row of Object.values(r.rows))for(const item of row.evidence)item.candidate=candidate;
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
@@ -379,5 +379,20 @@ test('independent receipt errors survive multiple failures and partial correctio
   assertErrors([other+': missing evidence']);
   r.rows[other].evidence=make().rows[other].evidence;
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
+ }
+});
+
+test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
+ for(const gate of rowNames)for(const status of ['PASS','FAIL']){
+  const r=make();
+  const candidate='0'.repeat(40);
+  r.candidate=candidate;
+  for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  assert.equal(check(r).consistent,true);
+  const row=gate==='SIP'?r.sip:r.rows[gate];
+  row.status=status;
+  row.evidence=[{ref:'observation',candidate,environment:r.environment,workspace:r.workspace,session:r.session,observedAt:r.start}];
+  assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
