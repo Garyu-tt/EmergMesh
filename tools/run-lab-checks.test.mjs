@@ -473,3 +473,18 @@ test('clock evidence failure takes precedence over every gate failure kind',()=>
   assert.equal(reports[0].stages[index].durationMs,1);
  }
 });
+
+test('throwing clock fails closed at each start and end without reporting evidence',()=>{
+ const failures=[Error('clock unavailable'),null,Symbol('clock'),new Proxy({}, {get(){throw Error('unexpected clock error access')}})];
+ for(let tick=0;tick<14;tick++)for(const failure of failures){
+  let reads=0,calls=0;const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({now:()=>{const n=reads++;if(n===tick)throw failure;return n},
+   runStage:()=>{calls++;return {status:0}},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(reads,tick+1);assert.equal(calls,Math.ceil(tick/2));
+  assert.deepEqual(reports,[]);assert.equal(errors.length,1);
+  assert.match(errors[0],/invalid monotonic clock/);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ let reads=0;const reports=[];
+ assert.equal(runAcceptance({now:()=>reads++,runStage:()=>({status:0}),log:()=>{},report:r=>reports.push(r)}),0);
+ assert.equal(reads,14);assert.equal(reports.length,1);assert.ok(reports[0].stages.every(s=>s.status==='pass'&&s.durationMs===1));
+});
