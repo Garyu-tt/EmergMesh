@@ -396,3 +396,31 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('all gate-status combinations distinguish template, incomplete and complete sessions',()=>{
+ const statuses=['NOT RUN','FAIL','PASS'];
+ const gates=['F','T','M','G','Recovery'];
+ for(const required of [false,true]){
+  const names=required?[...gates,'SIP']:gates;
+  for(let mask=0;mask<3**names.length;mask++){
+   const r=make();
+   const original=r.rows.F.evidence[0];
+   const observed=names.map((_,i)=>statuses[Math.floor(mask/3**i)%3]);
+   for(const [i,name] of names.entries()){
+    const status=observed[i];
+    const evidence=status==='PASS'?[{...original,ref:'matrix-'+name}]:[];
+    const row={status,evidence};
+    if(name==='SIP')r.sip={required:true,...row};else r.rows[name]=row;
+   }
+   const label=required+': '+observed.join(',');
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:observed.every(s=>s==='PASS'),errors:[]},label);
+   r.candidate='0'.repeat(40);
+   for(const row of [...Object.values(r.rows),...(required?[r.sip]:[])])
+    for(const item of row.evidence)item.candidate=r.candidate;
+   const template=check(r);
+   assert.equal(template.consistent,observed.every(s=>s==='NOT RUN'),label);
+   assert.equal(template.allRowsReportedPass,false,label);
+   if(!template.consistent)assert.ok(template.errors.includes('recorded outcomes require a non-placeholder candidate'),label);
+  }
+ }
+});
