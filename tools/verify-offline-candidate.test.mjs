@@ -209,3 +209,32 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+// A failed verification must leave the evidence intact and allow a clean retry.
+for (const format of ['sha1','sha256']) test(`restores verification after malformed evidence (${format})`,t=>{
+ const f=fixture(t,format),original=readFileSync(f.manifest);
+ const success=()=>{
+  const r=f.run();assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  assert.deepEqual(readFileSync(f.manifest),original);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ };
+ const badManifests=[
+  [Buffer.from('{"version":1,'+original.toString('utf8').slice(1)),/duplicate manifest key/],
+  [Buffer.concat([original,Buffer.from([0xff])]),/encoded data|encoding|UTF-8/i],
+  [Buffer.alloc(4097,32),/manifest too large/]
+ ];
+ for(const [bad,reason] of badManifests){
+  writeFileSync(f.manifest,bad);f.refuse(f.run(),reason);
+  assert.deepEqual(readFileSync(f.manifest),bad);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+  writeFileSync(f.manifest,original);success();
+ }
+ const modified=Buffer.from(f.bytes);modified[modified.length-1]^=1;
+ for(const [bad,reason] of [[f.bytes.subarray(0,-1),/size mismatch/],[modified,/digest mismatch/]]){
+  writeFileSync(f.archive,bad);f.refuse(f.run(),reason);
+  assert.deepEqual(readFileSync(f.manifest),original);
+  assert.deepEqual(readFileSync(f.archive),bad);
+  writeFileSync(f.archive,f.bytes);success();
+ }
+});
