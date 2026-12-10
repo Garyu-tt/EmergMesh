@@ -396,3 +396,35 @@ test('stage normalization never invokes inherited result field accessors',()=>{
   assert.deepEqual(report.stages.map(s=>s.status),wanted===0?Array(7).fill('pass'):['fail',...Array(6).fill('not_run')]);
  }
 });
+
+test('inherited result accessors stay inert after earlier gates and thrown failures',()=>{
+ for(const key of ['status','error','signal'])for(let index=0;index<7;index++)for(const [make,throws,wanted,kind,detail] of [
+  [()=>({status:7}),false,7,'exit','exit 7'],
+  [()=>({}),false,1,'launch','invalid stage result'],
+  [()=>({status:null,signal:'SIGTERM'}),false,1,'signal','SIGTERM'],
+  [()=>Error('adapter failure'),true,1,'launch','adapter failure'],
+  [()=>Object.assign(Error('timed out'),{code:'ETIMEDOUT'}),true,1,'timeout','timed out']
+ ]){
+  let hooks=0,calls=0,result;const reports=[],errors=[],logs=[];
+  const previous=Object.getOwnPropertyDescriptor(Object.prototype,key);
+  try{
+   Object.defineProperty(Object.prototype,key,{configurable:true,
+    get(){hooks++;throw Error('inherited stage getter')},
+    set(){hooks++;throw Error('inherited stage setter')}
+   });
+   result=runAcceptance({runStage:()=>{if(calls++!==index)return {status:0};const value=make();if(throws)throw value;return value;},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  }finally{
+   if(previous)Object.defineProperty(Object.prototype,key,previous);
+   else delete Object.prototype[key];
+  }
+  assert.equal(hooks,0);assert.equal(result,wanted);assert.equal(calls,index+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,wanted);
+  const stages=reports[0].stages;
+  assert.deepEqual(stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(stages[index].failureKind,kind);
+  assert.ok(stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.deepEqual(errors,['FAILED: '+stages[index].name+' ('+detail+')']);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
