@@ -128,6 +128,26 @@ if(process.argv[2]==='crash-child'){
    assert.deepEqual(snapshot(),restored);assert.equal(calls,0);
   }finally{db.close()}
  });
+ for(const layout of ['empty','v0','v1'])test(`schema refuses nested initialization without rolling back caller: ${layout}`,()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+   if(layout!=='empty')initializeSchema(db,()=>'{"original":true}');
+   if(layout==='v0')db.exec('PRAGMA application_id=0; PRAGMA user_version=0;');
+   const snapshot=()=>[db.prepare('PRAGMA application_id').get(),db.prepare('PRAGMA user_version').get(),db.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY name').all()];
+   const before=snapshot();let calls=0;
+   db.exec('BEGIN IMMEDIATE; CREATE TABLE caller_sentinel(value TEXT); INSERT INTO caller_sentinel VALUES(\'pending\');');
+   const pending=snapshot();
+   assert.throws(()=>initializeSchema(db,()=>{calls++;return '{}'}),{code:'ERR_SQLITE_ERROR',message:/within a transaction/});
+   assert.equal(calls,0);assert.deepEqual(snapshot(),pending);
+   assert.equal(db.prepare('SELECT value FROM caller_sentinel').get().value,'pending');
+   db.exec('ROLLBACK');assert.deepEqual(snapshot(),before);
+   initializeSchema(db,()=>{calls++;return '{}'});
+   assert.equal(calls,layout==='empty'?1:0);
+   assert.equal(db.prepare('PRAGMA application_id').get().application_id,CONTROL_APPLICATION_ID);
+   assert.equal(db.prepare('PRAGMA user_version').get().user_version,CONTROL_SCHEMA_VERSION);
+   assert.equal(db.prepare('SELECT payload FROM control_state WHERE id=1').get().payload,layout==='empty'?'{}':'{"original":true}');
+  }finally{db.close()}
+ });
  test('adopt exact v0 without replacing the persisted journal or outbox',t=>{
   const path=fixture(t);
   const initialStore=new ControlStore(path,handlers);
