@@ -36,6 +36,10 @@ function normalizeStageResult(result){
   if(!Object.hasOwn(desc,'value'))return invalid();
   snapshot[key]=desc.value;
  }
+ for(const key of ['error','signal']){
+  const value=snapshot[key];
+  if(value!==null&&value!==undefined&&!value)return invalid();
+ }
  if(snapshot.status===null?!snapshot.error&&!snapshot.signal:!Number.isSafeInteger(snapshot.status)||snapshot.status<0)return invalid();
  return snapshot;
 }
