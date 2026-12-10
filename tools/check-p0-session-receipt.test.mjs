@@ -172,3 +172,36 @@ test('every required row refuses noncanonical shapes and extra fields',()=>{
   assert.equal(check(valid).allRowsReportedPass,true,name);
  }
 });
+
+
+test('receipt envelope requires exact fields and canonical candidate and version',()=>{
+ const invalidEnvelope=r=>{
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt fields']});
+ };
+ const original=make();
+ for(const key of Object.keys(original)){
+  const r=make();delete r[key];invalidEnvelope(r);
+ }
+ for(const key of ['extra','constructor','__proto__']){
+  const r=make();
+  Object.defineProperty(r,key,{value:'unexpected',enumerable:true});
+  invalidEnvelope(r);
+ }
+ for(const r of [null,[],true,1,'receipt'])invalidEnvelope(r);
+ for(const version of [0,2,'1',true,null,[],{}]){
+  const r=make();r.schemaVersion=version;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid version or candidate']});
+ }
+ for(const candidate of ['','a'.repeat(39),'a'.repeat(41),'A'.repeat(40),'g'.repeat(40),'a'.repeat(39)+'\n',null,1,true,[],{}]){
+  const r=make();r.candidate=candidate;
+  for(const row of Object.values(r.rows))for(const item of row.evidence)item.candidate=candidate;
+  assert.equal(check(r).consistent,false);
+  assert.equal(check(r).allRowsReportedPass,false);
+  assert.ok(check(r).errors.includes('invalid version or candidate'));
+ }
+ for(const candidate of ['0'.repeat(40),'0123456789abcdef'.repeat(2)+'01234567','f'.repeat(40)]){
+  const r=make();r.candidate=candidate;
+  for(const row of Object.values(r.rows))for(const item of row.evidence)item.candidate=candidate;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
