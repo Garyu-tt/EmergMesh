@@ -139,3 +139,23 @@ test('semantic aliases cannot bypass the compact receipt representation',()=>{
  }
  expect(json,0,true,true);
 });
+
+test('noncompact incomplete receipts are invalid rather than consistent incomplete reports',()=>{
+ for(const status of ['FAIL','NOT RUN']){
+  const receipt=make();receipt.rows.G={status,evidence:[]};
+  const json=JSON.stringify(receipt);
+  const marker='"status":"'+status+'"';
+  const aliases=[
+   json.replace(marker,'"status":"PASS",'+marker),
+   json.replace(marker,'"st\\u0061tus":"'+status+'"'),
+   json.replace(marker,'"status" : "'+status+'"'),
+  ];
+  expect(json,2,true,false);
+  assert.equal(new Set(aliases).size,aliases.length);
+  for(const alias of aliases){
+   assert.notEqual(alias,json);assert.deepEqual(JSON.parse(alias),receipt);
+   assert.deepEqual(expect(alias,1,false,false).errors,['receipt must be compact JSON.stringify output']);
+  }
+  expect(json,2,true,false);
+ }
+});
