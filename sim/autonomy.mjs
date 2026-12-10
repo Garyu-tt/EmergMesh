@@ -240,6 +240,23 @@ function runAutonomyTests(){
   check("valid replay after descriptor refusals / "+vm+" / "+action,
    localAction(state,request).replayed===true&&JSON.stringify(state)===before);
  }
+ // Nonprimitive mandatory values must never be coerced, even with a matching receipt.
+ for(const vm of ["vm1","vm2"])for(const action of ["inspect","stop","start","restart"]){
+  const state=localState();state.globalAvailable=true;
+  const request={...r,vm,epoch:vm==="vm1"?1:2,action,currentOwnerGrant:true};
+  for(const stored of [false,true]){
+   if(stored)check("coercion replay setup / "+vm+" / "+action,localAction(state,request).ok);
+   const before=JSON.stringify(state);
+   for(const [key,reason] of [["operationId","local_auth_or_core"],["authorized","local_auth_or_core"],["vm","ownership"],["epoch","ownership"],["action","global_or_unsupported"]]){
+    let hits=0;const fail=()=>{hits++;throw Error("request coercion")};
+    const value={valueOf:fail,toString:fail,[Symbol.toPrimitive]:fail};
+    const result=localAction(state,{...request,[key]:value});
+    check("no mandatory field coercion / "+vm+" / "+action+" / "+stored+" / "+key,
+     !result.ok&&result.reason===reason&&hits===0&&JSON.stringify(state)===before);
+   }
+  }
+  check("valid replay after coercion refusals / "+vm+" / "+action,localAction(state,request).replayed===true&&state.journal.length===1);
+ }
  return tests;
 }
 
