@@ -396,3 +396,23 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('every receipt gate uses the Gregorian century rule without normalizing invalid dates',()=>{
+ // Expected dates use arithmetic, not Date.parse (the implementation under test).
+ for(let year=1800;year<2200;year++){
+  const leap=year%4===0&&(year%100!==0||year%400===0);
+  const prefix=String(year);
+  const r=make();
+  r.start=prefix+'-02-28T00:00:00.000Z';r.end=prefix+'-03-01T00:00:00.000Z';
+  r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const entries=[...Object.entries(r.rows),['SIP',r.sip]];
+  for(const [,row] of entries)row.evidence[0].observedAt=r.start;
+  for(const [name,row] of entries){
+   row.evidence[0].observedAt=prefix+'-02-29T12:00:00.000Z';
+   assert.deepEqual(check(r),leap?{consistent:true,allRowsReportedPass:true,errors:[]}:
+    {consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']},prefix+' '+name);
+   row.evidence[0].observedAt=r.start;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+});
