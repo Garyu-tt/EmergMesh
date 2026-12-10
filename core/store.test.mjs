@@ -401,6 +401,24 @@ if(process.argv[2]==='race-child'){
    assert.equal(disk.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
   }finally{disk.close();memory.close()}
  });
+ test('WAL read-only SQLite error is propagated without retry and restores timeout',t=>{
+  const path=fixture(t),writer=new DatabaseSync(path);
+  try{
+   writer.exec('CREATE TABLE wal_probe(value INTEGER); INSERT INTO wal_probe VALUES(42)');
+   assert.equal(writer.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+  }finally{writer.close()}
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   db.exec('PRAGMA busy_timeout=123');
+   let attempts=0;
+   const tracked={exec:sql=>db.exec(sql),prepare:sql=>{attempts++;return db.prepare(sql)}};
+   assert.throws(()=>requireWal(tracked),e=>e.code==='ERR_SQLITE_ERROR'&&e.errcode===8);
+   assert.equal(attempts,1);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(db.prepare('SELECT value FROM wal_probe').get().value,42);
+  }finally{db.close()}
+ });
  test('WAL BUSY exhaustion restores timeout on the same connection before retry',t=>{
   const path=fixture(t),reader=new DatabaseSync(path),opener=new DatabaseSync(path);
   try{
