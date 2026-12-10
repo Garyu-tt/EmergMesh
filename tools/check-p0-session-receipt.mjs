@@ -1,3 +1,4 @@
+import {Buffer} from "node:buffer";
 // Structural consistency only: never authenticates evidence or authorizes a pilot.
 const gates=['F','T','M','G','Recovery'];
 const statuses=['PASS','FAIL','NOT RUN'];
@@ -10,7 +11,7 @@ export function checkSessionReceipt(json){
  const errors=[];
  const fail=message=>errors.push(message);
  let receipt;
- if(typeof json!=='string'||json.length>65536)return {consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']};
+ if(typeof json!=='string'||json.length>65536||Buffer.byteLength(json,'utf8')>65536)return {consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']};
  try{
   receipt=JSON.parse(json);
   if(JSON.stringify(receipt)!==json)return {consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']};
