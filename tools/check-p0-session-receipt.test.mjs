@@ -381,3 +381,23 @@ test('independent receipt errors survive multiple failures and partial correctio
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
  }
 });
+
+test('all required and optional SIP status combinations preserve structural consistency without false PASS',()=>{
+ const statuses=['PASS','FAIL','NOT RUN'];
+ const gates=rowNames.filter(name=>name!=='SIP');
+ for(const required of [false,true]){
+  const names=required?rowNames:gates;
+  for(let vector=0;vector<3**names.length;vector++){
+   const [r]=required?receiptWithRow('SIP'):[make()];
+   let code=vector,allPass=true;
+   for(const name of names){
+    const row=name==='SIP'?r.sip:r.rows[name];
+    row.status=statuses[code%3];code=Math.floor(code/3);
+    if(row.status==='NOT RUN')row.evidence=[];
+    allPass=allPass&&row.status==='PASS';
+   }
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:allPass,errors:[]},
+    'required='+required+' vector='+vector);
+  }
+ }
+});
