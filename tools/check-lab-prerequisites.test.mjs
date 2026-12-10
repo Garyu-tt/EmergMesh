@@ -13,7 +13,8 @@ function fixture(t,pin){
  mkdirSync(tools);mkdirSync(cwd);
  const script=join(tools,'check-lab-prerequisites.mjs');
  copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
- if(pin!==undefined)writeFileSync(join(root,'.node-version'),pin);
+ if(pin===null)mkdirSync(join(root,'.node-version'));
+ else if(pin!==undefined)writeFileSync(join(root,'.node-version'),pin);
  return (args=[],env=process.env)=>{
   const result=spawnSync(process.execPath,[script,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
   assert.ifError(result.error);
@@ -143,5 +144,15 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
+
+test('preflight refuses a directory or malformed UTF-8 in the version pin without masking other checks',t=>{
+ const control=report(fixture(t,process.versions.node)(),0);
+ assert.equal(control.node.ok,true);
+ for(const [pin,reason] of [[null,'pin-unreadable'],[Buffer.concat([Buffer.from(process.versions.node),Buffer.from([0xff])]),'pin-invalid']]){
+  const checks=report(fixture(t,pin)(),1);
+  assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason});
+  for(const key of ['sqlite','git','tar'])assert.deepEqual(checks[key],control[key]);
  }
 });
