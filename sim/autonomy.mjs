@@ -291,6 +291,23 @@ function runAutonomyTests(){
    check("restored authority replays / "+vm+" / "+action+" / "+key,localAction(state,request).replayed===true&&JSON.stringify(state)===restored);
   }
  }
+ // A replay acknowledges history, not a new start or restart after a stop.
+ for(const vm of ["vm1","vm2"])for(const action of ["start","restart"]){
+  const state=localState();state.globalAvailable=true;
+  const request={...r,vm,epoch:vm==="vm1"?1:2,action,currentOwnerGrant:true};
+  check("start receipt setup / "+vm+" / "+action,localAction(state,request).ok);
+  check("intervening stop / "+vm+" / "+action,localAction(state,{...request,operationId:"later-stop",action:"stop"}).ok);
+  const ws=state.workspaces.find(w=>w.id===vm);
+  for(const [target,key,value,reason] of [[state,"policyFresh",false,"unsafe_local_start"],[state,"storageAvailable",false,"unsafe_local_start"],[state,"bootGuardValid",false,"unsafe_local_start"],[ws,"transferPending",true,"unsafe_local_start"],[ws,"exclusiveLocalStorage",false,"unsafe_local_start"],...(vm==="vm2"?[[state,"globalAvailable",false,"movable_requires_authority"],[request,"currentOwnerGrant",false,"owner_grant_required"]]:[])]){
+   const old=target[key];target[key]=value;
+   const before=JSON.stringify(state),replay=localAction(state,request);
+   check("historical replay cannot restart / "+vm+" / "+action+" / "+key,replay.ok&&replay.replayed===true&&ws.running===false&&JSON.stringify(state)===before);
+   const fresh=localAction(state,{...request,operationId:"fresh-start"});
+   check("fresh start still fenced / "+vm+" / "+action+" / "+key,!fresh.ok&&fresh.reason===reason&&JSON.stringify(state)===before);
+   target[key]=old;
+  }
+  check("fresh start after restoration / "+vm+" / "+action,localAction(state,{...request,operationId:"fresh-start"}).replayed===false&&ws.running===true&&state.journal.length===3);
+ }
  return tests;
 }
 
