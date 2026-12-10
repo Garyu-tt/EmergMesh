@@ -275,3 +275,23 @@ test('non-object stage results fail closed and produce one report',()=>{
   assert.ok(retry[0].stages.every(s=>s.status==='pass'));
  }
 });
+
+test('stage result records reject malformed success and preserve portable failure codes',()=>{
+ let coercions=0;
+ const hostile={ [Symbol.toPrimitive](){coercions++;throw Error('coercion')} };
+ for(let index=0;index<7;index++)for(const [value,kind,wanted] of [
+  [Object.assign([],{status:0}),'launch',1],[Object.create({status:0}),'launch',1],
+  [{status:Symbol('bad')},'launch',1],[{status:hostile},'launch',1],[{status:'0'},'launch',1],
+  [{status:NaN},'launch',1],[{status:Infinity},'launch',1],[{status:-1},'launch',1],
+  [{status:null},'launch',1],[{status:256},'exit',1],[{status:65536},'exit',1],
+  [{status:255},'exit',255],[{status:1},'exit',1],[{status:0,error:Error('launch')},'launch',1]
+ ]){
+  let calls=0;const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?value:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),wanted);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,wanted);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+ assert.equal(coercions,0);
+});
