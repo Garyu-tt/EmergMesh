@@ -101,7 +101,14 @@ test('falsy thrown verifier values propagate unchanged in both delivery phases',
   const before=snapshot();
   for(const failure of [undefined,null,false,0,-0,0n,NaN,'']){
    let caught=false,actual,calls=0;
-   try{finishDelivery(db,()=>{calls++;throw failure},event,consumer,digest)}
+   try{finishDelivery(db,()=>{
+    calls++;
+    // Synthetic writes make the test sensitive to commit-instead-of-rollback.
+    assert.equal(db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=?').run(digest,other.id).changes,1);
+    assert.equal(db.prepare('UPDATE outbox SET delivered=1 WHERE id=?').run(other.id).changes,1);
+    assert.notDeepEqual(snapshot(),before);
+    throw failure;
+   },event,consumer,digest)}
    catch(e){caught=true;actual=e}
    assert.equal(caught,true,'a thrown value must not become a return value');
    assert.ok(Object.is(actual,failure),'the original thrown value must survive rollback');
