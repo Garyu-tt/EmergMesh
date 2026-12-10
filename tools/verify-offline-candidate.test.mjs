@@ -209,3 +209,31 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+test('embedded Git probe strips inherited Git settings but retains ordinary environment',t=>{
+ const f=fixture(t),before=readFileSync(f.manifest);
+ const preload=join(f.dir,'inspect-git-env.mjs'),marker=join(f.dir,'git-probe-ran');
+ writeFileSync(preload,`import cp from 'node:child_process';
+import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const run=cp.execFileSync;
+cp.execFileSync=(file,args,options)=>{
+ assert.equal(file,'git');assert.deepEqual(args,['get-tar-commit-id']);
+ assert.ok(options.env);
+ assert.deepEqual(Object.keys(options.env).filter(key=>/^GIT_/i.test(key)),[]);
+ assert.equal(options.env.EM_TEST_ENV_MARKER,'preserved');
+ const result=run(file,args,options);
+ writeFileSync(${JSON.stringify(marker)},'ran');
+ return result;
+};
+syncBuiltinESMExports();
+`);
+ const env={...process.env,GIT_DIR:join(f.dir,'missing-repository'),GIT_CONFIG_COUNT:'invalid',
+  git_em_test_mixed_case:'must-not-leak',EM_TEST_ENV_MARKER:'preserved'};
+ const r=f.run(undefined,undefined,{env,args:['--import',pathToFileURL(preload).href]});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.equal(readFileSync(marker,'utf8'),'ran');
+ assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),before);
+});
