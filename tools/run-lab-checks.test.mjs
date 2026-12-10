@@ -598,3 +598,18 @@ test('throwing clock cannot publish acceptance evidence',()=>{
  assert.equal(runAcceptance({now:()=>tick++,runStage:()=>({status:0}),log:()=>{},report:r=>reports.push(r)}),0);
  assert.equal(reports.length,1);assert.ok(reports[0].stages.every(s=>s.status==='pass'));
 });
+
+test('negative zero stage status cannot publish a successful gate',()=>{
+ for(let index=0;index<7;index++){
+  let calls=0;const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status:-0}:{status:0},
+   log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.match(errors[0],/invalid stage result/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+});
