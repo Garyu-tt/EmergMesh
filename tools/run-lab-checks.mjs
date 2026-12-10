@@ -29,13 +29,15 @@ function normalizeStageResult(result){
  if(!result||typeof result!=='object'||isProxy(result)||Array.isArray(result))return invalid();
  const proto=Object.getPrototypeOf(result);
  if(proto!==Object.prototype&&proto!==null)return invalid();
- const snapshot={};
+ const snapshot=Object.create(null);
  for(const key of ['status','error','signal']){
   const desc=Object.getOwnPropertyDescriptor(result,key);
   if(!desc){if(key==='status')return invalid();continue;}
   if(!Object.hasOwn(desc,'value'))return invalid();
   snapshot[key]=desc.value;
  }
+ // Only nullish diagnostics are absent; falsey non-null values are malformed.
+ if([snapshot.error,snapshot.signal].some(value=>value!==null&&value!==undefined&&!value))return invalid();
  if(snapshot.status===null?!snapshot.error&&!snapshot.signal:!Number.isSafeInteger(snapshot.status)||snapshot.status<0)return invalid();
  return snapshot;
 }
