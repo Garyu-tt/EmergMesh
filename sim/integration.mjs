@@ -86,7 +86,7 @@ function projection(s,tenant){
  const nodes=[],edges=[],add=(id,type,props={})=>nodes.push({id,type,...props}),edge=(from,to,type)=>edges.push({from,to,type});
  add("tenant:"+tenant,"tenant");
  for(const r of s.life.records.filter(x=>x.tenant===tenant)){
- const id="workspace:"+r.workspace,person="principal:"+r.principal;
+ const id="workspace:"+r.workspace,person="principal:"+r.kind+":"+r.principal;
  if(!nodes.some(n=>n.id===person))add(person,r.kind);add(id,"workspace",{state:r.state,generation:r.generation});edge(person,id,"owns");edge(id,"tenant:"+tenant,"belongs_to");
  const w=s.pool.workloads.find(x=>x.id===r.workspace);if(w){const host="node:"+w.node;if(!nodes.some(n=>n.id===host))add(host,"node_ref");edge(id,host,"assigned_to")}
  for(const a of s.sip.accounts.filter(a=>a.workspace===r.workspace&&a.tenant===tenant)){add("sip:"+a.id,"sip",{enabled:a.enabled});edge("sip:"+a.id,id,"assigned_to")}
@@ -143,6 +143,19 @@ function runIntegrationTests(){
  const graph=projection(s,"t1");
  check("projection endpoints valid",graph.edges.every(e=>graph.nodes.some(n=>n.id===e.from)&&graph.nodes.some(n=>n.id===e.to)));
  check("graph does not expose secret refs",!JSON.stringify(graph).includes("secretRef"));
+ // A retired human identifier may later be reused by an agent; Atlas must
+ // preserve the historical principal kind rather than conflate the nodes.
+ const historical=createMesh();
+ const old={tenant:"t1",principal:"shared",kind:"human",workspace:"old",state:"retired",generation:2};
+ const current={tenant:"t1",principal:"shared",kind:"agent",workspace:"new",state:"active",generation:1};
+ const other={...current,tenant:"t2",workspace:"foreign"};
+ for(const records of [[old,current,other],[current,old,other]]){
+  historical.life.records=records;
+  const before=JSON.stringify(historical),view=projection(historical,"t1");
+  check("typed historical principal projection "+records[0].kind,view.nodes.some(n=>n.id==="principal:human:shared"&&n.type==="human")&&view.nodes.some(n=>n.id==="principal:agent:shared"&&n.type==="agent"));
+  check("typed ownership edges "+records[0].kind,view.edges.some(e=>e.from==="principal:human:shared"&&e.to==="workspace:old"&&e.type==="owns")&&view.edges.some(e=>e.from==="principal:agent:shared"&&e.to==="workspace:new"&&e.type==="owns"));
+  check("projection is tenant scoped and read only "+records[0].kind,!view.nodes.some(n=>n.id==="workspace:foreign")&&JSON.stringify(historical)===before);
+ }
  return tests
 }
 
