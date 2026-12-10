@@ -311,3 +311,38 @@ test('CLI report fails closed when the standalone WAL regression fails',t=>{
  assert.equal(recovered.status,0,recovered.stderr);
  assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('CLI reports a signalled direct gate and never runs subsequent gates',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh signal '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'console.log("fixture '+path+'");\n');
+ }
+ const failed=join(root,'tools','verify-workspace-walkthrough.mjs');
+ writeFileSync(failed,'process.kill(process.pid,"SIGTERM");\n');
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const run=()=>spawnSync(process.execPath,[runner,'--report'],{cwd:tmpdir(),env,encoding:'utf8',timeout:30_000,windowsHide:true});
+ const result=run();
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.equal(result.status,1,result.stderr);
+ assert.equal(result.stdout.trim().split(/\r?\n/).length,1);
+ const report=JSON.parse(result.stdout);
+ assert.equal(report.exitCode,1);
+ assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','pass','pass','fail','not_run','not_run']);
+ assert.equal(report.stages[4].failureKind,'signal');
+ assert.match(result.stderr,/FAILED: operator walkthrough \(SIGTERM\)/);
+ assert.doesNotMatch(result.stderr,/Checking standalone recovery|Checking candidate evidence|PASS: all/);
+ writeFileSync(failed,'console.log("recovered");\n');
+ const recovered=run();
+ assert.ifError(recovered.error);
+ assert.equal(recovered.status,0,recovered.stderr);
+ assert.deepEqual(JSON.parse(recovered.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
+});
