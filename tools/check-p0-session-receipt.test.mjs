@@ -381,3 +381,21 @@ test('independent receipt errors survive multiple failures and partial correctio
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
  }
 });
+
+test('all valid gate status combinations report complete success only for unanimous PASS',()=>{
+ const states=['PASS','FAIL','NOT RUN'];
+ for(const required of [false,true]){
+  const names=required?rowNames:rowNames.filter(name=>name!=='SIP');
+  for(let mask=0;mask<3**names.length;mask++){
+   const [r]=receiptWithRow(required?'SIP':'F');
+   let value=mask;
+   for(const name of names){
+    const row=name==='SIP'?r.sip:r.rows[name];
+    row.status=states[value%3];value=Math.floor(value/3);
+    if(row.status==='NOT RUN')row.evidence=[];
+   }
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:mask===0,errors:[]},
+     'required SIP='+required+' status mask='+mask);
+  }
+ }
+});
