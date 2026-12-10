@@ -481,7 +481,9 @@ if(process.argv[2]==='race-child'){
    assert.match(child.stderr,/database is locked/);
    assert.match(child.stderr,/at requireWal\b/);
    // Leave margin for clock/scheduler variance; catch an immediate BUSY.
-   assert.ok(performance.now()-mark>=4000,'WAL returned BUSY without its wait budget');
+   const elapsed=performance.now()-mark;
+   assert.ok(elapsed>=4000,'WAL returned BUSY without its wait budget');
+   assert.ok(elapsed<=7000,'WAL exceeded its wait budget including child startup');
    assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
    reader.exec('ROLLBACK');
   }finally{reader.close()}
