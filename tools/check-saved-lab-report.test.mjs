@@ -471,3 +471,14 @@ test('revoked proxies fail with contextual evidence diagnostics at every boundar
   assert.equal(checkReport(record(),pin).passedStages,7);
  }
 });
+
+test('runner emits canonical positive zero duration for signed-zero clock samples',()=>{
+ for(const start of [0,-0])for(const end of [0,-0]){
+  const ticks=[start,end,...Array(12).fill(0)];
+  let report;
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>({status:0}),log:()=>{},report:r=>{report=r}}),0);
+  assert.equal(ticks.length,0);
+  assert.deepEqual(report.stages.map(s=>s.durationMs),Array(7).fill(0));
+  assert.equal(checkReport({...report,node:pin},pin).passedStages,7);
+ }
+});
