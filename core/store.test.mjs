@@ -72,7 +72,9 @@ if(process.argv[2]==='race-child'){
  process.send('ready');
 }else if(process.argv[2]==='wal-child'){
  const db=new DatabaseSync(process.argv[3]);
- try{requireWal(db)}finally{db.close()}
+ try{requireWal(db)}finally{
+  try{assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000)}finally{db.close()}
+ }
 }else if(process.argv[2]==='open-child'){
  const s=new ControlStore(process.argv[3],handlers);
  console.log(s.snapshot().revision);
@@ -421,6 +423,7 @@ if(process.argv[2]==='race-child'){
    assert.equal(child.status,1,child.stderr);
    assert.match(child.stderr,/database is locked/);
    assert.match(child.stderr,/at requireWal\b/);
+   assert.doesNotMatch(child.stderr,/AssertionError/);
    // Leave margin for clock/scheduler variance; catch an immediate BUSY.
    assert.ok(performance.now()-mark>=4000,'WAL returned BUSY without its wait budget');
    assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
