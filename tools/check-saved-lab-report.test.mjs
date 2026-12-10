@@ -264,3 +264,29 @@ test('POSIX CLI refuses a FIFO substituted at open without waiting for a writer'
  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
  assert.equal(readFileSync(file,'utf8'),valid);
 });
+
+test('CLI accounts for UTF-8 byte limits at both sides of the boundary',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-utf8-boundary-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ for(const note of ['é','€','😀']){
+  const report={...record(),diagnostics:{note}};
+  const base=Buffer.byteLength(JSON.stringify(report)+'\n');
+  assert.ok(base<16_383);
+  for(const bytes of [16_383,16_384,16_385]){
+   report.diagnostics.note=note+'x'.repeat(bytes-base);
+   const source=JSON.stringify(report)+'\n';
+   assert.equal(Buffer.byteLength(source),bytes);
+   assert.ok(source.length<bytes);
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);
+   assert.equal(result.status,bytes<=16_384?0:1,result.stderr);
+   if(bytes<=16_384)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else {assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file within 16384 bytes/);}
+   assert.deepEqual(readFileSync(file),Buffer.from(source));
+   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  }
+ }
+});
