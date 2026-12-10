@@ -128,6 +128,31 @@ if(process.argv[2]==='crash-child'){
    assert.deepEqual(snapshot(),restored);assert.equal(calls,0);
   }finally{db.close()}
  });
+ for(const [label,initializer,checkError] of [
+  ['absent',undefined,{message:'initial_state_required'}],
+  ['throw',()=>{throw Error('synthetic initializer failure')},{message:'synthetic initializer failure'}],
+  ['null',()=>null,/NOT NULL constraint failed/],
+  ['undefined',()=>undefined,/bind|unsupported|type/i]
+ ])test(`blank schema initialization failure permits retry: ${label}`,t=>{
+  const path=fixture(t), db=new DatabaseSync(path), peer=new DatabaseSync(path);
+  try{
+   const snapshot=conn=>[
+    conn.prepare('PRAGMA application_id').get(),conn.prepare('PRAGMA user_version').get(),
+    conn.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY name').all()
+   ];
+   const before=snapshot(db);
+   assert.throws(()=>initializeSchema(db,initializer),checkError);
+   assert.deepEqual(snapshot(db),before);assert.deepEqual(snapshot(peer),before);
+   peer.exec('BEGIN IMMEDIATE; ROLLBACK');
+   initializeSchema(peer,()=>'{"retry":true}');
+   assert.equal(db.prepare('PRAGMA application_id').get().application_id,CONTROL_APPLICATION_ID);
+   assert.equal(db.prepare('PRAGMA user_version').get().user_version,CONTROL_SCHEMA_VERSION);
+   assert.deepEqual({...db.prepare('SELECT * FROM control_state').get()},{id:1,revision:0,payload:'{"retry":true}'});
+   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+   initializeSchema(db,()=>{throw Error('must not initialize twice')});
+  }finally{peer.close();db.close()}
+ });
  test('adopt exact v0 without replacing the persisted journal or outbox',t=>{
   const path=fixture(t);
   const initialStore=new ControlStore(path,handlers);
