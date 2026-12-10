@@ -335,3 +335,32 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('delivery postconditions distinguish raw SQLite storage and NUL suffixes',t=>{
+ const db=fixture(t);
+ const snapshot=()=>[
+  db.prepare('SELECT hex(id),typeof(id),hex(tenant),typeof(tenant),hex(kind),typeof(kind),revision,delivered FROM outbox ORDER BY id').all(),
+  db.prepare('SELECT hex(id),typeof(id),hex(consumer),typeof(consumer),hex(receipt_digest),typeof(receipt_digest) FROM delivery_receipts ORDER BY id').all(),
+ ];
+ const faults=[
+  "UPDATE delivery_receipts SET consumer=CAST(consumer AS BLOB) WHERE id=NEW.id",
+  "UPDATE outbox SET kind=CAST(kind AS BLOB) WHERE id=NEW.id",
+  "UPDATE outbox SET kind=kind||char(0)||'suffix' WHERE id=NEW.id",
+  "UPDATE outbox SET tenant=CAST(tenant AS BLOB) WHERE id=NEW.id",
+  "UPDATE outbox SET tenant=tenant||char(0)||'suffix' WHERE id=NEW.id",
+ ];
+ for(const phase of ['INSERT','UPDATE']){
+  if(phase==='UPDATE')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  const before=snapshot();
+  for(const statement of phase==='INSERT'?faults:[...faults,"UPDATE delivery_receipts SET receipt_digest=receipt_digest||char(0)||'suffix' WHERE id=NEW.id"]){
+   const table=phase==='INSERT'?'delivery_receipts':'outbox';
+   db.exec('CREATE TRIGGER raw_storage AFTER '+phase+' ON '+table+" WHEN NEW.id='first' BEGIN "+statement+'; END');
+   assert.throws(()=>phase==='INSERT'?reserveDelivery(db,verify,event,'worker'):finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/,statement);
+   assert.deepEqual(snapshot(),before,statement);
+   db.exec('DROP TRIGGER raw_storage; BEGIN IMMEDIATE; ROLLBACK');
+  }
+ }
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+});
