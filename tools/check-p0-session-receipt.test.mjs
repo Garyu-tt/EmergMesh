@@ -356,3 +356,28 @@ test('FAIL evidence obeys the same count and final-reference boundaries as PASS'
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]},name);
  }
 });
+
+test('independent receipt errors survive multiple failures and partial correction',()=>{
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name);
+  const item=row.evidence[0];
+  const originalRef=item.ref;
+  item.ref='invalid ref';
+  r.reviewer=r.operator;
+  const other=name==='F'?'T':'F';
+  r.rows[other].evidence=[];
+  const expected=['operator and reviewer must differ',name+': invalid evidence fields',other+': missing evidence'].sort();
+  const assertErrors=errors=>{
+   const result=check(r);
+   assert.deepEqual(result,{consistent:false,allRowsReportedPass:false,errors:result.errors});
+   assert.deepEqual([...result.errors].sort(),[...errors].sort(),name);
+  };
+  assertErrors(expected);
+  item.ref=originalRef;
+  assertErrors(expected.filter(e=>e!==name+': invalid evidence fields'));
+  r.reviewer='reviewer-2';
+  assertErrors([other+': missing evidence']);
+  r.rows[other].evidence=make().rows[other].evidence;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
+ }
+});
