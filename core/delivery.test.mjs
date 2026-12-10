@@ -335,3 +335,34 @@ test('completion refuses NUL-suffixed persisted consumer and digest identities',
  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(calls,3);
 });
+
+test('byte-identical BLOB receipts cannot authorize finish or replay',t=>{
+ const db=fixture(t);
+ const rows=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT hex(id),typeof(id),hex(consumer),typeof(consumer),hex(receipt_digest),typeof(receipt_digest) FROM delivery_receipts ORDER BY id').all()];
+ let calls=0;
+ const check=()=>{calls++;return true};
+ assert.deepEqual(reserveDelivery(db,check,event,'worker'),{ok:true,state:'reserved'});
+ for(const phase of ['reserved','delivered']){
+  const valid=rows(),prior=calls;
+  db.exec("UPDATE delivery_receipts SET consumer=CAST(consumer AS BLOB) WHERE id='first'");
+  const before=rows();
+  assert.deepEqual(finishDelivery(db,check,event,'worker',digest),rejected);
+  assert.equal(calls,prior);
+  assert.deepEqual(rows(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec("UPDATE delivery_receipts SET consumer=CAST(consumer AS TEXT) WHERE id='first'");
+  assert.deepEqual(rows(),valid);
+  if(phase==='reserved')assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+ }
+ const valid=rows();
+ db.exec("UPDATE delivery_receipts SET receipt_digest=CAST(receipt_digest AS BLOB) WHERE id='first'");
+ const before=rows();
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:false,reason:'receipt_conflict'});
+ assert.equal(calls,2);
+ assert.deepEqual(rows(),before);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ db.exec("UPDATE delivery_receipts SET receipt_digest=CAST(receipt_digest AS TEXT) WHERE id='first'");
+ assert.deepEqual(rows(),valid);
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(calls,3);
+});
