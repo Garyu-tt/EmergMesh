@@ -188,3 +188,41 @@ const result=run(process.argv.slice(2));process.exitCode=result.status??1;
  assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+
+test('Git SHA-256 preflight cleans up and stops after capability probe failures on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-capability-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const phase of ['init','rev-parse']){
+  for(const [body,reason] of [
+   ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+   ['process.stdout.write("x".repeat(131072))','ENOBUFS'],
+   ['process.on("SIGTERM",()=>{});setTimeout(()=>{},8000)','ETIMEDOUT']
+  ]){
+   writeFileSync(log,'');
+   writeFileSync(join(bin,'git'),`#!${process.execPath}
+const {appendFileSync,writeFileSync}=require('node:fs');
+const phase=process.argv[2];
+appendFileSync(${JSON.stringify(log)},phase+'\\n');
+if(phase==='--version')console.log('synthetic git version');
+else if(phase===${JSON.stringify(phase)}){writeFileSync('partial-probe','');${body};}
+else if(phase==='rev-parse')console.log('sha256');
+`,{mode:0o700});
+   const checks=report(run([],env),1);
+   assert.deepEqual(checks.git,{ok:false,version:'synthetic git version',reason:'sha256-'+(phase==='init'?'init':'format')+'-'+reason});
+   assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+   assert.equal(checks.sqlite.ok,true);
+   assert.equal(checks.node.ok,true);
+   assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),phase==='init'?['--version','init']:['--version','init','rev-parse']);
+   assert.deepEqual(readdirSync(scratch),[]);
+  }
+ }
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\nif(process.argv[2]==='--version')console.log('synthetic git version');else if(process.argv[2]==='rev-parse')console.log('sha256');\n`,{mode:0o700});
+ assert.deepEqual(report(run([],env),0).git,{ok:true,version:'synthetic git version'});
+ assert.deepEqual(readdirSync(scratch),[]);
+});
