@@ -471,3 +471,22 @@ test('revoked proxies fail with contextual evidence diagnostics at every boundar
   assert.equal(checkReport(record(),pin).passedStages,7);
  }
 });
+
+test('required record fields must be enumerable while array slots may be hidden',()=>{
+ const exercise=(r,owner,key)=>{
+  Object.defineProperty(owner,key,{enumerable:false});
+  assert.throws(()=>checkReport(JSON.parse(JSON.stringify(r)),pin));
+  assert.throws(()=>checkReport(r,pin));
+  Object.defineProperty(owner,key,{enumerable:true});
+  assert.equal(checkReport(r,pin).passedStages,7);
+ };
+ for(const key of ['schemaVersion','mode','node','exitCode','stages']){
+  const r=record();exercise(r,r,key);
+ }
+ for(let i=0;i<7;i++)for(const key of ['name','status']){
+  const r=record();exercise(r,r.stages[i],key);
+ }
+ const r=record();Object.defineProperty(r.stages,'0',{enumerable:false});
+ assert.equal(checkReport(r,pin).passedStages,7);
+ assert.equal(checkReport(JSON.parse(JSON.stringify(r)),pin).passedStages,7);
+});
