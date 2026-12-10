@@ -311,3 +311,22 @@ test('CLI report fails closed when the standalone WAL regression fails',t=>{
  assert.equal(recovered.status,0,recovered.stderr);
  assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('CLI refuses a failure in each remaining storage and gateway suite',t=>{
+ const paths=['api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs',
+  'core/receipt-atomicity.test.mjs','core/delivery.test.mjs',
+  'tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'];
+ for(const failPath of paths){
+  const result=cliFixture(t,{fail:true,failPath,outsideCwd:true})('--report');
+  assert.equal(result.status,1,failPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','pass','fail','not_run','not_run','not_run'],failPath);
+  assert.equal(report.stages[3].failureKind,'exit');
+  assert.equal(report.stages[3].timeoutMs,120_000);
+  assert.match(result.stderr,/FAILED: storage and gateway \(exit 1\)/);
+  assert.doesNotMatch(result.stderr,/Checking operator walkthrough|Checking standalone recovery|Checking candidate evidence|PASS: all/);
+ }
+ const recovered=cliFixture(t,{outsideCwd:true})('--report');
+ assert.equal(recovered.status,0,recovered.stderr);
+ assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
+});
