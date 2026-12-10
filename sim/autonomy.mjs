@@ -3,11 +3,11 @@ import {isProxy} from 'node:util/types';
 function localState(){return {node:"n1",globalAvailable:false,localAvailable:true,storageAvailable:true,policyFresh:true,bootGuardValid:true,workspaces:[{id:"vm1",owner:"n1",epoch:1,mode:"pinned",running:true,transferPending:false,exclusiveLocalStorage:true},{id:"vm2",owner:"n1",epoch:2,mode:"movable",running:true,transferPending:false,exclusiveLocalStorage:true}],journal:[]}}
 
 function isRecordList(items){
- if(!Array.isArray(items))return false;
+ if(isProxy(items)||!Array.isArray(items))return false;
  for(let i=0;i<items.length;i++){
   if(!Object.hasOwn(items,i))return false;
   const item=items[i];
-  if(item===null||typeof item!=="object"||Array.isArray(item))return false;
+  if(item===null||typeof item!=="object"||isProxy(item)||Array.isArray(item))return false;
  }
  return true;
 }
@@ -26,7 +26,7 @@ function snapshotRequest(req){
 
 function localAction(s,req){
  const no=reason=>({ok:false,reason});
- if(s===null||typeof s!=="object"||Array.isArray(s))return no("invalid_local_state");
+ if(s===null||typeof s!=="object"||isProxy(s)||Array.isArray(s))return no("invalid_local_state");
  req=snapshotRequest(req);
  if(!req)return no("local_auth_or_core");
  if(s.localAvailable!==true||!req||typeof req.operationId!=="string"||!req.operationId||req.authorized!==true)return no("local_auth_or_core");
@@ -332,6 +332,27 @@ function runAutonomyTests(){
   Object.freeze(ws);
   const before=JSON.stringify(state),result=localAction(state,request);
   check("read-only workspace contract / "+vm+" / "+action,action==="inspect"?result.ok&&state.journal.length===1:!result.ok&&result.reason==="invalid_local_state"&&JSON.stringify(state)===before);
+ }
+ // Reject proxy containers and records before reading their properties.
+ for(const action of ["inspect","stop","start","restart"])for(const replay of [false,true])for(const where of ["state","workspaces","journal","workspace record","receipt record"])for(const revoked of [false,true]){
+  const state=localState(),request={...r,action};
+  if(replay)check("proxy replay setup",localAction(state,request).ok);
+  if(!replay&&where==="receipt record")state.journal.push({id:"unrelated",vm:"vm1",epoch:1,action:"inspect"});
+  const before=JSON.stringify(state);let hits=0;
+  const trap=()=>{hits++;throw Error("state proxy trap")};
+  const wrap=target=>{const p=Proxy.revocable(target,{get:trap,getOwnPropertyDescriptor:trap,getPrototypeOf:trap,has:trap});if(revoked)p.revoke();return p.proxy};
+  let input=state,restore=()=>{};
+  if(where==="state")input=wrap(state);
+  else if(where==="workspaces"||where==="journal"){
+   const original=state[where];state[where]=wrap(original);restore=()=>{state[where]=original};
+  }else{
+   const list=where==="workspace record"?state.workspaces:state.journal,original=list[0];
+   list[0]=wrap(original);restore=()=>{list[0]=original};
+  }
+  const result=localAction(input,request);restore();
+  check("proxy refused without traps / "+where+" / "+action+" / "+revoked,!result.ok&&result.reason==="invalid_local_state"&&hits===0&&JSON.stringify(state)===before);
+  const retry=localAction(state,request);
+  check("ordinary state works after proxy refusal / "+where+" / "+action,retry.ok&&retry.replayed===replay);
  }
  return tests;
 }
