@@ -66,6 +66,8 @@ Record the extracted directory was a fresh copy without .git, the final command 
 
 Where included, record the extended thaw evidence: cross-tenant denial despite target grant, stale-epoch denial, desired-state thaw and reopen/replay, denial of both fresh and replayed thaw after selective grant revocation, preserved read and historical freeze replay, restored thaw replay and final scoped state. For older candidates mark absent checks NOT RUN. No actual workspace start is tested. Where the walkthrough includes the `journal` evidence, require revision 2, exactly two operations and two pending outbox rows, with zero delivery receipts; record NOT RUN if absent. This confirms only synthetic durable intent, not external delivery.
 
+Where the walkthrough reports restartedProcess, require a distinct operating-system process to replay both original synthetic requests and read the current workspace. The historical freeze and thaw results must remain distinct, the current state must match thaw, and the final journal counts must not change. This is a local gateway restart, not a second machine, a real workspace start, or live recovery.
+
 ## Disposition
 
 - Independent operator sign-off and time: pending.

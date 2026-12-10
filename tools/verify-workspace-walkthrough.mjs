@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -32,6 +33,42 @@ function journalEvidence(database) {
   }
   return {revision,operations:operations.length,pendingOutbox:outbox.length,receipts};
  } finally {db.close()}
+}
+
+// Run only under the parent-created disposable lab directory. Fresh module
+// loading and a new opaque principal token rule out reusing an in-process cache.
+async function replayWorker(moduleUrl) {
+ const {openWorkspaceGateway}=await import(moduleUrl);
+ const token=Object.freeze({});
+ const kinds=['workspace.get','workspace.freeze','workspace.thaw'];
+ const principal={id:'operator-red',tenant:'red',grants:kinds.map(kind=>({kind,workspaceId:'lab-red'}))};
+ const gateway=openWorkspaceGateway('workspace.sqlite',{verifyPrincipal:ctx=>ctx===token?principal:undefined});
+ let evidence;
+ try {
+  const common={version:1,workspaceId:'lab-red'};
+  const freeze=await gateway.handle(token,{...common,kind:kinds[1],requestId:'lab-freeze',expectedEpoch:1});
+  const thaw=await gateway.handle(token,{...common,kind:kinds[2],requestId:'lab-thaw',expectedEpoch:2});
+  const current=await gateway.handle(token,{...common,kind:kinds[0]});
+  evidence={pid:process.pid,freeze,thaw,current};
+ } finally {gateway.close()}
+ console.log(JSON.stringify(evidence));
+}
+
+function freshProcessReplay(dir,freeze,thaw,current) {
+ const moduleUrl=new URL('../api/workspace-gateway.mjs',import.meta.url).href;
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,[
+  '--input-type=module','--eval','await ('+replayWorker+')(process.argv[1])',moduleUrl,
+ ],{cwd:dir,env,encoding:'utf8',windowsHide:true,timeout:15000,killSignal:'SIGKILL',maxBuffer:65536});
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.equal(result.status,0,result.stderr);
+ const evidence=JSON.parse(result.stdout);
+ const {pid,...responses}=evidence;
+ assert.ok(Number.isSafeInteger(pid)&&pid>0&&pid!==process.pid);
+ assert.deepEqual(responses,{freeze,thaw,current});
+ return responses;
 }
 
 async function walkthrough() {
@@ -142,8 +179,9 @@ async function walkthrough() {
   // Replays and denied requests must not create new durable intent or delivery.
   gateway.close();
   gateway = undefined;
+  const restartedProcess = freshProcessReplay(dir,replay,thawReplay,{ok:true,workspace:thawed});
   const journal = journalEvidence(database);
-  results = {version:1, mode:'synthetic-offline', journal, read, assignedBefore, assignedAfter, crossTenantRead,
+  results = {version:1, mode:'synthetic-offline', journal, restartedProcess, read, assignedBefore, assignedAfter, crossTenantRead,
    desiredStateFreeze:frozen, replayAfterReopen:replay, persisted, otherTenant,
    revocation:{listedAfterRevocation, readAfterRevocation, replayAfterRevocation, replayAfterRegrant},
    thaw:{withoutGrant,crossTenantThaw,staleThaw,desiredStateThaw,thawReplay,
