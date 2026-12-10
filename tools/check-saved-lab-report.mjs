@@ -112,6 +112,12 @@ function parseReport(source){
   return report;
 }
 
+// Keep OS error details on a single unambiguous diagnostic line.
+function diagnosticLine(message){
+ return message.replace(/[\\\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/gu,char=>
+  char==='\\'?'\\\\':'\\u'+char.charCodeAt(0).toString(16).padStart(4,'0'));
+}
+
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
  const [path,statusPath,...extra]=process.argv.slice(2);
  if(!path||extra.length){
@@ -128,7 +134,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
    }
    console.log(JSON.stringify(result));
   }catch(error){
-   console.error('Saved lab report not accepted: '+error.message);
+   console.error('Saved lab report not accepted: '+diagnosticLine(error.message));
    process.exitCode=1;
   }
  }
