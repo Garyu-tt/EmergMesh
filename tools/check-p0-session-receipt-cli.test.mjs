@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const cli=fileURLToPath(new URL('./check-p0-session-receipt-cli.mjs',import.meta.url));
 const make=()=>{
@@ -288,5 +289,26 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
    assert.deepEqual(expect(alias,1,false,false).errors,['receipt must be compact JSON.stringify output']);
   }
   expect(json,2,true,false);
+ }
+});
+
+test('committed pilot receipt template refuses recorded outcomes for a null candidate',()=>{
+ const input=readFileSync(new URL('../examples/pilot-session-not-run.json',import.meta.url));
+ const receipt=JSON.parse(input.toString('utf8'));
+ assert.equal(receipt.candidate,'0'.repeat(40));
+ assert.deepEqual(Object.keys(receipt.rows).sort(),['F','G','M','Recovery','T']);
+ assert.deepEqual(receipt.sip,{required:true,status:'NOT RUN',evidence:[]});
+ for(const row of Object.values(receipt.rows))assert.deepEqual(row,{status:'NOT RUN',evidence:[]});
+ assert.deepEqual(expect(input,2,true,false).errors,[]);
+ for(const gate of [...Object.keys(receipt.rows),'SIP'])for(const status of ['PASS','FAIL'])for(const withEvidence of [false,true])for(const placeholder of [true,false]){
+  const changed=structuredClone(receipt);
+  if(!placeholder)changed.candidate='0'.repeat(39)+'1';
+  const row=gate==='SIP'?changed.sip:changed.rows[gate];
+  row.status=status;
+  if(withEvidence)row.evidence=[{ref:'synthetic-observation',candidate:changed.candidate,environment:changed.environment,workspace:changed.workspace,session:changed.session,observedAt:changed.start}];
+  const errors=[];
+  if(status==='PASS'&&!withEvidence)errors.push(gate+': missing evidence');
+  if(placeholder)errors.push('recorded outcomes require a non-placeholder candidate');
+  assert.deepEqual(expect(JSON.stringify(changed),errors.length?1:2,!errors.length,false).errors,errors);
  }
 });
