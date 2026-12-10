@@ -190,3 +190,27 @@ fs.readSync=function(fd,buffer,offset,length,position){
   assert.equal(p.stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:[bytes>65536?'unreadable, invalid UTF-8 or oversized receipt':'invalid receipt fields']})+'\n');
  }
 });
+
+test('stdin rejects incomplete UTF-8 at EOF after arbitrarily split reads',()=>{
+ const prefix=Buffer.from('{"x":"');
+ const suffix=Buffer.from('"}');
+ for(const width of [1,2,7]){
+  const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ return read.call(this,fd,buffer,offset,Math.min(length,${width}),position);
+};syncBuiltinESMExports();`;
+  const run=(input,error)=>{
+   const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,1);assert.equal(p.stderr,'');
+   assert.equal(p.stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:[error]})+'\n');
+  };
+  for(const glyph of ['é','€','😀']){
+   const encoded=Buffer.from(glyph);
+   run(Buffer.concat([prefix,encoded,suffix]),'invalid receipt fields');
+   run(Buffer.concat([prefix,encoded]),'invalid or excessively nested JSON');
+   for(let n=1;n<encoded.length;n++)run(Buffer.concat([prefix,encoded.subarray(0,n)]),'unreadable, invalid UTF-8 or oversized receipt');
+  }
+ }
+});
