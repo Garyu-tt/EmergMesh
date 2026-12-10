@@ -396,3 +396,19 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('opaque evidence references do not collide with object members or case variants',()=>{
+ const ok={consistent:true,allRowsReportedPass:true,errors:[]};
+ for(const ref of ['constructor','toString','hasOwnProperty','valueOf','isPrototypeOf','propertyIsEnumerable','toLocaleString']){
+  const r=make();
+  const first=r.rows.F.evidence[0];first.ref=ref;
+  r.sip={required:true,status:'PASS',evidence:[{...first}]};
+  assert.deepEqual(check(r),ok,ref+' shared');
+  r.sip.evidence[0].observedAt=r.end;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']},ref+' conflict');
+  r.sip.evidence[0].ref=ref.toUpperCase();
+  assert.deepEqual(check(r),ok,ref+' distinct');
+  r.sip.evidence[0].ref=ref;first.observedAt=r.end;
+  assert.deepEqual(check(r),ok,ref+' fresh validation');
+ }
+});
