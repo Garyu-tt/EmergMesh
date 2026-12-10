@@ -292,3 +292,21 @@ test('completion refuses inconsistent persisted receipt or event after either UP
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('reservation rejects embedded NUL corruption of persisted consumer',t=>{
+ const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT id,hex(consumer) AS consumer_bytes,receipt_digest FROM delivery_receipts ORDER BY id').all()});
+ const before=snapshot();
+ db.exec("CREATE TRIGGER nul_consumer AFTER INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id; END");
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/);
+ assert.deepEqual(snapshot(),before);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ db.exec('DROP TRIGGER nul_consumer');
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot().receipts[1],before.receipts[0]);
+ assert.deepEqual(snapshot().outbox[1],before.outbox[1]);
+});
