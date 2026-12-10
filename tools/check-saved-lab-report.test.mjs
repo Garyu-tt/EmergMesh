@@ -428,3 +428,30 @@ test('direct report and stage records cannot be arrays with named properties',()
   assert.equal(checkReport(r,pin).passedStages,7);
  }
 });
+
+test('direct report and stage records require a plain or null prototype',()=>{
+ class Custom {}
+ const factories=[()=>new Date(0),()=>new Map(),()=>new Set(),()=>new Uint8Array(1),()=>new Custom(),()=>Object.create({})];
+ for(const make of factories){
+  assert.throws(()=>checkReport(Object.assign(make(),record()),pin),/expected a version-1/);
+  for(let i=0;i<7;i++){
+   const r=record();
+   r.stages[i]=Object.assign(make(),r.stages[i]);
+   assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  }
+ }
+ for(const make of [()=>({}),()=>Object.create(null)]){
+  assert.equal(checkReport(Object.assign(make(),record()),pin).passedStages,7);
+  for(let i=0;i<7;i++){
+   const r=record();
+   r.stages[i]=Object.assign(make(),r.stages[i]);
+   assert.equal(checkReport(r,pin).passedStages,7);
+  }
+ }
+ let calls=0;
+ const trap={getPrototypeOf(){calls++;throw Error('unexpected trap');}};
+ assert.throws(()=>checkReport(new Proxy(record(),trap),pin),/expected a version-1/);
+ const r=record();r.stages[0]=new Proxy(r.stages[0],trap);
+ assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+ assert.equal(calls,0);
+});
