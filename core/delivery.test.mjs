@@ -115,3 +115,36 @@ test('outbox write failure rolls back an already updated receipt',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),expected);
 });
+
+test('completion refuses inconsistent persisted receipt or event after either UPDATE',t=>{
+ const db=fixture(t);
+ const tables=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,other,'other-worker','c'.repeat(64)),{ok:true,replayed:false});
+ const before=tables();
+ const faults=[
+  ['delivery_receipts',"UPDATE delivery_receipts SET receipt_digest='"+'b'.repeat(64)+"' WHERE id=NEW.id"],
+  ['delivery_receipts',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+  ['delivery_receipts',"UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id"],
+  ['delivery_receipts',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+  ['outbox',"UPDATE outbox SET delivered=0 WHERE id=NEW.id"],
+  ['outbox',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"],
+  ['outbox',"UPDATE delivery_receipts SET receipt_digest=NULL WHERE id=NEW.id"],
+ ];
+ for(const [table,statement] of faults){
+  db.exec('CREATE TRIGGER inconsistent AFTER UPDATE ON '+table+" WHEN NEW.id='first' BEGIN "+statement+'; END');
+  assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/,statement);
+  assert.deepEqual(tables(),before,statement);
+  db.exec('DROP TRIGGER inconsistent');
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ }
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ const expected=structuredClone(before);
+ expected[0].find(row=>row.id===event.id).delivered=1;
+ expected[1].find(row=>row.id===event.id).receipt_digest=digest;
+ assert.deepEqual(structuredClone(tables()),expected);
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(structuredClone(tables()),expected);
+});
