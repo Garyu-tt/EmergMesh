@@ -20,7 +20,10 @@ function walk(path){
 }
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
- count++;const source=readFileSync(path,'utf8');
+ count++;const bytes=readFileSync(path);
+ let source;
+ try{source=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}
+ catch{throw Error('invalid UTF-8 in production source: '+relative(root,path))}
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
  const patterns=[/\b(?:from\s*|import\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g];
  for(const pattern of patterns)for(const match of source.matchAll(pattern)){
