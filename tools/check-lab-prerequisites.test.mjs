@@ -158,3 +158,18 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight refuses binary or multiline Node pins without suppressing independent probes',t=>{
+ const pin=process.versions.node;
+ const invalid=[Buffer.concat([Buffer.from(pin),Buffer.from([0])]),
+  Buffer.concat([Buffer.from(pin),Buffer.from([0xff])]),
+  Buffer.concat([Buffer.from(pin),Buffer.from([0xc0,0xaf])]),
+  Buffer.from(pin,'utf16le'),`${pin}\n${pin}`,`${pin}\r${pin}`];
+ for(const input of invalid){
+  const checks=report(fixture(t,input)(),1);
+  assert.deepEqual(checks.node,{ok:false,actual:pin,reason:'pin-invalid'});
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+ }
+ const checks=report(fixture(t,pin+'\r\n')(),0);
+ assert.deepEqual(checks.node,{ok:true,required:pin,actual:pin});
+});
