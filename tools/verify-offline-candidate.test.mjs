@@ -209,3 +209,25 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+test('isolates the embedded Git probe from inherited Git selectors and config',t=>{
+ const f=fixture(t),before=readFileSync(f.manifest);
+ const preload=join(f.dir,'assert-git-environment.mjs');
+ writeFileSync(preload,`import cp from 'node:child_process';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+const run=cp.execFileSync;
+cp.execFileSync=(file,args,options)=>{
+ assert.equal(file,'git');assert.deepEqual(args,['get-tar-commit-id']);
+ assert.deepEqual(Object.keys(options.env).filter(key=>/^GIT_/i.test(key)),[]);
+ assert.equal(options.env.EM_PROBE_SENTINEL,'keep');
+ return run(file,args,options);
+};
+syncBuiltinESMExports();
+`);
+ const env={...process.env,GIT_DIR:join(f.dir,'absent-repo'),GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid',GIT_CONFIG_VALUE_0:'bad',gIt_Probe:'remove',EM_PROBE_SENTINEL:'keep'};
+ const r=f.run(undefined,undefined,{env,args:['--import',pathToFileURL(preload).href]});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),before);
+});
