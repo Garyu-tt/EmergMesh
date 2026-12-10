@@ -396,3 +396,25 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('receipt consistency is independent of gate and evidence order',()=>{
+ function* permutations(values){
+  if(!values.length){yield [];return;}
+  for(let i=0;i<values.length;i++)for(const rest of permutations(values.filter((_,j)=>i!==j)))yield [values[i],...rest];
+ }
+ for(const order of permutations(['F','T','M','G','Recovery']))for(const reverse of [false,true]){
+  const r=make();
+  r.rows=Object.fromEntries(order.map(g=>[g,r.rows[g]]));
+  const shared={...r.rows.F.evidence[0],ref:'shared-observation'};
+  r.sip={required:true,status:'PASS',evidence:[{...shared}]};
+  for(const g of order){
+   r.rows[g].evidence.push({...shared});
+   if(reverse)r.rows[g].evidence.reverse();
+  }
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  r.sip.evidence[0].observedAt=r.end;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']});
+  r.sip.evidence[0].observedAt=r.start;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
