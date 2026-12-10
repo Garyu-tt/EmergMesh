@@ -172,3 +172,25 @@ test('every required row refuses noncanonical shapes and extra fields',()=>{
   assert.equal(check(valid).allRowsReportedPass,true,name);
  }
 });
+
+test('receipt envelope and gate map require exact own JSON fields',()=>{
+ const invalidEnvelope=(r)=>assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt fields']});
+ const invalidMap=(r)=>assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['required gates must occur exactly once']});
+ for(const key of Object.keys(make())){
+  const r=make();delete r[key];invalidEnvelope(r);
+ }
+ for(const key of ['extra','constructor','__proto__']){
+  const r=make();Object.defineProperty(r,key,{value:null,enumerable:true});invalidEnvelope(r);
+ }
+ for(const key of Object.keys(make().rows)){
+  const r=make();delete r.rows[key];invalidMap(r);
+ }
+ for(const value of [null,[],true,'F',1]){
+  const r=make();r.rows=value;invalidMap(r);
+ }
+ for(const key of ['extra','constructor','__proto__']){
+  const r=make();Object.defineProperty(r.rows,key,{value:r.rows.F,enumerable:true});invalidMap(r);
+ }
+ const r=make();r.rows=Object.fromEntries(Object.entries(r.rows).reverse());
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+});
