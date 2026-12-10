@@ -38,7 +38,7 @@ function normalizeStageResult(result){
  }
  // Only nullish diagnostics are absent; falsey non-null values are malformed.
  if([snapshot.error,snapshot.signal].some(value=>value!==null&&value!==undefined&&!value))return invalid();
- if(snapshot.status===null?!snapshot.error&&!snapshot.signal:!Number.isSafeInteger(snapshot.status)||snapshot.status<0)return invalid();
+ if(snapshot.status===null?!snapshot.error&&!snapshot.signal:!Number.isSafeInteger(snapshot.status)||snapshot.status<0||Object.is(snapshot.status,-0))return invalid();
  return snapshot;
 }
 
