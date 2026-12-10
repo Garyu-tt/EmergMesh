@@ -70,30 +70,33 @@ function readText(path,limit,ignoreBOM=false) {
 }
 
 function parseReport(source){
-  // Preserve raw number tokens before IEEE-754 rounding loses precision.
-  // Only direct fields of actual stage objects are part of the v1 timing contract.
-  const invalidTimings=new WeakSet();
-  const invalidHeader=new WeakSet();
-  const report=JSON.parse(source,function(key,value,context){
-   if((key==='durationMs'||key==='timeoutMs')&&typeof value==='number'&&
-      !/^(?:0|[1-9]\d*)$/.test(context.source??''))invalidTimings.add(this);
-   if(typeof value==='number'&&((key==='schemaVersion'&&context.source!=='1')||
-      (key==='exitCode'&&context.source!=='0')))invalidHeader.add(this);
-   return value;
-  });
-  if(invalidHeader.has(report))throw Error('invalid report header literal');
-  if(Array.isArray(report?.stages)&&report.stages.some(stage=>invalidTimings.has(stage)))
-   throw Error('invalid stage timing literal');
-  // JSON.parse retains the last duplicate property. Reject ambiguity per object,
-  // while allowing identical names in different stage or diagnostic objects.
-  const objects=[];
-  for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)){
-   if(token[0]==='{')objects.push(new Set());
-   else if(token[0]==='}')objects.pop();
-   else if(/^[\x20\t\r\n]*:/.test(source.slice(token.index+token[0].length))){
-    const key=JSON.parse(token[0]),seen=objects.at(-1);
-    if(seen.has(key))throw Error('duplicate report key');
-    seen.add(key);
+  const report=JSON.parse(source);
+  // Scan the already validated JSON iteratively: a reviver recursively visits
+  // even ignored diagnostics and can exhaust the stack below the byte limit.
+  // Track only root and direct stage objects for canonical numeric literals.
+  const frames=[];
+  for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g)){
+   const raw=token[0],parent=frames.at(-1);
+   if(raw==='{'){
+    const kind=!parent?'root':parent.kind==='stages'?'stage':'other';
+    frames.push({kind,keys:new Set(),key:null});
+   }else if(raw==='['){
+    const kind=parent?.kind==='root'&&parent.key==='stages'?'stages':'other';
+    frames.push({kind});
+   }else if(raw==='}'||raw===']')frames.pop();
+   else if(raw[0]==='"'){
+    if(/^[\x20\t\r\n]*:/.test(source.slice(token.index+raw.length))){
+     const key=JSON.parse(raw);
+     if(parent.keys.has(key))throw Error('duplicate report key');
+     parent.keys.add(key);
+     parent.key=key;
+    }
+   }else if(parent?.keys){
+    const key=parent.key;
+    if(parent.kind==='root'&&((key==='schemaVersion'&&raw!=='1')||(key==='exitCode'&&raw!=='0')))
+     throw Error('invalid report header literal');
+    if(parent.kind==='stage'&&(key==='durationMs'||key==='timeoutMs')&&!/^(?:0|[1-9]\d*)$/.test(raw))
+     throw Error('invalid stage timing literal');
    }
   }
   return report;
