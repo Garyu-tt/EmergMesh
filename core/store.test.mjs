@@ -22,17 +22,20 @@ const handlers={
 };
 const req=(id='move',expectedRevision=0)=>({id,kind:'move',expectedRevision,args:{workspace:'w',epoch:1,target:'n2',fenced:true}});
 const cleanup = new WeakMap();
+function cleanupFixture(stores, remove) {
+ const errors=[];
+ for(const store of stores.reverse()) {
+  try { store.close(); } catch(error) { errors.push(error); }
+ }
+ try { remove(); } catch(error) { errors.push(error); }
+ if(errors.length===1) throw errors[0];
+ if(errors.length>1) throw new AggregateError(errors,'fixture cleanup failed');
+}
 function fixture(t) {
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-'));
  const stores=[];
  cleanup.set(t,stores);
- t.after(()=>{
-  try {
-   for(const store of stores.reverse()) store.close();
-  } finally {
-   rmSync(dir,{recursive:true,force:true});
-  }
- });
+ t.after(()=>cleanupFixture(stores,()=>rmSync(dir,{recursive:true,force:true})));
  return join(dir,'control.sqlite');
 }
 function use(t,path){
@@ -51,6 +54,20 @@ if(process.argv[2]==='crash-child'){
  s.close();
  process.exit(0);
 }else{
+ test('fixture cleanup attempts every close and removal and reports all failures',()=>{
+  for(let mask=0;mask<8;mask++) {
+   const errors=[new Error('first'),new Error('second'),new Error('remove')];
+   const order=[];
+   const close=i=>()=>{order.push(i);if(mask&(1<<i))throw errors[i];};
+   const expected=[1,0,2].filter(i=>mask&(1<<i)).map(i=>errors[i]);
+   let actual;
+   try { cleanupFixture([{close:close(0)},{close:close(1)}],close(2)); } catch(error) { actual=error; }
+   assert.deepEqual(order,[1,0,2]);
+   if(expected.length===0) assert.equal(actual,undefined);
+   else if(expected.length===1) assert.equal(actual,expected[0]);
+   else { assert.ok(actual instanceof AggregateError);assert.deepEqual(actual.errors,expected); }
+  }
+ });
  test('durable commit and reopen, replay does not repeat effect',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{assert.equal(s.execute(actor,req()).revision,1)}finally{s.close()}
