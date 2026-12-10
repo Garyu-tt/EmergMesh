@@ -460,6 +460,32 @@ if(process.argv[2]==='race-child'){
    assert.equal(opener.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   }finally{opener.close();reader.close()}
  });
+ test('WAL negotiation retries only the exact SQLite BUSY error pair',t=>{
+  const path=fixture(t),db=new DatabaseSync(path);
+  try{
+   db.exec('CREATE TABLE wal_probe(value INTEGER); INSERT INTO wal_probe VALUES(42)');
+   assert.equal(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   for(const [code,errcode] of [['OTHER',5],[undefined,5],['ERR_SQLITE_ERROR','5'],
+    ['ERR_SQLITE_ERROR',6],['ERR_SQLITE_ERROR',undefined]]){
+    const error=Object.assign(Error('injected non-BUSY'),{code,errcode});
+    let attempts=0;
+    db.exec('PRAGMA busy_timeout=123');
+    const wrapped={exec:sql=>db.exec(sql),prepare:sql=>({get(){
+     // Permit a real handshake on unexpected retry so a regression fails quickly.
+     if(++attempts===1)throw error;
+     return db.prepare(sql).get();
+    }})};
+    assert.throws(()=>requireWal(wrapped),e=>e===error);
+    assert.equal(attempts,1);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+    assert.equal(db.prepare('SELECT value FROM wal_probe').get().value,42);
+   }
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
