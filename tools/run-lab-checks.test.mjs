@@ -257,3 +257,21 @@ test('a thrown stage launch failure still produces one complete fail-closed repo
   assert.equal(stages[index].status,'fail');
  }
 });
+
+test('non-object stage results fail closed and produce one report',()=>{
+ for(let index=0;index<7;index++)for(const invalid of [null,undefined,false,0,'pass',Symbol('invalid')]){
+  let calls=0,clock=0;const reports=[],logs=[],errors=[];
+  const status=runAcceptance({runStage:()=>calls++===index?invalid:{status:0},now:()=>clock++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(status,1);assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  const stages=reports[0].stages;
+  assert.deepEqual(stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(stages[index].failureKind,'launch');assert.equal(stages[index].durationMs,1);
+  assert.ok(stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.equal(errors.length,1);assert.match(errors[0],/invalid stage runner result/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  const retry=[];
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>retry.push(r)}),0);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'));
+ }
+});
