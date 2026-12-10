@@ -2,6 +2,18 @@
 
 This is a blank acceptance record for gate G of the [R19 architecture](master-architecture-r19.md), not a deployment runbook or permission to create a lab. G is **NOT RUN**; the real pilot remains **NO-GO**. Keep the December 7 offline handoff separate: the pinned package, its CI and a local verifier result do not establish this session.
 
+## Start an operator receipt
+
+Copy `examples/pilot-session-not-run.json` to a private working directory. This synthetic template has placeholder identifiers, an all-zero candidate SHA and an illustrative UTC interval. Every gate starts at `NOT RUN`, including SIP. Replace the placeholders with values from the authorized session and record observations as they occur. Keep the completed file private. To omit SIP, use the explicit approved scope decision described below.
+
+From the repository root, check the untouched template with:
+
+```sh
+node tools/check-p0-session-receipt-cli.mjs < examples/pilot-session-not-run.json
+```
+
+Expect exit 2 with `consistent: true`, `allRowsReportedPass: false` and an empty error list. Save edits as compact UTF-8 JSON without a BOM or final newline.
+
 ## Bind the evidence before checking the gates
 
 Record one authorized disposable environment, one exact candidate Git SHA, one stable synthetic workspace ID, and the session/run ID and UTC interval. Use opaque references to private evidence instead of credentials, endpoint details, recordings or real inventory. Record the operator and independent reviewer separately. An absent, stale, mismatched or simulated receipt cannot pass a real gate.
