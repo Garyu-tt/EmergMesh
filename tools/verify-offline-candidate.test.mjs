@@ -187,3 +187,16 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
 });
+
+test('verifies a relocated candidate directory containing literal Unicode and shell metacharacters',t=>{
+ const f=fixture(t),manifest=readFileSync(f.manifest);
+ const moved=join(f.dir,'..',"copy [é] ' & 日本語");
+ renameSync(f.dir,moved);
+ f.refuse(f.run(),/ENOENT/);
+ const run=spawnSync(process.execPath,[script,moved,f.commit,f.sha256],{encoding:'utf8',timeout:15000,windowsHide:true});
+ assert.ifError(run.error);assert.equal(run.status,0,run.stderr);
+ assert.deepEqual(JSON.parse(run.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(join(moved,'manifest.json')),manifest);
+ assert.deepEqual(readFileSync(join(moved,f.m.archive)),f.bytes);
+ assert.equal(existsSync(f.dir),false);
+});
