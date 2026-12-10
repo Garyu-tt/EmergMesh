@@ -487,3 +487,32 @@ for(const [flag,storage] of [[0.5,'real'],[1.5,'real'],['invalid','text'],[Uint8
   assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
  });
 }
+
+test('mixed valid delivery identities never bind to either durable event',t=>{
+ const db=fixture(t);
+ db.exec("UPDATE outbox SET kind='freeze' WHERE id='second'");
+ const second={id:'second',tenant:'t2',kind:'freeze',revision:2};
+ const fields=['id','tenant','kind','revision'];
+ const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const forbiddenVerify=()=>{throw Error('unexpected verifier for mixed identity')};
+ for(let phase=0;phase<3;phase++){
+  const before=rows();
+  for(let mask=1;mask<15;mask++){
+   const mixed=Object.fromEntries(fields.map((key,i)=>[key,(mask&(1<<i)?second:event)[key]]));
+   assert.deepEqual(reserveDelivery(db,verify,mixed,'worker'),rejected);
+   assert.deepEqual(finishDelivery(db,forbiddenVerify,mixed,'worker',digest),rejected);
+   assert.deepEqual(rows(),before);
+  }
+  if(phase===0){
+   for(const e of [event,second])assert.deepEqual(reserveDelivery(db,verify,e,'worker'),{ok:true,state:'reserved'});
+  }else if(phase===1){
+   for(const e of [event,second])assert.deepEqual(finishDelivery(db,verify,e,'worker',digest),{ok:true,replayed:false});
+  }else{
+   for(const e of [event,second]){
+    assert.deepEqual(reserveDelivery(db,verify,e,'worker'),{ok:true,state:'delivered'});
+    assert.deepEqual(finishDelivery(db,verify,e,'worker',digest),{ok:true,replayed:true});
+   }
+   assert.deepEqual(rows(),before);
+  }
+ }
+});
