@@ -235,3 +235,20 @@ test('CLI report fails when either R19 receipt suite fails',t=>{
   assert.doesNotMatch(result.stderr,/PASS: all/);
  }
 });
+
+
+test('each pre-existing candidate evidence suite can independently veto acceptance',t=>{
+ for(const failPath of ['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs']){
+  const result=cliFixture(t,{fail:true,failPath})('--report');
+  assert.equal(result.status,1,failPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail'],failPath);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'exit');
+  assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+ }
+ const recovered=cliFixture(t)('--report');
+ assert.equal(recovered.status,0);
+ assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
+});
