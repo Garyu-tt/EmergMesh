@@ -24,6 +24,19 @@ function walk(path){
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
 const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(['"])((?:\\(?:\r\n|[\s\S])|(?!\1)[^\\\r\n\u2028\u2029])*)\1`,'g');
 const templatePattern=new RegExp(String.raw`\b(?:import|require)${gap}\(${gap}\x60((?:\\(?:\r\n|[\s\S])|[^\\\x60$]|\$(?!\{))*)\x60`,'g');
+// Walk literal target components, including those outside the scanned roots.
+// Do not follow a symlink (even a dangling one) into a different authority.
+function linkedTarget(parts){
+ let path=root;
+ for(const part of parts){
+  path=resolve(path,part);
+  const entry=lstatSync(path,{throwIfNoEntry:false});
+  if(!entry)return false; // Unresolved imports are outside this tripwire's scope.
+  if(entry.isSymbolicLink())return true;
+  if(!entry.isDirectory())return false;
+ }
+ return false;
+}
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
@@ -42,7 +55,7 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
    const parts=target.split(sep);
    // On Windows, a target on another drive can remain absolute after relative().
-   return isAbsolute(target)||parts[0]==='..'||parts.some(p=>forbidden.has(p.toLowerCase()))||/\.(test|spec)\.[cm]?[jt]sx?$/i.test(target);
+   return isAbsolute(target)||parts[0]==='..'||parts.some(p=>forbidden.has(p.toLowerCase()))||/\.(test|spec)\.[cm]?[jt]sx?$/i.test(target)||linkedTarget(parts);
   }))violations.push(relative(root,path)+' -> '+spec);
  }
 }
