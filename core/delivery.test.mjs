@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -88,4 +91,46 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),completed);
+});
+
+test('verifier failure preserves claims across cold reopen in both delivery phases',()=>{
+ const directory=mkdtempSync(join(tmpdir(),'delivery-reopen-'));
+ const path=join(directory,'receipts.sqlite');
+ let db;
+ try{
+  db=new DatabaseSync(path);
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0);');
+  db.exec(deliverySql);
+  db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  const other={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  const snapshot=()=>structuredClone({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+  const pending=snapshot();
+  const expected=structuredClone(pending);
+  expected.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+  expected.outbox.find(row=>row.id===event.id).delivered=1;
+  for(const [replayed,before] of [[false,pending],[true,expected]]){
+   const failure=new Error('synthetic verifier failure');
+   let calls=0;
+   assert.throws(()=>finishDelivery(db,e=>{
+    calls++;
+    assert.deepEqual(e,{...event,consumer:'worker',digest});
+    assert.equal(Object.isFrozen(e),true);
+    throw failure;
+   },event,'worker',digest),e=>e===failure);
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE');db.exec('ROLLBACK');
+   db.close();db=undefined;
+   db=new DatabaseSync(path);
+   assert.deepEqual(snapshot(),before);
+   assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:replayed?'delivered':'reconcile'});
+   assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed});
+   assert.deepEqual(snapshot(),expected);
+  }
+  db.close();db=undefined;
+  db=new DatabaseSync(path);
+  assert.deepEqual(snapshot(),expected);
+ }finally{try{db?.close()}finally{rmSync(directory,{recursive:true,force:true})}}
 });
