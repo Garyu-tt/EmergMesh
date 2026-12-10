@@ -45,7 +45,13 @@ async function replayWorker(moduleUrl) {
  const fullGrants=kinds.map(kind=>({kind,workspaceId:'lab-red'}));
  const readGrants=[fullGrants[0],{kind:kinds[0],workspaceId:'lab-blue'}];
  let principal={id:'operator-red',tenant:'red',grants:readGrants};
- const gateway=openWorkspaceGateway('workspace.sqlite',{verifyPrincipal:ctx=>ctx===token?principal:undefined});
+ let verifierFailure;
+ const gateway=openWorkspaceGateway('workspace.sqlite',{verifyPrincipal:ctx=>{
+  if(ctx!==token)return undefined;
+  if(verifierFailure==='throw')throw Error('synthetic verifier failure');
+  if(verifierFailure==='reject')return Promise.reject(Error('synthetic verifier failure'));
+  return principal;
+ }});
  let evidence;
  try {
   const common={version:1,workspaceId:'lab-red'};
@@ -66,6 +72,15 @@ async function replayWorker(moduleUrl) {
     assert.deepEqual(await gateway.handle(context,request),denied);
    }
   }
+  // A trusted verifier outage must fail closed even for the authentic token.
+  for(const failure of ['throw','reject']){
+   verifierFailure=failure;
+   for(const request of [{version:1,kind:'workspace.list'},{...common,kind:kinds[0]},freezeRequest,thawRequest]){
+    assert.deepEqual(await gateway.handle(token,request),denied);
+   }
+  }
+  verifierFailure=undefined;
+  assert.deepEqual(await gateway.handle(token,{version:1,kind:'workspace.list'}),{ok:true,workspaces:[current.workspace]});
   const freeze=await gateway.handle(token,freezeRequest);
   const thaw=await gateway.handle(token,thawRequest);
   assert.deepEqual(await gateway.handle(token,{...common,kind:kinds[0]}),current);
