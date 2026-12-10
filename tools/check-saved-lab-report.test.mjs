@@ -459,3 +459,27 @@ test('direct report and stage records require a plain or null prototype',()=>{
  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
  assert.equal(calls,0);
 });
+
+
+test('direct report validation refuses revoked proxies and proxy prototypes without traps',()=>{
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected trap');};
+ const handler={get:trap,getOwnPropertyDescriptor:trap,getPrototypeOf:trap,has:trap,ownKeys:trap};
+ const revoked=value=>{const {proxy,revoke}=Proxy.revocable(value,handler);revoke();return proxy;};
+ const factories=[value=>new Proxy(value,handler),revoked,
+  value=>Object.setPrototypeOf(value,new Proxy({},handler)),
+  value=>Object.setPrototypeOf(value,revoked({}))];
+ for(const make of factories){
+  assert.throws(()=>checkReport(make(record()),pin),/expected a version-1/);
+  for(let i=0;i<7;i++){
+   const r=record();r.stages[i]=make(r.stages[i]);
+   assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  }
+ }
+ for(const make of factories.slice(0,2)){
+  const r=record();r.stages=make(r.stages);
+  assert.throws(()=>checkReport(r,pin),/report does not cover exactly seven stages/);
+ }
+ assert.equal(calls,0);
+ assert.equal(checkReport(record(),pin).passedStages,7);
+});
