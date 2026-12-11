@@ -441,3 +441,29 @@ test('null candidate guard holds at the exact receipt budget in both SIP scopes'
   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']});
  }
 });
+
+test('duplicate aliases at every receipt nesting level refuse a last-wins valid receipt',()=>{
+ for(const required of [false,true]){
+  const [r]=required?receiptWithRow('SIP'):[make()];
+  const json=JSON.stringify(r);
+  const fields=['schemaVersion','candidate','environment','workspace','session','start','end',
+   'authorizationRef','operator','reviewer','rows','F','T','M','G','Recovery','status','evidence',
+   'ref','observedAt','sip','required',...(required?[]:['scopeApprovalRef'])];
+  assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+  for(const field of fields){
+   const marker=JSON.stringify(field)+':';
+   const escaped='"\\u'+field.charCodeAt(0).toString(16).padStart(4,'0')+field.slice(1)+'":';
+   for(const alias of [marker,escaped]){
+    // Every occurrence, including the final required SIP evidence record.
+    for(let at=json.indexOf(marker);at!==-1;at=json.indexOf(marker,at+marker.length)){
+     const malformed=json.slice(0,at)+alias+'null,'+json.slice(at);
+     assert.deepEqual(JSON.parse(malformed),r,field);
+     assert.deepEqual(checkSessionReceipt(malformed),{
+      consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']
+     },field);
+    }
+   }
+  }
+  assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
