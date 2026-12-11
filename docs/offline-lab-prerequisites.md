@@ -6,6 +6,17 @@ From a reviewed checkout, use the Node version recorded in [`.node-version`](../
 
 The command accepts no arguments and checks the exact Node version, an in-memory SQLite query, and whether Git and tar report versions when invoked from Node. It also verifies Git SHA-256 support by initializing and inspecting a disposable local repository. It does not access existing SQLite files, install anything, use credentials, or contact a network. If it exits 1, look for the check with `ok: false`; resolve it and repeat. An unreadable or invalid version pin is reported as a failed Node check (`pin-unreadable` or `pin-invalid`) with exit 1, while the other checks still run. Exit 2 means the command was used with arguments. The existing Windows/Linux acceptance workflow uses the same pin.
 
+## Git SHA-256 probe failures
+
+The Git check may retain a successfully reported `version` even when `ok` is false. Inspect the `reason` field, not just the version:
+
+- `sha256-init-...`: creating the disposable bare repository failed. Check support for `git init --object-format=sha256` and temporary-directory access.
+- `sha256-format-...`: querying the created repository's object format failed; inspect the reported exit, signal or spawn error.
+- `sha256-format-mismatch`: the query succeeded but did not report exactly `sha256`. Treat this as failed compatibility, not as a successful SHA-1 fallback.
+- `sha256-probe-...`: temporary-directory creation, probe setup or cleanup raised an error. Check the reported filesystem error; do not remove unrelated files.
+
+The initialization and format query discard inherited Git-specific environment variables and suppress system/global Git configuration. The initial Git version check is separate. A failed Git check gives overall exit 1 even when Node, SQLite and tar pass. Retain that failed report, resolve the reported cause without changing existing repositories, and repeat the preflight. Do not claim candidate acceptance from a successful version check alone.
+
 ## Windows: keep Git consistent across the run
 
 If multiple Git installations are available, use the native Git for Windows already installed and verify its selection before running preflight. For an installation in the default location, PowerShell can select it for the current shell only:
