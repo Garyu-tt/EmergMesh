@@ -9,7 +9,7 @@ const defaultTimeoutMs=60_000;
 const stages=[
  ['architecture',['tools/check-architecture.mjs']],
  ['architecture regressions',['--test','tools/check-architecture.test.mjs']],
- ['simulation',['--test','sim/test.mjs','sim/r47-pointer-ownership.test.mjs','sim/r47-multi-button.test.mjs','sim/r47-reconcile-release.test.mjs','sim/r47-release-sequence.test.mjs']],
+ ['simulation',['--test','sim/test.mjs','sim/r47-pointer-ownership.test.mjs','sim/r47-multi-button.test.mjs','sim/r47-reconcile-release.test.mjs','sim/r47-release-sequence.test.mjs','sim/r47-pointer-session.test.mjs']],
  ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],120_000],
  ['operator walkthrough',['tools/verify-workspace-walkthrough.mjs']],
  ['standalone recovery',['tools/verify-lab-recovery.mjs']],
