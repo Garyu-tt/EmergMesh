@@ -315,3 +315,31 @@ test('CLI missing test files in earlier gates leave all later gates not run',t=>
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('missing explicit test file prevents execution of every sibling before retry',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh missing gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const marker=join(root,'executed');
+ const paths=['a.test.mjs','b.test.mjs','c.test.mjs'].map(name=>join(root,name));
+ const code=`import {appendFileSync} from 'node:fs'; appendFileSync(${JSON.stringify(marker)},'ran\\n');`;
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  for(const missing of paths){
+   for(const path of paths)writeFileSync(path,code);
+   rmSync(missing);
+   const result=spawnGate(['--test',...paths],'pipe',10_000);
+   assert.equal(result.status,null,missing);
+   assert.equal(result.error?.code,'ENOENT',missing);
+   assert.equal(existsSync(marker),false,missing);
+  }
+  for(const path of paths)writeFileSync(path,code);
+  const retry=spawnGate(['--test',...paths],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
