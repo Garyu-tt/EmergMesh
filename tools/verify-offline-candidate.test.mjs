@@ -380,3 +380,42 @@ syncBuiltinESMExports();
   assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
  }
 });
+
+for(const objectFormat of ['sha1','sha256'])test('embedded commit mismatch closes the real archive before final stat ('+objectFormat+')',t=>{
+ const f=fixture(t,objectFormat),original=readFileSync(f.manifest);
+ const other=(f.commit[0]==='0'?'1':'0')+f.commit.slice(1),name='EmergMesh-'+other+'.tar';
+ const wrong=join(f.dir,name),trace=join(f.dir,'mismatch.log'),preload=join(f.dir,'trace-mismatch.mjs');
+ writeFileSync(wrong,f.bytes);
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import cp from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const open=fs.open,run=cp.execFileSync;
+let probed=false;
+cp.execFileSync=function(...args){
+ const result=run.apply(this,args);
+ if(args[0]==='git' && args[1][0]==='get-tar-commit-id'){probed=true;record('probe:'+result.trim());}
+ return result;
+};
+fs.open=async function(path,...args){
+ const fd=await open.call(this,path,...args);
+ if(path!==${JSON.stringify(f.archive)} && path!==${JSON.stringify(wrong)})return fd;
+ const stat=fd.stat.bind(fd),close=fd.close.bind(fd);
+ let closing=false;
+ fd.stat=async function(...args){if(probed)record('final-stat');return stat(...args);};
+ fd.close=async function(){if(closing)return close();closing=true;await close();record('closed');};
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ for(const commit of [f.commit,other,f.commit]){
+  f.m.commit=commit;f.m.archive='EmergMesh-'+commit+'.tar';f.save();
+  const source=readFileSync(f.manifest),r=f.run(commit,undefined,{args:['--import',pathToFileURL(preload).href]});
+  if(commit===other)f.refuse(r,/embedded commit mismatch/);
+  else {assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});}
+  assert.equal(readFileSync(trace,'utf8'),'probe:'+f.commit+'\n'+(commit===other?'':'final-stat\n')+'closed\n');rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(wrong),f.bytes);
+ }
+ assert.deepEqual(readFileSync(f.manifest),original);
+});
