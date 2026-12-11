@@ -209,3 +209,24 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+test('classifies malformed trusted arguments before reading candidate evidence',t=>{
+ const f=fixture(t),before=readFileSync(f.manifest);
+ const run=(...args)=>spawnSync(process.execPath,[script,...args],{encoding:'utf8',timeout:15000,windowsHide:true});
+ const missing=join(f.dir,'not-created');
+ const valid=[f.dir,f.commit,f.sha256];
+ for(const args of [[],[f.dir],[f.dir,f.commit],['',f.commit,f.sha256],
+  [f.dir,'A'.repeat(40),f.sha256],[f.dir,'a'.repeat(39),f.sha256],
+  [f.dir,'a'.repeat(41),f.sha256],[f.dir,'a'.repeat(63),f.sha256],
+  [f.dir,'a'.repeat(65),f.sha256],[f.dir,'g'.repeat(64),f.sha256],
+  [f.dir,f.commit,'A'.repeat(64)],[f.dir,f.commit,'a'.repeat(63)],
+  [f.dir,f.commit,'a'.repeat(65)],[f.dir,f.commit,'g'.repeat(64)],
+  [...valid,''],[...valid,'extra'],[missing,'HEAD',f.sha256]]){
+  f.refuse(run(...args),/^Usage:/,2);
+ }
+ assert.equal(existsSync(missing),false);
+ f.refuse(run(missing,f.commit,f.sha256),/ENOENT/);
+ const validRun=run(...valid);assert.ifError(validRun.error);assert.equal(validRun.status,0,validRun.stderr);
+ assert.deepEqual(JSON.parse(validRun.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.manifest),before);assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
