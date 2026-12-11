@@ -1,4 +1,5 @@
 import {spawnSync} from 'node:child_process';
+import {statSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -13,13 +14,26 @@ const stages=[
  ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],120_000],
  ['operator walkthrough',['tools/verify-workspace-walkthrough.mjs']],
  ['standalone recovery',['tools/verify-lab-recovery.mjs']],
- ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs']]
+ ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']]
 ];
 // The growing SQLite suite exceeded 60s on a clean Windows CI extraction.
 // Keep a finite budget for each gate; only storage and gateway gets extra time.
 // A synchronous spawn otherwise waits indefinitely when a child ignores SIGTERM.
 // Force termination of the direct child on timeout; this is not process-tree cleanup.
-export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
+export const spawnGate=(args,stdio,timeout)=>{
+ // Node's test runner can silently skip absent explicit files when others exist.
+ // A standalone script path can also resolve a directory's index.js in Node.
+ // These gates list concrete files, not glob patterns or directories.
+ const isTest=args[0]==='--test';
+ if(isTest||args[0]?.endsWith('.mjs')){
+  try{
+   for(const path of isTest?args.slice(1):args.slice(0,1)){
+    if(!statSync(resolve(root,path)).isFile())throw Error('Not a regular '+(isTest?'test':'gate')+' file: '+path);
+   }
+  }catch(error){return {status:null,error};}
+ }
+ return spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
+};
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
