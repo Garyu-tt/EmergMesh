@@ -268,3 +268,53 @@ test('delivery refuses cross-realm promises without reading their own then prope
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
+
+for(const mode of ['delete','wal'])test('read-only delivery keeps its outer transaction on nested refusal ('+mode+')',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-readonly-nested-'));
+ const path=join(dir,'fixture.sqlite');
+ const first={id:'first',tenant:'t1',kind:'move',revision:1};
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const consumer='worker',digest='a'.repeat(64),allow=()=>true;
+ let writer,reader,nestedCalls=0;
+ const state=db=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const nestedError=error=>error.code==='ERR_SQLITE_ERROR'&&/within a transaction/i.test(error.message);
+ const readonly=error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===8;
+ try{
+  writer=new DatabaseSync(path);
+  assert.equal(writer.prepare('PRAGMA journal_mode='+mode).get().journal_mode,mode);
+  writer.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  for(const candidate of [first,second])assert.deepEqual(reserveDelivery(writer,allow,candidate,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(writer,allow,first,consumer,digest),{ok:true,replayed:false});
+  reader=new DatabaseSync(path,{readOnly:true});
+  const before=state(writer);
+  for(const [candidate,other] of [[first,second],[second,first]]){
+   for(const operation of ['reserve','finish']){
+    const nested=()=>operation==='reserve'?reserveDelivery(reader,allow,other,consumer):finishDelivery(reader,()=>{nestedCalls++;return true},other,consumer,digest);
+    assert.throws(()=>finishDelivery(reader,nested,candidate,consumer,digest),nestedError);
+    assert.equal(reader.isTransaction,false);
+    assert.deepEqual(state(reader),before);
+    assert.deepEqual(state(writer),before);
+    const outer=()=>finishDelivery(reader,()=>{
+     assert.equal(reader.isTransaction,true);
+     assert.throws(nested,nestedError);
+     assert.equal(reader.isTransaction,true);
+     assert.deepEqual(state(reader),before);
+     return true;
+    },candidate,consumer,digest);
+    if(candidate===first)assert.deepEqual(outer(),{ok:true,replayed:true});
+    else assert.throws(outer,readonly);
+    assert.equal(reader.isTransaction,false);
+    assert.deepEqual(state(reader),before);
+    assert.deepEqual(state(writer),before);
+   }
+  }
+  assert.equal(nestedCalls,0);
+  reader.close();reader=undefined;
+  assert.deepEqual(finishDelivery(writer,allow,second,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(writer,allow,first,consumer,digest),{ok:true,replayed:true});
+ }finally{
+  try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
