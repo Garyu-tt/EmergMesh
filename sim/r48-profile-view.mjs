@@ -1,3 +1,4 @@
+import {isProxy} from 'node:util/types';
 // R48 (#950): isolated offline presentation experiment, not a broker or policy authority.
 // Input is a synthetic broker snapshot, never a credential or local device endpoint.
 // A caller must invalidate on disconnect/revocation; reconnection uses a fresh session ID.
@@ -7,7 +8,7 @@ export function createProfileView(scope) {
   // Only a synthetic presentation projection. Broker authorization is never inferred.
   const keys = ['tenant','subject','workspace','session'];
   const fields = ['soundEnabled','microphoneEnabled','translationEnabled','language','voiceProfile'];
-  const record = (v, names) => v !== null && typeof v === 'object' &&
+  const record = (v, names) => v !== null && typeof v === 'object' && !isProxy(v) &&
     Object.getPrototypeOf(v) === Object.prototype &&
     Reflect.ownKeys(v).length === names.length && names.every(k =>
       Object.getOwnPropertyDescriptor(v,k)?.enumerable === true &&
