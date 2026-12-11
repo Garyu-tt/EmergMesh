@@ -333,3 +333,50 @@ syncBuiltinESMExports();
   assert.deepEqual(JSON.parse(retry.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
  }
 });
+
+
+test('final archive stat rejects each metadata change after the Git probe',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'final-stat.log'),preload=join(f.dir,'trace-final-stat.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import cp from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const open=fs.open,run=cp.execFileSync;
+let probed=false;
+cp.execFileSync=function(...args){
+ const result=run.apply(this,args);
+ if(args[0]==='git' && args[1][0]==='get-tar-commit-id'){probed=true;record('probe-returned');}
+ return result;
+};
+fs.open=async function(path,...args){
+ const fd=await open.call(this,path,...args);
+ if(path!==${JSON.stringify(f.archive)})return fd;
+ const stat=fd.stat.bind(fd),close=fd.close.bind(fd);
+ let closing=false;
+ fd.stat=async function(...args){
+  const result=await stat(...args);
+  if(probed){
+   record('final-stat');
+   const field=process.env.EM_TEST_FINAL_STAT;
+   if(field==='throw')throw Error('injected final stat failure');
+   if(field!=='none')result[field]+=1;
+  }
+  return result;
+ };
+ fd.close=async function(){if(closing)return close();closing=true;await close();record('closed');};
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ for(const field of ['none','size','mtimeMs','ctimeMs','throw','none']){
+  const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_FINAL_STAT:field}});
+  if(field==='none'){
+   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }else f.refuse(result,field==='throw'?/injected final stat failure/:/archive changed/);
+  assert.equal(readFileSync(trace,'utf8'),'probe-returned\nfinal-stat\nclosed\n',field);rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
