@@ -984,8 +984,14 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(rows(db),before);
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(db),before);
   assert.equal(reopened.execute(actor,next).revision,2);
+  const committed=rows(db);
+  // The new revision must not rewrite any previously delivered history.
+  assert.deepEqual(committed.map(list=>list.length),[1,2,2,1]);
+  assert.deepEqual(committed.slice(1).map(list=>list.filter(row=>row.id===event.id)),before.slice(1));
   assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.deepEqual(rows(db),committed);
   assert.equal(reopened.snapshot().state.workspaces.w.active,false);
   assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
  });
@@ -1023,11 +1029,16 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(rows(db),before);
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(db),before);
   assert.equal(reopened.execute(actor,next).revision,2);
+  const committed=rows(db);
+  // The new revision must not rewrite any previously delivered history.
+  assert.deepEqual(committed.map(list=>list.length),[1,2,2,1]);
+  assert.deepEqual(committed.slice(1).map(list=>list.filter(row=>row.id===event.id)),before.slice(1));
   assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.deepEqual(rows(db),committed);
   assert.equal(reopened.snapshot().state.workspaces.w.active,false);
   assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
-  assert.deepEqual(rows(db).map(list=>list.length),[1,2,2,1]);
  });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
