@@ -274,3 +274,36 @@ test('failed gate argument mutation cannot omit either receipt suite on retry',(
   assert.deepEqual(retry,baseline);
  }
 });
+
+test('nested acceptance isolates gate arguments and report state',()=>{
+ const options={log:()=>{},error:()=>{},now:()=>0};
+ const baseline=[],outer=[],inner=[],retry=[];
+ let outerReport,innerReport;
+ assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+  baseline.push([[...args],budget]);return {status:0};
+ }}),0);
+ assert.equal(runAcceptance({...options,report:r=>{outerReport=r},runStage:(args,budget)=>{
+  outer.push([[...args],budget]);
+  if(outer.length===4){
+   args.splice(0,args.length,'--help');
+   assert.equal(runAcceptance({...options,report:r=>{innerReport=r},runStage:(nested,nestedBudget)=>{
+    inner.push([[...nested],nestedBudget]);
+    assert.notEqual(nested,args);
+    nested.length=0;
+    return {status:inner.length===6?9:0};
+   }}),9);
+  }
+  return {status:0};
+ }}),0);
+ assert.deepEqual(outer,baseline);
+ assert.deepEqual(inner,baseline.slice(0,6));
+ assert.notEqual(outerReport.stages,innerReport.stages);
+ assert.deepEqual(outerReport.stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.deepEqual(innerReport.stages.map(s=>s.status),['pass','pass','pass','pass','pass','fail','not_run']);
+ innerReport.stages[0].status='fail';
+ assert.equal(outerReport.stages[0].status,'pass');
+ assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+  retry.push([[...args],budget]);return {status:0};
+ }}),0);
+ assert.deepEqual(retry,baseline);
+});
