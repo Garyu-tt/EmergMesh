@@ -641,3 +641,35 @@ test('Unix socket gate paths fail before any sibling launches and permit a regul
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('every stage and failure kind preserves the exact report prefix and untouched suffix',()=>{
+ const failures=[
+  [{status:null,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'}),signal:'SIGKILL'},'timeout',1],
+  [{status:null,error:Error('launch failure')},'launch',1],
+  [{status:null,signal:'SIGTERM'},'signal',1],
+  [{status:19},'exit',19]
+ ];
+ for(let index=0;index<7;index++)for(const [failure,kind,exitCode] of failures){
+  let calls=0,tick=0;
+  const reports=[],errors=[],logs=[];
+  const status=runAcceptance({runStage:()=>calls++===index?failure:{status:0},
+   now:()=>tick++*3,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(status,exitCode);
+  assert.equal(calls,index+1);
+  assert.equal(tick,2*(index+1));
+  assert.equal(reports.length,1);
+  assert.equal(errors.length,1);
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
+  const report=reports[0];
+  assert.equal(report.exitCode,exitCode);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  for(let j=0;j<7;j++){
+   const stage=report.stages[j];
+   assert.equal(stage.timeoutMs,j===3?120000:60000);
+   assert.equal(Object.hasOwn(stage,'durationMs'),j<=index);
+   if(j<=index)assert.equal(stage.durationMs,3);
+   assert.equal(Object.hasOwn(stage,'failureKind'),j===index);
+   if(j===index)assert.equal(stage.failureKind,kind);
+  }
+ }
+});
