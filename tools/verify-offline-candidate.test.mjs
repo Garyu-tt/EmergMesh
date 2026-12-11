@@ -311,3 +311,43 @@ syncBuiltinESMExports();
  const restored=run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.equal(readFileSync(trace,'utf8'),'open\n');
 });
+
+
+test('duplicate numeric keys cannot hide noncanonical integer literals before archive access',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest,'utf8');
+ const trace=join(f.dir,'archive-open.log'),preload=join(f.dir,'trace-open.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const original=fs.open;
+fs.open=function(path,...args){
+ if(path===${JSON.stringify(f.archive)}) appendFileSync(${JSON.stringify(trace)},'open\\n');
+ return original.call(this,path,...args);
+};
+syncBuiltinESMExports();
+`);
+ const run=()=>f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href]});
+ const valid=run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.equal(readFileSync(trace,'utf8'),'open\n');rmSync(trace);
+ for(const key of ['version','bytes']){
+  const escaped='\\u'+key.charCodeAt(0).toString(16).padStart(4,'0')+key.slice(1);
+  for(const literal of [f.m[key]+'.0',f.m[key]+'e0',f.m[key]+'.00000000000000001']){
+   for(const [first,last] of [[key,escaped],[escaped,key]]){
+    const canonical=source.replace('"'+key+'":','"'+last+'":');
+    const hidden='{"'+first+'":'+literal+','+canonical.slice(1);
+    const visible=canonical.slice(0,-1)+',"'+first+'":'+literal+'}';
+    for(const [candidate,diagnostic] of [[hidden,/duplicate manifest key/],[visible,/invalid manifest integer literal/]]){
+     assert.deepEqual(JSON.parse(candidate),f.m);
+     writeFileSync(f.manifest,candidate);
+     f.refuse(run(),diagnostic);
+     assert.equal(existsSync(trace),false,'must refuse before archive access');
+     assert.equal(readFileSync(f.manifest,'utf8'),candidate);
+     assert.deepEqual(readFileSync(f.archive),f.bytes);
+    }
+   }
+  }
+ }
+ writeFileSync(f.manifest,source);
+ const restored=run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
+ assert.equal(restored.stdout,valid.stdout);assert.equal(readFileSync(trace,'utf8'),'open\n');
+});
