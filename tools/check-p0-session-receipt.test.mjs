@@ -396,3 +396,27 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('placeholder candidate validation stays fail-closed for malformed row containers',()=>{
+ const invalidRows=[null,[],false,0,'PASS',{}, {F:null}];
+ const invalidSip=[null,[],false,0,'PASS',{}, {required:true,status:'PASS'}];
+ for(const rows of invalidRows)for(const sip of invalidSip){
+  const r=make();r.candidate='0'.repeat(40);r.rows=rows;r.sip=sip;
+  const result=check(r);
+  const errors=['required gates must occur exactly once','SIP: missing explicit scope decision'];
+  if(sip?.required===true&&sip.status==='PASS')errors.push('recorded outcomes require a non-placeholder candidate');
+  assert.deepEqual(result,{consistent:false,allRowsReportedPass:false,errors});
+ }
+ for(const name of rowNames){
+  const [r]=receiptWithRow('SIP');
+  r.candidate='0'.repeat(40);
+  for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  for(const bad of [null,[],false,0,'PASS',{}]){
+   const clean=structuredClone(r);
+   if(name==='SIP')clean.sip=bad;else clean.rows[name]=bad;
+   assert.deepEqual(check(clean),{consistent:false,allRowsReportedPass:false,errors:[name==='SIP'?'SIP: missing explicit scope decision':name+': invalid row']});
+  }
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+ }
+});
