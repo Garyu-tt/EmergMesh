@@ -282,3 +282,16 @@ test('applies the lexical dependency policy to literal module resolution',t=>{
   }
  }
 });
+
+test('literal resolver line comments terminate at every ECMAScript line ending',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/model.mjs');
+ for(const method of [['require','resolve'],['import','meta','resolve']])for(const ending of ['\n','\r','\r\n','\u2028','\u2029'])for(const quote of ["'",'"',String.fromCharCode(96)]){
+  const gap=' // gap'+ending+' ';
+  const fn=method.join(gap+'.'+gap);
+  for(const [spec,reason] of [['../sim/model.mjs',/Forbidden production dependencies/],['../s\\'+ending+'im/model.mjs',/escaped dependency literal/],['./helper.mjs',null]]){
+   f.source('core/store.mjs',fn+gap+'('+gap+'('+gap+quote+spec+quote+'));');
+   const result=f.run();
+   if(reason)rejected(result,reason);else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
