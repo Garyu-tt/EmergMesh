@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -88,4 +91,48 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),completed);
+});
+
+ // Reconciliation is not a transfer of ownership, including after cold reopen.
+for(const journal of ['DELETE','WAL'])test(`delivery ownership survives reconciliation and cold reopen (${journal})`,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'delivery-owner-'));
+ const path=join(dir,'delivery.db');
+ let a,b;
+ const event={id:'first',tenant:'t1',kind:'move',revision:1};
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ const digest='a'.repeat(64), otherDigest='b'.repeat(64);
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=db=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ try{
+  a=new DatabaseSync(path);
+  a.exec(`PRAGMA journal_mode=${journal}; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0);`);
+  a.exec(deliverySql);
+  a.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  b=new DatabaseSync(path);
+  assert.deepEqual(reserveDelivery(a,noVerify,event,'owner'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(b,noVerify,other,'rival'),{ok:true,state:'reserved'});
+  const pending=snapshot(a);
+  assert.deepEqual(reserveDelivery(b,noVerify,event,'rival'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(b,noVerify,event,'rival',digest),{ok:false,reason:'rejected'});
+  assert.deepEqual(snapshot(b),pending);
+  a.close();a=undefined;b.close();b=undefined;
+  a=new DatabaseSync(path);b=new DatabaseSync(path);
+  assert.deepEqual(snapshot(b),pending);
+  assert.deepEqual(reserveDelivery(b,noVerify,event,'rival'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(b,noVerify,event,'rival',digest),{ok:false,reason:'rejected'});
+  assert.deepEqual(snapshot(a),pending);
+  assert.deepEqual(finishDelivery(a,e=>{assert.deepEqual(e,{...event,consumer:'owner',digest});return true},event,'owner',digest),{ok:true,replayed:false});
+  const completed=snapshot(b);
+  const expected=structuredClone(pending);
+  expected.receipts[0].receipt_digest=digest;expected.outbox[0].delivered=1;
+  assert.deepEqual(structuredClone(completed),expected);
+  assert.deepEqual(reserveDelivery(b,noVerify,event,'rival'),{ok:true,state:'delivered'});
+  assert.deepEqual(finishDelivery(b,noVerify,event,'rival',digest),{ok:false,reason:'rejected'});
+  assert.deepEqual(snapshot(a),completed);
+  assert.deepEqual(finishDelivery(a,()=>true,event,'owner',digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(b),completed);
+  assert.deepEqual(finishDelivery(b,()=>true,other,'rival',otherDigest),{ok:true,replayed:false});
+  expected.receipts[1].receipt_digest=otherDigest;expected.outbox[1].delivered=1;
+  assert.deepEqual(structuredClone(snapshot(a)),expected);
+ }finally{try{a?.close()}finally{try{b?.close()}finally{rmSync(dir,{recursive:true,force:true})}}}
 });
