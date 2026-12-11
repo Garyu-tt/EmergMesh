@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -86,5 +89,57 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(db.isTransaction,false);
   assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:completed});
   assert.equal(calls,priorCalls+1);
+ }
+});
+
+// readOnly:true is not PRAGMA query_only. A read-only connection may enter
+// BEGIN IMMEDIATE; prove both durable tables remain unchanged and distinguish
+// inspection/replay from an attempted new durable write.
+for(const mode of ['delete','wal'])test('read-only delivery does not commit new claims or receipts ('+mode+')',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-readonly-delivery-'));
+ const path=join(dir,'fixture.sqlite');
+ const event={id:'first',tenant:'t1',kind:'move',revision:1};
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const digest='a'.repeat(64),consumer='worker';
+ let writer,reader,calls=0;
+ const verify=()=>{calls++;return true};
+ const state=db=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const readonly=err=>err.code==='ERR_SQLITE_ERROR'&&(err.errcode&255)===8;
+ const check=fn=>{
+  const before=state(writer);
+  try{fn()}finally{
+   assert.equal(reader.isTransaction,false);
+   assert.deepEqual(state(reader),before);
+   assert.deepEqual(state(writer),before);
+  }
+ };
+ try{
+  writer=new DatabaseSync(path);
+  assert.equal(writer.prepare('PRAGMA journal_mode='+mode).get().journal_mode,mode);
+  writer.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  reader=new DatabaseSync(path,{readOnly:true});
+  check(()=>assert.throws(()=>reserveDelivery(reader,verify,event,consumer),readonly));
+  assert.equal(calls,0);
+  assert.deepEqual(reserveDelivery(writer,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(writer,verify,second,consumer),{ok:true,state:'reserved'});
+  check(()=>assert.throws(()=>finishDelivery(reader,verify,event,consumer,digest),readonly));
+  assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:false});
+  check(()=>assert.throws(()=>finishDelivery(reader,verify,second,consumer,digest),readonly));
+  // Explicit query-only policy is stricter than the read-only open flag.
+  reader.exec('PRAGMA query_only=ON');
+  const beforeCalls=calls;
+  check(()=>assert.throws(()=>finishDelivery(reader,verify,event,consumer,digest),readonly));
+  assert.equal(calls,beforeCalls);
+  reader.close();reader=undefined;
+  assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(finishDelivery(writer,verify,second,consumer,digest),{ok:true,replayed:false});
+  const final=state(writer);
+  writer.close();writer=undefined;
+  reader=new DatabaseSync(path,{readOnly:true});
+  assert.deepEqual(state(reader),final);
+ }finally{
+  try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
