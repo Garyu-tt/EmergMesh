@@ -458,3 +458,17 @@ test('all combinations of recorded and unrun gates preserve receipt outcome and 
   }
  }
 });
+
+test('opaque evidence references may equal inherited JavaScript property names',()=>{
+ for(const name of ['constructor','toString','valueOf','hasOwnProperty','isPrototypeOf','propertyIsEnumerable','toLocaleString']){
+  for(const status of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   r.rows.F.evidence[0].ref=name;
+   r.rows.F.status=status;
+   r.sip.evidence[0].ref=name;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+   r.sip.evidence[0].observedAt=r.end;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']});
+  }
+ }
+});
