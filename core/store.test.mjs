@@ -955,7 +955,9 @@ if(process.argv[2]==='race-child'){
   ['deleted', 'DELETE FROM control_state WHERE id=1'],
   ['nul suffix', "UPDATE control_state SET payload=NEW.payload||char(0) WHERE id=1"],
   ['blob storage', 'UPDATE control_state SET payload=CAST(NEW.payload AS BLOB) WHERE id=1'],
-  ['noncanonical whitespace', "UPDATE control_state SET payload=NEW.payload||' ' WHERE id=1"]
+  ['noncanonical whitespace', "UPDATE control_state SET payload=NEW.payload||' ' WHERE id=1"],
+  ['case-changed owner', `UPDATE control_state SET payload=replace(NEW.payload,'"n2"','"N2"') WHERE id=1`],
+  ['case-changed workspace key', `UPDATE control_state SET payload=replace(NEW.payload,'"w"','"W"') WHERE id=1`]
  ])test('command refuses inconsistent state update: '+name,t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   const tables=['control_state','operations','outbox','delivery_receipts'];
