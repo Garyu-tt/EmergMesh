@@ -94,3 +94,25 @@ for(const phase of ['reserve','finish'])test(`rollback-journal reader blocks ${p
   assert.equal(after[0][0].delivered,1);assert.equal(after[1][0].receipt_digest,digest);
  }finally{try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}}
 });
+
+test('SQLite automatic rollback preserves the original delivery error and permits retry',t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const empty=snapshot();
+ db.exec("CREATE TRIGGER refusal BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(ROLLBACK,'reservation refused'); END");
+ assert.throws(()=>reserveDelivery(db,verify,event,consumer),/reservation refused/);
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(snapshot(),empty);
+ db.exec('DROP TRIGGER refusal');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const pending=snapshot();
+ db.exec("CREATE TRIGGER refusal BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ROLLBACK,'completion refused'); END");
+ assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/completion refused/);
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(snapshot(),pending);
+ db.exec('DROP TRIGGER refusal');
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot().outbox[1],empty.outbox[1]);
+ assert.equal(snapshot().receipts[0].receipt_digest,digest);
+});
