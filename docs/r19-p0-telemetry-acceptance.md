@@ -3,7 +3,8 @@
 Proposed operator-only acceptance card for #373 and #377, based on the
 [master architecture](master-architecture-r19.md), especially gates G/H.
 Basic telemetry is a prerequisite for G; the full H observability platform
-and central dashboard are not. This does not select a production monitoring
+and central dashboard are not. The proposed explicit T gate in #389 names
+that prerequisite; this card does not assume #389 has been accepted. This does not select a production monitoring
 backend, introduce a new authority, or authorize live changes.
 
 ## Preconditions and evidence
@@ -23,7 +24,20 @@ authorized observer's scope. Keep raw evidence, including refusal and loss
 markers, privately; publish only sanitized summaries. Do not capture input
 contents, credentials, audio, private messages, or real topology in Git.
 
-## Native witness matrix
+## Basic telemetry witness (T, prerequisite for G)
+
+Use authorized native/local diagnostics for the exact candidate before G.
+A central collector or rich UI is not required to execute these rows; if
+present, their projections cannot replace local authoritative evidence.
+
+| Case | Controlled observation or fault | Required result | Status |
+| --- | --- | --- | --- |
+| T1 | Compare registered node health, workspace reachability and a scoped application probe with the native source. Repeat an observer request for an unrelated tenant without permission. | Correct target, scope, source/observation time and correlation; foreign scope is refused without leaking evidence. | NOT RUN |
+| T2 | Suppress or expire a disposable local sample, then supply a fresh authoritative observation. | Missing or expired health becomes unknown/stale; no false healthy/dead verdict or unauthorized action. Fresh evidence restores only the corresponding observed status. | NOT RUN |
+| T3 | With any optional central path unavailable, exercise the approved independent local diagnostic and alert route with a bounded synthetic failure. | Local diagnosis remains available; service is unaffected by optional projection loss. Record first error and evidence gaps without exceeding pinned limits or disclosing secrets. | NOT RUN |
+| T4 | Restore the disposable local baseline and repeat the scoped probe and failure refusal. | Fresh native evidence confirms restoration, refusal leaves the target unchanged, and cleanup and independent sign-off are recorded. | NOT RUN |
+
+## Advanced collector and observability witness (H)
 
 | Case | Controlled observation or fault | Required result | Status |
 | --- | --- | --- | --- |
@@ -38,9 +52,15 @@ contents, credentials, audio, private messages, or real topology in Git.
 
 For each row keep exact build, operator/time, private evidence reference,
 observed/expected outcome, and PASS/FAIL/NOT RUN. An unapproved or unavailable
-fault injection remains NOT RUN, not a pass. Missing evidence blocks the
-dependent basic telemetry gate for the disposable session. H4/H5 advanced
-automation tests must not promote the wider H platform from a G-only pass.
+fault injection remains NOT RUN, not a pass. For the basic telemetry
+prerequisite, every T1–T4 row must pass on the exact authorized candidate;
+any FAIL or NOT RUN is NO-GO for dependent G. This is only telemetry
+evidence, not acceptance of G or its other prerequisites.
+H1–H6 remain separate evidence for H; missing optional central components
+leave their H rows NOT RUN, not waived or passed. An H failure that also
+invalidates a required T result blocks G; an H-only unavailable feature
+does not by itself block G. Passing T never promotes H; passing H1–H6
+alone does not establish wider H readiness, multi-node recovery or HA.
 Report first blocker and next approved action; record the rollback and
 independent sign-off separately. Restore the original lab collector routing
 and resource limits, verify the independent path and baseline; if restoration
