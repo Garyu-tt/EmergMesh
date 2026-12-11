@@ -117,3 +117,22 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI requires exact version and exit numbers, not rounded binary64 values',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'em-report-decimal-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'report.json');
+ const report=JSON.stringify({...record(),diagnostics:{schemaVersion:1.000000000000001,exitCode:1}});
+ for(const [key,original,accepted,refused] of [
+  ['schemaVersion','1',['1','1.0','10e-1','0.01e2','100.00e-2','1e+000'],['1.00000000000000001','0.99999999999999999','100000000000000001e-17','-1','2','1e999']],
+  ['exitCode','0',['0','-0','0.000','0e9999999999999999','-0.0E-999999','0.00e+001'],['1e-400','-1e-400','0.00000000000000000001e-400','1e-99999999999999999','1','-1']],
+ ])for(const [values,pass] of [[accepted,true],[refused,false]])for(const value of values){
+  const source=report.replace('"'+key+'":'+original,'"'+key+'":'+value);
+  assert.ok(source!==report||value===original);
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.status,pass?0:1,key+'='+value+': '+result.stderr);
+  if(pass)assert.equal(JSON.parse(result.stdout).passedStages,7);else assert.equal(result.stdout,'');
+  assert.equal(readFileSync(file,'utf8'),source);
+ }
+});
