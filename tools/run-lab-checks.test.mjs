@@ -449,8 +449,34 @@ test('CLI refuses every omitted candidate evidence suite in both modes',t=>{
   assert.equal(ordinary.status,1,omitPath);
   for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
    assert.match(output,/FAILED: candidate evidence .*ENOENT/);
-   assert.ok(output.includes(omitPath),omitPath);
+   assert.ok(output.replaceAll('\\','/').includes(omitPath),omitPath);
    assert.doesNotMatch(output,/PASS: all/);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('CLI refuses directory-backed candidate evidence suites in both modes',t=>{
+ const paths=['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs',
+  'tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs',
+  'tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs',
+  'tools/check-p0-session-receipt-cli.test.mjs'];
+ for(const directoryPath of paths){
+  const run=cliFixture(t,{directoryPath});
+  const result=run('--report');
+  assert.equal(result.status,1,directoryPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'launch');
+  const ordinary=run();
+  assert.equal(ordinary.status,1,directoryPath);
+  for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
+   assert.match(output,/FAILED: candidate evidence .*Not a regular test file:/);
+   assert.ok(output.includes(directoryPath),directoryPath);
+   assert.doesNotMatch(output,/unexpected directory execution|PASS: all/);
   }
  }
  const retry=cliFixture(t)('--report');
