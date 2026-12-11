@@ -616,3 +616,30 @@ test('runner rejects signed-zero exit statuses and emits canonical zero elapsed 
   assert.ok(report.stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
  }
 });
+
+test('real report CLI fails fast at each gate from an unrelated cwd',t=>{
+ const cases=[
+  ['architecture','tools/check-architecture.mjs',7],
+  ['architecture regressions','tools/check-architecture.test.mjs',1],
+  ['simulation','sim/test.mjs',7],
+  ['storage and gateway','core/store.test.mjs',1],
+  ['operator walkthrough','tools/verify-workspace-walkthrough.mjs',7],
+  ['standalone recovery','tools/verify-lab-recovery.mjs',7],
+  ['candidate evidence','tools/check-p0-session-receipt-cli.test.mjs',1]
+ ];
+ for(const [index,[name,failPath,exitCode]] of cases.entries()){
+  const result=cliFixture(t,{fail:true,failPath,outsideCwd:true})('--report');
+  assert.equal(result.status,exitCode,name);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.name),cases.map(c=>c[0]));
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.deepEqual(report.stages.map(s=>s.timeoutMs),[60000,60000,60000,120000,60000,60000,60000]);
+  assert.equal(report.stages[index].failureKind,'exit');
+  assert.deepEqual(result.stderr.split(/\r?\n/).filter(s=>s.startsWith('Checking ')),cases.slice(0,index+1).map(c=>'Checking '+c[0]));
+  assert.deepEqual(result.stderr.split(/\r?\n/).filter(s=>s.startsWith('FAILED: ')),['FAILED: '+name+' (exit '+exitCode+')']);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+ }
+ const retry=cliFixture(t,{outsideCwd:true})('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
