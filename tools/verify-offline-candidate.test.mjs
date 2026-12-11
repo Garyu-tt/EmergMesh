@@ -174,6 +174,27 @@ test('documented extraction mkdir accepts literal paths and refuses reuse',t=>{
  assert.equal(existsSync(join(root,'missing')),false);
 });
 
+// Linux witness for the same exclusive-mkdir/recovery contract, not PowerShell.
+test('failed native tar extraction permits only a fresh destination retry on Linux',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t),guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(command,'documented mkdir command missing');
+ const failed=join(f.dir,'failed'),retry=join(f.dir,"retry [copy] O'Brien"),corrupt=join(f.dir,'damaged.tar');
+ const damaged=Buffer.from('invalid archive');writeFileSync(corrupt,damaged);
+ const manifest=readFileSync(f.manifest);
+ const mkdir=path=>spawnSync(process.execPath,['-e',command[1],'--',path],{encoding:'utf8',timeout:10000});
+ const extract=(archive,path)=>spawnSync('tar',['-xf',archive,'-C',path],{encoding:'utf8',timeout:10000});
+ const created=mkdir(failed);assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+ const bad=extract(corrupt,failed);assert.ifError(bad.error);assert.ok(Number.isInteger(bad.status)&&bad.status!==0,bad.stderr);
+ const sentinel=join(failed,'sentinel');writeFileSync(sentinel,'keep');
+ const refused=mkdir(failed);assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+ const fresh=mkdir(retry);assert.ifError(fresh.error);assert.equal(fresh.status,0,fresh.stderr);
+ const good=extract(f.archive,retry);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
+ assert.equal(readFileSync(join(retry,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(existsSync(join(failed,'EmergMesh')),false);
+ assert.deepEqual(readFileSync(corrupt),damaged);assert.deepEqual(readFileSync(f.archive),f.bytes);assert.deepEqual(readFileSync(f.manifest),manifest);
+});
+
 // Execute the exact PowerShell guide on Windows using a real synthetic Git tar.
 test('documented Windows extraction handles literal paths and refuses reused destinations',{skip:process.platform!=='win32'},t=>{
  const f=fixture(t);
@@ -207,5 +228,12 @@ test('documented Windows extraction handles literal paths and refuses reused des
  const retry=run(fresh);
  assert.ifError(retry.error);assert.notEqual(retry.status,0);
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
+ const retryDestination=join(f.dir,"retry [copy] O'Brien");
+ const recovered=run(retryDestination);
+ assert.ifError(recovered.error);assert.equal(recovered.status,0,recovered.stderr);
+ assert.equal(readFileSync(join(retryDestination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ assert.equal(existsSync(join(fresh,'EmergMesh')),false);
+ assert.deepEqual(readFileSync(archive),f.bytes);
+ assert.equal(readFileSync(corrupt,'utf8'),'invalid archive');
 
 });
