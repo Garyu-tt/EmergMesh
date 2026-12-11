@@ -616,3 +616,26 @@ test('runner rejects signed-zero exit statuses and emits canonical zero elapsed 
   assert.ok(report.stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
  }
 });
+
+test('runner bounds diagnostic expansion without splitting surrogate pairs',()=>{
+ const limit=1024,mark='\\[truncated]';
+ const cases=[
+  ['x'.repeat(limit),'x'.repeat(limit)],
+  ['x'.repeat(limit+1),'x'.repeat(limit)+mark],
+  ['\u0000'.repeat(limit+100),'\\u0000'.repeat(limit)+mark],
+  ['x'.repeat(limit-1)+'😀tail','x'.repeat(limit-1)+mark],
+  ['x'.repeat(limit-2)+'😀tail','x'.repeat(limit-2)+'😀'+mark],
+  ['\\[truncated]','\\\\[truncated]'],
+  ['\ud800','\\ud800']
+ ];
+ for(const [detail,expected] of cases)for(const kind of ['error','signal']){
+  const errors=[],reports=[];let calls=0;
+  const failure=kind==='error'?{status:null,error:Error(detail)}:{status:null,signal:detail};
+  assert.equal(runAcceptance({runStage:()=>{calls++;return failure},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,1);
+  assert.deepEqual(errors,['FAILED: architecture ('+expected+')']);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].stages[0].failureKind,kind==='error'?'launch':'signal');
+ }
+ assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},error:()=>{}}),0);
+});
