@@ -229,7 +229,7 @@ test('combines normalized file URLs and drive refusal with quoted and template l
  const f=fixture(t);f.dir('core');f.dir('sim');
  f.source('core/helper.mjs');f.source('core/helper.test.mjs');f.source('sim/model.mjs');
  const variants=[s=>' '+s,s=>'\t'+s,s=>s.replace('file:','fi\tle:'),s=>s.replace('file:','f\ti\tl\te:')];
- for(const fn of ['import','require'])for(const quote of ["'",String.fromCharCode(96)]){
+ for(const fn of ['import','require','require.resolve','import.meta.resolve'])for(const quote of ["'",String.fromCharCode(96)]){
   const check=spec=>{f.source('core/store.mjs',fn+' /* gap */ ('+quote+spec+quote+');');return f.run()};
   for(const variant of variants){
    for(const path of [join(f.root,'sim','model.mjs'),join(f.root,'core','helper.test.mjs'),join(f.root,'..','outside.mjs')])
