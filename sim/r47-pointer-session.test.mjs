@@ -101,3 +101,42 @@ test('empty incarnation stamps are malformed even when stale or closed', () => {
   assert.equal(retry.state.lastSequence, 3);
   assert.equal(held.lastSequence, 2);
 });
+
+test('queued cancellation rejects malformed fresh payloads without consuming the final sequence', () => {
+  const sequence = Number.MAX_SAFE_INTEGER;
+  const values = [null, 'bar', 'guest'];
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('current', 7);
+    for (const [button, owner] of owners.entries()) {
+      if (owner !== null) state = advancePointerSession(state, {token: 'current', pointerId: 7, sequence: button, kind: 'down', button, overBar: owner === 'bar'}).state;
+    }
+    state = advancePointerSession(state, {token: 'current', pointerId: 7, sequence: sequence - 1, kind: 'snapshot', mask: 31}).state;
+    const cancel = {token: 'current', pointerId: 7, sequence, kind: 'cancel-all', button: null, overBar: false};
+    for (const malformed of [{button: 0}, {button: undefined}, {overBar: null}, {kind: 'invalid'}]) {
+      assert.throws(() => advancePointerSession(state, {...cancel, ...malformed}), TypeError);
+      assert.equal(state.lastSequence, sequence - 1);
+      assert.deepEqual(state.owners, owners);
+      assert.equal(state.closed, false);
+    }
+    for (const stale of [{token: 'old'}, {pointerId: 8}, {sequence: sequence - 1}]) {
+      const ignored = advancePointerSession(state, {...cancel, button: 0, ...stale});
+      assert.equal(ignored.state, state);
+      assert.deepEqual(ignored.actions, []);
+    }
+    const closed = advancePointerSession(state, cancel);
+    assert.deepEqual(closed.actions, owners.flatMap((target, button) => target === null ? [] : [{button, target, event: 'up'}]));
+    assert.deepEqual(closed.state.owners, Array(5).fill(null));
+    assert.equal(closed.state.lastSequence, sequence);
+    assert.equal(closed.state.closed, true);
+    assert.ok(Object.isFrozen(closed.state) && Object.isFrozen(closed.state.owners));
+    assert.deepEqual(state.owners, owners);
+    assert.equal(state.closed, false);
+    const repeated = advancePointerSession(closed.state, cancel);
+    assert.equal(repeated.state, closed.state);
+    assert.deepEqual(repeated.actions, []);
+    const local = closePointerSession(closed.state, 'current', 7);
+    assert.equal(local.state, closed.state);
+    assert.deepEqual(local.actions, []);
+  }
+});
