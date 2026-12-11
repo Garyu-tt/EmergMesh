@@ -38,7 +38,7 @@ function normalizeStageResult(result){
  }
  // Only nullish diagnostics are absent; falsey non-null values are malformed.
  if([snapshot.error,snapshot.signal].some(value=>value!==null&&value!==undefined&&!value))return invalid();
- if(snapshot.status===null?!snapshot.error&&!snapshot.signal:!Number.isSafeInteger(snapshot.status)||snapshot.status<0)return invalid();
+ if(snapshot.status===null?!snapshot.error&&!snapshot.signal:!Number.isSafeInteger(snapshot.status)||snapshot.status<0||Object.is(snapshot.status,-0))return invalid();
  return snapshot;
 }
 
@@ -74,7 +74,8 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    error('FAILED: '+name+' (invalid monotonic clock)');return 1;
   }
   previousEnd=ended;
-  results[index].durationMs=duration;
+  // A signed-zero clock reading is a valid zero elapsed interval.
+  results[index].durationMs=duration===0?0:duration;
   if(result.error||result.signal||result.status!==0){
    results[index].status='fail';
    results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
