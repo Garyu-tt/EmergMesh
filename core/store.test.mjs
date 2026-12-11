@@ -1272,6 +1272,47 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:1,state:{count:1}});
   assert.deepEqual(rows(),committed);
  });
+ test('shared mixed graphs reject back-edges without losing completed history',t=>{
+  const path=fixture(t);let graph={value:0},target='valid';
+  const opts={initial:{graph:null},authorize:()=>true,verifyReceipt:()=>true,transition:state=>{
+   state.graph=target==='result'?{value:0}:graph;
+   return {ok:true,graph:target==='state'?{value:0}:graph};
+  }};
+  const open=()=>{const s=new ControlStore(path,opts);cleanup.get(t).push(s);return s};
+  const s=open(),db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const first={id:'prior-graph',kind:'graph',expectedRevision:0,args:{}};
+  assert.equal(s.execute(actor,first).ok,true);
+  const [event]=s.pending();
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  function makeGraph(depth,mask,cyclic){
+   const shared={value:7};let root=shared;
+   for(let i=0;i<depth;i++)root=(mask>>i&1)?[shared,root]:{a:shared,z:root};
+   if(cyclic)shared.back=root;
+   return {a:root,z:shared};
+  }
+  let revision=1,last,lastResult;
+  for(let depth=1;depth<=5;depth++)for(let mask=0;mask<2**depth;mask++){
+   const command={id:'mixed-graph-'+revision,kind:'graph',expectedRevision:revision,args:{}};
+   const before=rows(),snapshot=s.snapshot(),pending=s.pending();
+   for(target of ['state','result']){
+    graph=makeGraph(depth,mask,true);
+    assert.throws(()=>s.execute(actor,command),{message:'invalid_json'});
+    assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),snapshot);
+    assert.deepEqual(s.pending(),pending);
+   }
+   target='valid';graph=makeGraph(depth,mask,false);
+   const expected=JSON.parse(JSON.stringify(graph));
+   lastResult={ok:true,graph:expected};last=command;
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:lastResult,revision:++revision});
+   assert.deepEqual(s.snapshot(),{revision,state:{graph:expected}});
+  }
+  const committed=rows(),reopened=open();
+  assert.deepEqual(reopened.execute(actor,last),{ok:true,replayed:true,result:lastResult,revision});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(),committed);
+ });
  test('independent processes replay one identical command without duplicate writes',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
   const results=await race(path,'execute',['move','move']);
