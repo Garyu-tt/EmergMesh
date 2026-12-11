@@ -419,3 +419,22 @@ test('observation reference tracking is isolated to each receipt invocation',()=
   assert.deepEqual(check(second),pass,name);
  }
 });
+
+test('independent conflicting refs in one row each require repair',()=>{
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ for(const name of rowNames)for(const other of rowNames){
+  if(rowNames.indexOf(name)>=rowNames.indexOf(other))continue;
+  const [r]=receiptWithRow('SIP');
+  const first=name==='SIP'?r.sip:r.rows[name],last=other==='SIP'?r.sip:r.rows[other];
+  // Both conflicting observations must be reported on the later row.
+  first.evidence.push({...first.evidence[0],ref:'independent-second'});
+  const start=last.evidence.length;
+  last.evidence.push(...first.evidence.map(item=>({...item,observedAt:r.end})));
+  const error=other+': conflicting observation time for evidence ref';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[error,error]});
+  last.evidence[start].observedAt=r.start;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[error]});
+  last.evidence[start+1].ref='independent-renamed';
+  assert.deepEqual(check(r),pass);
+ }
+});
