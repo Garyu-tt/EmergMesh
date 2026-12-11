@@ -285,3 +285,17 @@ test('module resolution retains literal gap, parentheses and template policy',t=
   }
  }
 });
+
+test('optional literal require and resolver calls retain dependency policy',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const form of ['require?.','require?.resolve','require.resolve?.','require?.resolve?.','import.meta?.resolve','import.meta.resolve?.','import.meta?.resolve?.'])
+ for(const quote of ["'",'"',String.fromCharCode(96)])for(const gap of ['', ' /* gap */ '])
+ for(const [spec,blocked] of [['../sim/model.mjs',true],['../%73im/model.mjs',true],['./helper.test.mjs',true],['./helper.mjs',false],['node:path',false]]){
+  const code=form.replaceAll(/\?\.|\./g,x=>gap+x+gap)+gap+'(('+quote+spec+quote+'));';
+  const syntax=spawnSync(process.execPath,['--check','--input-type=module'],{input:code,encoding:'utf8',timeout:10000});
+  assert.ifError(syntax.error);assert.equal(syntax.status,0,syntax.stderr);
+  f.source('core/store.mjs',code);const result=f.run();
+  if(blocked)rejected(result,/Forbidden production dependencies/);
+  else assert.equal(result.status,0,result.stderr);
+ }
+});
