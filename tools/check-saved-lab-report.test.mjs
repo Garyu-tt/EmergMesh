@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync,mkdtempSync,mkdirSync,readFileSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {checkReport} from './check-saved-lab-report.mjs';
 import {runAcceptance} from './run-lab-checks.mjs';
 
@@ -306,4 +306,68 @@ test('CLI refuses noncanonical raw timing tokens without rejecting unrelated dia
  r.stages[0].futureDiagnostic={durationMs:1.5};
  writeFileSync(file,JSON.stringify(r));
  const result=invoke();assert.equal(result.status,0,result.stderr);
+});
+
+test('CLI rejects premature EOF on either evidence file but accepts short reads',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-short-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'preload.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ // Inject only the reads of the chosen evidence descriptor, not module loading.
+ writeFileSync(preload,`import fs from 'node:fs';
+ import {syncBuiltinESMExports} from 'node:module';
+ const open=fs.openSync,read=fs.readSync;
+ let target=-1;
+ fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path===process.env.EM_TEST_PATH)target=fd;return fd};
+ fs.readSync=function(fd,data,offset,length,position){
+  if(fd!==target)return read.call(this,fd,data,offset,length,position);
+  if(process.env.EM_TEST_READ==='short')return read.call(this,fd,data,offset,Math.min(3,length),position);
+  if(offset)return 0;
+  return read.call(this,fd,data,offset,Math.min(length,Number(process.env.EM_TEST_PREFIX)),position);
+ };
+ syncBuiltinESMExports();
+ `);
+ const invoke=(path,mode,prefix)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,
+  env:{...process.env,EM_TEST_PATH:path,EM_TEST_READ:mode,EM_TEST_PREFIX:String(prefix)}
+ });
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ for(const path of [file,side]){
+  const result=invoke(path,'short',0);
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).processExitVerified,true);
+ }
+ for(const [path,prefix,invalid] of [[file,valid,valid+'INVALID'],[side,'0\n','0\n7\n']]){
+  writeFileSync(path,invalid);
+  const result=invoke(path,'eof',Buffer.byteLength(prefix));
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/incompletely read/);
+  assert.equal(readFileSync(path,'utf8'),invalid);
+  writeFileSync(path,prefix);
+  assert.equal(invoke(path,'short',0).status,0);
+ }
+});
+
+test('CLI checks descriptor and path identities independently after reads',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-post-read-identity-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ for(const target of [file,side])for(const field of ['ino','dev'])for(const kind of ['fstatSync','lstatSync']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,fn=fs["+JSON.stringify(kind)+"];let watched,count=0;",
+   "const target="+JSON.stringify(target)+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs["+JSON.stringify(kind)+"]=(arg,...args)=>{const s=fn(arg,...args);if(arg==="+(kind==='fstatSync'?'watched':'target')+"&&++count===2)s["+JSON.stringify(field)+"]+=1;return s;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,/evidence file changed/);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ }
 });
