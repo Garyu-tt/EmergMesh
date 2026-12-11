@@ -118,3 +118,55 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  assert.deepEqual(snapshot(),completed);
 });
+
+test('delivery verifies only exact events and their durable claimant',t=>{
+ const db=fixture(t),consumer='worker';
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const wrongEvents=[{...event,id:'second'},{...event,tenant:'t2'},{...event,kind:'other'},{...event,revision:2}];
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ const calls=[];
+ const verifier=e=>{calls.push(e);return true};
+ const assertClosed=()=>db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ const unchanged=(op,expected)=>{
+  const before=snapshot(),count=calls.length;
+  assert.deepEqual(op(),expected);
+  assert.equal(calls.length,count);
+  assert.deepEqual(snapshot(),before);
+  assertClosed();
+ };
+ const refuse=(input,claimant)=>unchanged(()=>finishDelivery(db,verifier,input,claimant,digest),rejected);
+ refuse(event,consumer); // no reservation
+ assert.deepEqual(reserveDelivery(db,verifier,event,consumer),{ok:true,state:'reserved'});
+ assertClosed();
+ assert.deepEqual(reserveDelivery(db,verifier,second,'other-worker'),{ok:true,state:'reserved'});
+ assertClosed();
+ assert.deepEqual(snapshot().receipts.map(row=>({...row})),[
+  {id:event.id,consumer,receipt_digest:null},
+  {id:second.id,consumer:'other-worker',receipt_digest:null}
+ ]);
+ assert.deepEqual(calls,[]);
+ const secondRows=()=>Object.fromEntries(Object.entries(snapshot()).map(([table,rows])=>[table,rows.filter(row=>row.id===second.id)]));
+ const secondBefore=secondRows();
+ assert.equal(secondBefore.receipts[0].consumer,'other-worker');
+ for(const replayed of [false,true]){
+  for(const wrong of wrongEvents){
+   unchanged(()=>reserveDelivery(db,verifier,wrong,consumer),rejected);
+   refuse(wrong,consumer);
+  }
+  unchanged(()=>reserveDelivery(db,verifier,event,'other-worker'),{ok:true,state:replayed?'delivered':'reconcile'});
+  refuse(event,'other-worker');
+  refuse(second,consumer);
+  const count=calls.length,before=snapshot();
+  assert.deepEqual(finishDelivery(db,verifier,event,consumer,digest),{ok:true,replayed});
+  assertClosed();
+  if(!replayed){
+   before.outbox.find(row=>row.id===event.id).delivered=1;
+   before.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+  }
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(calls.slice(count),[{...event,consumer,digest}]);
+  assert.deepEqual(secondRows(),secondBefore);
+  assert.equal(secondBefore.outbox[0].delivered,0);
+  assert.equal(secondBefore.receipts[0].receipt_digest,null);
+ }
+});
