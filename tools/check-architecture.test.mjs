@@ -270,3 +270,18 @@ test('scans parenthesized literal dependency arguments with lexical gaps',t=>{
   }
  }
 });
+
+test('module resolution retains literal gap, parentheses and template policy',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const parts of [['require','resolve'],['import','meta','resolve']])
+ for(const gap of ['', ' /* gap */ ', ' // gap\n '])for(const depth of [1,3])
+ for(const quote of ["'",'"',String.fromCharCode(96)]){
+  const method=parts.join(gap+'.'+gap);
+  for(const [spec,blocked] of [['../sim/model.mjs',true],['../%73im/model.mjs',true],['./helper.test.mjs',true],['../../outside.mjs',true],[String.raw`./hel\x70er.mjs`,true],['./helper.mjs',false],['node:path',false]]){
+   f.source('core/store.mjs',method+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth)+';');
+   const result=f.run();
+   if(blocked)rejected(result,/Forbidden production dependencies/);
+   else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
