@@ -88,3 +88,69 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('throwing verifier rolls back delivery and permits a verified retry',t=>{
+ const db=fixture(t),consumer='worker';
+ const failure=new Error('synthetic verifier failure');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const before=snapshot();
+ let calls=0;
+ assert.throws(()=>finishDelivery(db,e=>{
+  calls++;
+  assert.deepEqual(e,{...event,consumer,digest});
+  assert.equal(Object.isFrozen(e),true);
+  throw failure;
+ },event,consumer,digest),e=>e===failure);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const completed=snapshot();
+ const expected=structuredClone(before);
+ expected.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+ expected.outbox.find(row=>row.id===event.id).delivered=1;
+ assert.deepEqual(structuredClone(completed),expected);
+ assert.throws(()=>finishDelivery(db,()=>{throw failure},event,consumer,digest),e=>e===failure);
+ assert.deepEqual(snapshot(),completed);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),completed);
+});
+
+test('falsy thrown verifier values propagate unchanged in both delivery phases',t=>{
+ const db=fixture(t),consumer='worker';
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const pending=snapshot();
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const failure of [undefined,null,false,0,-0,0n,NaN,'']){
+   let caught=false,actual,calls=0;
+   try{finishDelivery(db,()=>{
+    calls++;
+    // Synthetic writes make the test sensitive to commit-instead-of-rollback.
+    assert.equal(db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=?').run(digest,other.id).changes,1);
+    assert.equal(db.prepare('UPDATE outbox SET delivered=1 WHERE id=?').run(other.id).changes,1);
+    assert.notDeepEqual(snapshot(),before);
+    throw failure;
+   },event,consumer,digest)}
+   catch(e){caught=true;actual=e}
+   assert.equal(caught,true,'a thrown value must not become a return value');
+   assert.ok(Object.is(actual,failure),'the original thrown value must survive rollback');
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   // A new transaction proves the failed one was closed, even for throw undefined.
+   db.exec('BEGIN IMMEDIATE');
+   db.exec('ROLLBACK');
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+  const expected=structuredClone(pending);
+  expected.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+  expected.outbox.find(row=>row.id===event.id).delivered=1;
+  assert.deepEqual(structuredClone(snapshot()),expected);
+ }
+});
