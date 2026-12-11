@@ -127,3 +127,35 @@ test('reservation COMMIT failure does not leave an ambiguous claim',()=>{
   assert.deepEqual(rows(db),[consumer,digest,1]);
  }finally{db.close()}
 });
+
+// Synthetic verifier-side fault injection: a deferred violation must also roll
+// back when verification succeeds and the delivery was already completed.
+for(const completed of [false,true])test('verifier deferred COMMIT failure preserves '+(completed?'completed':'pending')+' delivery',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.exec('CREATE TABLE guard_parent(id INTEGER PRIMARY KEY); CREATE TABLE commit_guard(id INTEGER REFERENCES guard_parent(id) DEFERRABLE INITIALLY DEFERRED)');
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const state=()=>['outbox','delivery_receipts','commit_guard'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=state();
+  let calls=0;
+  assert.throws(()=>finishDelivery(db,e=>{
+   assert.equal(verify(e),true);
+   calls++;
+   db.exec('INSERT INTO commit_guard VALUES(1)');
+   return true;
+  },event,consumer,digest),/FOREIGN KEY constraint failed/);
+  assert.equal(calls,1);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(state(),before);
+  db.exec('BEGIN IMMEDIATE; COMMIT');
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:completed});
+  assert.deepEqual(rows(db),[consumer,digest,1]);
+  const after=state();
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(state(),after);
+ }finally{db.close()}
+});
