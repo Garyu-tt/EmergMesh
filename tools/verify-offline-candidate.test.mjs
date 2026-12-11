@@ -303,3 +303,46 @@ syncBuiltinESMExports();
  const restored=run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.equal(readFileSync(trace,'utf8'),'open\n');
 });
+
+test('manifest read faults close the handle before any archive access',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'manifest-read.log'),preload=join(f.dir,'trace-manifest-read.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const original=fs.open;
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+fs.open=async function(path,...args){
+ if(path===${JSON.stringify(f.archive)}) record('archive-open');
+ const fd=await original.call(this,path,...args);
+ if(path===${JSON.stringify(f.manifest)}){
+  const read=fd.read.bind(fd),close=fd.close.bind(fd);
+  let count=0;
+  fd.read=async function(buffer,offset,length,position){
+   record('read-'+(++count));
+   if(count===Number(process.env.EM_TEST_MANIFEST_READ_FAIL)) throw Error('injected manifest read failure');
+   const result=await read(buffer,offset,Math.min(length,64),position);
+   record('bytes-'+result.bytesRead);
+   return result;
+  };
+  fd.close=async function(){await close();record('closed');};
+ }
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ const readCount=Math.ceil(source.length/64);
+ const complete=Array.from({length:readCount},(_,i)=>['read-'+(i+1),'bytes-'+Math.min(64,source.length-i*64)]).flat();
+ const successTrace=complete.concat('read-'+(readCount+1),'bytes-0','closed','archive-open');
+ for(const failAt of [0,1,2,readCount+1,0]){
+  const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_MANIFEST_READ_FAIL:String(failAt)}});
+  if(failAt) f.refuse(result,/injected manifest read failure/);
+  else {
+   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }
+  const expected=failAt?complete.slice(0,2*(failAt-1)).concat('read-'+failAt,'closed'):successTrace;
+  assert.equal(readFileSync(trace,'utf8'),expected.join('\n')+'\n');rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
