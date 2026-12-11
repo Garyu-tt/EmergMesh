@@ -1,4 +1,5 @@
 import {spawnSync} from 'node:child_process';
+import {statSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -19,7 +20,18 @@ const stages=[
 // Keep a finite budget for each gate; only storage and gateway gets extra time.
 // A synchronous spawn otherwise waits indefinitely when a child ignores SIGTERM.
 // Force termination of the direct child on timeout; this is not process-tree cleanup.
-export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
+export const spawnGate=(args,stdio,timeout)=>{
+ // Node's test runner can silently skip absent explicit files when others exist.
+ // These gates list concrete test files, not glob patterns or directories.
+ if(args[0]==='--test'){
+  try{
+   for(const path of args.slice(1)){
+    if(!statSync(resolve(root,path)).isFile())throw Error('Not a regular test file: '+path);
+   }
+  }catch(error){return {status:null,error};}
+ }
+ return spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
+};
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
