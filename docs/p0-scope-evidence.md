@@ -21,8 +21,10 @@ Record each row as **PASS**, **FAIL**, **NOT RUN**, or **OUT OF SCOPE** for the 
 | --- | --- |
 | Standalone node and native independent access | Authorized disposable deployment; successful setup, maintenance and access independently of the workspace path |
 | Real authentication and network boundary | Explicitly authorized identity and network configuration; observed scope, revocation and isolation with approved lab identities |
-| One human workspace and remote desktop | Provision, connect, freeze/thaw where in scope, disconnect and recover an actual lab session; record the client/platform and any limits |
-| Microphone and SIP | Authorized end-to-end lab checks within the applicable network and permissions, with observed audio and call results recorded separately |
+| One human workspace and remote desktop | [Disposable lab drill](p0-workspace-media-drill.md), W1/W2/W3/W4: provision, connect, isolate, disconnect and recover an actual lab session; record the client/platform and any limits |
+| Workspace freeze/thaw (where in scope) | W3: record authorized freeze and thaw native effects separately from ordinary reconnect; explicit owner disposition if excluded |
+| Microphone | M1 and W4: authorized synthetic signal, denied and revoked capture, bounded stop and independent recovery; no real recordings |
+| SIP | S1/S2 and W4: authorized isolated registration, signaling, bidirectional synthetic audio, route refusal and teardown; no public calls |
 | Recovery and rollback | Independently witnessed isolated restore, reconciliation of pending effects, and a documented rollback/exit path with measured evidence for the proposed scope |
 | Owner and operator approval | Supported scope, licensing and inventory confirmed; independent operator sign-off and explicit owner disposition |
 
