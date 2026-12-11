@@ -441,3 +441,22 @@ test('null candidate guard holds at the exact receipt budget in both SIP scopes'
   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']});
  }
 });
+
+test('parse-equivalent escaped duplicate keys at each receipt boundary are refused',()=>{
+ const [r]=receiptWithRow('SIP');
+ const json=JSON.stringify(r);
+ const checkDuplicate=(original,duplicate)=>{
+  assert.ok(json.includes(original),original);
+  const altered=json.replace(original,duplicate+','+original);
+  assert.equal(JSON.stringify(JSON.parse(altered)),json);
+  assert.deepEqual(checkSessionReceipt(altered),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']});
+ };
+ checkDuplicate('"schemaVersion":1','"schemaVersi\\u006fn":2');
+ checkDuplicate('"required":true','"requ\\u0069red":false');
+ for(const name of rowNames){
+  const row=name==='SIP'?r.sip:r.rows[name];
+  const original='"ref":'+JSON.stringify(row.evidence[0].ref);
+  checkDuplicate(original,'"r\\u0065f":"ignored"');
+ }
+ assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+});
