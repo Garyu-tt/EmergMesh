@@ -88,3 +88,46 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+// An actual read-only handle is distinct from PRAGMA query_only: SQLite can
+// accept BEGIN IMMEDIATE on it. A write failure must still release the transaction.
+for(const mode of ['DELETE','WAL'])test(`read-only delivery writes roll back and permit writable retry (${mode})`,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'delivery-readonly-'));
+ let writer,reader;
+ try{
+  const path=join(dir,'delivery.db');
+  writer=new DatabaseSync(path);
+  assert.equal(writer.prepare(`PRAGMA journal_mode=${mode}`).get().journal_mode,mode.toLowerCase());
+  writer.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  reader=new DatabaseSync(path,{readOnly:true});
+  const other={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(writer,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  const snapshot=db=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const blocked=action=>{
+   const before=snapshot(writer);
+   assert.throws(action,e=>e.code==='ERR_SQLITE_ERROR'&&(e.errcode&255)===8);
+   assert.equal(reader.isTransaction,false);
+   assert.deepEqual(snapshot(reader),before);
+   assert.deepEqual(snapshot(writer),before);
+  };
+  blocked(()=>reserveDelivery(reader,verify,event,'worker'));
+  assert.deepEqual(reserveDelivery(writer,verify,event,'worker'),{ok:true,state:'reserved'});
+  blocked(()=>finishDelivery(reader,verify,event,'worker',digest));
+  const expected=structuredClone(snapshot(writer));
+  expected[0].find(row=>row.id===event.id).delivered=1;
+  expected[1].find(row=>row.id===event.id).receipt_digest=digest;
+  assert.deepEqual(finishDelivery(writer,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(structuredClone(snapshot(reader)),expected);
+  assert.deepEqual(finishDelivery(writer,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(structuredClone(snapshot(writer)),expected);
+ }finally{
+  try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
