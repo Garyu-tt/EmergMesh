@@ -172,6 +172,12 @@ test('documented extraction mkdir accepts literal paths and refuses reuse',t=>{
  }
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(root,'missing')),false);
+ mkdirSync(join(root,'missing'));
+ const recovered=run(missing);assert.ifError(recovered.error);assert.equal(recovered.status,0,recovered.stderr);
+ assert.ok(existsSync(missing));
+ const recoveredSentinel=join(missing,'sentinel');writeFileSync(recoveredSentinel,'keep recovered');
+ const repeated=run(missing);assert.ifError(repeated.error);assert.equal(repeated.status,1,repeated.stderr);
+ assert.equal(readFileSync(recoveredSentinel,'utf8'),'keep recovered');
 });
 
 // Execute the exact PowerShell guide on Windows using a real synthetic Git tar.
@@ -207,5 +213,10 @@ test('documented Windows extraction handles literal paths and refuses reused des
  const retry=run(fresh);
  assert.ifError(retry.error);assert.notEqual(retry.status,0);
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
+ const recovered=join(f.dir,"recovered [copy] O'Brien");
+ const success=run(recovered);assert.ifError(success.error);assert.equal(success.status,0,success.stderr);
+ assert.equal(readFileSync(join(recovered,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ assert.equal(existsSync(join(fresh,'EmergMesh')),false);
+ assert.deepEqual(readFileSync(archive),f.bytes);
 
 });
