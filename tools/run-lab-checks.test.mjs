@@ -513,3 +513,41 @@ test('dangling gate links fail before any child executes and allow a repaired re
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('directory-backed gate symlinks cannot execute index scripts or sibling tests',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync,unlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh linked directory gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const directory=join(root,'directory'), link=join(root,'linked.test.mjs'), good=join(root,'good.test.mjs');
+ const directoryMarker=join(root,'directory-ran'), goodMarker=join(root,'good-ran'), repairedMarker=join(root,'repaired-ran');
+ const script=marker=>`require('node:fs').writeFileSync(${JSON.stringify(marker)},'ran');`;
+ mkdirSync(directory);
+ writeFileSync(join(directory,'index.js'),script(directoryMarker));
+ writeFileSync(join(directory,'nested.test.cjs'),script(directoryMarker));
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(goodMarker)},'ran');`);
+ symlinkSync(directory,link,'dir');
+ for(const args of [[link],['--test',good,link],['--test',link,good]]){
+  const result=spawnGate(args,'pipe',10_000);
+  assert.equal(result.status,null);
+  assert.match(result.error?.message??'',/Not a regular (test|gate) file/);
+  assert.equal(existsSync(directoryMarker),false);
+  assert.equal(existsSync(goodMarker),false);
+ }
+ unlinkSync(link);
+ const target=join(root,'repaired.test.mjs');
+ writeFileSync(target,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(repairedMarker)},'ran');`);
+ symlinkSync(target,link,'file');
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,link],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(goodMarker),true);
+  assert.equal(existsSync(repairedMarker),true);
+  assert.equal(existsSync(directoryMarker),false);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
