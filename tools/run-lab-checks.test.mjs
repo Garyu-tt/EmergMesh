@@ -13,7 +13,7 @@ test('local lab runner includes every gate and reports success only at the end',
  assert.deepEqual(calls,[
   ['tools/check-architecture.mjs'],
   ['--test','tools/check-architecture.test.mjs'],
-  ['--test','sim/test.mjs','sim/r47-pointer-ownership.test.mjs','sim/r47-multi-button.test.mjs','sim/r47-reconcile-release.test.mjs','sim/r47-release-sequence.test.mjs'],
+  ['--test','sim/test.mjs','sim/r47-pointer-ownership.test.mjs','sim/r47-multi-button.test.mjs','sim/r47-reconcile-release.test.mjs','sim/r47-release-sequence.test.mjs','sim/r47-pointer-session.test.mjs'],
   ['--test','core/store.test.mjs','api/workspace-gateway.test.mjs',
    'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],
   ['tools/verify-workspace-walkthrough.mjs'],
