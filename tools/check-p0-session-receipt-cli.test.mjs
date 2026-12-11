@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -288,5 +289,24 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
    assert.deepEqual(expect(alias,1,false,false).errors,['receipt must be compact JSON.stringify output']);
   }
   expect(json,2,true,false);
+ }
+});
+
+test('the committed operator template remains a compact, conservative NOT RUN receipt',()=>{
+ const input=readFileSync(new URL('../examples/pilot-session-not-run.json',import.meta.url));
+ const receipt=JSON.parse(input.toString('utf8'));
+ assert.deepEqual(input,Buffer.from(JSON.stringify(receipt)));
+ assert.equal(receipt.candidate,'0'.repeat(40));
+ assert.deepEqual(Object.keys(receipt.rows),['F','T','M','G','Recovery']);
+ for(const row of Object.values(receipt.rows))assert.deepEqual(row,{status:'NOT RUN',evidence:[]});
+ assert.deepEqual(receipt.sip,{required:true,status:'NOT RUN',evidence:[]});
+ assert.deepEqual(expect(input,2,true,false),{consistent:true,allRowsReportedPass:false,errors:[]});
+ for(const name of [...Object.keys(receipt.rows),'SIP']){
+  const changed=structuredClone(receipt),row=name==='SIP'?changed.sip:changed.rows[name];
+  row.status='PASS';
+  assert.ok(expect(JSON.stringify(changed),1,false,false).errors.some(e=>e.startsWith(name+':')&&e.includes('missing evidence')));
+  row.status='NOT RUN';
+  row.evidence.push({ref:'synthetic-ref',candidate:changed.candidate,environment:changed.environment,workspace:changed.workspace,session:changed.session,observedAt:changed.start});
+  assert.ok(expect(JSON.stringify(changed),1,false,false).errors.some(e=>e.startsWith(name+':')&&e.includes('unexpected evidence')));
  }
 });
