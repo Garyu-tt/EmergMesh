@@ -396,3 +396,25 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('all combinations of recorded and unrun gates preserve receipt outcome and placeholder rules',()=>{
+ const statuses=['PASS','FAIL','NOT RUN'];
+ for(const required of [false,true]){
+  const names=required?rowNames:rowNames.slice(0,-1);
+  for(let code=0;code<3**names.length;code++){
+   const [r]=receiptWithRow(required?'SIP':'F');
+   let digits=code;
+   const selected=names.map(()=>{const status=statuses[digits%3];digits=Math.floor(digits/3);return status;});
+   for(const [index,name] of names.entries()){
+    const row=name==='SIP'?r.sip:r.rows[name];
+    row.status=selected[index];
+    if(row.status!=='PASS')row.evidence=[];
+   }
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:selected.every(s=>s==='PASS'),errors:[]});
+   r.candidate='0'.repeat(40);
+   for(const name of names)for(const item of (name==='SIP'?r.sip:r.rows[name]).evidence)item.candidate=r.candidate;
+   const untouched=selected.every(s=>s==='NOT RUN');
+   assert.deepEqual(check(r),{consistent:untouched,allRowsReportedPass:false,errors:untouched?[]:['recorded outcomes require a non-placeholder candidate']});
+  }
+ }
+});
