@@ -59,3 +59,37 @@ test('native SQLite rows and frozen records preserve identity and replay',t=>{
  assert.equal(calls,2);
  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
 });
+
+test('completed foreign receipt survives pending retry and replay failures',t=>{
+ const db=new DatabaseSync(':memory:');
+ t.after(()=>db.close());
+ db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+ db.exec(deliverySql);
+ db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+ const first={id:'first',tenant:'t1',kind:'move',revision:1};
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const a='a'.repeat(64),b='b'.repeat(64),verify=()=>true;
+ const snapshot=()=>structuredClone({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,first,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,second,'other',b),{ok:true,replayed:false});
+ const pending=snapshot();
+ assert.deepEqual(pending.receipts,[{id:'first',consumer:'worker',receipt_digest:null},{id:'second',consumer:'other',receipt_digest:b}]);
+ assert.deepEqual(pending.outbox.map(row=>row.delivered),[0,1]);
+ const failure=new Error('verifier failure');
+ let calls=0;
+ const fail=e=>{calls++;assert.deepEqual(e,{...first,consumer:'worker',digest:a});throw failure};
+ assert.throws(()=>finishDelivery(db,fail,first,'worker',a),e=>e===failure);
+ assert.deepEqual(snapshot(),pending);
+ assert.deepEqual(finishDelivery(db,verify,first,'worker',a),{ok:true,replayed:false});
+ const completed=structuredClone(pending);
+ completed.receipts[0].receipt_digest=a;
+ completed.outbox[0].delivered=1;
+ assert.deepEqual(snapshot(),completed);
+ assert.throws(()=>finishDelivery(db,fail,first,'worker',a),e=>e===failure);
+ assert.equal(calls,2);
+ assert.deepEqual(snapshot(),completed);
+ assert.deepEqual(finishDelivery(db,verify,first,'worker',a),{ok:true,replayed:true});
+ assert.deepEqual(finishDelivery(db,verify,second,'other',b),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),completed);
+});
