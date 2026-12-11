@@ -449,7 +449,7 @@ test('CLI refuses every omitted candidate evidence suite in both modes',t=>{
   assert.equal(ordinary.status,1,omitPath);
   for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
    assert.match(output,/FAILED: candidate evidence .*ENOENT/);
-   assert.ok(output.includes(omitPath),omitPath);
+   assert.ok(output.replaceAll('\\','/').includes(omitPath),omitPath);
    assert.doesNotMatch(output,/PASS: all/);
   }
  }
