@@ -1,6 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {open, lstat} from 'node:fs/promises';
+import {open, lstat, mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 const oid = s => typeof s === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s);
@@ -69,7 +70,11 @@ async function verify(dir, commit, sha256) {
   }
   if (bytes !== m.bytes || hash.digest('hex') !== sha256) throw Error('archive digest mismatch');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
-  const embedded = execFileSync('git',['get-tar-commit-id'],{stdio:[archive.fd,'pipe','pipe'],env,encoding:'utf8',timeout:30000,killSignal:'SIGKILL',windowsHide:true}).trim();
+  const scratch = await mkdtemp(join(tmpdir(),'emergmesh-verify-git-'));
+  let embedded;
+  try {
+   embedded = execFileSync('git',['get-tar-commit-id'],{stdio:[archive.fd,'pipe','pipe'],cwd:scratch,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(scratch,'no-global-config')},encoding:'utf8',timeout:30000,killSignal:'SIGKILL',windowsHide:true}).trim();
+  } finally { await rm(scratch,{recursive:true,force:true}); }
   if (embedded !== commit) throw Error('embedded commit mismatch');
   const after = await archive.stat();
   if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw Error('archive changed');
