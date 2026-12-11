@@ -430,3 +430,26 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('frozen grant arrays use own slots rather than caller-supplied array methods',async t=>{
+ const {api,grants,counts,outboxKinds}=setup(t);
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected grant method')};
+ const principal=who('red','a',[G,F]);
+ const entries=principal.grants.map(entry=>Object.freeze(entry));
+ for(const key of [Symbol.iterator,'map','some','filter','forEach','entries','values'])
+  Object.defineProperty(entries,key,{value:trap});
+ grants.set(ctxA,Object.freeze({...principal,grants:Object.freeze(entries)}));
+ const initial={workspaceId:'a',epoch:7,active:true};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ const list={version:1,kind:'workspace.list'};
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:initial});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[initial]});
+ assert.deepEqual(await api.handle(ctxA,get('b')),denial);
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+ assert.equal(calls,0);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
