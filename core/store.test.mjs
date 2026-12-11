@@ -112,7 +112,10 @@ if(process.argv[2]==='race-child'){
    const reason=field==='args'?'invalid_payload':'invalid';
    const getter={...valid};Object.defineProperty(getter,field,{get(){reads++;return valid[field]}});
    const missing={...valid};delete missing[field];
-   refusalCases.push([getter,reason],[missing,reason]);
+   const setter={...valid};Object.defineProperty(setter,field,{set(){reads++}});
+   const paired={...valid};Object.defineProperty(paired,field,{get(){reads++;return valid[field]},set(){reads++}});
+   const undefinedField={...valid,[field]:undefined};
+   refusalCases.push([getter,reason],[missing,reason],[setter,reason],[paired,reason],[undefinedField,reason]);
   }
   const trap=()=>{reads++;throw Error('unexpected_trap')};
   const proxy=new Proxy(valid,{get:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap});
@@ -120,8 +123,10 @@ if(process.argv[2]==='race-child'){
   for(const bad of [proxy,revoked.proxy,Object.create(valid),null,[]])refusalCases.push([bad,'invalid']);
   const refuse=()=>{
    const before=rows(),counts=[policies,transitions];
-   for(const [bad,reason] of refusalCases)assert.deepEqual(s.execute(actor,bad),{ok:false,reason});
-   assert.deepEqual(rows(),before);assert.deepEqual([policies,transitions],counts);assert.equal(reads,0);
+   for(const [bad,reason] of refusalCases){
+    assert.deepEqual(s.execute(actor,bad),{ok:false,reason});
+    assert.deepEqual(rows(),before);assert.deepEqual([policies,transitions],counts);assert.equal(reads,0);
+   }
   };
   refuse();
   assert.deepEqual(s.execute(actor,valid),{ok:true,result:{ok:true},revision:1});
