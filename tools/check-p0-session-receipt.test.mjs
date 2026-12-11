@@ -436,3 +436,20 @@ test('all six gates share one observation namespace at full evidence capacity',(
  assert.deepEqual(check(r),pass);
  assert.deepEqual(checkSessionReceipt(original),pass);
 });
+
+test('opaque evidence references never alias object prototype members',()=>{
+ const names=['constructor','toString','valueOf','hasOwnProperty','isPrototypeOf','propertyIsEnumerable','toLocaleString'];
+ for(const ref of names)for(const first of rowNames)for(const second of rowNames){
+  const [r]=receiptWithRow('SIP');
+  const row=name=>name==='SIP'?r.sip:r.rows[name];
+  const a=row(first).evidence[0];
+  a.ref=ref;
+  const b={...row(second).evidence[0],ref};
+  row(second).evidence.push(b);
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  b.observedAt=r.end;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[second===first?first+': conflicting observation time for evidence ref':rowNames[Math.max(rowNames.indexOf(first),rowNames.indexOf(second))]+': conflicting observation time for evidence ref']});
+  b.ref='distinct-'+ref;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
