@@ -639,3 +639,45 @@ test('runner bounds diagnostic expansion without splitting surrogate pairs',()=>
  }
  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},error:()=>{}}),0);
 });
+
+test('every stage publishes canonical rounded duration at half-millisecond boundaries',()=>{
+ const intervals=[[0,-0,0],[-0,-0,0],[0,0.49,0],[0,0.5,1],[0,1.49,1],[0,1.5,2]];
+ for(let index=0;index<7;index++)for(const [start,end,expected] of intervals){
+  const ticks=[...Array(index*2).fill(0),start,end,...Array((6-index)*2).fill(2)];
+  const reports=[],errors=[];let calls=0;
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>{calls++;return {status:0}},
+   log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),0);
+  assert.equal(calls,7);assert.equal(ticks.length,0);assert.deepEqual(errors,[]);
+  assert.equal(reports.length,1);
+  const report=reports[0];
+  assert.deepEqual(report.stages.map(s=>s.durationMs),Array.from({length:7},(_,i)=>i===index?expected:0));
+  assert.ok(report.stages.every(s=>s.status==='pass'));
+  assert.deepEqual(JSON.parse(JSON.stringify(report)),report);
+ }
+});
+
+test('stage argument mutation and failed runs cannot contaminate the next acceptance',()=>{
+ const capture=(mutate=false,failAt=0)=>{
+  const calls=[];let report;
+  const status=runAcceptance({runStage:(args,timeout)=>{
+   calls.push({args:[...args],timeout});
+   if(mutate)args.splice(0,args.length,'unexpected-fixture.mjs');
+   return {status:calls.length===failAt?7:0};
+  },log:()=>{},error:()=>{},report:r=>{report=r}});
+  return {calls,status,report};
+ };
+ const baseline=capture();
+ assert.equal(baseline.status,0);
+ assert.equal(baseline.calls.length,7);
+ for(let gate=1;gate<=7;gate++){
+  const failed=capture(true,gate);
+  assert.equal(failed.status,7);
+  assert.deepEqual(failed.calls,baseline.calls.slice(0,gate));
+  assert.deepEqual(failed.report.stages.map(s=>s.status),[...Array(gate-1).fill('pass'),'fail',...Array(7-gate).fill('not_run')]);
+  const retry=capture(true);
+  assert.equal(retry.status,0);
+  assert.deepEqual(retry.calls,baseline.calls);
+  assert.deepEqual(retry.report.stages.map(s=>s.status),Array(7).fill('pass'));
+ }
+ assert.deepEqual(capture().calls,baseline.calls);
+});
