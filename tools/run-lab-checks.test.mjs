@@ -457,3 +457,37 @@ test('CLI refuses every omitted candidate evidence suite in both modes',t=>{
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('all explicit test-gate positions reject directories before any suite executes',t=>{
+ const gates=[];
+ runAcceptance({runStage:args=>{if(args[0]==='--test')gates.push(args.slice(1));return {status:0}},log:()=>{}});
+ assert.deepEqual(gates.map(paths=>paths.length),[1,7,7]);
+ const root=mkdtempSync(join(tmpdir(),'emergmesh all gate positions '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const marker=join(root,'executed');
+ const code=`import {appendFileSync} from 'node:fs'; appendFileSync(${JSON.stringify(marker)},'x');`;
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  for(const [group,paths] of gates.entries()){
+   const files=paths.map((_,index)=>join(root,`${group}-${index}.test.mjs`));
+   for(const file of files)writeFileSync(file,code);
+   for(const file of files){
+    rmSync(file);mkdirSync(file);
+    writeFileSync(join(file,'index.js'),'throw Error("unexpected directory execution");');
+    const result=spawnGate(['--test',...files],'pipe',10_000);
+    assert.equal(result.status,null,file);
+    assert.equal(result.error?.message,'Not a regular test file: '+file);
+    assert.equal(existsSync(marker),false,file);
+    rmSync(file,{recursive:true});writeFileSync(file,code);
+   }
+   const retry=spawnGate(['--test',...files],'pipe',10_000);
+   assert.ifError(retry.error);assert.equal(retry.status,0,String(retry.stderr));
+   assert.equal(existsSync(marker),true);
+   rmSync(marker);
+  }
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
