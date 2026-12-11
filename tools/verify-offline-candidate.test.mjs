@@ -209,3 +209,21 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+test('rejects malformed CLI shape before verification and preserves the candidate',t=>{
+ for(const format of ['sha1','sha256']){
+  const f=fixture(t,format),before=readFileSync(f.manifest);
+  const cases=[[],[f.dir],[f.dir,f.commit],['',f.commit,f.sha256],
+   [f.dir,'A'.repeat(f.commit.length),f.sha256],[f.dir,f.commit.slice(1),f.sha256],
+   [f.dir,f.commit,'G'.repeat(64)],[f.dir,f.commit,f.sha256.slice(1)],
+   [f.dir,f.commit,f.sha256,'unexpected'],[f.dir,f.commit,f.sha256,'']];
+  for(const args of cases){
+   const r=spawnSync(process.execPath,[script,...args],{encoding:'utf8',timeout:15000,windowsHide:true});
+   assert.ifError(r.error);assert.equal(r.status,2,r.stderr);assert.equal(r.stdout,'');assert.match(r.stderr,/^Usage:/);
+   assert.deepEqual(readFileSync(f.manifest),before);assert.deepEqual(readFileSync(f.archive),f.bytes);
+  }
+  const valid=spawnSync(process.execPath,[script,f.dir,f.commit,f.sha256],{encoding:'utf8',timeout:15000,windowsHide:true});
+  assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ }
+});
