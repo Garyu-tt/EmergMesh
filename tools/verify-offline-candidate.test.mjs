@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {execFileSync,spawnSync} from 'node:child_process';
+import {execFile,execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -208,4 +208,47 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.ifError(retry.error);assert.notEqual(retry.status,0);
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
+});
+
+test('documented mkdir refuses live and dangling destination symlinks',{skip:process.platform==='win32'},t=>{
+ const doc=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const line=doc.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(line,'documented mkdir command missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-link-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const target=join(root,'target'),missing=join(root,'missing');mkdirSync(target);
+ const marker=join(target,'marker');writeFileSync(marker,'untouched');
+ for(const path of [target,missing]){
+  const destination=join(root,path===target?'live':'dangling');symlinkSync(path,destination);
+  const r=spawnSync(process.execPath,['-e',line[1],'--',destination],{encoding:'utf8',timeout:10000});
+  assert.ifError(r.error);assert.notEqual(r.status,0,r.stderr);
+  assert.match(r.stderr,/EEXIST/);
+  assert.ok(lstatSync(destination).isSymbolicLink());
+  assert.equal(readFileSync(marker,'utf8'),'untouched');assert.equal(existsSync(missing),false);
+ }
+ const fresh=join(root,'fresh');const r=spawnSync(process.execPath,['-e',line[1],'--',fresh],{encoding:'utf8',timeout:10000});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.ok(lstatSync(fresh).isDirectory());
+});
+
+// A fresh destination may be claimed by just one of several competing processes.
+test('documented extraction mkdir admits one process for a fresh destination',async t=>{
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(command,'documented mkdir command missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-extract-race-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const destination=join(root,"race [copy] O'Brien");
+ const run=()=>new Promise(resolve=>{
+  execFile(process.execPath,['-e',command[1],'--',destination],{encoding:'utf8',timeout:10000,windowsHide:true},(error,stdout,stderr)=>resolve({error,stdout,stderr}));
+ });
+ const results=await Promise.all(Array.from({length:6},run));
+ assert.equal(results.filter(r=>!r.error).length,1);
+ for(const r of results){
+  if(!r.error) continue;
+  assert.equal(r.error.code,1,r.stderr);
+  assert.match(r.stderr,/EEXIST/);
+ }
+ assert.deepEqual(readdirSync(root),["race [copy] O'Brien"]);
+ assert.ok(statSync(destination).isDirectory());
+ assert.deepEqual(readdirSync(destination),[]);
 });
