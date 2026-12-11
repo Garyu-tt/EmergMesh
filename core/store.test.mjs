@@ -93,14 +93,30 @@ if(process.argv[2]==='race-child'){
   const path=fixture(t);let reads=0,policies=0;
   const options={...handlers,authorize:(...args)=>{policies++;return handlers.authorize(...args)}};
   const request=value=>({...req(),args:{...req().args,values:[value]}});
-  const malformed=()=>[
-   Object.assign([1],{extra:2}),
-   Object.defineProperty([1],'hidden',{value:2}),
-   Object.assign([1],{[Symbol('extra')]:2}),
-   Object.defineProperty([1],'extra',{get(){reads++;return 2}}),
-   Object.assign(Array(1),{extra:2}),
-   Object.assign([1],{'01':2})
-  ];
+  const malformed=()=>{
+   const inherited=Array(1);
+   Object.setPrototypeOf(inherited,Object.defineProperty(Object.create(Array.prototype),'0',{
+    get(){reads++;return 1}
+   }));
+   // Equal key cardinality must not disguise a missing own array index.
+   inherited.extra=2;
+   const huge=[];
+   huge[4294967294]=1;
+   return [
+    Object.assign([1],{extra:2}),
+    Object.defineProperty([1],'hidden',{value:2}),
+    Object.assign([1],{[Symbol('extra')]:2}),
+    Object.defineProperty([1],'extra',{get(){reads++;return 2}}),
+    Object.assign(Array(1),{extra:2}),
+    Object.assign([1],{'01':2}),
+    Object.assign([1],{'-0':2}),
+    Object.assign([1],{'1e0':2}),
+    Object.assign([1],{'4294967295':2}),
+    Object.defineProperty([1],'toJSON',{get(){reads++;return ()=>[1]}}),
+    inherited,
+    huge
+   ];
+  };
   const rows=()=>{
    const db=new DatabaseSync(path,{readOnly:true});
    try{return ['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all())}
@@ -108,8 +124,10 @@ if(process.argv[2]==='race-child'){
   };
   const refuse=s=>{
    const before=rows(),calls=policies;
-   for(const value of malformed())assert.deepEqual(s.execute(actor,request(value)),{ok:false,reason:'invalid_payload'});
-   assert.equal(reads,0);assert.equal(policies,calls);assert.deepEqual(rows(),before);
+   for(const value of malformed()){
+    assert.deepEqual(s.execute(actor,request(value)),{ok:false,reason:'invalid_payload'});
+    assert.equal(reads,0);assert.equal(policies,calls);assert.deepEqual(rows(),before);
+   }
   };
   let s=new ControlStore(path,options);
   try{
