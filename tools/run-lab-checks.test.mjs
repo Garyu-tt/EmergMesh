@@ -641,3 +641,41 @@ test('Unix socket gate paths fail before any sibling launches and permit a regul
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('Unix socket reached through a symlink is refused and repaired target is accepted',{skip:process.platform==='win32'},async t=>{
+ const {createServer}=await import('node:net');
+ const {statSync,lstatSync,symlinkSync,readlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emg-socklink-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const target=join(root,'target.mjs'),bad=join(root,'s.test.mjs'),good=join(root,'good.test.mjs'),marker=join(root,'ran');
+ const server=createServer();
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(target,resolve);});
+  symlinkSync('target.mjs',bad);
+  writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+  delete process.env.NODE_TEST_CONTEXT;
+  for(const args of [[bad],['--test',good,bad],['--test',bad,good]]){
+   const result=spawnGate(args,'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.match(result.error?.message??'',/Not a regular (?:test|gate) file/);
+   assert.equal(existsSync(marker),false);
+   assert.ok(statSync(bad).isSocket());
+   assert.ok(lstatSync(bad).isSymbolicLink());
+   assert.equal(readlinkSync(bad),'target.mjs');
+  }
+  await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+  rmSync(target,{force:true});
+  writeFileSync(target,'// repaired gate\n');
+  const retry=spawnGate(['--test',good,bad],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+  assert.ok(lstatSync(bad).isSymbolicLink());
+  assert.equal(readlinkSync(bad),'target.mjs');
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+  if(server.listening)await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+ }
+});
