@@ -457,3 +457,27 @@ test('CLI refuses every omitted candidate evidence suite in both modes',t=>{
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('CLI refuses directory-backed first and last candidate evidence test before launching that stage',t=>{
+ // Exercise both ends of the explicit suite without adding seven costly full CLI passes.
+ for(const directoryPath of ['tools/export-offline-candidate.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+  const run=cliFixture(t,{directoryPath});
+  const result=run('--report');
+  assert.equal(result.status,1,directoryPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].failureKind,'launch');
+  const ordinary=run();
+  assert.equal(ordinary.status,1,directoryPath);
+  for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
+   assert.match(output,/FAILED: candidate evidence .*Not a regular test file:/);
+   assert.ok(output.includes(directoryPath),directoryPath);
+   assert.doesNotMatch(output,/unexpected directory execution|PASS: all/);
+   // Only the first six stages ran: four standalone scripts and eight test files.
+   assert.equal((output.match(/fixture stdout/g)||[]).length,12,directoryPath);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
