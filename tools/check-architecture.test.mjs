@@ -285,3 +285,18 @@ test('module resolution retains literal gap, parentheses and template policy',t=
   }
  }
 });
+
+test('module resolution preserves normalized file URL and drive policies',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('core/helper.test.mjs');f.source('sim/model.mjs');
+ const url=name=>pathToFileURL(join(f.root,name)).href;
+ const variants=[s=>s,s=>' '+s,s=>s.replace('file:','fi\tle:')];
+ for(const method of ['require.resolve','import.meta.resolve'])for(const quote of ["'",'"',String.fromCharCode(96)]){
+  const run=spec=>{f.source('core/store.mjs',method+' /* gap */ (('+quote+spec+quote+'));');return f.run()};
+  for(const variant of variants){
+   for(const spec of [url('sim/model.mjs'),url('core/helper.test.mjs')+'?v=1',url('../outside.mjs')])
+    rejected(run(variant(spec)),/Forbidden production dependencies/);
+   const result=run(variant(url('core/helper.mjs')+'#v'));assert.equal(result.status,0,result.stderr);
+  }
+  for(const spec of ['C:/sim/model.mjs','z:helper.mjs'])rejected(run(spec),/drive-qualified dependency literal/);
+ }
+});
