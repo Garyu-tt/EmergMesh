@@ -303,3 +303,45 @@ syncBuiltinESMExports();
  const restored=run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.equal(readFileSync(trace,'utf8'),'open\n');
 });
+
+test('manifest verification stat faults close before any archive access',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest);
+ const trace=join(f.dir,'verify-stat.log'),preload=join(f.dir,'verify-stat.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const record=message=>appendFileSync(${JSON.stringify(trace)},message+'\\n');
+const open=fs.open;
+fs.open=async function(path,...args){
+ if(path===${JSON.stringify(f.archive)}) record('archive-open');
+ const fd=await open.call(this,path,...args);
+ if(path===${JSON.stringify(f.manifest)}){
+  record('manifest-opened');
+  const stat=fd.stat.bind(fd),read=fd.read.bind(fd),close=fd.close.bind(fd);
+  let calls=0,reading=false;
+  fd.stat=async function(...args){
+   const result=await stat(...args);record('manifest-stat-'+(++calls));
+   if(calls===Number(process.env.EM_VERIFY_STAT_FAIL)) throw Error('injected verification stat failure');
+   return result;
+  };
+  fd.read=async function(...args){if(!reading){record('manifest-read');reading=true;}return read(...args);};
+  fd.close=async function(){await close();record('manifest-closed');};
+ }
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ const prefix='manifest-opened\nmanifest-stat-1\nmanifest-stat-2\n';
+ for(const fail of [0,2,0,3,0]){
+  const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_VERIFY_STAT_FAIL:String(fail)}});
+  if(fail) f.refuse(result,/injected verification stat failure/);
+  else {
+   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }
+  const expected=prefix+(fail===2?'':'manifest-read\nmanifest-stat-3\n')+'manifest-closed\n'+(fail?'':'archive-open\n');
+  assert.equal(readFileSync(trace,'utf8'),expected);
+  rmSync(trace);
+  assert.deepEqual(readFileSync(f.manifest),source);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
