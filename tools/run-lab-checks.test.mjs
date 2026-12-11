@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 
@@ -256,4 +256,33 @@ test('CLI refuses incomplete extraction missing either R19 receipt suite',t=>{
  const retry=cliFixture(t)('--report');
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('test gate refuses a directory in either file position before launching any suite',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh gate type '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const good=join(root,'good.test.mjs'), replaced=join(root,'replaced.test.mjs');
+ const marker=join(root,'executed');
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ mkdirSync(replaced);
+ for(const paths of [[good,replaced],[replaced,good]]){
+  const result=spawnGate(['--test',...paths],'pipe',10_000);
+  assert.equal(result.status,null);
+  assert.match(result.error?.message??'',/Not a regular test file:/);
+  assert.equal(existsSync(marker),false);
+ }
+ rmSync(replaced,{recursive:true});
+ writeFileSync(replaced,'// restored test file\n');
+ // A normal retry must really launch the valid suite, not just report success.
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,replaced],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
 });
