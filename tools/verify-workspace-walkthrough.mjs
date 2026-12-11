@@ -110,6 +110,7 @@ async function walkthrough() {
    'lab-red':{tenant:'red', epoch:1, active:true, owner:'internal-lab-host'},
    'lab-blue':{tenant:'blue', epoch:5, active:true, owner:'internal-lab-host'},
   }}});
+  const initialSnapshot = durableSnapshot(database);
   const read = await gateway.handle(red,get('lab-red'));
   assert.deepEqual(read,{ok:true,workspace:redBefore});
   assert.deepEqual(await gateway.handle(blue,get('lab-blue')),{ok:true,workspace:blueBefore});
@@ -118,6 +119,7 @@ async function walkthrough() {
   assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
   const crossTenantRead = await gateway.handle(red,get('lab-blue'));
   assert.deepEqual(crossTenantRead,{ok:false,reason:'denied'});
+  assert.deepEqual(durableSnapshot(database),initialSnapshot,'initial reads and denied requests must preserve durable rows');
   const frozen = await gateway.handle(red,freeze);
   assert.deepEqual(frozen,{ok:true,replayed:false,workspace:redAfter});
   const afterFreeze = durableSnapshot(database);
