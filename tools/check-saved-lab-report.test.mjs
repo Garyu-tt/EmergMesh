@@ -117,3 +117,29 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('saved report CLI distinguishes escaped duplicate keys from independent object scopes',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-key-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'), side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ const base=JSON.stringify(record()).slice(0,-1);
+ const pairs=[['status','st\\u0061tus'],['__proto__','\\u005f_proto__'],['constructor','constr\\u0075ctor'],['a\\"b','a\\u0022b'],['a\\\\b','a\\u005cb']];
+ const wrap=[s=>`{${s}}`,s=>`[{${s}}]`,s=>`{"outer":[{"inner":{${s}}}]}`];
+ for(const [key,alias] of pairs)for(const nest of wrap){
+  for(const [left,right] of [[key,alias],[alias,key]]){
+   const ambiguous=base+',"extra":'+nest(`"${left}":1,"${right}":2`)+'}';
+   const separate=base+',"extra":'+nest(`"${left}":1,"separate":{"${right}":2},"text":"{\\"not a key\\": 3}"`)+'}';
+   for(const [source,pass] of [[ambiguous,false],[separate,true]]){
+    assert.doesNotThrow(()=>JSON.parse(source));
+    writeFileSync(file,source);
+    const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+    assert.equal(result.status,pass?0:1,result.stderr);
+    if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+    else {assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+    assert.equal(readFileSync(file,'utf8'),source);
+    assert.equal(readFileSync(side,'utf8'),'0\r\n');
+   }
+  }
+ }
+});
