@@ -146,6 +146,23 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   const deny=()=>{calls++;return false};
   for(const candidate of [event,second])check(()=>assert.deepEqual(finishDelivery(reader,deny,candidate,consumer,digest),{ok:false,reason:'unverified'}));
   assert.equal(calls,beforeRefusals+2);
+  // Exceptions must propagate unchanged, including non-Error thrown values.
+  const beforeThrows=calls;
+  for(const candidate of [event,second])for(const failure of [new Error('verifier failure'),undefined,null,false,0,'']){
+   let caught=false;
+   check(()=>{
+    try{
+     finishDelivery(reader,evidence=>{
+      calls++;
+      assert.deepEqual(evidence,{...candidate,consumer,digest});
+      assert.equal(Object.isFrozen(evidence),true);
+      throw failure;
+     },candidate,consumer,digest);
+    }catch(error){caught=true;assert.equal(error,failure)}
+    assert.equal(caught,true);
+   });
+  }
+  assert.equal(calls,beforeThrows+12);
   // Explicit query-only policy is stricter than the read-only open flag.
   reader.exec('PRAGMA query_only=ON');
   const beforeCalls=calls;
