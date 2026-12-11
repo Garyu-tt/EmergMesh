@@ -354,3 +354,54 @@ test('CLI refuses absent or directory-backed standalone gate scripts',t=>{
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('CLI reports a real standalone gate signal and stops subsequent gates',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh signal '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates){
+  for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+   const target=join(root,path);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,'');
+  }
+ }
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const run=(...args)=>{
+  const result=spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  return result;
+ };
+ const cases=[[0,'architecture','tools/check-architecture.mjs'],[2,'simulation','sim/test.mjs'],
+  [4,'operator walkthrough','tools/verify-workspace-walkthrough.mjs'],[5,'standalone recovery','tools/verify-lab-recovery.mjs']];
+ for(const [index,name,path] of cases){
+  const target=join(root,path);
+  writeFileSync(target,'process.kill(process.pid,"SIGTERM");\n');
+  try{
+   const result=run('--report');
+   assert.equal(result.status,1,path);
+   const report=JSON.parse(result.stdout);
+   assert.equal(report.exitCode,1);
+   assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(report.stages[index].failureKind,'signal');
+   assert.ok(report.stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+   assert.ok(result.stderr.includes('FAILED: '+name+' (SIGTERM)'));
+   const ordinary=run();
+   assert.equal(ordinary.status,1,path);
+   assert.ok(ordinary.stderr.includes('FAILED: '+name+' (SIGTERM)'));
+   for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
+    assert.doesNotMatch(output,/PASS: all/);
+    for(const stage of report.stages.slice(index+1))assert.equal(output.includes('Checking '+stage.name),false,path);
+   }
+  }finally{writeFileSync(target,'');}
+ }
+ const retry=run('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(JSON.parse(retry.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
+});
