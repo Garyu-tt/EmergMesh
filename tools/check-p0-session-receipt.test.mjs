@@ -436,3 +436,32 @@ test('all six gates share one observation namespace at full evidence capacity',(
  assert.deepEqual(check(r),pass);
  assert.deepEqual(checkSessionReceipt(original),pass);
 });
+
+test('fully populated receipt checks every last evidence binding and recovers without stale references',()=>{
+ const names=['F','T','M','G','Recovery','SIP'];
+ const r=make();
+ r.sip={required:true,status:'PASS',evidence:[]};
+ const row=name=>name==='SIP'?r.sip:r.rows[name];
+ for(const name of names){
+  row(name).evidence=Array.from({length:32},(_,i)=>({
+   ref:'shared-'+i,candidate:r.candidate,environment:r.environment,
+   workspace:r.workspace,session:r.session,observedAt:r.start
+  }));
+ }
+ const good={consistent:true,allRowsReportedPass:true,errors:[]};
+ assert.ok(Buffer.byteLength(JSON.stringify(r),'utf8')<=65536);
+ assert.deepEqual(check(r),good);
+ for(const name of names){
+  const last=row(name).evidence[31];
+  for(const key of ['candidate','environment','workspace','session','observedAt']){
+   const saved=last[key];
+   last[key]=key==='observedAt'?r.end:'different';
+   const bad=check(r);
+   assert.equal(bad.consistent,false,name+' '+key);
+   assert.equal(bad.allRowsReportedPass,false);
+   assert.ok(bad.errors.some(e=>e.includes(key==='observedAt'?'conflicting observation time':'mismatched '+key)));
+   last[key]=saved;
+   assert.deepEqual(check(r),good);
+  }
+ }
+});
