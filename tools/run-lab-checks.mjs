@@ -22,11 +22,13 @@ const stages=[
 // Force termination of the direct child on timeout; this is not process-tree cleanup.
 export const spawnGate=(args,stdio,timeout)=>{
  // Node's test runner can silently skip absent explicit files when others exist.
- // These gates list concrete test files, not glob patterns or directories.
- if(args[0]==='--test'){
+ // A standalone script path can also resolve a directory's index.js in Node.
+ // These gates list concrete files, not glob patterns or directories.
+ const isTest=args[0]==='--test';
+ if(isTest||args[0]?.endsWith('.mjs')){
   try{
-   for(const path of args.slice(1)){
-    if(!statSync(resolve(root,path)).isFile())throw Error('Not a regular test file: '+path);
+   for(const path of isTest?args.slice(1):args.slice(0,1)){
+    if(!statSync(resolve(root,path)).isFile())throw Error('Not a regular '+(isTest?'test':'gate')+' file: '+path);
    }
   }catch(error){return {status:null,error};}
  }
