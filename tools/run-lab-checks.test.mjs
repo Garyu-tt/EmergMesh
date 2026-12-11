@@ -605,3 +605,33 @@ test('missing test file prevents launching any sibling regardless of position',t
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('FIFO gate paths fail before launching any child and allow repaired retry',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh fifo gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const fifo=join(root,'blocked.test.mjs'), sibling=join(root,'sibling.test.mjs');
+ const marker=join(root,'sibling.ran'), repaired=join(root,'repaired.ran');
+ const made=spawnSync('mkfifo',[fifo],{encoding:'utf8',timeout:5000});
+ assert.ifError(made.error);
+ assert.equal(made.status,0,made.stderr);
+ writeFileSync(sibling,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  for(const args of [[fifo],['--test',fifo,sibling],['--test',sibling,fifo]]){
+   const result=spawnGate(args,'pipe',3000);
+   assert.equal(result.status,null);
+   assert.match(result.error?.message??'',/Not a regular (test|gate) file/);
+   assert.equal(existsSync(marker),false);
+  }
+  rmSync(fifo);
+  writeFileSync(fifo,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(repaired)},'ran');`);
+  const retry=spawnGate(['--test',sibling,fifo],'pipe',10000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.ok(existsSync(marker)&&existsSync(repaired));
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
