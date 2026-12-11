@@ -127,6 +127,15 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   check(()=>assert.throws(()=>finishDelivery(reader,verify,event,consumer,digest),readonly));
   assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:false});
   check(()=>assert.throws(()=>finishDelivery(reader,verify,second,consumer,digest),readonly));
+  // Read-only open alone permits non-writing paths; distinguish them from
+  // query_only and prove replay still verifies the exact receipt identity.
+  const replayCalls=calls;
+  check(()=>assert.deepEqual(reserveDelivery(reader,verify,event,consumer),{ok:true,state:'delivered'}));
+  check(()=>assert.deepEqual(reserveDelivery(reader,verify,second,consumer),{ok:true,state:'reconcile'}));
+  check(()=>assert.deepEqual(finishDelivery(reader,verify,event,consumer,digest),{ok:true,replayed:true}));
+  check(()=>assert.deepEqual(finishDelivery(reader,verify,event,consumer,'b'.repeat(64)),{ok:false,reason:'receipt_conflict'}));
+  check(()=>assert.deepEqual(finishDelivery(reader,verify,event,'other',digest),{ok:false,reason:'rejected'}));
+  assert.equal(calls,replayCalls+2);
   // Explicit query-only policy is stricter than the read-only open flag.
   reader.exec('PRAGMA query_only=ON');
   const beforeCalls=calls;
