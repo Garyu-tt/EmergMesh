@@ -286,3 +286,32 @@ test('test gate refuses a directory in either file position before launching any
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('CLI missing test files in earlier gates leave all later gates not run',t=>{
+ const cases=[
+  [1,'architecture regressions','tools/check-architecture.test.mjs'],
+  ...['core/store.test.mjs','api/workspace-gateway.test.mjs',
+   'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs',
+   'tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs']
+   .map(path=>[3,'storage and gateway',path])
+ ];
+ for(const [index,name,omitPath] of cases){
+  const run=cliFixture(t,{omitPath});
+  const result=run('--report');
+  assert.equal(result.status,1,omitPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[
+   ...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')
+  ],omitPath);
+  assert.equal(report.stages[index].name,name);
+  assert.equal(report.stages[index].failureKind,'launch');
+  assert.match(result.stderr,/ENOENT/,omitPath);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  for(const stage of report.stages.slice(index+1)){
+   assert.equal(result.stderr.includes('Checking '+stage.name),false,omitPath);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
