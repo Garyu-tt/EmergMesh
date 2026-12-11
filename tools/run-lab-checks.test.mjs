@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
+import {checkReport} from './check-saved-lab-report.mjs';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -614,5 +615,24 @@ test('runner rejects signed-zero exit statuses and emits canonical zero elapsed 
   assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>({status:0}),log:()=>{},report:r=>{report=r}}),0);
   assert.equal(Object.is(report.stages[0].durationMs,0),true);
   assert.ok(report.stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
+ }
+});
+
+test('clock boundary evidence agrees with direct and JSON report validation at every gate',()=>{
+ for(let index=0;index<7;index++){
+  for(const [start,end,expected] of [[0,-0,0],[-0,0,0],[-0,-0,0],[0,0,0],
+   [0,0.499,0],[0,0.5,1],[0,1.5,2],[0,Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER]]){
+   const ticks=[...Array(2*index).fill(0),start,end,...Array(12-2*index).fill(end)];
+   let report;let calls=0;
+   assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>{calls++;return {status:0}},
+    log:()=>{},report:r=>{report=r}}),0);
+   assert.equal(calls,7);
+   assert.equal(ticks.length,0);
+   assert.equal(report.stages[index].durationMs,expected);
+   assert.ok(report.stages.every((s,i)=>Object.is(s.durationMs,i===index?expected:0)));
+   const wanted={ok:true,node:process.version,passedStages:7};
+   assert.deepEqual(checkReport(report,process.version),wanted);
+   assert.deepEqual(checkReport(JSON.parse(JSON.stringify(report)),process.version),wanted);
+  }
  }
 });
