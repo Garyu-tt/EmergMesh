@@ -34,9 +34,9 @@ Use one record per proposed pilot and exact candidate. Keep this record with the
 
 | Field | Required entry |
 | --- | --- |
-| Candidate identity | Full Git SHA, verified artifact digest and actual runtime versions; link to the exact candidate's offline evidence |
+| Candidate identity | Full Git SHA, verified artifact digest and actual runtime versions; link to exact-head Linux and Windows branch-push acceptance evidence and the digest-verified transferred copy's completed seven-stage record |
 | Authorized scope | Disposable lab environment reference, approved test window and permitted dependencies; explicit exclusions and their owner decisions |
-| Dependency disposition | Each pilot dependency above has its own status, verifier, timestamp, evidence reference and residual limits; no inherited PASS from another build or environment |
+| Dependency disposition | Each pilot dependency above has its own status, verifier, timestamp, evidence reference and residual limits; record microphone and SIP separately, including separate scope exclusions; no inherited PASS from another build or environment |
 | Recovery and stop conditions | Named operator responsible for stopping; independent native access, verified rollback/restore reference, unresolved safety or isolation defects |
 | Independent acceptance | Operator/reviewer identity, reviewed candidate and scope, date, evidence references, and any unresolved findings; author self-review is not independent acceptance |
 | Owner decision | Explicit dated GO or NO-GO for the same candidate and scope; record the decision reference, not a presumed approval |
@@ -45,7 +45,7 @@ Use one record per proposed pilot and exact candidate. Keep this record with the
 Decision rules:
 
 - An absent, stale, conflicting or unverifiable item is NOT RUN or FAIL as appropriate; either blocks the dependent pilot. OUT OF SCOPE is permissible only with an explicit owner decision and a demonstrated absence of dependency. It cannot waive security, isolation or recovery needed by the actual scope.
-- A later candidate, changed environment, expanded permissions or changed dependency invalidates the affected evidence and the previous GO. Re-evaluate the affected rows and obtain a new disposition before use.
+- A later candidate, changed artifact digest, changed runtime version, changed environment, expanded permissions or changed dependency invalidates the affected evidence and the previous GO. Re-evaluate the affected rows and obtain a new disposition before use.
 - A GO records readiness only for the named scope. It does not itself authorize a deployment or a live operation. Follow the separate owner authorization and native recovery requirements in the [delivery plan](delivery-plan-2026-12-09.md) and [engineering standard](engineering-standard.md).
 - If NO-GO, record the first blocking prerequisite, responsible owner/operator and the next bounded test or decision. Do not execute that test against live infrastructure without explicit authorization.
 
