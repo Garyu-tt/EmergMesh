@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPath,directoryPath}={}){
+function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPath,directoryPath,tracePaths=false}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -159,7 +159,7 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPa
    const code=path===failPath&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
-   writeFileSync(target,code);
+   writeFileSync(target,code+(tracePaths?'console.log('+JSON.stringify('fixture executed '+path+' strictly once')+');\n':''));
   }
  }
  // Do not propagate the parent node:test worker protocol to the fixture CLI.
@@ -544,4 +544,36 @@ test('cyclic gate symlinks fail before any child executes and permit repair',{sk
   if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
   else process.env.NODE_TEST_CONTEXT=saved;
  }
+});
+
+
+test('CLI stops after a non-first test file fails and traces actual child execution',t=>{
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ const files=gates.map(args=>args.filter(arg=>arg.endsWith('.mjs')));
+ const checkExecuted=(output,last)=>{
+  for(const [index,paths] of files.entries())for(const path of paths){
+   const marker='fixture executed '+path+' strictly once';
+   assert.equal(output.split(marker).length-1,index<=last?1:0,path);
+  }
+ };
+ for(const [index,args] of gates.entries()){
+  if(args[0]!=='--test')continue;
+  for(const failPath of files[index].slice(1)){
+   const run=cliFixture(t,{fail:true,failPath,tracePaths:true});
+   const result=run('--report');
+   assert.equal(result.status,1,failPath);
+   const report=parseSingleReport(result);
+   assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(files.length-index-1).fill('not_run')]);
+   assert.equal(report.stages[index].failureKind,'exit');
+   checkExecuted(result.stderr,index);
+   const ordinary=run();
+   assert.equal(ordinary.status,1,failPath);
+   checkExecuted(ordinary.stdout+ordinary.stderr,index);
+  }
+ }
+ const retry=cliFixture(t,{tracePaths:true})('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(files.length).fill('pass'));
+ checkExecuted(retry.stderr,files.length-1);
 });
