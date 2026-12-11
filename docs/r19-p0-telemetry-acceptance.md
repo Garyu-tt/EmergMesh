@@ -10,7 +10,14 @@ backend, introduce a new authority, or authorize live changes.
 ## Preconditions and evidence
 
 Use one already authorized, isolated disposable workspace and its registered
-node. Before the run, record privately the exact candidate and adapter
+node as the primary target. Before T1/T4, the lab operator must separately
+approve disposable negative-control targets and their independent observation
+paths, including the unrelated tenant and same-tenant workspace outside the
+observer's grant. Lab authorization to arrange these controls does not extend
+the scoped observer's grant. Record their pre/post state through the approved
+independent path, not through the denied observer. If the required targets or
+independent observations are unavailable, the affected row stays NOT RUN.
+Before the run, record privately the exact candidate and adapter
 versions, tenant/target IDs, policy revision, approved independent local
 access path, native probe commands and expected resource limits. Bind all
 observations to the same Atlas identities and the same session/operation
