@@ -170,3 +170,32 @@ test('delivery verifies only exact events and their durable claimant',t=>{
   assert.equal(secondBefore.receipts[0].receipt_digest,null);
  }
 });
+
+// RAISE(IGNORE) suppresses a write without throwing: changes must be checked.
+for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','delivered']]){
+ test(`delivery rolls back when ${table} silently updates zero rows`,t=>{
+  const db=fixture(t),consumer='worker';
+  const second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+  const pending=snapshot();
+  db.exec(`CREATE TRIGGER ignore_delivery BEFORE UPDATE OF ${column} ON ${table} WHEN OLD.id='first' BEGIN SELECT RAISE(IGNORE); END`);
+  let calls=0;
+  const check=e=>{calls++;assert.deepEqual(e,{...event,consumer,digest});return true};
+  assert.throws(()=>finishDelivery(db,check,event,consumer,digest),/outbox_receipt_invariant/);
+  assert.equal(calls,1);
+  assert.deepEqual(snapshot(),pending);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec('DROP TRIGGER ignore_delivery');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+  const completed=snapshot();
+  assert.deepEqual(completed.outbox,pending.outbox.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{delivered:1}):row));
+  assert.deepEqual(completed.receipts,pending.receipts.map(row=>row.id==='first'?Object.assign(Object.create(null),row,{receipt_digest:digest}):row));
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(calls,3);
+  assert.deepEqual(snapshot(),completed);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ });
+}
