@@ -53,15 +53,24 @@ async function replayWorker(moduleUrl) {
  const {openWorkspaceGateway}=await import(moduleUrl);
  const token=Object.freeze({});
  const kinds=['workspace.get','workspace.freeze','workspace.thaw'];
- const principal={id:'operator-red',tenant:'red',grants:kinds.map(kind=>({kind,workspaceId:'lab-red'}))};
+ const authorized={id:'operator-red',tenant:'red',grants:kinds.map(kind=>({kind,workspaceId:'lab-red'}))};
+ let principal=authorized;
  const gateway=openWorkspaceGateway('workspace.sqlite',{verifyPrincipal:ctx=>ctx===token?principal:undefined});
  let evidence;
  try {
   const common={version:1,workspaceId:'lab-red'};
-  const freeze=await gateway.handle(token,{...common,kind:kinds[1],requestId:'lab-freeze',expectedEpoch:1});
-  const thaw=await gateway.handle(token,{...common,kind:kinds[2],requestId:'lab-thaw',expectedEpoch:2});
+  const freezeRequest={...common,kind:kinds[1],requestId:'lab-freeze',expectedEpoch:1};
+  const thawRequest={...common,kind:kinds[2],requestId:'lab-thaw',expectedEpoch:2};
+  const refusals=[];
+  for(const identity of [{...authorized,grants:[]},{...authorized,tenant:'blue'},{...authorized,id:'other-red'}]){
+   principal=identity;
+   refusals.push([await gateway.handle(token,freezeRequest),await gateway.handle(token,thawRequest)]);
+  }
+  principal=authorized;
+  const freeze=await gateway.handle(token,freezeRequest);
+  const thaw=await gateway.handle(token,thawRequest);
   const current=await gateway.handle(token,{...common,kind:kinds[0]});
-  evidence={pid:process.pid,freeze,thaw,current};
+  evidence={pid:process.pid,refusals,freeze,thaw,current};
  } finally {gateway.close()}
  console.log(JSON.stringify(evidence));
 }
@@ -77,7 +86,9 @@ function freshProcessReplay(dir,freeze,thaw,current) {
  assert.equal(result.signal,null);
  assert.equal(result.status,0,result.stderr);
  const evidence=JSON.parse(result.stdout);
- const {pid,...responses}=evidence;
+ const {pid,refusals,...responses}=evidence;
+ const denied={ok:false,reason:'denied'},conflict={ok:false,reason:'conflict'};
+ assert.deepEqual(refusals,[[denied,denied],[denied,denied],[conflict,conflict]]);
  assert.ok(Number.isSafeInteger(pid)&&pid>0&&pid!==process.pid);
  assert.deepEqual(responses,{freeze,thaw,current});
  return responses;
