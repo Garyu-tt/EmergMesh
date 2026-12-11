@@ -513,3 +513,41 @@ test('dangling gate links fail before any child executes and allow a repaired re
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('gate links to regular files run but directory links refuse the entire suite',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync,unlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh linked gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const target=join(root,'target.test.mjs'), link=join(root,'link.test.mjs');
+ const other=join(root,'other.test.mjs'), dir=join(root,'directory');
+ const marker=join(root,'executed');
+ writeFileSync(target,"import {appendFileSync} from 'node:fs'; appendFileSync("+JSON.stringify(marker)+",'target\\n');");
+ writeFileSync(other,"import {appendFileSync} from 'node:fs'; appendFileSync("+JSON.stringify(marker)+",'other\\n');");
+ mkdirSync(dir);
+ symlinkSync('directory',link);
+ for(const args of [[link],['--test',other,link],['--test',link,other]]){
+  const result=spawnGate(args,'pipe',10_000);
+  assert.equal(result.status,null);
+  assert.match(result.error?.message??'',/Not a regular/);
+  assert.equal(existsSync(marker),false);
+ }
+ unlinkSync(link);
+ symlinkSync('target.test.mjs',link);
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const {readFileSync}=await import('node:fs');
+  const direct=spawnGate([link],'pipe',10_000);
+  assert.ifError(direct.error);
+  assert.equal(direct.status,0,String(direct.stderr));
+  assert.equal(readFileSync(marker,'utf8'),'target\n');
+  unlinkSync(marker);
+  const suite=spawnGate(['--test',other,link],'pipe',10_000);
+  assert.ifError(suite.error);
+  assert.equal(suite.status,0,String(suite.stderr));
+  assert.deepEqual(readFileSync(marker,'utf8').trim().split('\n').sort(),['other','target']);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
