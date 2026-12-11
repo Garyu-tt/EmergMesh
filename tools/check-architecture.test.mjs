@@ -270,3 +270,15 @@ test('scans parenthesized literal dependency arguments with lexical gaps',t=>{
   }
  }
 });
+
+test('applies the lexical dependency policy to literal module resolution',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/model.mjs');
+ for(const method of [['require','resolve'],['import','meta','resolve']])for(const gap of ['', ' /* gap */ ', ' // gap\n '])for(const quote of ["'",'"',String.fromCharCode(96)])for(const depth of [1,2]){
+  const fn=method.join(gap+'.'+gap);
+  for(const [spec,reason] of [['../sim/model.mjs',/Forbidden production dependencies/],['../%73im/model.mjs',/Forbidden production dependencies/],['./helper.test.mjs?x=1',/Forbidden production dependencies/],['../../outside.mjs',/Forbidden production dependencies/],['../s\\u0069m/model.mjs',/escaped dependency literal/],['C:/sim/model.mjs',/drive-qualified dependency literal/],['./helper.mjs',null],['node:path',null]]){
+   f.source('core/store.mjs',fn+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth)+';');
+   const result=f.run();
+   if(reason)rejected(result,reason);else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
