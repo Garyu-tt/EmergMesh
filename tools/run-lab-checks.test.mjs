@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs'}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -150,7 +150,7 @@ function cliFixture(t,{fail=false}={}){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path==='tools/check-architecture.mjs'&&fail
+   const code=path===failPath&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
    writeFileSync(target,code);
@@ -272,5 +272,18 @@ test('failed gate argument mutation cannot omit either receipt suite on retry',(
    retry.push([[...args],budget]);return {status:0};
   }}),0);
   assert.deepEqual(retry,baseline);
+ }
+});
+
+test('CLI report fails when either R19 receipt suite fails',t=>{
+ for(const failPath of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+  const result=cliFixture(t,{fail:true,failPath})('--report');
+  assert.equal(result.status,1);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'exit');
+  assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
  }
 });
