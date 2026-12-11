@@ -397,24 +397,28 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
  }
 });
 
-test('all combinations of recorded and unrun gates preserve receipt outcome and placeholder rules',()=>{
- const statuses=['PASS','FAIL','NOT RUN'];
+test('all gate combinations preserve recorded FAIL evidence and placeholder semantics',()=>{
+ const variants=['PASS','FAIL_EMPTY','FAIL_EVIDENCE','NOT RUN'];
+ let combinations=0;
  for(const required of [false,true]){
   const names=required?rowNames:rowNames.slice(0,-1);
-  for(let code=0;code<3**names.length;code++){
+  for(let code=0;code<4**names.length;code++){
    const [r]=receiptWithRow(required?'SIP':'F');
    let digits=code;
-   const selected=names.map(()=>{const status=statuses[digits%3];digits=Math.floor(digits/3);return status;});
-   for(const [index,name] of names.entries()){
+   for(const name of names){
+    const variant=variants[digits%4];digits=Math.floor(digits/4);
     const row=name==='SIP'?r.sip:r.rows[name];
-    row.status=selected[index];
-    if(row.status!=='PASS')row.evidence=[];
+    row.status=variant.startsWith('FAIL')?'FAIL':variant;
+    if(variant==='FAIL_EMPTY'||variant==='NOT RUN')row.evidence=[];
    }
-   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:selected.every(s=>s==='PASS'),errors:[]});
+   const rows=names.map(name=>name==='SIP'?r.sip:r.rows[name]);
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:rows.every(row=>row.status==='PASS'),errors:[]});
    r.candidate='0'.repeat(40);
-   for(const name of names)for(const item of (name==='SIP'?r.sip:r.rows[name]).evidence)item.candidate=r.candidate;
-   const untouched=selected.every(s=>s==='NOT RUN');
+   for(const row of rows)for(const item of row.evidence)item.candidate=r.candidate;
+   const untouched=rows.every(row=>row.status==='NOT RUN');
    assert.deepEqual(check(r),{consistent:untouched,allRowsReportedPass:false,errors:untouched?[]:['recorded outcomes require a non-placeholder candidate']});
+   combinations++;
   }
  }
+ assert.equal(combinations,5120);
 });
