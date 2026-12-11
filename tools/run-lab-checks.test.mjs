@@ -432,3 +432,28 @@ test('CLI preserves real failure exit status at every gate in both output modes'
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('CLI refuses every omitted candidate evidence suite in both modes',t=>{
+ const paths=['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs',
+  'tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs',
+  'tools/check-saved-lab-report.test.mjs'];
+ for(const omitPath of paths){
+  const run=cliFixture(t,{omitPath});
+  const result=run('--report');
+  assert.equal(result.status,1,omitPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'launch');
+  const ordinary=run();
+  assert.equal(ordinary.status,1,omitPath);
+  for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
+   assert.match(output,/FAILED: candidate evidence .*ENOENT/);
+   assert.ok(output.includes(omitPath),omitPath);
+   assert.doesNotMatch(output,/PASS: all/);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
