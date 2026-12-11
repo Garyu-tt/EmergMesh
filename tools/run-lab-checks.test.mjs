@@ -261,3 +261,22 @@ test('reopen clock failure closes a real SQLite handle',async()=>{
   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
  }
 });
+
+test('reopen timing owns only successful constructors and excludes inspection',()=>{
+ const failure=new Error('constructor failed');
+ const events=[];
+ assert.throws(()=>withTimedReopen(()=>{events.push('open');throw failure;},
+  ()=>assert.fail('inspection after failed open'),()=>{events.push('clock');return 5;}),e=>e===failure);
+ assert.deepEqual(events,['clock','open']);
+ for(const elapsed of [0,0.25,100]){
+  events.length=0;
+  let tick=5;
+  const store={close(){events.push('close');}};
+  const result=withTimedReopen(()=>{events.push('open');tick+=elapsed;return store;},(actual,ms)=>{
+   events.push('inspect');assert.equal(actual,store);assert.equal(ms,elapsed);
+   tick+=1000;return 'inspected';
+  },()=>{events.push('clock');return tick;});
+  assert.equal(result,'inspected');
+  assert.deepEqual(events,['clock','open','clock','inspect','close']);
+ }
+});
