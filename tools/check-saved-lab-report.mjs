@@ -40,6 +40,15 @@ function readText(path,limit,ignoreBOM=false) {
  } finally {closeSync(fd)}
 }
 
+// Compare the exact decimal token, not the rounded binary64 JSON value.
+// Equivalent decimal spellings remain valid; underflow and rounding do not.
+function exactReportNumber(token,expected){
+ const [,sign,integer,fraction='',exponent='0']=token.match(/^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/);
+ const digits=(integer+fraction).replace(/^0+/,'');
+ if(expected===0)return digits==='';
+ return sign===''&&/^10*$/.test(digits)&&Number(exponent)===fraction.length-(digits.length-1);
+}
+
 function parseReport(source){
   const report=JSON.parse(source);
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
@@ -52,6 +61,11 @@ function parseReport(source){
     const key=JSON.parse(token[0]),seen=objects.at(-1);
     if(seen.has(key))throw Error('duplicate report key');
     seen.add(key);
+    if(objects.length===1&&(key==='schemaVersion'||key==='exitCode')){
+     const raw=source.slice(token.index+token[0].length).match(/^[\x20\t\r\n]*:[\x20\t\r\n]*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/)?.[1];
+     if(raw!==undefined&&!exactReportNumber(raw,key==='schemaVersion'?1:0))
+      throw Error('inexact report number: '+key);
+    }
    }
   }
   return report;
