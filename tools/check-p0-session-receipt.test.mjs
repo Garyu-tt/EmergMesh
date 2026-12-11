@@ -396,3 +396,30 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('placeholder and real candidate receipts agree with the complete outcome matrix',()=>{
+ const gates=['F','T','M','G','Recovery'];
+ const statuses=['NOT RUN','PASS','FAIL'];
+ for(const candidate of ['0'.repeat(40),'0'.repeat(39)+'1']){
+  for(let mask=0;mask<3**gates.length;mask++){
+   const selected=gates.map((_,i)=>statuses[Math.floor(mask/3**i)%3]);
+   for(const sipStatus of [...statuses,'OUT OF SCOPE']){
+    const r={schemaVersion:1,candidate,environment:'lab',workspace:'w',session:'s',
+     start:'2026-01-01T00:00:00.000Z',end:'2026-01-01T00:01:00.000Z',
+     authorizationRef:'auth',operator:'op',reviewer:'rev',rows:{},sip:null};
+    const row=(status,ref)=>({status,evidence:status==='NOT RUN'?[]:[{
+     ref,candidate,environment:r.environment,workspace:r.workspace,session:r.session,observedAt:r.start,
+    }]});
+    gates.forEach((g,i)=>{r.rows[g]=row(selected[i],g)});
+    r.sip=sipStatus==='OUT OF SCOPE'?{required:false,status:sipStatus,scopeApprovalRef:'scope'}:
+     {required:true,...row(sipStatus,'SIP')};
+    const recorded=selected.some(s=>s!=='NOT RUN')||['PASS','FAIL'].includes(sipStatus);
+    const consistent=candidate!=='0'.repeat(40)||!recorded;
+    const complete=consistent&&selected.every(s=>s==='PASS')&&['PASS','OUT OF SCOPE'].includes(sipStatus);
+    assert.deepEqual(checkSessionReceipt(JSON.stringify(r)),{
+     consistent,allRowsReportedPass:complete,errors:consistent?[]:['recorded outcomes require a non-placeholder candidate'],
+    },`${candidate}:${selected.join(',')}:${sipStatus}`);
+   }
+  }
+ }
+});
