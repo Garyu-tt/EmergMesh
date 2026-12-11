@@ -1,4 +1,4 @@
-import {closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -26,11 +26,17 @@ export function checkReport(report,expectedNode) {
 function readText(path,limit,ignoreBOM=false) {
  const stat=lstatSync(path);
  if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- const fd=openSync(path,'r');
+ // On POSIX, refuse to follow a replacement symlink or block opening a FIFO.
+ const posix=process.platform!=='win32';
+ if(posix&&(!constants.O_NOFOLLOW||!constants.O_NONBLOCK))throw Error('safe evidence open flags unavailable');
+ const flags=posix?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
+ const fd=openSync(path,flags);
  try {
   const opened=fstatSync(fd);
-  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
-  if(!opened.isFile()||!same(stat,opened))throw Error('evidence file changed before reading');
+  const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&sameMetadata(a,b);
+  // Windows path and handle stat identities are not reliably comparable (#171/#202).
+  if(!opened.isFile()||!sameMetadata(stat,opened)||(process.platform!=='win32'&&!same(stat,opened)))throw Error('evidence file changed before reading');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
@@ -39,7 +45,8 @@ function readText(path,limit,ignoreBOM=false) {
    size+=count;
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
-  if(size!==opened.size||!same(opened,fstatSync(fd)))throw Error('evidence file changed or was incompletely read');
+  const pathAfter=lstatSync(path);
+  if(size!==opened.size||!same(opened,fstatSync(fd))||!pathAfter.isFile()||!same(stat,pathAfter))throw Error('evidence file changed or was incompletely read');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }

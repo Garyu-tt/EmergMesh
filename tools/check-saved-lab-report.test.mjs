@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {checkReport} from './check-saved-lab-report.mjs';
 import {runAcceptance} from './run-lab-checks.mjs';
 
@@ -137,7 +137,7 @@ test('CLI rejects premature EOF on either evidence file but accepts short reads'
  };
  syncBuiltinESMExports();
  `);
- const invoke=(path,mode,prefix)=>spawnSync(process.execPath,['--import',preload,cli,file,side],{
+ const invoke=(path,mode,prefix)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
   encoding:'utf8',windowsHide:true,timeout:5000,
   env:{...process.env,EM_TEST_PATH:path,EM_TEST_READ:mode,EM_TEST_PREFIX:String(prefix)}
  });
@@ -156,5 +156,45 @@ test('CLI rejects premature EOF on either evidence file but accepts short reads'
   assert.equal(readFileSync(path,'utf8'),invalid);
   writeFileSync(path,prefix);
   assert.equal(invoke(path,'short',0).status,0);
+ }
+});
+
+test('CLI refuses POSIX replacement FIFO or symlink at open and permits fresh retry',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-safe-open-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'preload.mjs'),other=join(dir,'other');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(preload,`import fs from 'node:fs';
+ import {execFileSync} from 'node:child_process';
+ import {syncBuiltinESMExports} from 'node:module';
+ const open=fs.openSync;
+ fs.openSync=function(path,...args){
+  if(path===process.env.EM_TEST_PATH){
+   fs.unlinkSync(path);
+   if(process.env.EM_TEST_KIND==='fifo')execFileSync('mkfifo',[path]);
+   else fs.symlinkSync(process.env.EM_TEST_OTHER,path);
+  }
+  return open.call(this,path,...args);
+ };
+ syncBuiltinESMExports();
+ `);
+ const invoke=(path,kind)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_KIND:kind,EM_TEST_OTHER:other}
+ });
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ for(const [path,bytes] of [[file,valid],[side,'0\n']]){
+  for(const kind of ['fifo','symlink']){
+   writeFileSync(other,bytes);
+   const result=invoke(path,kind);
+   assert.equal(result.error,undefined,'must refuse promptly, not time out');
+   assert.equal(result.status,1,result.stderr);
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,kind==='fifo'?/changed before reading/:/ELOOP/);
+   assert.equal(readFileSync(other,'utf8'),bytes);
+   rmSync(path);writeFileSync(path,bytes);
+   const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',timeout:5000});
+   assert.equal(retry.status,0,retry.stderr);
+   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+  }
  }
 });
