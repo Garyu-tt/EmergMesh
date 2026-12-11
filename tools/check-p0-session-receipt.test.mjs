@@ -502,3 +502,37 @@ test('receipt envelope byte cap counts raw Unicode and escaped lone surrogates b
   assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]});
  }
 });
+
+test('duplicate fields in every gate and evidence record cannot be hidden by JSON last-wins parsing',()=>{
+ const refusal={consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']};
+ for(const name of rowNames){
+  const [r,row]=receiptWithRow(name);
+  const canonical=JSON.stringify(r);
+  const rowText=JSON.stringify(row);
+  const itemText=JSON.stringify(row.evidence[0]);
+  // Target the exact row and evidence object, including SIP, not the first matching field.
+  const duplicate=(obj,field,escaped)=>{
+   const original=JSON.stringify(obj);
+   const value=JSON.stringify(obj[field]);
+   const key=escaped?'"\\u'+field.charCodeAt(0).toString(16).padStart(4,'0')+field.slice(1)+'"':JSON.stringify(field);
+   return original.replace(JSON.stringify(field)+':'+value,JSON.stringify(field)+':null,'+key+':'+value);
+  };
+  assert.equal(canonical.split(rowText).length,2,name);
+  assert.equal(canonical.split(itemText).length,2,name);
+  for(const escaped of [false,true]){
+   for(const field of Object.keys(row)){
+    const input=canonical.replace(rowText,duplicate(row,field,escaped));
+    assert.notEqual(input,canonical);
+    assert.equal(JSON.stringify(JSON.parse(input)),canonical);
+    assert.deepEqual(checkSessionReceipt(input),refusal,name+' '+field);
+   }
+   for(const field of Object.keys(row.evidence[0])){
+    const input=canonical.replace(itemText,duplicate(row.evidence[0],field,escaped));
+    assert.notEqual(input,canonical);
+    assert.equal(JSON.stringify(JSON.parse(input)),canonical);
+    assert.deepEqual(checkSessionReceipt(input),refusal,name+' evidence '+field);
+   }
+  }
+  assert.deepEqual(checkSessionReceipt(canonical),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
