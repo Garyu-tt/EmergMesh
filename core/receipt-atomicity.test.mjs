@@ -127,3 +127,44 @@ test('reservation COMMIT failure does not leave an ambiguous claim',()=>{
   assert.deepEqual(rows(db),[consumer,digest,1]);
  }finally{db.close()}
 });
+
+for(const mode of ['delete','wal'])test('failed reservation COMMIT permits another claimant after reopen ('+mode+')',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-claim-reopen-'));
+ const path=join(dir,'fixture.sqlite');
+ const event={id:'first',tenant:'t1',kind:'freeze',revision:1};
+ const digest='a'.repeat(64),verify=()=>true;
+ let db;
+ const open=()=>{db=new DatabaseSync(path);db.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL');};
+ const reopen=()=>{db.close();db=undefined;open()};
+ const state=()=>['outbox','delivery_receipts','commit_guard'].map(t=>db.prepare('SELECT * FROM '+t+' ORDER BY id').all());
+ try{
+  open();
+  assert.equal(db.prepare('PRAGMA journal_mode='+mode).get().journal_mode,mode);
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.exec('CREATE TABLE guard_parent(id INTEGER PRIMARY KEY); CREATE TABLE commit_guard(id INTEGER REFERENCES guard_parent(id) DEFERRABLE INITIALLY DEFERRED)');
+  db.exec("INSERT INTO outbox VALUES ('first','t1','freeze',1,0),('second','t2','move',2,0)");
+  const before=state();
+  db.exec('CREATE TEMP TRIGGER fail_reserve AFTER INSERT ON delivery_receipts BEGIN INSERT INTO commit_guard VALUES(1); END');
+  assert.throws(()=>reserveDelivery(db,verify,event,'failed-worker'),/FOREIGN KEY constraint failed/);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(state(),before);
+  reopen();
+  assert.deepEqual(state(),before);
+  assert.deepEqual(reserveDelivery(db,verify,event,'next-worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,event,'failed-worker',digest),{ok:false,reason:'rejected'});
+  assert.deepEqual(finishDelivery(db,verify,event,'next-worker',digest),{ok:true,replayed:false});
+  const after=state();
+  assert.equal(after[1].length,1);
+  assert.equal(after[1][0].consumer,'next-worker');
+  assert.equal(after[1][0].receipt_digest,digest);
+  assert.equal(after[0][0].delivered,1);
+  assert.deepEqual(after[0][1],before[0][1]);
+  assert.deepEqual(after[2],before[2]);
+  reopen();
+  assert.deepEqual(state(),after);
+  assert.deepEqual(finishDelivery(db,verify,event,'next-worker',digest),{ok:true,replayed:true});
+ }finally{
+  try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
