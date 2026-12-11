@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -143,5 +143,42 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
+
+
+test('SHA-256 probe cleans partially created files after bounded subprocess failures on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sha256-bounds-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const stage of ['init','rev-parse'])for(const [failure,reason] of [
+  ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+  ['process.stderr.write("x".repeat(131072))','ENOBUFS'],
+  ['process.on("SIGTERM",()=>{});setTimeout(()=>{},8000)','ETIMEDOUT'],
+  ['',null]
+ ]){
+  rmSync(trace,{force:true});
+  put('git',`
+   const fs=require('node:fs');
+   const command=process.argv[2];
+   if(command==='--version'){console.log('synthetic git version');return;}
+   fs.appendFileSync(${JSON.stringify(trace)},command+'\\n');
+   fs.writeFileSync('partial-'+command,'partial');
+   if(command===${JSON.stringify(stage)}){${failure}}
+   if(command==='rev-parse')console.log('sha256');
+  `);
+  const checks=report(run([],env),reason?1:0);
+  const prefix=stage==='init'?'sha256-init-':'sha256-format-';
+  assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason:prefix+reason}:{ok:true,version:'synthetic git version'});
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+  assert.deepEqual(readdirSync(scratch),[],'all partial probe files must be removed');
+  assert.equal(readFileSync(trace,'utf8'),reason&&stage==='init'?'init\n':'init\nrev-parse\n');
  }
 });
