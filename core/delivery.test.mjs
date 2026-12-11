@@ -132,6 +132,12 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   const beforeCalls=calls;
   check(()=>assert.throws(()=>finishDelivery(reader,verify,event,consumer,digest),readonly));
   assert.equal(calls,beforeCalls);
+  // Clearing query_only cannot elevate a natively read-only connection.
+  reader.exec('PRAGMA query_only=OFF');
+  assert.equal(reader.prepare('PRAGMA query_only').get().query_only,0);
+  for(let attempt=0;attempt<2;attempt++){
+   check(()=>assert.throws(()=>finishDelivery(reader,verify,second,consumer,digest),readonly));
+  }
   reader.close();reader=undefined;
   assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:true});
   assert.deepEqual(finishDelivery(writer,verify,second,consumer,digest),{ok:true,replayed:false});
