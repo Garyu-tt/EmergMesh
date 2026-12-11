@@ -170,3 +170,39 @@ test('delivery verifies only exact events and their durable claimant',t=>{
   assert.equal(secondBefore.receipts[0].receipt_digest,null);
  }
 });
+
+test('completed tenants replay only their own digest in either completion order',async t=>{
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const entries=[[event,'worker',digest],[second,'other-worker','b'.repeat(64)]];
+ for(const order of [[0,1],[1,0]])await t.test(order.join(','),t=>{
+  const db=fixture(t),calls=[];
+  const check=e=>{calls.push(e);return true};
+  const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+  for(const [e,consumer] of entries)assert.deepEqual(reserveDelivery(db,check,e,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(calls,[]);
+  const expected=snapshot();
+  for(const i of order){
+   const [e,consumer,receipt]=entries[i];
+   assert.deepEqual(finishDelivery(db,check,e,consumer,receipt),{ok:true,replayed:false});
+   expected.outbox.find(row=>row.id===e.id).delivered=1;
+   expected.receipts.find(row=>row.id===e.id).receipt_digest=receipt;
+   assert.deepEqual(snapshot(),expected);
+   assert.equal(db.isTransaction,false);
+  }
+  for(const i of order){
+   const [e,consumer,receipt]=entries[i],other=entries[1-i];
+   assert.deepEqual(finishDelivery(db,check,e,consumer,other[2]),{ok:false,reason:'receipt_conflict'});
+   assert.deepEqual(snapshot(),expected);
+   assert.equal(db.isTransaction,false);
+   const count=calls.length;
+   assert.deepEqual(finishDelivery(db,check,e,other[1],receipt),rejected);
+   assert.equal(calls.length,count);
+   assert.deepEqual(snapshot(),expected);
+   assert.equal(db.isTransaction,false);
+   assert.deepEqual(finishDelivery(db,check,e,consumer,receipt),{ok:true,replayed:true});
+   assert.deepEqual(snapshot(),expected);
+   assert.equal(db.isTransaction,false);
+  }
+  assert.deepEqual(calls,[...order.map(i=>{const [e,consumer,digest]=entries[i];return {...e,consumer,digest}}),...order.flatMap(i=>{const [e,consumer,digest]=entries[i];return [{...e,consumer,digest:entries[1-i][2]},{...e,consumer,digest}]})]);
+ });
+});
