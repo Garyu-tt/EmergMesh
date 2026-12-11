@@ -20,7 +20,10 @@ Pin policy-defined freshness limits, polling interval, clock uncertainty,
 spool byte/age budget, alert deduplication window, maximum recovery attempts,
 and the independent alert route before testing. Pin the authoritative native
 observation ordering and ambiguity/refusal contract for the scoped source;
-if it cannot be established, T2 stays NOT RUN. No values are assumed here.
+if it cannot be established, T2 stays NOT RUN. Also pin how the native
+source identifies a restart or observation epoch and how observations beyond
+the clock uncertainty bound are classified. Do not assume a sequence number
+is globally monotonic across a restart. No values are assumed here.
 Record a timestamped healthy baseline and a negative control with the
 authorized observer's scope. Keep raw evidence, including refusal and loss
 markers, privately; publish only sanitized summaries. Do not capture input
@@ -35,7 +38,7 @@ present, their projections cannot replace local authoritative evidence.
 | Case | Controlled observation or fault | Required result | Status |
 | --- | --- | --- | --- |
 | T1 | Compare registered node health, workspace reachability and a scoped application probe with the native source. Repeat an observer request for an unrelated tenant without permission. | Correct target, scope, source/observation time and correlation; foreign scope is refused without leaking evidence. | NOT RUN |
-| T2 | Suppress or expire a disposable local sample, then supply a fresh authoritative observation. Without a central collector, deliver an older conflicting observation still within the pinned freshness window and repeat that older observation. | Missing or expired health becomes unknown/stale; no false healthy/dead verdict or unauthorized action. Fresh evidence restores only the corresponding observed status. Delayed or duplicate older evidence must not replace the newer observed state or trigger an action; ambiguous ordering is explicitly unknown or refused under the pinned native contract, not resolved by arrival time alone. Preserve provenance and gaps. | NOT RUN |
+| T2 | Suppress or expire a disposable local sample, then supply a fresh authoritative observation. Without a central collector, deliver an older conflicting observation still within the pinned freshness window and repeat that older observation. | Missing or expired health becomes unknown/stale; no false healthy/dead verdict or unauthorized action. Fresh evidence restores only the corresponding observed status. Delayed or duplicate older evidence must not replace the newer observed state or trigger an action; ambiguous ordering is explicitly unknown or refused under the pinned native contract, not resolved by arrival time alone. Preserve provenance and gaps. Repeat with a synthetic future-dated sample outside the pinned clock bound and a source restart/reset of its ordering counter, if supported by the authorized lab adapter. Neither a future timestamp nor a reset counter alone establishes newer authoritative health. Re-establish source identity and epoch/order before promoting a fresh result; otherwise record unknown or refusal and no recovery action. If these cases cannot be safely exercised or their native contract is unknown, T2 remains NOT RUN. | NOT RUN |
 | T3 | With any optional central path unavailable, exercise the approved independent local diagnostic and alert route with a bounded synthetic failure. | Local diagnosis remains available; service is unaffected by optional projection loss. Record first error and evidence gaps without exceeding pinned limits or disclosing secrets. | NOT RUN |
 | T4 | Restore the disposable local baseline and repeat the scoped probe and failure refusal. | Fresh native evidence confirms restoration, refusal leaves the target unchanged, and cleanup and independent sign-off are recorded. | NOT RUN |
 
