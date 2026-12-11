@@ -551,3 +551,19 @@ test('parse-equivalent noncanonical string and number tokens cannot attest a rec
   assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
  }
 });
+
+test('every JSON token boundary refuses all four insignificant whitespace characters',()=>{
+ for(const name of ['F','SIP']){
+  const [r]=receiptWithRow(name),json=JSON.stringify(r);
+  const tokens=[...json.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\],:]|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)];
+  assert.equal(tokens.map(t=>t[0]).join(''),json);
+  const boundaries=[0,...tokens.map(t=>t.index+t[0].length)];
+  assert.ok(boundaries.length>100);
+  for(const at of boundaries)for(const space of [' ','\t','\r','\n']){
+   const alias=json.slice(0,at)+space+json.slice(at);
+   assert.equal(JSON.stringify(JSON.parse(alias)),json);
+   assert.deepEqual(checkSessionReceipt(alias),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']});
+  }
+  assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
