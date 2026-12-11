@@ -237,8 +237,8 @@ test('CLI report fails when either R19 receipt suite fails',t=>{
  }
 });
 
-test('CLI refuses incomplete extraction missing either R19 receipt suite',t=>{
- for(const omitPath of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+test('CLI refuses incomplete extraction missing any candidate evidence suite',t=>{
+ for(const omitPath of ['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
   const run=cliFixture(t,{omitPath});
   const result=run('--report');
   assert.equal(result.status,1,omitPath);
