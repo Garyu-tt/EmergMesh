@@ -430,3 +430,50 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('malformed stored workspace projections stay denied across valid writes and reopen',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-malformed-workspace-'));
+ const path=join(dir,'db');
+ const T='workspace.thaw',L={version:1,kind:'workspace.list'};
+ const malformed={
+  nullRow:null,
+  missingTenant:{epoch:7,active:true},
+  badTenant:{tenant:'red!',epoch:7,active:true},
+  fraction:{tenant:'red',epoch:7.5,active:true},
+  negative:{tenant:'red',epoch:-1,active:true},
+  unsafe:{tenant:'red',epoch:Number.MAX_SAFE_INTEGER+1,active:true},
+  badActive:{tenant:'red',epoch:7,active:1},
+  missingActive:{tenant:'red',epoch:7}
+ };
+ const workspaces={...malformed,good:{tenant:'red',epoch:7,active:true},foreign:{tenant:'blue',epoch:7,active:true}};
+ const principal={id:'operator',tenant:'red',grants:Object.keys(workspaces).flatMap(workspaceId=>
+  [G,F,T].map(kind=>({kind,workspaceId})))};
+ const cfg={initial:{workspaces},verifyPrincipal:async()=>principal};
+ let api;
+ t.after(()=>{if(api)api.close();rmSync(dir,{recursive:true,force:true})});
+ const rows=()=>{
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{return ['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n)}
+  finally{db.close()}
+ };
+ const refuse=async()=>{
+  for(const key of [...Object.keys(malformed),'foreign']){
+   assert.deepEqual(await api.handle(ctxA,get(key)),denial);
+   assert.deepEqual(await api.handle(ctxA,freeze(key,'bad-freeze')),denial);
+   assert.deepEqual(await api.handle(ctxA,{...freeze(key,'bad-thaw'),kind:T}),denial);
+  }
+ };
+ api=openWorkspaceGateway(path,cfg);
+ await refuse();
+ assert.deepEqual(await api.handle(ctxA,L),{ok:true,workspaces:[{workspaceId:'good',epoch:7,active:true}]});
+ assert.deepEqual(rows(),[0,0]);
+ const request=freeze('good','good-freeze');
+ const workspace={workspaceId:'good',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace});
+ api.close();api=undefined;
+ api=openWorkspaceGateway(path,cfg);
+ await refuse();
+ assert.deepEqual(await api.handle(ctxA,L),{ok:true,workspaces:[workspace]});
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:true,workspace});
+ assert.deepEqual(rows(),[1,1]);
+});
