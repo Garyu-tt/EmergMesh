@@ -577,3 +577,31 @@ test('CLI stops after a non-first test file fails and traces actual child execut
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(files.length).fill('pass'));
  checkExecuted(retry.stderr,files.length-1);
 });
+
+test('missing test file prevents launching any sibling regardless of position',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh missing gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const files=[0,1,2].map(i=>join(root,`suite-${i}.test.mjs`));
+ const markers=files.map(path=>path+'.ran');
+ const restore=i=>writeFileSync(files[i],`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(markers[i])},'ran');`);
+ for(let i=0;i<files.length;i++)restore(i);
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  for(let i=0;i<files.length;i++){
+   rmSync(files[i]);
+   const result=spawnGate(['--test',...files],'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.equal(result.error?.code,'ENOENT');
+   assert.ok(markers.every(path=>!existsSync(path)));
+   restore(i);
+  }
+  const retry=spawnGate(['--test',...files],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.ok(markers.every(path=>existsSync(path)));
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
