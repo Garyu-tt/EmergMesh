@@ -222,3 +222,155 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('a thrown stage launch failure still produces one complete fail-closed report',()=>{
+ for(let index=0;index<7;index++)for(const [cause,kind] of [
+  [Error('launch threw'),'launch'],[Object.assign(Error('elapsed'),{code:'ETIMEDOUT'}),'timeout'],[null,'launch']
+ ]){
+  let calls=0,clock=0;const reports=[],logs=[],errors=[];
+  const status=runAcceptance({
+   runStage:()=>{if(calls++===index)throw cause;return {status:0}},
+   now:()=>clock++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)
+  });
+  assert.equal(status,1);assert.equal(calls,index+1);assert.equal(reports.length,1);
+  const {exitCode,stages}=reports[0];assert.equal(exitCode,1);
+  assert.deepEqual(stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(stages[index].failureKind,kind);assert.equal(stages[index].durationMs,1);
+  assert.ok(stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  const retry=[];
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>retry.push(r)}),0);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'));
+  assert.equal(stages[index].status,'fail');
+ }
+});
+
+test('invalid synchronous stage responses fail closed with a launch diagnostic',()=>{
+ for(let index=0;index<7;index++)for(const invalid of [null,undefined,false,0,'ok',{},[],{status:undefined},{status:'0'},{status:NaN},{status:Infinity},{status:1.5},{status:-1},{status:2**53}, {status:null}]){
+  let calls=0,clock=0;const reports=[],logs=[],errors=[];
+  const status=runAcceptance({
+   runStage:()=>calls++===index?invalid:{status:0},
+   now:()=>clock++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)
+  });
+  assert.equal(status,1);assert.equal(calls,index+1);assert.equal(reports.length,1);
+  const {exitCode,stages}=reports[0];assert.equal(exitCode,1);
+  assert.deepEqual(stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(stages[index].failureKind,'launch');assert.equal(stages[index].durationMs,1);
+  assert.ok(stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.equal(errors.length,1);assert.match(errors[0],/invalid stage result/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  const retry=[];assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>retry.push(r)}),0);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
+ }
+});
+
+test('consolidated adapter boundaries reject malformed success and preserve portable exit codes',()=>{
+ let coercions=0;
+ const hostile={ [Symbol.toPrimitive](){coercions++;throw Error('coercion')} };
+ for(let index=0;index<7;index++)for(const [value,kind,wanted] of [
+  [Object.assign([],{status:0}),'launch',1],[{status:Symbol('bad')},'launch',1],[{status:hostile},'launch',1],[{status:'0'},'launch',1],
+  [{status:256},'exit',1],[{status:65536},'exit',1],[{status:255},'exit',255],[{status:1},'exit',1],[{status:0,error:Error('launch')},'launch',1]
+ ]){
+  let calls=0;const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?value:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),wanted);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,wanted);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+ assert.equal(coercions,0);
+});
+
+test('stage result must be an own-data record without proxy or accessor hooks',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected stage result hook')};
+ const invalids=[
+  ()=>Object.assign([],{status:0}),
+  ()=>({get status(){return touch()}}),
+  ()=>({get status(){hooks++;return 0}}),
+  ()=>({status:0,get error(){return touch()}}),
+  ()=>({status:0,get signal(){hooks++;return null}}),
+  ()=>Object.assign(Object.create({error:null}),{status:0}),
+  ()=>Object.assign(Object.create(new Proxy({}, {has:touch})),{status:0}),
+  ()=>new Proxy({status:0},{get:touch,getOwnPropertyDescriptor:touch,getPrototypeOf:touch}),
+  ()=>{const p=Proxy.revocable({status:0},{});p.revoke();return p.proxy;},
+ ];
+ for(let index=0;index<7;index++)for(const make of invalids){
+  const invalid=make();let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?invalid:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(hooks,0);
+  const {exitCode,stages}=reports[0];
+  assert.equal(exitCode,1);
+  assert.deepEqual(stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(stages[index].failureKind,'launch');
+  assert.ok(stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.equal(errors.length,1);assert.match(errors[0],/invalid stage result/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  const retry=[];
+  assert.equal(runAcceptance({runStage:()=>Object.assign(Object.create(null),{status:0}),log:()=>{},report:r=>retry.push(r)}),0);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'));assert.equal(stages[index].status,'fail');
+ }
+});
+
+test('malformed launch and signal details cannot suppress the failure report',()=>{
+ let coercions=0;
+ const hostile={ [Symbol.toPrimitive](){coercions++;throw Error('coercion')} };
+ for(let index=0;index<7;index++)for(const value of [Symbol('bad'),hostile,Object.create(null),42,true,1n,{}]){
+  for(const [failure,kind] of [[{status:null,error:{message:value}},'launch'],[{status:null,signal:value},'signal']]){
+   let calls=0;const reports=[],errors=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.match(errors[0],/invalid failure detail/);
+   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+  }
+ }
+ assert.equal(coercions,0);
+});
+test('ordinary native failure diagnostics remain unchanged',()=>{
+ for(const [failure,detail,code] of [[{status:null,signal:'SIGTERM'},'SIGTERM',1],[{status:null,error:Error('launch')},'launch',1],[{status:7},'exit 7',7]]){
+  const errors=[];
+  assert.equal(runAcceptance({runStage:()=>failure,log:()=>{},error:s=>errors.push(s)}),code);
+  assert.equal(errors[0],'FAILED: architecture ('+detail+')');
+ }
+});
+
+test('nested failure diagnostics and thrown proxies cannot execute hooks or suppress reports',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected error hook')};
+ const revoked=()=>{const p=Proxy.revocable(Error('revoked'),{});p.revoke();return p.proxy};
+ const proxy=()=>new Proxy(Error('proxy'),{get:touch,getPrototypeOf:touch,getOwnPropertyDescriptor:touch});
+ const cases=[
+  [()=>({status:null,error:{get code(){return touch()},message:'own message'}}),false,'own message'],
+  [()=>({status:null,error:{get message(){return touch()}}}),false,'invalid failure detail'],
+  [()=>({status:null,error:Object.create({get code(){return touch()},get message(){return touch()}})}),false,'invalid failure detail'],
+  [()=>({status:null,error:proxy()}),false,'invalid failure detail'],
+  [()=>({status:null,error:revoked()}),false,'invalid failure detail'],
+  [proxy,true,'stage runner threw'],[revoked,true,'stage runner threw'],
+  [()=>Object.defineProperty(Error('own error'),'code',{get:touch}),true,'own error']
+ ];
+ for(let index=0;index<7;index++)for(const [make,throws,detail] of cases){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>{if(calls++!==index)return {status:0};const value=make();if(throws)throw value;return value;},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+detail+')'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));assert.equal(hooks,0);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
+
+test('consolidated adapter refuses falsy non-null failure markers',()=>{
+ for(let index=0;index<7;index++)for(const key of ['error','signal'])for(const value of [false,0,-0,0n,NaN,''])for(const status of [0,null]){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status,[key]:value}:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,key==='error'?'launch':'signal');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ for(const result of [{status:0},{status:0,error:null,signal:null},{status:0,error:undefined,signal:undefined}]){
+  assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
+ }
+});
