@@ -1,0 +1,54 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createPointerSession, advancePointerSession} from './r47-pointer-session.mjs';
+
+const event = (token, pointerId, sequence, kind, fields = {}) => ({token, pointerId, sequence, kind, ...fields});
+const button = (token, pointerId, seq, kind, index, overBar) => event(token, pointerId, seq, kind, {button: index, overBar});
+const snapshot = (token, pointerId, seq, mask) => event(token, pointerId, seq, 'snapshot', {mask});
+
+test('foreign and stale events cannot release or acquire current owners', () => {
+  for (let i = 0; i < 5; i++) for (const overBar of [false, true]) {
+    const target = overBar ? 'bar' : 'guest';
+    const s = createPointerSession('new', 7);
+    const pressed = advancePointerSession(s, button('new', 7, 10, 'down', i, overBar));
+    assert.deepEqual(pressed.actions, [{button: i, target, event: 'down'}]);
+    for (const e of [snapshot('old', 7, 100, 0), snapshot('new', 8, 100, 0),
+      snapshot('new', 7, 9, 0), snapshot('new', 7, 10, 0),
+      button('old', 7, 101, 'down', (i+1)%5, !overBar), button('new', 7, 9, 'up', i, !overBar)]) {
+      const ignored = advancePointerSession(pressed.state, e);
+      assert.equal(ignored.state, pressed.state);
+      assert.deepEqual(ignored.actions, []);
+    }
+    const released = advancePointerSession(pressed.state, snapshot('new', 7, 11, 0));
+    assert.deepEqual(released.actions, [{button: i, target, event: 'up'}]);
+    assert.deepEqual(released.state.owners, Array(5).fill(null));
+    assert.deepEqual(advancePointerSession(released.state, snapshot('new', 7, 12, 31)).actions, []);
+    assert.equal(s.lastSequence, -1);
+    assert.equal(pressed.state.lastSequence, 10);
+  }
+});
+
+test('teardown releases both original owners and closes only its incarnation', () => {
+  let s = createPointerSession('old', 7);
+  s = advancePointerSession(s, button('old', 7, 0, 'down', 0, true)).state;
+  s = advancePointerSession(s, button('old', 7, 1, 'down', 2, false)).state;
+  const closed = advancePointerSession(s, button('old', 7, 2, 'cancel-all', null, false));
+  assert.deepEqual(closed.actions, [{button: 0, target: 'bar', event: 'up'}, {button: 2, target: 'guest', event: 'up'}]);
+  assert.equal(closed.state.closed, true);
+  assert.deepEqual(closed.state.owners, Array(5).fill(null));
+  assert.equal(advancePointerSession(closed.state, button('old', 7, 3, 'down', 0, false)).state, closed.state);
+  const fresh = createPointerSession('new', 7);
+  assert.equal(advancePointerSession(fresh, button('old', 7, 3, 'cancel-all', null, false)).state, fresh);
+  assert.deepEqual(advancePointerSession(fresh, button('new', 7, 0, 'down', 0, false)).actions, [{button: 0, target: 'guest', event: 'down'}]);
+});
+
+test('invalid stamps and invalid matching events do not advance state', () => {
+  const s = createPointerSession('new', 7);
+  for (const sequence of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER+1, '1']) {
+    assert.throws(() => advancePointerSession(s, snapshot('new', 7, sequence, 0)), TypeError);
+  }
+  assert.throws(() => advancePointerSession(s, snapshot('new', 7, 0, 32)), TypeError);
+  assert.throws(() => advancePointerSession(s, button('new', 7, 0, 'down', 5, true)), TypeError);
+  assert.equal(s.lastSequence, -1);
+  assert.deepEqual(advancePointerSession(s, snapshot('new', 7, 0, 0)).actions, []);
+});
