@@ -127,3 +127,46 @@ test('reservation COMMIT failure does not leave an ambiguous claim',()=>{
   assert.deepEqual(rows(db),[consumer,digest,1]);
  }finally{db.close()}
 });
+
+// RAISE(FAIL) preserves earlier changes in the failing SQL statement. Only
+// transaction rollback can discard the inserted claim or modified receipt.
+for(const phase of ['reserve','receipt','outbox'])test('AFTER trigger FAIL rolls back '+phase,()=>{
+ const db=new DatabaseSync(':memory:');
+ const event={id:'a',tenant:'t1',kind:'move',revision:1};
+ const other={id:'b',tenant:'t2',kind:'move',revision:2};
+ const verify=()=>true,consumer='worker',digest='a'.repeat(64);
+ const snapshot=()=>['outbox','delivery_receipts','witness'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ try{
+  db.exec('CREATE TABLE outbox(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,kind TEXT NOT NULL,revision INTEGER NOT NULL UNIQUE,delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.exec("CREATE TABLE witness(id TEXT PRIMARY KEY); INSERT INTO outbox VALUES ('a','t1','move',1,0),('b','t2','move',2,0)");
+  assert.deepEqual(reserveDelivery(db,verify,other,'other'),{ok:true,state:'reserved'});
+  if(phase!=='reserve')assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  const before=snapshot();
+  const clause=phase==='reserve'?'INSERT ON delivery_receipts':phase==='receipt'?'UPDATE OF receipt_digest ON delivery_receipts':'UPDATE OF delivered ON outbox';
+  db.exec(`CREATE TRIGGER fail_after AFTER ${clause} WHEN NEW.id='a' BEGIN
+    INSERT INTO witness VALUES('a'); SELECT RAISE(FAIL,'injected_after_write'); END`);
+  // The same trigger under a caller-owned transaction demonstrates that FAIL
+  // leaves both its witness and the changed row visible until rollback.
+  db.exec('BEGIN IMMEDIATE');
+  const sql=phase==='reserve'?"INSERT INTO delivery_receipts(id,consumer) VALUES('a','worker')":phase==='receipt'?`UPDATE delivery_receipts SET receipt_digest='${digest}' WHERE id='a'`:"UPDATE outbox SET delivered=1 WHERE id='a'";
+  assert.throws(()=>db.exec(sql),/injected_after_write/);
+  assert.equal(db.prepare('SELECT count(*) n FROM witness').get().n,1);
+  assert.notDeepEqual(snapshot()[phase==='outbox'?0:1],before[phase==='outbox'?0:1]);
+  db.exec('ROLLBACK');
+  assert.deepEqual(snapshot(),before);
+  const attempt=()=>phase==='reserve'?reserveDelivery(db,verify,event,consumer):finishDelivery(db,verify,event,consumer,digest);
+  assert.throws(attempt,/injected_after_write/);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),before);
+  db.exec('DROP TRIGGER fail_after');
+  if(phase==='reserve')assert.deepEqual(attempt(),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const completed=snapshot();
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),completed);
+  assert.deepEqual(completed[0][1],before[0][1]);
+  assert.deepEqual(completed[1][1],before[1][before[1].length-1]);
+  assert.deepEqual(completed[2],[]);
+ }finally{db.close()}
+});
