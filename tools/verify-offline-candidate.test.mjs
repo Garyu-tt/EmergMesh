@@ -303,3 +303,33 @@ syncBuiltinESMExports();
  const restored=run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.equal(readFileSync(trace,'utf8'),'open\n');
 });
+
+test('refuses archive mutation after the real embedded commit probe and allows a fresh retry',t=>{
+ const f=fixture(t),manifest=readFileSync(f.manifest);
+ const preload=join(f.dir,'mutate-after-git.mjs');
+ writeFileSync(preload,`import cp from 'node:child_process';
+import {readFileSync,writeFileSync,utimesSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const run=cp.execFileSync;
+cp.execFileSync=(file,args,options)=>{
+ const result=run(file,args,options);
+ if(file==='git'&&args[0]==='get-tar-commit-id'){
+  const path=process.env.EM_TEST_ARCHIVE,original=readFileSync(path);
+  if(process.env.EM_TEST_MUTATION==='grow')writeFileSync(path,Buffer.concat([original,Buffer.from([1])]));
+  else{original[original.length-1]^=1;writeFileSync(path,original);utimesSync(path,1,1);}
+ }
+ return result;
+};
+syncBuiltinESMExports();
+`);
+ for(const mode of ['grow','same-size']){
+  const changed=mode==='grow'?Buffer.concat([f.bytes,Buffer.from([1])]):Buffer.from(f.bytes);
+  if(mode==='same-size')changed[changed.length-1]^=1;
+  f.refuse(f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_TEST_ARCHIVE:f.archive,EM_TEST_MUTATION:mode}}),/archive changed/);
+  assert.deepEqual(readFileSync(f.archive),changed);
+  assert.deepEqual(readFileSync(f.manifest),manifest);
+  writeFileSync(f.archive,f.bytes);
+  const retry=f.run();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ }
+});
