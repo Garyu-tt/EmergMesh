@@ -545,3 +545,38 @@ test('cyclic gate symlinks fail before any child executes and permit repair',{sk
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('gate symlinks to directories are refused before launch and allow repair',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync,unlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh directory link '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const target=join(root,'directory'), link=join(root,'linked.test.mjs'), good=join(root,'good.test.mjs');
+ const marker=join(root,'executed'), unexpected=join(root,'unexpected');
+ mkdirSync(target);
+ writeFileSync(join(target,'index.js'),`require('node:fs').writeFileSync(${JSON.stringify(unexpected)},'ran');`);
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ symlinkSync('directory',link);
+ for(const args of [[link],['--test',good,link],['--test',link,good]]){
+  const result=spawnGate(args,'pipe',10_000);
+  assert.equal(result.status,null);
+  assert.match(result.error?.message??'',/Not a regular (gate|test) file:/);
+  assert.equal(existsSync(marker),false);
+  assert.equal(existsSync(unexpected),false);
+ }
+ unlinkSync(link);
+ const repaired=join(root,'repaired.test.mjs');
+ writeFileSync(repaired,'// repaired gate\n');
+ symlinkSync('repaired.test.mjs',link);
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,link],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+  assert.equal(existsSync(unexpected),false);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
