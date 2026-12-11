@@ -616,3 +616,26 @@ test('runner rejects signed-zero exit statuses and emits canonical zero elapsed 
   assert.ok(report.stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
  }
 });
+
+test('stage diagnostic size is bounded before escaping without splitting Unicode pairs',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal']){
+  for(const [detail,escaped,truncated] of [
+   ['x'.repeat(4096),'x'.repeat(4096),false],
+   ['x'.repeat(4097),'x'.repeat(4096),true],
+   ['\n'.repeat(100000),'\\u000a'.repeat(4096),true],
+   ['x'.repeat(4095)+'😀TAIL','x'.repeat(4095),true],
+   ['x'.repeat(4094)+'😀TAIL','x'.repeat(4094)+'😀',true],
+   ['x'.repeat(4095)+'\ud800TAIL','x'.repeat(4095)+'\\ud800',true],
+   ['x'.repeat(4095)+'\\TAIL','x'.repeat(4095)+'\\\\',true],
+  ]){
+   const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),kind==='timeout'?{code:'ETIMEDOUT'}:{})};
+   let calls=0;const reports=[],errors=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.equal(errors.length,1);
+   assert.ok(errors[0].endsWith('('+escaped+')'+(truncated?' [diagnostic truncated]':'')));
+   assert.ok(errors[0].length<=4096*6+128);
+  }
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
