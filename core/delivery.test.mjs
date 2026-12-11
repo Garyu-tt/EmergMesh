@@ -170,3 +170,57 @@ test('delivery verifies only exact events and their durable claimant',t=>{
   assert.equal(secondBefore.receipts[0].receipt_digest,null);
  }
 });
+
+test('outbox write failure rolls back an already updated receipt',t=>{
+ const db=fixture(t),consumer='worker';
+ const other={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>structuredClone({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const before=snapshot();
+ db.exec(`CREATE TRIGGER refuse_outbox_update BEFORE UPDATE OF delivered ON outbox
+  WHEN NEW.id='first' AND NEW.delivered=1
+   AND (SELECT receipt_digest FROM delivery_receipts WHERE id=NEW.id) IS NOT NULL
+  BEGIN SELECT RAISE(ABORT,'synthetic outbox write failure'); END`);
+ let calls=0;
+ assert.throws(()=>finishDelivery(db,e=>{calls++;assert.equal(e.digest,digest);return true},event,consumer,digest),/synthetic outbox write failure/);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ db.exec('DROP TRIGGER refuse_outbox_update');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const expected=structuredClone(before);
+ expected.receipts.find(row=>row.id===event.id).receipt_digest=digest;
+ expected.outbox.find(row=>row.id===event.id).delivered=1;
+ assert.deepEqual(snapshot(),expected);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),expected);
+});
+
+// The first completion write can roll back the whole transaction too.
+test('automatic receipt rollback preserves an existing second-tenant claim',t=>{
+ const db=fixture(t),consumer='worker';
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const before=snapshot();
+ db.exec(`CREATE TEMP TRIGGER refuse_receipt BEFORE UPDATE OF receipt_digest ON delivery_receipts WHEN OLD.id='first' BEGIN
+  UPDATE delivery_receipts SET consumer='unexpected' WHERE id='second';
+  SELECT RAISE(ROLLBACK,'receipt refused'); END`);
+ let calls=0;
+ const check=()=>{calls++;return true};
+ assert.throws(()=>finishDelivery(db,check,event,consumer,digest),/receipt refused/);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ db.exec('BEGIN IMMEDIATE; ROLLBACK');
+ db.exec('DROP TRIGGER refuse_receipt');
+ assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+ const complete=snapshot();
+ assert.deepEqual(complete.receipts[1],before.receipts[1]);
+ assert.deepEqual(complete.outbox[1],before.outbox[1]);
+ assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+ assert.equal(calls,3);
+ assert.deepEqual(snapshot(),complete);
+ assert.deepEqual(finishDelivery(db,verify,second,'other','b'.repeat(64)),{ok:true,replayed:false});
+});
