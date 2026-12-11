@@ -396,3 +396,48 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
+ for(const glyph of ['é','€','😀'])for(const size of [65535,65536,65537]){
+  const width=Buffer.byteLength(glyph);
+  const count=Math.floor((size-2)/width);
+  const json=JSON.stringify(glyph.repeat(count)+'a'.repeat(size-2-count*width));
+  assert.equal(Buffer.byteLength(json),size);
+  assert.ok(json.length<65536);
+  assert.deepEqual(checkSessionReceipt(json),{
+   consistent:false,allRowsReportedPass:false,
+   errors:[size>65536?'invalid receipt input':'invalid receipt fields']
+  },`${width} bytes per glyph, ${size} bytes total`);
+ }
+});
+
+test('null candidate guard holds at the exact receipt budget in both SIP scopes',()=>{
+ for(const required of [false,true]){
+  const r=make();
+  r.environment='e'.repeat(128);
+  r.candidate='0'.repeat(40);
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0]}]};
+  const rows=[...Object.values(r.rows),...(required?[r.sip]:[])];
+  for(const row of rows){
+   const item={...row.evidence[0],environment:r.environment,candidate:r.candidate,ref:'r'};
+   row.evidence=Array.from({length:32},()=>({...item}));
+  }
+  const evidence=rows.flatMap(row=>row.evidence);
+  let budget=65536-JSON.stringify(r).length;
+  assert.ok(budget>=0);
+  for(const item of evidence){
+   const n=Math.min(budget,126);
+   item.ref+='x'.repeat(n);budget-=n;
+  }
+  assert.equal(budget,0);
+  assert.equal(JSON.stringify(r).length,65536);
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['recorded outcomes require a non-placeholder candidate']});
+  r.candidate='a'.repeat(40);
+  for(const item of evidence)item.candidate=r.candidate;
+  assert.equal(JSON.stringify(r).length,65536);
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  evidence.at(-1).ref+='x';
+  assert.equal(JSON.stringify(r).length,65537);
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']});
+ }
+});
