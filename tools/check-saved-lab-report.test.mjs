@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -196,5 +196,57 @@ test('CLI refuses POSIX replacement FIFO or symlink at open and permits fresh re
    assert.equal(retry.status,0,retry.stderr);
    assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
   }
+ }
+});
+
+test('CLI refuses byte-identical evidence replaced via parent directory during read',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-post-read-path-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const preload=join(dir,'preload.mjs');
+ writeFileSync(preload,`import fs from 'node:fs';
+ import assert from 'node:assert/strict';
+ import {dirname,basename,join} from 'node:path';
+ import {syncBuiltinESMExports} from 'node:module';
+ const open=fs.openSync,read=fs.readSync,path=process.env.EM_TEST_PATH;
+ let target=-1,armed=true;
+ fs.openSync=function(p,...args){const fd=open.call(this,p,...args);if(armed&&p===path)target=fd;return fd};
+ fs.readSync=function(fd,...args){
+  const n=read.call(this,fd,...args);
+  if(armed&&fd===target&&n>0){
+   armed=false;
+   const parent=dirname(path),moved=parent+'-old';
+   const before=fs.fstatSync(fd);
+   fs.renameSync(parent,moved);fs.mkdirSync(parent);
+   fs.writeFileSync(path,fs.readFileSync(join(moved,basename(path))));
+   const after=fs.fstatSync(fd);
+   const identity=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs];
+   assert.deepEqual(identity(after),identity(before),'open descriptor must be unchanged');
+   assert.notEqual(fs.lstatSync(path).ino,before.ino,'replacement must have a different inode');
+  }
+  return n;
+ };
+ syncBuiltinESMExports();
+ `);
+ const valid=JSON.stringify(record())+'\n';
+ for(const kind of ['report','status']){
+  const root=join(dir,kind);
+  // Each input has a separate parent so moving one cannot move the other.
+  const file=join(root,'report','evidence'),side=join(root,'status','evidence');
+  mkdirSync(join(root,'report'),{recursive:true});
+  mkdirSync(join(root,'status'),{recursive:true});
+  writeFileSync(file,valid);writeFileSync(side,'0\n');
+  const target=kind==='report'?file:side,bytes=kind==='report'?valid:'0\n';
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+   encoding:'utf8',timeout:5000,env:{...process.env,EM_TEST_PATH:target}
+  });
+  assert.equal(result.error,undefined);
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/incompletely read/);
+  assert.equal(readFileSync(target,'utf8'),bytes);
+  assert.equal(readFileSync(join(root,kind+'-old','evidence'),'utf8'),bytes);
+  const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',timeout:5000});
+  assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
