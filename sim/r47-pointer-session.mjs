@@ -26,3 +26,15 @@ export function advancePointerSession(state, event) {
   return {state: Object.freeze({...state, lastSequence: event.sequence,
     closed: event.kind === 'cancel-all', owners: Object.freeze(result.owners)}), actions: result.actions};
 }
+
+// Trusted adapter lifecycle operation, not a queued pointer event. Require the
+// intended incarnation and pointer even if the sequence is exhausted. Consume
+// the returned actions before disconnecting; never call with an obsolete state.
+export function closePointerSession(state, token, pointerId) {
+  if (typeof token !== 'string' || token.length === 0 || !Number.isSafeInteger(pointerId)) {
+    throw new TypeError('invalid pointer session');
+  }
+  if (state.closed || token !== state.token || pointerId !== state.pointerId) return {state, actions: []};
+  const result = routeButtons(state.owners, 'cancel-all', null, false);
+  return {state: Object.freeze({...state, closed: true, owners: Object.freeze(result.owners)}), actions: result.actions};
+}
