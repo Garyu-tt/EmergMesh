@@ -257,3 +257,42 @@ test('CLI refuses incomplete extraction missing either R19 receipt suite',t=>{
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('explicit test path preflight refuses a directory before launching any sibling',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-gate-directory-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools');
+ mkdirSync(tools);
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),join(tools,'run-lab-checks.mjs'));
+ const first='tools/first.test.mjs', second='tools/second.test.mjs';
+ const file=join(root,second);
+ writeFileSync(join(root,first),'console.log("first gate marker");\n');
+ mkdirSync(file);
+ writeFileSync(join(file,'nested.test.mjs'),'console.log("nested gate marker");\n');
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const probe=`import {spawnGate} from './tools/run-lab-checks.mjs';
+ const r=spawnGate(['--test',...process.argv.slice(1)],'pipe',10000);
+ console.log(JSON.stringify({status:r.status,error:r.error?.message,stdout:r.stdout?.toString()}));`;
+ const run=(paths)=>{
+  const child=spawnSync(process.execPath,['--input-type=module','-e',probe,...paths],{cwd:root,env,encoding:'utf8',timeout:15000});
+  assert.ifError(child.error);
+  assert.equal(child.status,0,child.stderr);
+  return JSON.parse(child.stdout);
+ };
+ for(const paths of [[first,second],[second,first]]){
+  const result=run(paths);
+  assert.equal(result.status,null);
+  assert.equal(result.error,'Not a regular test file: '+second);
+  assert.equal(result.stdout,undefined);
+ }
+ rmSync(file,{recursive:true});
+ writeFileSync(file,'console.log("second gate marker");\n');
+ for(const paths of [[first,second],[second,first]]){
+  const result=run(paths);
+  assert.equal(result.status,0);
+  assert.equal(result.error,undefined);
+  assert.match(result.stdout,/first gate marker/);
+  assert.match(result.stdout,/second gate marker/);
+ }
+});
