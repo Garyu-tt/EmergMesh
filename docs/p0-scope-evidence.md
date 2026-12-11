@@ -19,7 +19,7 @@ Record each row as **PASS**, **FAIL**, **NOT RUN**, or **OUT OF SCOPE** for the 
 
 | Pilot dependency | Evidence needed before use |
 | --- | --- |
-| Standalone node and native independent access | Authorized disposable deployment; successful setup, maintenance and access independently of the workspace path |
+| Standalone node and native independent access | Authorized disposable deployment; successful setup, maintenance and access independently of the workspace path; all applicable [native inventory rehearsal](p0-native-inventory-rehearsal.md) gates I1–I6 (including I5a and I5b separately), with independent evidence and no inherited PASS |
 | Real authentication and network boundary | Explicitly authorized identity and network configuration; observed scope, revocation and isolation with approved lab identities |
 | One human workspace and remote desktop | Provision, connect, freeze/thaw where in scope, disconnect and recover an actual lab session; record the client/platform and any limits |
 | Microphone and SIP | Authorized end-to-end lab checks within the applicable network and permissions, with observed audio and call results recorded separately |
@@ -27,3 +27,26 @@ Record each row as **PASS**, **FAIL**, **NOT RUN**, or **OUT OF SCOPE** for the 
 | Owner and operator approval | Supported scope, licensing and inventory confirmed; independent operator sign-off and explicit owner disposition |
 
 If a dependency is **FAIL** or **NOT RUN**, the pilot that depends on it is **NO-GO**. Keep the offline result separate and record the missing evidence and the next decision or test that would resolve it. Never infer pilot approval from a green CI run, a checksum, a mock, or this checklist.
+
+## Pilot disposition record (operator handoff, not deployment permission)
+
+Use one record per proposed pilot and exact candidate. Keep this record with the [lab acceptance record](offline-lab-acceptance-record.md); do not place live identifiers, credentials or sensitive evidence in Git.
+
+| Field | Required entry |
+| --- | --- |
+| Candidate identity | Full Git SHA, verified artifact digest and actual runtime versions; link to the exact candidate's offline evidence |
+| Authorized scope | Disposable lab environment reference, approved test window and permitted dependencies; explicit exclusions and their owner decisions |
+| Dependency disposition | Each pilot dependency above has its own status, verifier, timestamp, evidence reference and residual limits; no inherited PASS from another build or environment |
+| Recovery and stop conditions | Named operator responsible for stopping; independent native access, verified rollback/restore reference, unresolved safety or isolation defects |
+| Independent acceptance | Operator/reviewer identity, reviewed candidate and scope, date, evidence references, and any unresolved findings; author self-review is not independent acceptance |
+| Owner decision | Explicit dated GO or NO-GO for the same candidate and scope; record the decision reference, not a presumed approval |
+| Final disposition | NO-GO by default until all applicable dependencies and independent acceptance are PASS and owner GO is recorded |
+
+Decision rules:
+
+- An absent, stale, conflicting or unverifiable item is NOT RUN or FAIL as appropriate; either blocks the dependent pilot. OUT OF SCOPE is permissible only with an explicit owner decision and a demonstrated absence of dependency. It cannot waive security, isolation or recovery needed by the actual scope.
+- A later candidate, changed environment, expanded permissions or changed dependency invalidates the affected evidence and the previous GO. Re-evaluate the affected rows and obtain a new disposition before use.
+- A GO records readiness only for the named scope. It does not itself authorize a deployment or a live operation. Follow the separate owner authorization and native recovery requirements in the [delivery plan](delivery-plan-2026-12-09.md) and [engineering standard](engineering-standard.md).
+- If NO-GO, record the first blocking prerequisite, responsible owner/operator and the next bounded test or decision. Do not execute that test against live infrastructure without explicit authorization.
+
+No pilot disposition is asserted by this template.
