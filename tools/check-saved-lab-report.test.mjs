@@ -186,3 +186,32 @@ test('POSIX refuses FIFO and symlink substitution at open for both saved inputs'
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+test('CLI closes evidence descriptor on initial fstat refusal before any read',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-initial-stat-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ writeFileSync(hook,`const fs=require('node:fs');
+ const {openSync:open,fstatSync:stat,readSync:read,closeSync:close}=fs;
+ let target=-1,opens=0,stats=0,reads=0,closes=0;
+ fs.openSync=function(path,...args){const fd=open(path,...args);if(path===process.env.EM_TEST_PATH){target=fd;opens++}return fd};
+ fs.fstatSync=function(fd,...args){const value=stat(fd,...args);if(fd!==target)return value;
+  if(++stats===1){if(process.env.EM_TEST_MODE==='throw')throw Error('injected initial fstat failure');value.mtimeMs+=1000}return value};
+ fs.readSync=function(fd,...args){if(fd===target)reads++;return read(fd,...args)};
+ fs.closeSync=function(fd){close(fd);if(fd===target){closes++;target=-1}};
+ process.on('exit',()=>{if(opens!==1||stats!==1||reads!==0||closes!==1||target!==-1){console.error('initial stat lifecycle mismatch',opens,stats,reads,closes);process.exitCode=97}});
+ require('node:module').syncBuiltinESMExports();`);
+ for(const target of [file,side])for(const mode of ['throw','metadata']){
+  const result=spawnSync(process.execPath,['--require',hook,cli,file,side],{
+   encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_TEST_PATH:target,EM_TEST_MODE:mode}
+  });
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,mode==='throw'?/injected initial fstat failure/:/changed before reading/);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
