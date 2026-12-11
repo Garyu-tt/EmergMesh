@@ -408,3 +408,39 @@ test('nested failure diagnostics and thrown proxies cannot execute hooks or supp
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('consolidated adapter refuses falsy non-null failure markers',()=>{
+ for(let index=0;index<7;index++)for(const key of ['error','signal'])for(const value of [false,0,-0,0n,NaN,''])for(const status of [0,null]){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status,[key]:value}:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,key==='error'?'launch':'signal');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ for(const result of [{status:0},{status:0,error:null,signal:null},{status:0,error:undefined,signal:undefined}]){
+  assert.equal(runAcceptance({runStage:()=>result,log:()=>{},error:()=>{}}),0);
+ }
+});
+
+test('stage normalization never invokes inherited result field accessors',()=>{
+ for(const key of ['status','error','signal'])for(const [value,wanted,kind] of [
+  [{status:0},0,undefined],[{status:7},7,'exit'],[{},1,'launch'],[{status:null,signal:'SIGTERM'},1,'signal']
+ ]){
+  let hooks=0,calls=0,report,result;
+  const previous=Object.getOwnPropertyDescriptor(Object.prototype,key);
+  try{
+   Object.defineProperty(Object.prototype,key,{configurable:true,
+    get(){hooks++;throw Error('inherited stage getter')},
+    set(){hooks++;throw Error('inherited stage setter')}
+   });
+   result=runAcceptance({runStage:()=>{calls++;return value},log:()=>{},error:()=>{},report:r=>{report=r}});
+  }finally{
+   if(previous)Object.defineProperty(Object.prototype,key,previous);
+   else delete Object.prototype[key];
+  }
+  assert.equal(hooks,0);assert.equal(result,wanted);assert.equal(calls,wanted===0?7:1);
+  assert.equal(report.exitCode,wanted);assert.equal(report.stages[0].failureKind,kind);
+  assert.deepEqual(report.stages.map(s=>s.status),wanted===0?Array(7).fill('pass'):['fail',...Array(6).fill('not_run')]);
+ }
+});
