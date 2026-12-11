@@ -166,7 +166,9 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   // Only primitive true is authoritative; do not assimilate arbitrary thenables.
   let resultReads=0;
   const thenable={get then(){resultReads++;throw Error('unexpected then access')}};
-  const nonBoolean=[1,'true',{},new Boolean(true),thenable,Promise.resolve(true)];
+  const hostile=new Proxy({}, {get(){resultReads++;throw Error('unexpected proxy get')},getPrototypeOf(){resultReads++;throw Error('unexpected proxy prototype')},ownKeys(){resultReads++;throw Error('unexpected proxy keys')}});
+  const revoked=Proxy.revocable({},{});revoked.revoke();
+  const nonBoolean=[1,'true',{},new Boolean(true),thenable,Promise.resolve(true),undefined,null,0,-0,NaN,0n,'',Symbol('verification'),hostile,revoked.proxy];
   const beforeNonBoolean=calls;
   for(const candidate of [event,second])for(const value of nonBoolean){
    check(()=>assert.deepEqual(finishDelivery(reader,evidence=>{
