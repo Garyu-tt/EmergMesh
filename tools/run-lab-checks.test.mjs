@@ -616,3 +616,19 @@ test('runner rejects signed-zero exit statuses and emits canonical zero elapsed 
   assert.ok(report.stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
  }
 });
+
+test('every stage publishes canonical rounded duration at half-millisecond boundaries',()=>{
+ const intervals=[[0,-0,0],[-0,-0,0],[0,0.49,0],[0,0.5,1],[0,1.49,1],[0,1.5,2]];
+ for(let index=0;index<7;index++)for(const [start,end,expected] of intervals){
+  const ticks=[...Array(index*2).fill(0),start,end,...Array((6-index)*2).fill(2)];
+  const reports=[],errors=[];let calls=0;
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>{calls++;return {status:0}},
+   log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),0);
+  assert.equal(calls,7);assert.equal(ticks.length,0);assert.deepEqual(errors,[]);
+  assert.equal(reports.length,1);
+  const report=reports[0];
+  assert.deepEqual(report.stages.map(s=>s.durationMs),Array.from({length:7},(_,i)=>i===index?expected:0));
+  assert.ok(report.stages.every(s=>s.status==='pass'));
+  assert.deepEqual(JSON.parse(JSON.stringify(report)),report);
+ }
+});
