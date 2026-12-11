@@ -315,3 +315,23 @@ test('CLI missing test files in earlier gates leave all later gates not run',t=>
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('CLI refuses missing non-receipt candidate evidence suites',t=>{
+ const paths=['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs',
+  'tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs',
+  'tools/check-saved-lab-report.test.mjs'];
+ for(const omitPath of paths){
+  const result=cliFixture(t,{omitPath})('--report');
+  assert.equal(result.status,1,omitPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail'],omitPath);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'launch');
+  assert.match(result.stderr,/FAILED: candidate evidence .*ENOENT/);
+  assert.ok(result.stderr.includes(omitPath.split('/').at(-1)),omitPath);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
