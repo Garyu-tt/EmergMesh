@@ -436,3 +436,69 @@ test('all six gates share one observation namespace at full evidence capacity',(
  assert.deepEqual(check(r),pass);
  assert.deepEqual(checkSessionReceipt(original),pass);
 });
+
+test('all combinations of recorded and unrun gates preserve receipt outcome and placeholder rules',()=>{
+ const statuses=['PASS','FAIL','NOT RUN'];
+ for(const required of [false,true]){
+  const names=required?rowNames:rowNames.slice(0,-1);
+  for(let code=0;code<3**names.length;code++){
+   const [r]=receiptWithRow(required?'SIP':'F');
+   let digits=code;
+   const selected=names.map(()=>{const status=statuses[digits%3];digits=Math.floor(digits/3);return status;});
+   for(const [index,name] of names.entries()){
+    const row=name==='SIP'?r.sip:r.rows[name];
+    row.status=selected[index];
+    if(row.status!=='PASS')row.evidence=[];
+   }
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:selected.every(s=>s==='PASS'),errors:[]});
+   r.candidate='0'.repeat(40);
+   for(const name of names)for(const item of (name==='SIP'?r.sip:r.rows[name]).evidence)item.candidate=r.candidate;
+   const untouched=selected.every(s=>s==='NOT RUN');
+   assert.deepEqual(check(r),{consistent:untouched,allRowsReportedPass:false,errors:untouched?[]:['recorded outcomes require a non-placeholder candidate']});
+  }
+ }
+});
+
+test('compact receipt member order is not a hidden schema requirement',()=>{
+ const reverse=o=>Object.fromEntries(Object.entries(o).reverse());
+ for(const required of [false,true]){
+  const [r]=receiptWithRow(required?'SIP':'F');
+  const original=JSON.stringify(r);
+  const reversed=reverse(r);
+  reversed.rows=reverse(r.rows);
+  for(const name of Object.keys(reversed.rows)){
+   const row=reverse(reversed.rows[name]);
+   row.evidence=row.evidence.map(reverse);
+   reversed.rows[name]=row;
+  }
+  reversed.sip=reverse(r.sip);
+  if(required)reversed.sip.evidence=reversed.sip.evidence.map(reverse);
+  assert.notEqual(JSON.stringify(reversed),original);
+  assert.deepEqual(check(reversed),check(r));
+  assert.equal(check(reversed).allRowsReportedPass,true);
+  for(const key of ['0','4294967294','__proto__']){
+   const bad={...reversed,[key]:'unexpected'};
+   assert.deepEqual(check(bad),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt fields']});
+  }
+ }
+});
+
+test('receipt envelope byte cap counts raw Unicode and escaped lone surrogates before field validation',()=>{
+ for(const glyph of ['é','€','😀','\u2028','\ud800','\udfff']){
+  const r=make();
+  r.authorizationRef='';
+  const base=Buffer.byteLength(JSON.stringify(r),'utf8');
+  const width=Buffer.byteLength(JSON.stringify(glyph),'utf8')-2;
+  for(const size of [65535,65536,65537]){
+   const count=Math.floor((size-base)/width);
+   r.authorizationRef=glyph.repeat(count)+'a'.repeat(size-base-count*width);
+   const json=JSON.stringify(r);
+   assert.equal(Buffer.byteLength(json,'utf8'),size);
+   assert.deepEqual(checkSessionReceipt(json),{
+    consistent:false,allRowsReportedPass:false,
+    errors:[size>65536?'invalid receipt input':'invalid authorizationRef']
+   },'serialized glyph width '+width+', size '+size);
+  }
+  assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
