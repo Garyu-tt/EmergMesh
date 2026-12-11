@@ -436,3 +436,29 @@ test('all six gates share one observation namespace at full evidence capacity',(
  assert.deepEqual(check(r),pass);
  assert.deepEqual(checkSessionReceipt(original),pass);
 });
+
+test('rebinding environment, workspace or session requires every observation, including failed rows',()=>{
+ for(const key of ['environment','workspace','session'])for(const required of [false,true]){
+  const r=make();
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const rows=[...Object.entries(r.rows),...(required?[['SIP',r.sip]]:[])];
+  for(const [gate,row] of rows){
+   row.evidence=Array.from({length:3},(_,i)=>({...row.evidence[0],ref:'rebind-'+gate+'-'+i}));
+  }
+  for(const [gate,row] of rows)for(const status of ['PASS','FAIL'])for(let i=0;i<3;i++){
+   const before=r[key],next=before+'-next';
+   const evidence=rows.flatMap(([,x])=>x.evidence);
+   row.status=status;
+   r[key]=next;
+   for(const item of evidence)item[key]=next;
+   row.evidence[i][key]=before;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[gate+': mismatched '+key]});
+   row.evidence[i][key]=next;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+   r[key]=before;
+   for(const item of evidence)item[key]=before;
+   row.status='PASS';
+  }
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
