@@ -133,3 +133,33 @@ test('checks literal module resolution without treating ordinary modules as forb
   }
  }
 });
+
+test('checks literal dependency edges separated by lexical comments',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const code of [
+  "import /* comment */ '../sim/model.mjs';",
+  "import x from /* comment */ '../sim/model.mjs';",
+  "export {x} from // comment\n '../sim/model.mjs';",
+  "import /*a*/ ( /*b*/ '../sim/model.mjs');",
+  "require // a\n( // b\n '../sim/model.mjs');",
+  "import // a\u2028 '../sim/model.mjs';",
+  "import '../sim/model.mjs';"
+ ]){
+  f.source('core/store.mjs',code);
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',code.replace('../sim/model.mjs','./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
+
+test('checks comments within literal module resolution expressions',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const method of ['require/*a*/./*b*/resolve','import/*a*/./*b*/meta/*c*/./*d*/resolve','require//a\n.//b\nresolve','import//a\u2028.meta./*b*/resolve']){
+  for(const spec of ['../sim/model.mjs','../%73im/model.mjs','./helper.test.mjs','../../outside.mjs','./helper.mjs','node:path']){
+   f.source('core/store.mjs',method+"/*c*/(/*d*/'"+spec+"');");
+   const result=f.run();
+   if(spec==='./helper.mjs'||spec==='node:path')assert.equal(result.status,0,result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+});
