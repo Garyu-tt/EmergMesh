@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -179,5 +179,39 @@ test('preflight requires tar round-trip capability and removes scratch data on L
   assert.deepEqual(checks.git,{ok:false,reason:'ENOENT'});
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
+
+test('tar probe refuses nonregular and wrong-length output without losing caller data',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-output-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),tools=join(root,'tools');
+ for(const dir of [bin,scratch,tools])mkdirSync(dir);
+ const script=join(tools,'check-lab-prerequisites.mjs'),marker=join(root,'caller.bin');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ const expected=Buffer.from([0,1,10,13,127,128,255]);
+ writeFileSync(marker,expected);
+ const env={...process.env,PATH:bin,TMPDIR:scratch,TAR_OPTIONS:'--invalid-test-option'};
+ for(const [kind,operation] of [
+  ['symlink',`fs.symlinkSync(${JSON.stringify(marker)},out)`],
+  ['directory','fs.mkdirSync(out)'],
+  ['short','fs.writeFileSync(out,fs.readFileSync(args[1]).subarray(0,6))'],
+  ['long','fs.writeFileSync(out,Buffer.concat([fs.readFileSync(args[1]),Buffer.from([0])]))'],
+  ['regular','fs.copyFileSync(args[1],out)']
+ ]){
+  writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconst fs=require('node:fs'),p=require('node:path');\nconst args=process.argv.slice(2);\nif(process.env.TAR_OPTIONS!==undefined)process.exit(20);\nif(args[0]==='--version')console.log('synthetic tar');\nelse if(args[0]==='-cf')fs.copyFileSync(p.join(args[3],args[4]),args[1]);\nelse if(args[0]==='-xf'){const out=p.join(args[3],'fixture.bin');${operation};}\nelse process.exit(21);\n`,{mode:0o700});
+  const result=spawnSync(process.execPath,[script],{cwd:root,env,encoding:'utf8',timeout:15000});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null,kind);
+  assert.equal(result.status,1,kind); // Git is deliberately absent.
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.ok,false,kind);
+  assert.deepEqual(report.checks.tar,kind==='regular'?{ok:true,version:'synthetic tar'}:{ok:false,version:'synthetic tar',reason:'archive-content-mismatch'},kind);
+  assert.equal(report.checks.sqlite.ok,true,kind);
+  assert.equal(report.checks.node.ok,true,kind);
+  assert.deepEqual(report.checks.git,{ok:false,reason:'ENOENT'},kind);
+  assert.deepEqual(readdirSync(scratch),[],kind);
+  assert.deepEqual(readFileSync(marker),expected,kind);
  }
 });
