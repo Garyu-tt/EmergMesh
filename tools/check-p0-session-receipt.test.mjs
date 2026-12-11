@@ -396,3 +396,26 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('observation reference tracking is isolated to each receipt invocation',()=>{
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ for(const name of rowNames){
+  const [first,row]=receiptWithRow(name);
+  row.evidence[0].ref='shared-'+name;
+  assert.deepEqual(check(first),pass,name);
+  const second=structuredClone(first);
+  const rows=[...Object.values(second.rows),...(second.sip.required?[second.sip]:[])];
+  second.session='run-2';
+  for(const r of rows)for(const item of r.evidence){
+   item.session=second.session;
+   item.observedAt=second.end;
+  }
+  assert.deepEqual(check(second),pass,name);
+  const bad=structuredClone(second);
+  const badRow=name==='SIP'?bad.sip:bad.rows[name];
+  badRow.evidence.push({...badRow.evidence[0],observedAt:bad.start});
+  assert.deepEqual(check(bad),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']},name);
+  assert.deepEqual(check(first),pass,name);
+  assert.deepEqual(check(second),pass,name);
+ }
+});
