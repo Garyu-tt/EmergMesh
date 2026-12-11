@@ -396,3 +396,37 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('null candidate outcome diagnosis survives independent malformed receipt rows',()=>{
+ const guard='recorded outcomes require a non-placeholder candidate';
+ for(const name of rowNames)for(const status of ['PASS','FAIL']){
+  const [r]=receiptWithRow('SIP');
+  const candidate='0'.repeat(40);
+  r.candidate=candidate;
+  for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  const row=name==='SIP'?r.sip:r.rows[name];
+  row.status=status;
+  row.evidence=[{ref:'observation',candidate,environment:r.environment,workspace:r.workspace,session:r.session,observedAt:r.start}];
+  const other=name==='F'?'T':'F';
+  for(const malformed of [null,[],false,{status:'NOT RUN'}]){
+   r.rows[other]=malformed;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[other+': invalid row',guard]},name+' '+status);
+   row.status='NOT RUN';row.evidence=[];
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[other+': invalid row']});
+   row.status=status;
+   row.evidence=[{ref:'observation',candidate,environment:r.environment,workspace:r.workspace,session:r.session,observedAt:r.start}];
+  }
+  r.rows[other]={status:'NOT RUN',evidence:[]};
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[guard]});
+  r.candidate='0'.repeat(39)+'1';
+  row.evidence[0].candidate=r.candidate;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+ }
+ // An invalid ordinary gate container must not mask a required SIP outcome.
+ for(const rows of [null,[],false,{}]){
+  const [r]=receiptWithRow('SIP');
+  r.candidate='0'.repeat(40);r.sip.evidence[0].candidate=r.candidate;r.rows=rows;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['required gates must occur exactly once',guard]});
+ }
+});
