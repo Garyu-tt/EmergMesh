@@ -261,3 +261,26 @@ test('reopen clock failure closes a real SQLite handle',async()=>{
   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
  }
 });
+
+test('reopen reports both primary and cleanup failures without retrying close',()=>{
+ const cleanup=Error('cleanup');
+ for(const phase of ['clock','inspection','success']){
+  for(const primary of [Error('primary'),undefined]){
+   let reads=0,inspections=0,closes=0;
+   const store={close(){closes++;throw cleanup;}};
+   const run=()=>withTimedReopen(()=>store,()=>{
+    inspections++;
+    if(phase==='inspection')throw primary;
+    return 17;
+   },()=>{if(++reads===1)return 2;if(phase==='clock')throw primary;return 3;});
+   assert.throws(run,error=>{
+    if(phase==='success')return error===cleanup;
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors,[primary,cleanup]);
+    assert.equal(error.cause,primary);
+    return true;
+   });
+   assert.deepEqual([reads,inspections,closes],[2,phase==='clock'?0:1,1]);
+  }
+ }
+});
