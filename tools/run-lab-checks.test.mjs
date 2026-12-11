@@ -605,3 +605,39 @@ test('missing test file prevents launching any sibling regardless of position',t
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('Unix socket gate paths fail before any sibling launches and permit a regular-file retry',{skip:process.platform==='win32'},async t=>{
+ const {createServer}=await import('node:net');
+ const {statSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emg-sock-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bad=join(root,'s.test.mjs'),good=join(root,'good.test.mjs'),marker=join(root,'ran');
+ const server=createServer();
+ try{
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(bad,resolve);});
+  assert.ok(statSync(bad).isSocket());
+  writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+  for(const args of [[bad],['--test',good,bad],['--test',bad,good]]){
+   const result=spawnGate(args,'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.match(result.error?.message??'',/Not a regular (?:test|gate) file/);
+   assert.equal(existsSync(marker),false);
+   assert.ok(statSync(bad).isSocket());
+  }
+ }finally{
+  if(server.listening)await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+ }
+ rmSync(bad,{force:true});
+ writeFileSync(bad,'// repaired gate\n');
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,bad],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
