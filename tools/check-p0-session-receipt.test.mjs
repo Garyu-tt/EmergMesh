@@ -502,3 +502,29 @@ test('receipt envelope byte cap counts raw Unicode and escaped lone surrogates b
   assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]});
  }
 });
+
+test('duplicate members and equivalent escaped spellings fail closed at every receipt level',()=>{
+ const [r]=receiptWithRow('SIP');
+ const original=JSON.stringify(r);
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ const refusal={consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']};
+ const keys=['schemaVersion','candidate','rows','F','T','M','G','Recovery','sip','required','status','evidence','ref','observedAt','session'];
+ for(const key of keys){
+  const marker=JSON.stringify(key)+':';
+  const index=original.indexOf(marker);
+  assert.ok(index>=0,key);
+  const start=index+marker.length;
+  // A canonical value is not needed: even an earlier conflicting member
+  // followed by the original one must not be silently overwritten.
+  const escaped='"\\u'+key.charCodeAt(0).toString(16).padStart(4,'0')+key.slice(1)+'":';
+  for(const duplicate of [marker,escaped]){
+   const raw=original.slice(0,index)+duplicate+'null,'+original.slice(index);
+   assert.deepEqual(JSON.parse(raw),r,key);
+   assert.deepEqual(checkSessionReceipt(raw),refusal,key);
+  }
+  const alternate=original.slice(0,index)+escaped+original.slice(start);
+  assert.deepEqual(JSON.parse(alternate),r,key);
+  assert.deepEqual(checkSessionReceipt(alternate),refusal,key);
+  assert.deepEqual(checkSessionReceipt(original),pass,key);
+ }
+});
