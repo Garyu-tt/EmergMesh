@@ -25,3 +25,29 @@ Before the drill, independently verify the native source can be recovered and th
 For each ID record PASS, FAIL, NOT RUN or explicitly approved OUT OF SCOPE; retain private immutable evidence references, timestamps, operator and independent witness, candidate build, exact native operation/result, source/target isolation proof and residual risks. Record observed backup point and recovered data point separately from elapsed time; do not claim measured RPO/RTO beyond the exercised scope. A discrepancy between journal and adapter evidence is a reconciliation blocker, not a pass.
 
 D1–D7 are required for the proposed restore-dependent pilot unless the owner explicitly changes scope and no dependency remains. Missing native evidence is NOT RUN; failed negative controls or recovery/cleanup are NO-GO. The [delivery plan](delivery-plan-2026-12-09.md) governs owner disposition; this procedure authorizes neither live migration nor activation. Rollback of this documentation change is a revert; rollback of a future drill is its independently approved native exit plan above.
+
+## Private witness record (blank template)
+
+Copy this section to the approved **private** evidence store for one candidate and one drill. Do not commit completed records, native identifiers, credentials, backup keys or raw private logs to Git. This is a supporting observation record, not a replacement for the P0 session receipt or the owner disposition.
+
+Before any action, capture candidate SHA and native versions; approved scope, operator and independent witness; independent recovery route; rollback owner and maintenance window; admitted capacity; approved RPO/RTO values, measurement boundaries and clock source. Record the source/target identity binding and backup manifest reference privately. Missing approval or precondition means NOT RUN, not PASS.
+
+| Scenario / separate observation | Initial status | Private evidence reference / actual result |
+| --- | --- | --- |
+| D1: backup boundary and markers A/B | NOT RUN | — |
+| D2a: invalid disposable artifact or manifest refusal | NOT RUN | — |
+| D2b: unauthorized principal refusal | NOT RUN | — |
+| D3: independent access, integrity and isolated native restore | NOT RUN | — |
+| D4a: absent native effect evidence remains in reconciliation | NOT RUN | — |
+| D4b: contradictory native effect evidence remains in reconciliation | NOT RUN | — |
+| D4c: known completed effect is not dispatched again | NOT RUN | — |
+| D5a: concurrent activation/network attempt refused | NOT RUN | — |
+| D5b: approved isolated fencing and identity activation evidence | NOT RUN | — |
+| D6: native login, application/data and recovery limits | NOT RUN | — |
+| D7: isolated exit, grant/reservation cleanup and source recovery check | NOT RUN | — |
+
+For every observation, record the actual command/adapter result, time interval, candidate and witness; evidence references must resolve to the corresponding immutable private record. Distinct negative controls need separate results, even if executed in one session. A failure in any required sub-observation makes its parent scenario FAIL; a missing observation keeps that scenario NOT RUN unless a failure is already known. OUT OF SCOPE requires explicit owner approval and no remaining pilot dependency; record that decision separately. Never infer one sub-observation from another.
+
+For D3/D6, record backup consistency point, recovered data point (including marker A/B results), reference incident/cutoff time, recovery start and service-ready time, approved measurement definitions and limits, measured data-loss interval and elapsed recovery time separately. Compare each measured quantity with its own approved limit; do not derive data loss from elapsed restore time or claim zero loss from successful login. If time or data boundaries are unavailable or incomparable, mark the measurement NOT RUN and leave the required scenario unaccepted.
+
+Disposition remains **NOT RUN / NO-GO for a restore-dependent pilot** until required evidence is witnessed and the owner makes a separate decision. If a refusal fails, preserve isolation and record the blocker; do not continue to activation to obtain a green result. Document cleanup or escalation even after an aborted drill.
