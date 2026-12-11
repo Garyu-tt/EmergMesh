@@ -436,3 +436,35 @@ test('all six gates share one observation namespace at full evidence capacity',(
  assert.deepEqual(check(r),pass);
  assert.deepEqual(checkSessionReceipt(original),pass);
 });
+
+test('full-capacity evidence namespace rejects conflicting observations at every forward gate pair',()=>{
+ const [r]=receiptWithRow('SIP');
+ for(const name of rowNames){
+  const row=name==='SIP'?r.sip:r.rows[name];
+  const item=row.evidence[0];
+  row.evidence=Array.from({length:32},(_,i)=>({...item,ref:'matrix-'+name+'-'+i}));
+ }
+ const original=JSON.stringify(r);
+ assert.ok(Buffer.byteLength(original)<65536);
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ assert.deepEqual(checkSessionReceipt(original),pass);
+ for(let i=0;i<rowNames.length;i++)for(let j=i;j<rowNames.length;j++){
+  const firstName=rowNames[i],lastName=rowNames[j];
+  for(const status of ['PASS','FAIL']){
+   const receipt=JSON.parse(original);
+   const row=name=>name==='SIP'?receipt.sip:receipt.rows[name];
+   const first=row(firstName).evidence[0],last=row(lastName).evidence[31];
+   const savedRef=last.ref;
+   row(lastName).status=status;
+   const clean={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+   last.ref=first.ref;
+   assert.deepEqual(check(receipt),clean);
+   last.observedAt=receipt.end;
+   assert.deepEqual(check(receipt),{consistent:false,allRowsReportedPass:false,
+    errors:[lastName+': conflicting observation time for evidence ref']});
+   last.ref=savedRef;
+   assert.deepEqual(check(receipt),clean);
+   assert.deepEqual(checkSessionReceipt(original),pass);
+  }
+ }
+});
