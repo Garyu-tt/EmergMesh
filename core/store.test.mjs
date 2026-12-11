@@ -972,11 +972,19 @@ if(process.argv[2]==='race-child'){
     db.exec(`CREATE TRIGGER command_state_mutation AFTER UPDATE ON control_state
       WHEN NEW.revision=2 BEGIN ${mutation}; END;`);
     try{
-     assert.throws(()=>s.execute(actor,next),/control_state_invariant/);
-     assert.deepEqual(rows(db),before);
-     assert.equal(s.snapshot().revision,1);
-     assert.equal(s.snapshot().state.workspaces.w.active,true);
-     assert.deepEqual(s.pending(),[]);
+     // A failed command must release its writer lock even while the store
+     // stays open. Repeated failure must not leave a nested transaction.
+     for(let attempt=0;attempt<2;attempt++){
+      assert.throws(()=>s.execute(actor,next),/control_state_invariant/);
+      assert.deepEqual(rows(db),before);
+      assert.equal(s.snapshot().revision,1);
+      assert.equal(s.snapshot().state.workspaces.w.active,true);
+      assert.deepEqual(s.pending(),[]);
+      db.exec('BEGIN IMMEDIATE; ROLLBACK');
+      assert.equal(s.execute(actor,req()).replayed,true);
+      assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+      assert.deepEqual(rows(db),before);
+     }
     }finally{db.exec('DROP TRIGGER command_state_mutation')}
    }finally{db.close()}
   }finally{s.close()}
