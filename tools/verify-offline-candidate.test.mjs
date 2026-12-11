@@ -209,3 +209,27 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+test('refuses non-exact manifest scalar types before consulting the archive',t=>{
+ const f=fixture(t),original={...f.m};
+ // Hide the archive to prove malformed manifests fail at the manifest gate.
+ const hidden=f.archive+'.hidden';renameSync(f.archive,hidden);
+ for(const [field,values] of Object.entries({
+  version:[true,'1',null,2],
+  bytes:[true,String(original.bytes),null,0,-1,1.5,Number.MAX_SAFE_INTEGER+1],
+  mode:[null,false,'offline-source-verification'],
+  commit:[null,123],archive:[null,123],sha256:[null,123]
+ })){
+  for(const value of values){
+   Object.assign(f.m,original,{[field]:value});f.save();
+   const before=readFileSync(f.manifest);
+   f.refuse(f.run(),/manifest mismatch/);
+   assert.deepEqual(readFileSync(f.manifest),before);
+   assert.equal(existsSync(f.archive),false);
+  }
+ }
+ assert.deepEqual(readFileSync(hidden),f.bytes);
+ renameSync(hidden,f.archive);Object.assign(f.m,original);f.save();
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
