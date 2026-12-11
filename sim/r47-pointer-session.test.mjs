@@ -84,3 +84,20 @@ test('local teardown is incarnation-bound and does not require a next sequence',
     assert.deepEqual(delayed.actions, []);
   }
 });
+
+test('empty incarnation stamps are malformed even when stale or closed', () => {
+  const initial = createPointerSession('active', 7);
+  const held = advancePointerSession(initial, {token: 'active', pointerId: 7, sequence: 2, kind: 'down', button: 0, overBar: false}).state;
+  const closed = closePointerSession(held, 'active', 7).state;
+  for (const state of [initial, held, closed]) for (const sequence of [0, 2, 3]) {
+    const malformed = {token: '', pointerId: 7, sequence, kind: 'snapshot', mask: 0};
+    assert.throws(() => advancePointerSession(state, malformed), /invalid pointer event stamp/);
+    const foreign = advancePointerSession(state, {...malformed, token: 'foreign'});
+    assert.equal(foreign.state, state);
+    assert.deepEqual(foreign.actions, []);
+  }
+  const retry = advancePointerSession(held, {token: 'active', pointerId: 7, sequence: 3, kind: 'snapshot', mask: 0});
+  assert.deepEqual(retry.actions, [{button: 0, target: 'guest', event: 'up'}]);
+  assert.equal(retry.state.lastSequence, 3);
+  assert.equal(held.lastSequence, 2);
+});
