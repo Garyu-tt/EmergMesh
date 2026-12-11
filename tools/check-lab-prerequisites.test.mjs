@@ -191,3 +191,29 @@ test('real dual-format Git probe preserves caller repositories on Linux',{skip:p
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('real dual-format Git probe ignores malformed external configuration on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-git-config-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const global=join(root,'global.config'),system=join(root,'system.config');
+ const invalid='[broken\n';
+ for(const path of [global,system])writeFileSync(path,invalid);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const run=fixture(t,process.versions.node);
+ for(const pollution of [
+  {GIT_CONFIG_GLOBAL:global,GIT_CONFIG_NOSYSTEM:'1'},
+  {GIT_CONFIG_SYSTEM:system,GIT_CONFIG_NOSYSTEM:'0',GIT_CONFIG_GLOBAL:join(root,'absent')},
+  {GIT_CONFIG_GLOBAL:global,GIT_CONFIG_SYSTEM:system,GIT_CONFIG_NOSYSTEM:'0'}
+ ]){
+  const env={...clean,...pollution,TMPDIR:scratch};
+  // Confirm the poisoned config actually affects a real Git operation.
+  const control=spawnSync('git',['config','--list'],{cwd:root,env,encoding:'utf8',timeout:5000,windowsHide:true});
+  assert.ifError(control.error);assert.equal(control.signal,null);assert.notEqual(control.status,0);
+  assert.match(control.stderr,/bad config|bad configuration/i);
+  const checks=report(run([],env),0);
+  assert.equal(checks.git.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+  for(const path of [global,system])assert.equal(readFileSync(path,'utf8'),invalid);
+ }
+});
