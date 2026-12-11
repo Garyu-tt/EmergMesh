@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 
@@ -256,4 +256,40 @@ test('CLI refuses incomplete extraction missing either R19 receipt suite',t=>{
  const retry=cliFixture(t)('--report');
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('explicit test-file preflight refuses directories before launching any sibling',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh preflight '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const valid=join(root,'valid.test.mjs');
+ const invalid=join(root,'invalid.test.mjs');
+ const marker=join(root,'ran');
+ writeFileSync(valid,`import {writeFileSync} from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)},'ran');\n`);
+ // A plain child prevents inheriting node:test's worker protocol.
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const runner=new URL('./run-lab-checks.mjs',import.meta.url).href;
+ const code=`import {spawnGate} from ${JSON.stringify(runner)};
+const result=spawnGate(['--test',...process.argv.slice(1)],'pipe',10_000);
+console.log(JSON.stringify({status:result.status,error:result.error?.message,stderr:String(result.stderr??'')}));`;
+ const run=paths=>{
+  const child=spawnSync(process.execPath,['--input-type=module','-e',code,...paths],{env,encoding:'utf8',timeout:15_000,windowsHide:true});
+  assert.ifError(child.error);
+  assert.equal(child.status,0,child.stderr);
+  return JSON.parse(child.stdout);
+ };
+ mkdirSync(invalid);
+ for(const paths of [[valid,invalid],[invalid,valid]]){
+  const result=run(paths);
+  assert.equal(result.status,null);
+  assert.match(result.error??'',/Not a regular test file/);
+  assert.ok(result.error.includes(invalid));
+  assert.equal(existsSync(marker),false);
+ }
+ rmSync(invalid,{recursive:true});
+ writeFileSync(invalid,'// valid empty test module\n');
+ const retry=run([valid,invalid]);
+ assert.ifError(retry.error);
+ assert.equal(retry.status,0,String(retry.stderr));
+ assert.equal(existsSync(marker),true);
 });
