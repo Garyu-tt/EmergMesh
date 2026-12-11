@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {runInNewContext} from 'node:vm';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -191,5 +192,79 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   assert.deepEqual(state(reader),final);
  }finally{
   try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
+
+test('delivery requires synchronous true for completion and replay',async t=>{
+ const db=fixture(t),consumer='worker';
+ let thenReads=0;
+ const thenable={get then(){thenReads++;throw Error('unexpected then access')}};
+ const callbacks=[()=>false,()=>1,()=>thenable,()=>Promise.resolve(true),()=>Promise.reject(Error('synthetic verifier rejection'))];
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const callback of callbacks){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,()=>{calls++;return callback()},event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  // Allow rejected promises to reach the unhandled-rejection checkpoint.
+  // node:test fails the test if a rejection escapes the synchronous verifier.
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(thenReads,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+});
+
+test('delivery refuses native promises without reading their shadowed then',async t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ let thenReads=0;
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const reject of [false,true]){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,()=>{
+    calls++;
+    const promise=reject?Promise.reject(Error('synthetic verifier rejection')):Promise.resolve(true);
+    Object.defineProperty(promise,'then',{get(){thenReads++;throw Error('unexpected then access')}});
+    return promise;
+   },event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(thenReads,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+});
+
+test('delivery refuses cross-realm promises without reading their own then property',async t=>{
+ const db=fixture(t),consumer='worker';
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ let reads=0;
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const expression of ['Promise.resolve(true)','Promise.reject(new Error("foreign rejection"))']){
+   for(const shadow of [false,true]){
+    const result=runInNewContext(expression);
+    assert.equal(result instanceof Promise,false);
+    if(shadow)Object.defineProperty(result,'then',{get(){reads++;throw Error('unexpected own then access')}});
+    let calls=0;
+    assert.deepEqual(finishDelivery(db,()=>{calls++;return result},event,consumer,digest),{ok:false,reason:'unverified'});
+    assert.equal(calls,1);
+    assert.deepEqual(snapshot(),before);
+    db.exec('BEGIN IMMEDIATE; ROLLBACK');
+   }
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(reads,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
  }
 });
