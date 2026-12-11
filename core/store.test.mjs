@@ -884,6 +884,45 @@ if(process.argv[2]==='race-child'){
    assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
   }finally{s.close()}
  });
+ test('throwing command envelope getters preserve completed delivery across cold reopen',t=>{
+  const path=fixture(t),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const s=new ControlStore(path,handlers);
+  let before;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{before=rows(db)}finally{db.close()}
+  }finally{s.close()}
+  let policyCalls=0,transitionCalls=0;
+  for(let phase=0;phase<2;phase++){
+   const reopened=new ControlStore(path,{...handlers,authorize:(...a)=>{policyCalls++;return handlers.authorize(...a)},transition:(...a)=>{transitionCalls++;return handlers.transition(...a)}});
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    for(const field of ['id','kind','expectedRevision','args']){
+     let reads=0;
+     const malformed=req();
+     Object.defineProperty(malformed,field,{get(){reads++;throw Error('bad '+field)}});
+     assert.deepEqual(reopened.execute(actor,malformed),{ok:false,reason:field==='args'?'invalid_payload':'invalid'});
+     assert.equal(reads,1);
+     assert.deepEqual(rows(db),before);
+     assert.deepEqual(reopened.pending(),[]);
+    }
+    assert.equal(policyCalls,phase);
+    assert.equal(transitionCalls,0);
+    assert.equal(reopened.execute(actor,req()).replayed,true);
+    assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+    assert.deepEqual(rows(db),before);
+   }finally{db.close();reopened.close()}
+  }
+  const final=use(t,path);
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  assert.equal(final.execute(actor,next).revision,2);
+  assert.equal(final.execute(actor,next).replayed,true);
+  assert.equal(final.snapshot().state.workspaces.w.active,false);
+ });
  test('ID collision and stale revision',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');assert.equal(s.execute(actor,req('new')).reason,'revision_conflict');
  });
@@ -947,6 +986,47 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
+ });
+ // Simulate a successful UPDATE whose final persisted state was altered.
+ for(const [name,mutation] of [
+  ['payload', "UPDATE control_state SET payload='{}' WHERE id=1"],
+  ['revision', 'UPDATE control_state SET revision=OLD.revision WHERE id=1'],
+  ['deleted', 'DELETE FROM control_state WHERE id=1'],
+  ['nul suffix', "UPDATE control_state SET payload=NEW.payload||char(0) WHERE id=1"],
+  ['blob storage', 'UPDATE control_state SET payload=CAST(NEW.payload AS BLOB) WHERE id=1'],
+  ['noncanonical whitespace', "UPDATE control_state SET payload=NEW.payload||' ' WHERE id=1"]
+ ])test('command refuses inconsistent state update: '+name,t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
+  let before;
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   const db=new DatabaseSync(path);
+   try{
+    before=rows(db);
+    db.exec(`CREATE TRIGGER command_state_mutation AFTER UPDATE ON control_state
+      WHEN NEW.revision=2 BEGIN ${mutation}; END;`);
+    try{
+     assert.throws(()=>s.execute(actor,next),/control_state_invariant/);
+     assert.deepEqual(rows(db),before);
+     assert.equal(s.snapshot().revision,1);
+     assert.equal(s.snapshot().state.workspaces.w.active,true);
+     assert.deepEqual(s.pending(),[]);
+    }finally{db.exec('DROP TRIGGER command_state_mutation')}
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),before);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(reopened.execute(actor,next).revision,2);
+  assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.equal(reopened.snapshot().state.workspaces.w.active,false);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
  });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
