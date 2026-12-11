@@ -457,3 +457,35 @@ test('CLI refuses every omitted candidate evidence suite in both modes',t=>{
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('candidate evidence preflight rejects each directory before any sibling executes',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh candidate directory '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const paths=['export-offline-candidate','verify-offline-candidate','candidate-roundtrip',
+  'check-lab-prerequisites','check-saved-lab-report','check-p0-session-receipt',
+  'check-p0-session-receipt-cli'].map(name=>join(root,name+'.test.mjs'));
+ const marker=join(root,'executed');
+ const code=`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`;
+ for(const path of paths)writeFileSync(path,code);
+ for(const path of paths){
+  rmSync(path);
+  mkdirSync(path);
+  const result=spawnGate(['--test',...paths],'pipe',10_000);
+  assert.equal(result.status,null,path);
+  assert.equal(result.error?.message,'Not a regular test file: '+path);
+  assert.equal(existsSync(marker),false,path);
+  rmSync(path,{recursive:true});
+  writeFileSync(path,code);
+ }
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',...paths],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
