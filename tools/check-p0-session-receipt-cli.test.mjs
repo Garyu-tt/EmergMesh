@@ -290,3 +290,18 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
   expect(json,2,true,false);
  }
 });
+
+test('invalid UTF-8 inside an otherwise parseable JSON string is rejected at the byte boundary',()=>{
+ // Replacement decoding would yield valid JSON, so a nonzero exit alone is insufficient.
+ const malformed=[[0x80],[0xc0,0xaf],[0xe0,0x80,0x80],[0xed,0xa0,0x80],
+  [0xf4,0x90,0x80,0x80],[0xf5,0x80,0x80,0x80],[0xc2],[0xe2,0x82],[0xf0,0x9f,0x92]];
+ for(const bytes of malformed){
+  const input=Buffer.concat([Buffer.from('{"x":"'),Buffer.from(bytes),Buffer.from('"}')]);
+  assert.doesNotThrow(()=>JSON.parse(input.toString('utf8')));
+  assert.deepEqual(expect(input,1,false,false).errors,['unreadable, invalid UTF-8 or oversized receipt']);
+ }
+ // Valid UTF-8 at the neighboring scalar boundaries reaches structural validation.
+ for(const glyph of ['\u0080','\u0800','\ud7ff','\ue000','\u{10000}','\u{10ffff}','\ufffd']){
+  assert.deepEqual(expect(JSON.stringify({x:glyph}),1,false,false).errors,['invalid receipt fields']);
+ }
+});
