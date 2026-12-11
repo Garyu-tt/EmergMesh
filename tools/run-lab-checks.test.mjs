@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false,omitPath}={}){
+function cliFixture(t,{fail=false,omitPath,directoryPath}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -150,6 +150,11 @@ function cliFixture(t,{fail=false,omitPath}={}){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    if(path===omitPath)continue;
    const target=join(root,path);
+   if(path===directoryPath){
+    mkdirSync(target,{recursive:true});
+    writeFileSync(join(target,'decoy.test.mjs'),'console.log("directory decoy executed");\n');
+    continue;
+   }
    mkdirSync(dirname(target),{recursive:true});
    const code=path==='tools/check-architecture.mjs'&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
@@ -239,6 +244,30 @@ test('CLI refuses incomplete extraction missing either R19 receipt suite',t=>{
   assert.equal(ordinary.status,1,omitPath);
   assert.match(ordinary.stderr,/FAILED: candidate evidence .*ENOENT/);
   assert.doesNotMatch(ordinary.stdout+ordinary.stderr,/PASS: all/);
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('CLI refuses directories substituted for explicit test files in every test gate',t=>{
+ for(const [directoryPath,index] of [
+  ['tools/check-architecture.test.mjs',1],
+  ['core/store.test.mjs',3],
+  ['tools/check-p0-session-receipt-cli.test.mjs',6]
+ ]){
+  const run=cliFixture(t,{directoryPath});
+  const result=run('--report');
+  assert.equal(result.status,1,directoryPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(report.stages[index].failureKind,'launch');
+  assert.ok(result.stderr.includes('Not a regular test file: '+directoryPath));
+  assert.doesNotMatch(result.stderr,/directory decoy executed|PASS: all/);
+  const ordinary=run();
+  assert.equal(ordinary.status,1,directoryPath);
+  assert.ok(ordinary.stderr.includes('Not a regular test file: '+directoryPath));
+  assert.doesNotMatch(ordinary.stdout+ordinary.stderr,/directory decoy executed|PASS: all/);
  }
  const retry=cliFixture(t)('--report');
  assert.equal(retry.status,0);
