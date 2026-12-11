@@ -545,3 +545,34 @@ test('cyclic gate symlinks fail before any child executes and permit repair',{sk
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('a regular-file gate ancestor prevents sibling execution and permits repair',{skip:process.platform==='win32'},async t=>{
+ const {readFileSync,unlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh obstructed gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const good=join(root,'good.test.mjs'),parent=join(root,'blocked'),bad=join(parent,'gate.test.mjs');
+ const marker=join(root,'executed');
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ writeFileSync(parent,'preserve this file');
+ for(const args of [[bad],['--test',good,bad],['--test',bad,good]]){
+  const result=spawnGate(args,'pipe',10_000);
+  assert.equal(result.status,null);
+  assert.equal(result.error?.code,'ENOTDIR');
+  assert.equal(existsSync(marker),false);
+  assert.equal(readFileSync(parent,'utf8'),'preserve this file');
+ }
+ unlinkSync(parent);
+ mkdirSync(parent);
+ writeFileSync(bad,'// repaired gate\n');
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,bad],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(readFileSync(marker,'utf8'),'ran');
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
