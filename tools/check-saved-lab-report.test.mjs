@@ -198,3 +198,35 @@ test('CLI refuses POSIX replacement FIFO or symlink at open and permits fresh re
   }
  }
 });
+
+test('POSIX CLI isolates final pathname identity from descriptor and timestamp changes',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-final-identity-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),replacement=join(dir,'replacement'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',timeout:5000});
+ for(const target of [file,side]){
+  const good=target===file?valid:'0\n';
+  const bad=target===file?valid.replace('"exitCode":0','"exitCode":7'):'7\n';
+  assert.notEqual(good,bad);assert.equal(Buffer.byteLength(good),Buffer.byteLength(bad));
+  writeFileSync(file,valid);writeFileSync(side,'0\n');
+  const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+  writeFileSync(replacement,bad);
+  // Adapt #205/#251: this reader checks the pathname before the final fstat.
+  // Mask only timestamps, including the old descriptor's rename-induced ctime.
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const lstat=fs.lstatSync,fstat=fs.fstatSync;let checks=0,original,opened,swapped=false;",
+   "const target="+JSON.stringify(target)+",replacement="+JSON.stringify(replacement)+";",
+   "const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino;const mask=(s,o)=>{s.mtimeMs=o.mtimeMs;s.ctimeMs=o.ctimeMs;return s};",
+   "fs.fstatSync=(fd,...args)=>{const s=fstat(fd,...args);if(original&&same(s,original)){if(!swapped)opened=s;else if(opened)return mask(s,opened);}return s};",
+   "fs.lstatSync=(path,...args)=>{if(path!==target)return lstat(path,...args);if(++checks===1){original=lstat(path,...args);return original;}if(checks===2){if(!opened)throw Error('invalid descriptor probe');fs.renameSync(path,path+'.old');fs.renameSync(replacement,path);const s=lstat(path,...args);if(s.size!==original.size||same(s,original))throw Error('invalid identity probe');swapped=true;return mask(s,original);}return lstat(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
+  assert.equal(readFileSync(target,'utf8'),bad);assert.equal(readFileSync(target+'.old','utf8'),good);
+  rmSync(target);writeFileSync(target,good);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ }
+});
