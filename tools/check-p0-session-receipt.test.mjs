@@ -396,3 +396,30 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('null candidate refusal survives independent errors and partial repair without evidence',()=>{
+ for(const gate of rowNames){
+  const r=make();
+  r.candidate='0'.repeat(40);
+  for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  const row=gate==='SIP'?r.sip:r.rows[gate];
+  // FAIL is a recorded outcome even when no evidence was available.
+  row.status='FAIL';
+  r.authorizationRef='';
+  r.reviewer=r.operator;
+  const placeholder='recorded outcomes require a non-placeholder candidate';
+  const expect=errors=>assert.deepEqual(check(r),{consistent:errors.length===0,allRowsReportedPass:false,errors},gate);
+  expect(['invalid authorizationRef','operator and reviewer must differ',placeholder]);
+  r.authorizationRef='synthetic-auth';
+  expect(['operator and reviewer must differ',placeholder]);
+  r.reviewer='reviewer-2';
+  expect([placeholder]);
+  r.candidate='0'.repeat(39)+'1';
+  expect([]);
+  r.candidate='0'.repeat(40);
+  expect([placeholder]);
+  row.status='NOT RUN';
+  expect([]);
+ }
+});
