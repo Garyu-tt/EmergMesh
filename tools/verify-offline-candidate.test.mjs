@@ -247,3 +247,59 @@ syncBuiltinESMExports();
  const retry=f.run();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+test('manifest integer literals must be canonical before numeric rounding',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest,'utf8');
+ const cases=[
+  ['version','1.0000000000000001'],['version','1.0'],['version','1e0'],
+  ['bytes',f.bytes.length+'.00000000000000001'],['bytes',f.bytes.length+'.0'],
+  ['bytes',f.bytes.length+'e0'],
+ ];
+ for(const [key,literal] of cases){
+  const candidate=source.replace('"'+key+'":'+f.m[key],'"'+key+'":'+literal);
+  assert.notEqual(candidate,source);
+  assert.deepEqual(JSON.parse(candidate),f.m,'rounded projection must match the valid manifest');
+  writeFileSync(f.manifest,candidate);
+  f.refuse(f.run(),/invalid manifest integer literal/);
+  assert.equal(readFileSync(f.manifest,'utf8'),candidate);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+ for(const candidate of [source,source.replace('"version"','"\\u0076ersion"')]){
+  writeFileSync(f.manifest,candidate);
+  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  assert.equal(readFileSync(f.manifest,'utf8'),candidate);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
+
+test('noncanonical manifest integers refuse before opening the archive',t=>{
+ const f=fixture(t),source=readFileSync(f.manifest,'utf8');
+ const trace=join(f.dir,'archive-open.log'),preload=join(f.dir,'trace-open.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {appendFileSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const original=fs.open;
+fs.open=function(path,...args){
+ if(path===${JSON.stringify(f.archive)}) appendFileSync(${JSON.stringify(trace)},'open\\n');
+ return original.call(this,path,...args);
+};
+syncBuiltinESMExports();
+`);
+ const run=()=>f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href]});
+ const valid=run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.equal(readFileSync(trace,'utf8'),'open\n');
+ rmSync(trace);
+ for(const [key,literal] of [['version','1.0000000000000001'],['bytes',f.bytes.length+'e0']]){
+  const candidate=source.replace('"'+key+'":'+f.m[key],'"'+key+'":'+literal);
+  assert.notEqual(candidate,source);assert.deepEqual(JSON.parse(candidate),f.m);
+  writeFileSync(f.manifest,candidate);
+  f.refuse(run(),/invalid manifest integer literal/);
+  assert.equal(existsSync(trace),false,'must refuse before any archive open attempt');
+  assert.equal(readFileSync(f.manifest,'utf8'),candidate);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+ writeFileSync(f.manifest,source);
+ const restored=run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
+ assert.equal(readFileSync(trace,'utf8'),'open\n');
+});
