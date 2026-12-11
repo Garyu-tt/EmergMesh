@@ -140,3 +140,42 @@ test('queued cancellation rejects malformed fresh payloads without consuming the
     assert.deepEqual(local.actions, []);
   }
 });
+
+test('final snapshot releases only missing owners and local close releases the remainder', () => {
+  const last = Number.MAX_SAFE_INTEGER;
+  const values = [null, 'bar', 'guest'];
+  const bits = [1, 4, 2, 8, 16];
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [i, owner] of owners.entries()) {
+      if (owner !== null) state = advancePointerSession(state, button('active', 7, i, 'down', i, owner === 'bar')).state;
+    }
+    state = advancePointerSession(state, snapshot('active', 7, last - 1, 31)).state;
+    for (const invalid of [-1, 32, 1.5, '31', null, undefined]) {
+      assert.throws(() => advancePointerSession(state, snapshot('active', 7, last, invalid)), TypeError);
+      assert.equal(state.lastSequence, last - 1);
+      assert.deepEqual(state.owners, owners);
+    }
+    for (let mask = 0; mask < 32; mask++) {
+      const expected = owners.map((owner, i) => mask & bits[i] ? owner : null);
+      const released = advancePointerSession(state, snapshot('active', 7, last, mask));
+      assert.deepEqual(released.state.owners, expected);
+      assert.deepEqual(released.actions, owners.flatMap((target, i) =>
+        target !== null && expected[i] === null ? [{button: i, target, event: 'up'}] : []));
+      assert.equal(released.state.lastSequence, last);
+      assert.equal(released.state.closed, false);
+      const duplicate = advancePointerSession(released.state, snapshot('active', 7, last, 0));
+      assert.equal(duplicate.state, released.state);
+      assert.deepEqual(duplicate.actions, []);
+      const closed = closePointerSession(released.state, 'active', 7);
+      assert.deepEqual(closed.actions, expected.flatMap((target, i) => target === null ? [] : [{button: i, target, event: 'up'}]));
+      assert.deepEqual(closed.state.owners, Array(5).fill(null));
+      assert.equal(closed.state.lastSequence, last);
+      assert.equal(closed.state.closed, true);
+      assert.deepEqual(state.owners, owners);
+      assert.equal(state.lastSequence, last - 1);
+      assert.equal(state.closed, false);
+    }
+  }
+});
