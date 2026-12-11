@@ -1,4 +1,4 @@
-import {closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -26,7 +26,11 @@ export function checkReport(report,expectedNode) {
 function readText(path,limit,ignoreBOM=false) {
  const stat=lstatSync(path);
  if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- const fd=openSync(path,'r');
+ // Reuse #202: avoid following replacement symlinks or blocking on FIFOs.
+ const posix=process.platform!=='win32';
+ if(posix&&(!constants.O_NOFOLLOW||!constants.O_NONBLOCK))throw Error('safe evidence open flags unavailable');
+ const flags=posix?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
+ const fd=openSync(path,flags);
  try {
   const opened=fstatSync(fd);
   const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
