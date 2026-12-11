@@ -354,3 +354,39 @@ test('CLI refuses absent or directory-backed standalone gate scripts',t=>{
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('candidate evidence preflight rejects every missing or directory-backed suite before launch',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh candidate preflight '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const paths=['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs',
+  'tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs',
+  'tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs',
+  'tools/check-p0-session-receipt-cli.test.mjs'].map(path=>join(root,path));
+ const marker=join(root,'executed');
+ const source=`import {appendFileSync} from 'node:fs'; appendFileSync(${JSON.stringify(marker)},'ran\\n');`;
+ for(const path of paths){mkdirSync(dirname(path),{recursive:true});writeFileSync(path,source)}
+ for(const path of paths){
+  rmSync(path);
+  for(const directory of [false,true]){
+   if(directory)mkdirSync(path);
+   const result=spawnGate(['--test',...paths],'pipe',10_000);
+   assert.equal(result.status,null,path);
+   assert.match(result.error?.message??'',directory?/Not a regular test file:/:/ENOENT/,path);
+   assert.equal(existsSync(marker),false,path);
+   if(directory)rmSync(path,{recursive:true});
+  }
+  writeFileSync(path,source);
+ }
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',...paths],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+  assert.match(String(retry.stdout),/# tests 7\b/);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
