@@ -502,3 +502,32 @@ test('receipt envelope byte cap counts raw Unicode and escaped lone surrogates b
   assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]});
  }
 });
+
+test('all evidence must be rebound when environment, workspace or session changes',()=>{
+ for(const key of ['environment','workspace','session']){
+  for(const required of [false,true]){
+   const [r]=receiptWithRow(required?'SIP':'F');
+   const names=required?rowNames:rowNames.slice(0,-1);
+   const entries=names.flatMap(name=>{
+    const row=name==='SIP'?r.sip:r.rows[name];
+    row.evidence=Array.from({length:3},(_,i)=>({...row.evidence[0],ref:'synthetic-'+name+'-'+i}));
+    return row.evidence.map(item=>({name,item}));
+   });
+   const old=r[key];r[key]='new-'+key;
+   const good={consistent:true,allRowsReportedPass:true,errors:[]};
+   const bad=remaining=>({consistent:false,allRowsReportedPass:false,errors:remaining.map(({name})=>name+': mismatched '+key)});
+   assert.deepEqual(check(r),bad(entries));
+   for(let i=0;i<entries.length;i++){
+    entries[i].item[key]=r[key];
+    assert.deepEqual(check(r),i+1===entries.length?good:bad(entries.slice(i+1)));
+   }
+   // No single stale observation may be hidden by other valid observations.
+   for(const entry of entries){
+    entry.item[key]=old;
+    assert.deepEqual(check(r),bad([entry]));
+    entry.item[key]=r[key];
+   }
+   assert.deepEqual(check(r),good);
+  }
+ }
+});
