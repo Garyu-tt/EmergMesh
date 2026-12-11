@@ -545,3 +545,34 @@ test('cyclic gate symlinks fail before any child executes and permit repair',{sk
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('FIFO gate paths fail before any child executes and permit regular-file retry',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh fifo gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const good=join(root,'good.test.mjs'), fifo=join(root,'fifo.test.mjs');
+ const siblingMarker=join(root,'sibling'), repairedMarker=join(root,'repaired');
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(siblingMarker)},'ran');`);
+ const created=spawnSync('mkfifo',[fifo],{encoding:'utf8',timeout:5000});
+ assert.ifError(created.error);
+ assert.equal(created.status,0,created.stderr);
+ for(const args of [[fifo],['--test',good,fifo],['--test',fifo,good]]){
+  const result=spawnGate(args,'pipe',1000);
+  assert.equal(result.status,null);
+  assert.match(result.error?.message??'',/Not a regular (?:test|gate) file:/);
+  assert.equal(existsSync(siblingMarker),false);
+ }
+ rmSync(fifo);
+ writeFileSync(fifo,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(repairedMarker)},'ran');`);
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,fifo],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(siblingMarker),true);
+  assert.equal(existsSync(repairedMarker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
