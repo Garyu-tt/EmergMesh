@@ -230,3 +230,34 @@ test('POSIX CLI isolates final pathname identity from descriptor and timestamp c
   const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  }
 });
+
+test('CLI closes either evidence descriptor when a final metadata check throws',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-final-stat-close-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),marker=join(dir,'closed.txt');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ for(const target of [file,side])for(const method of ['lstat','fstat']){
+  writeFileSync(marker,'');
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const {openSync,readSync,closeSync,lstatSync,fstatSync}=fs;",
+   "const target="+JSON.stringify(target)+",marker="+JSON.stringify(marker)+",method="+JSON.stringify(method)+";",
+   "let fd=-1,paths=0,stats=0,bytes=0,injected=false;",
+   "fs.openSync=(path,...args)=>{const n=openSync(path,...args);if(path===target)fd=n;return n};",
+   "fs.readSync=(n,...args)=>{const count=readSync(n,...args);if(n===fd)bytes+=count;return count};",
+   "function inject(){if(fd<0||!bytes)throw Error('invalid final stat probe');injected=true;throw Error('injected final '+method)}",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&++paths===2&&method==='lstat')inject();return lstatSync(path,...args)};",
+   "fs.fstatSync=(n,...args)=>{if(n===fd&&++stats===2&&method==='fstat')inject();return fstatSync(n,...args)};",
+   "fs.closeSync=(n)=>{closeSync(n);if(n===fd){fd=-1;fs.appendFileSync(marker,injected?'closed after injection\\n':'closed early\\n')}};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,new RegExp('injected final '+method));
+  assert.equal(readFileSync(marker,'utf8'),'closed after injection\n');
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
