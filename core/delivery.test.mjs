@@ -154,3 +154,25 @@ test('falsy thrown verifier values propagate unchanged in both delivery phases',
   assert.deepEqual(structuredClone(snapshot()),expected);
  }
 });
+
+test('nonboolean replay verification cannot disclose receipt digest match',async t=>{
+ const db=fixture(t),consumer='worker',other='b'.repeat(64);
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const before=snapshot();
+ let reads=0;
+ const invalid=[()=>1,()=> 'true',()=>new Boolean(true),()=>({get then(){reads++;throw Error('unexpected then access')}}),()=>Promise.resolve(true),()=>Promise.reject(Error('synthetic rejection'))];
+ for(const attempted of [digest,other])for(const make of invalid){
+  let calls=0;
+  assert.deepEqual(finishDelivery(db,e=>{
+   calls++;assert.deepEqual(e,{...event,consumer,digest:attempted});assert.equal(Object.isFrozen(e),true);return make();
+  },event,consumer,attempted),{ok:false,reason:'unverified'});
+  assert.equal(calls,1);assert.deepEqual(snapshot(),before);assert.equal(db.isTransaction,false);
+ }
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(reads,0);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,other),{ok:false,reason:'receipt_conflict'});
+ assert.deepEqual(snapshot(),before);assert.equal(db.isTransaction,false);
+});
