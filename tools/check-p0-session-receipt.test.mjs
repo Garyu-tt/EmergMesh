@@ -419,3 +419,73 @@ test('observation reference tracking is isolated to each receipt invocation',()=
   assert.deepEqual(check(second),pass,name);
  }
 });
+
+test('calendar timestamps are canonical for interval endpoints and every observation',()=>{
+ const wide=()=>{
+  const [r]=receiptWithRow('SIP');
+  r.start='2000-01-01T00:00:00.000Z';
+  r.end='2101-01-01T00:00:00.000Z';
+  for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt='2026-01-01T00:00:00.000Z';
+  return r;
+ };
+ const invalid=[
+  '2026-02-29T00:00:00.000Z','2100-02-29T00:00:00.000Z',
+  '2024-02-30T00:00:00.000Z','2026-04-31T00:00:00.000Z',
+  '2026-01-01T24:00:00.000Z','2026-01-01T00:00:60.000Z',
+  '2026-01-01T00:00:00Z','2026-01-01T00:00:00.00Z',
+  '2026-01-01T00:00:00.000+00:00','2026-01-01T00:00:00.000z',
+  '2026-01-01 00:00:00.000Z',null,1,true
+ ];
+ for(const value of invalid){
+  for(const endpoint of ['start','end']){
+   const r=wide();r[endpoint]=value;
+   const result=check(r);
+   assert.equal(result.consistent,false,endpoint+': '+String(value));
+   assert.equal(result.allRowsReportedPass,false);
+   assert.ok(result.errors.includes('invalid UTC interval'));
+  }
+  for(const name of rowNames){
+   const r=wide(),row=name==='SIP'?r.sip:r.rows[name];
+   row.evidence[0].observedAt=value;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']});
+  }
+ }
+ for(const value of ['2000-02-29T00:00:00.000Z','2024-02-29T23:59:59.999Z','2100-02-28T23:59:59.999Z','2100-03-01T00:00:00.000Z']){
+  for(const endpoint of ['start','end']){
+   const r=wide();r[endpoint]=value;
+   for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=value;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+  for(const name of rowNames){
+   const r=wide(),row=name==='SIP'?r.sip:r.rows[name];
+   row.evidence[0].observedAt=value;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+});
+
+test('receipt time bounds remain exact across calendar rollovers',()=>{
+ const boundaries=[
+  ['0000-02-28T23:59:59.999Z','0000-02-29T00:00:00.000Z'],
+  ['0099-12-31T23:59:59.999Z','0100-01-01T00:00:00.000Z'],
+  ['1900-02-28T23:59:59.999Z','1900-03-01T00:00:00.000Z'],
+  ['2000-02-29T23:59:59.999Z','2000-03-01T00:00:00.000Z'],
+  ['9998-12-31T23:59:59.999Z','9999-01-01T00:00:00.000Z']
+ ];
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ for(const [start,end] of boundaries)for(const name of rowNames){
+  const [r]=receiptWithRow('SIP');
+  r.start=start;r.end=end;
+  for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=start;
+  const row=name==='SIP'?r.sip:r.rows[name];
+  assert.deepEqual(check(r),pass);
+  row.evidence[0].observedAt=end;
+  assert.deepEqual(check(r),pass);
+  for(const value of [new Date(Date.parse(start)-1).toISOString(),new Date(Date.parse(end)+1).toISOString()]){
+   row.evidence[0].observedAt=value;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']});
+  }
+  row.evidence[0].observedAt=start;
+  assert.deepEqual(check(r),pass);
+ }
+});
