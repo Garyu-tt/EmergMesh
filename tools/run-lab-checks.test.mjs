@@ -315,3 +315,33 @@ test('CLI missing test files in earlier gates leave all later gates not run',t=>
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('every missing candidate evidence file prevents sibling tests from launching',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh candidate omissions '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const names=['export-offline-candidate','verify-offline-candidate','candidate-roundtrip',
+  'check-lab-prerequisites','check-saved-lab-report','check-p0-session-receipt','check-p0-session-receipt-cli'];
+ const paths=names.map(name=>join(root,name+'.test.mjs'));
+ const marker=join(root,'executed');
+ const code=`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`;
+ for(const path of paths)writeFileSync(path,code);
+ for(const missing of paths){
+  rmSync(missing);
+  const result=spawnGate(['--test',...paths],'pipe',10_000);
+  assert.equal(result.status,null,missing);
+  assert.equal(result.error?.code,'ENOENT',missing);
+  assert.equal(existsSync(marker),false,missing);
+  writeFileSync(missing,code);
+ }
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',...paths],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
