@@ -140,3 +140,41 @@ test('queued cancellation rejects malformed fresh payloads without consuming the
     assert.deepEqual(local.actions, []);
   }
 });
+
+test('final snapshot and local close partition all captured owners exactly once', () => {
+  const sequence = Number.MAX_SAFE_INTEGER;
+  const values = [null, 'bar', 'guest'];
+  const bits = [1, 4, 2, 8, 16];
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [button, owner] of owners.entries()) {
+      if (owner !== null) state = advancePointerSession(state, {token: 'active', pointerId: 7, sequence: button, kind: 'down', button, overBar: owner === 'bar'}).state;
+    }
+    const snapshot = {token: 'active', pointerId: 7, sequence, kind: 'snapshot'};
+    for (const mask of [-1, 32, 1.5, NaN, '31', undefined]) {
+      assert.throws(() => advancePointerSession(state, {...snapshot, mask}), TypeError);
+      assert.deepEqual(state.owners, owners);
+      assert.ok(state.lastSequence < sequence && !state.closed);
+    }
+    for (let mask = 0; mask < 32; mask++) {
+      const retained = owners.map((owner, button) => mask & bits[button] ? owner : null);
+      const releases = owners.flatMap((target, button) => target !== null && !(mask & bits[button]) ? [{button, target, event: 'up'}] : []);
+      const reconciled = advancePointerSession(state, {...snapshot, mask});
+      assert.deepEqual(reconciled.actions, releases);
+      assert.deepEqual(reconciled.state.owners, retained);
+      assert.equal(reconciled.state.lastSequence, sequence);
+      assert.equal(reconciled.state.closed, false);
+      const duplicate = advancePointerSession(reconciled.state, {...snapshot, mask: 0});
+      assert.equal(duplicate.state, reconciled.state);
+      assert.deepEqual(duplicate.actions, []);
+      const closed = closePointerSession(reconciled.state, 'active', 7);
+      assert.deepEqual(closed.actions, retained.flatMap((target, button) => target === null ? [] : [{button, target, event: 'up'}]));
+      assert.deepEqual(closed.state.owners, Array(5).fill(null));
+      assert.equal(closed.state.lastSequence, sequence);
+      assert.equal(closed.state.closed, true);
+      assert.deepEqual(state.owners, owners);
+      assert.deepEqual(reconciled.state.owners, retained);
+    }
+  }
+});
