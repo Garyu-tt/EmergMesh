@@ -290,3 +290,44 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
   expect(json,2,true,false);
  }
 });
+
+test('direct and stdin receipt APIs agree on placeholder outcome and recovery',async()=>{
+ const {checkSessionReceipt}=await import('./check-p0-session-receipt.mjs');
+ const verify=(receipt,expected)=>{
+  const json=JSON.stringify(receipt);
+  assert.deepEqual(checkSessionReceipt(json),expected);
+  const p=spawnSync(process.execPath,[cli],{input:json,encoding:'utf8',timeout:5000});
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.stderr,'');
+  assert.equal(p.status,!expected.consistent?1:expected.allRowsReportedPass?0:2);
+  assert.equal(p.stdout,JSON.stringify(expected)+'\n');
+ };
+ const incomplete={consistent:true,allRowsReportedPass:false,errors:[]};
+ const refused={consistent:false,allRowsReportedPass:false,errors:['recorded outcomes require a non-placeholder candidate']};
+ const passed={consistent:true,allRowsReportedPass:true,errors:[]};
+ for(const required of [false,true]){
+  const r=make();
+  const evidence=structuredClone(r.rows.F.evidence[0]);
+  const rows=Object.values(r.rows);
+  if(required){r.sip={required:true,status:'PASS',evidence:[]};rows.push(r.sip);}
+  for(const row of rows){row.status='NOT RUN';row.evidence=[];}
+  for(const row of rows){
+   for(const status of ['PASS','FAIL']){
+    row.status=status;
+    for(const include of status==='PASS'?[true]:[false,true]){
+     r.candidate='0'.repeat(40);
+     row.evidence=include?[{...evidence,candidate:r.candidate}]:[];
+     verify(r,refused);
+     r.candidate='0'.repeat(39)+'1';
+     if(include)row.evidence[0].candidate=r.candidate;
+     verify(r,incomplete);
+    }
+   }
+   row.status='NOT RUN';row.evidence=[];
+   r.candidate='0'.repeat(40);
+   verify(r,incomplete);
+  }
+  r.candidate='0'.repeat(39)+'1';
+  for(const row of rows){row.status='PASS';row.evidence=[{...evidence,candidate:r.candidate}];}
+  verify(r,passed);
+ }
+});
