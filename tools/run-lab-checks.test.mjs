@@ -405,3 +405,30 @@ test('CLI reports a real standalone gate signal and stops subsequent gates',{ski
  assert.equal(retry.status,0);
  assert.deepEqual(JSON.parse(retry.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+
+test('CLI preserves real failure exit status at every gate in both output modes',t=>{
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const [index,args] of gates.entries()){
+  const isTest=args[0]==='--test';
+  const failPath=isTest?args[1]:args[0];
+  const expected=isTest?1:7;
+  const run=cliFixture(t,{fail:true,failPath});
+  const result=run('--report');
+  assert.equal(result.status,expected,failPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(report.stages[index].failureKind,'exit');
+  const ordinary=run();
+  assert.equal(ordinary.status,expected,failPath);
+  for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
+   assert.ok(output.includes('FAILED: '+report.stages[index].name+' (exit '+expected+')'),failPath);
+   assert.doesNotMatch(output,/PASS: all/);
+   for(const stage of report.stages.slice(index+1))assert.equal(output.includes('Checking '+stage.name),false,failPath);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
