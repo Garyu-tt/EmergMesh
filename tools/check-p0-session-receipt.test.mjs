@@ -436,3 +436,23 @@ test('all six gates share one observation namespace at full evidence capacity',(
  assert.deepEqual(check(r),pass);
  assert.deepEqual(checkSessionReceipt(original),pass);
 });
+
+test('receipt envelope byte cap counts raw Unicode and escaped lone surrogates before field validation',()=>{
+ for(const glyph of ['é','€','😀','\u2028','\ud800','\udfff']){
+  const r=make();
+  r.authorizationRef='';
+  const base=Buffer.byteLength(JSON.stringify(r),'utf8');
+  const width=Buffer.byteLength(JSON.stringify(glyph),'utf8')-2;
+  for(const size of [65535,65536,65537]){
+   const count=Math.floor((size-base)/width);
+   r.authorizationRef=glyph.repeat(count)+'a'.repeat(size-base-count*width);
+   const json=JSON.stringify(r);
+   assert.equal(Buffer.byteLength(json,'utf8'),size);
+   assert.deepEqual(checkSessionReceipt(json),{
+    consistent:false,allRowsReportedPass:false,
+    errors:[size>65536?'invalid receipt input':'invalid authorizationRef']
+   },'serialized glyph width '+width+', size '+size);
+  }
+  assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
