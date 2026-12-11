@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createPointerSession, advancePointerSession} from './r47-pointer-session.mjs';
+import {createPointerSession, advancePointerSession, closePointerSession} from './r47-pointer-session.mjs';
 
 const event = (token, pointerId, sequence, kind, fields = {}) => ({token, pointerId, sequence, kind, ...fields});
 const button = (token, pointerId, seq, kind, index, overBar) => event(token, pointerId, seq, kind, {button: index, overBar});
@@ -51,4 +51,36 @@ test('invalid stamps and invalid matching events do not advance state', () => {
   assert.throws(() => advancePointerSession(s, button('new', 7, 0, 'down', 5, true)), TypeError);
   assert.equal(s.lastSequence, -1);
   assert.deepEqual(advancePointerSession(s, snapshot('new', 7, 0, 0)).actions, []);
+});
+
+test('local teardown is incarnation-bound and does not require a next sequence', () => {
+  const owners = [null, 'bar', 'guest'];
+  for (let mask = 0; mask < 243; mask++) {
+    const expected = Array.from({length: 5}, (_, i) => owners[Math.floor(mask / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [i, owner] of expected.entries()) {
+      if (owner !== null) state = advancePointerSession(state, button('active', 7, i, 'down', i, owner === 'bar')).state;
+    }
+    state = advancePointerSession(state, snapshot('active', 7, Number.MAX_SAFE_INTEGER, 31)).state;
+    assert.throws(() => advancePointerSession(state, button('active', 7, Number.MAX_SAFE_INTEGER + 1, 'cancel-all', null, false)), TypeError);
+    for (const [token, pointerId] of [['old', 7], ['active', 8]]) {
+      const ignored = closePointerSession(state, token, pointerId);
+      assert.equal(ignored.state, state);
+      assert.deepEqual(ignored.actions, []);
+    }
+    const result = closePointerSession(state, 'active', 7);
+    assert.deepEqual(result.actions, expected.flatMap((target, button) => target === null ? [] : [{button, target, event: 'up'}]));
+    assert.deepEqual(result.state.owners, Array(5).fill(null));
+    assert.equal(result.state.lastSequence, Number.MAX_SAFE_INTEGER);
+    assert.equal(result.state.closed, true);
+    assert.ok(Object.isFrozen(result.state) && Object.isFrozen(result.state.owners));
+    assert.deepEqual(state.owners, expected);
+    assert.equal(state.closed, false);
+    const repeated = closePointerSession(result.state, 'active', 7);
+    assert.equal(repeated.state, result.state);
+    assert.deepEqual(repeated.actions, []);
+    const delayed = advancePointerSession(result.state, button('active', 7, Number.MAX_SAFE_INTEGER, 'down', 0, false));
+    assert.equal(delayed.state, result.state);
+    assert.deepEqual(delayed.actions, []);
+  }
 });
