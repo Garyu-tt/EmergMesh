@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs'}={}){
+function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPath}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -148,6 +148,7 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs'}={}){
  runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
  for(const args of gates){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+   if(path===omitPath)continue;
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
    const code=path===failPath&&fail
@@ -234,4 +235,25 @@ test('CLI report fails when either R19 receipt suite fails',t=>{
   assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
   assert.doesNotMatch(result.stderr,/PASS: all/);
  }
+});
+
+test('CLI refuses incomplete extraction missing either R19 receipt suite',t=>{
+ for(const omitPath of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+  const run=cliFixture(t,{omitPath});
+  const result=run('--report');
+  assert.equal(result.status,1,omitPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'launch');
+  assert.match(result.stderr,/FAILED: candidate evidence .*ENOENT/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  const ordinary=run();
+  assert.equal(ordinary.status,1,omitPath);
+  assert.match(ordinary.stderr,/FAILED: candidate evidence .*ENOENT/);
+  assert.doesNotMatch(ordinary.stdout+ordinary.stderr,/PASS: all/);
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
