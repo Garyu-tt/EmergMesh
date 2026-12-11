@@ -303,3 +303,35 @@ syncBuiltinESMExports();
  const restored=run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.equal(readFileSync(trace,'utf8'),'open\n');
 });
+
+test('POSIX candidate opens refuse FIFO and symlink substitutions without blocking',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t),preload=join(f.dir,'swap-open.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {renameSync,symlinkSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+const open=fs.open;
+fs.open=async(path,...args)=>{
+ if(path===process.env.EM_SWAP_PATH){
+  renameSync(path,path+'.original');
+  if(process.env.EM_SWAP_KIND==='fifo')execFileSync('mkfifo',[path],{timeout:3000});
+  else symlinkSync(path+'.original',path);
+ }
+ return open(path,...args);
+};
+syncBuiltinESMExports();
+`);
+ for(const path of [f.manifest,f.archive])for(const kind of ['fifo','symlink']){
+  const original=readFileSync(path);
+  const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_SWAP_PATH:path,EM_SWAP_KIND:kind}});
+  try{
+   f.refuse(result,kind==='fifo'?/file changed/:/ELOOP|too many symbolic links/i);
+   assert.ok(kind==='fifo'?lstatSync(path).isFIFO():lstatSync(path).isSymbolicLink());
+   assert.deepEqual(readFileSync(path+'.original'),original);
+  }finally{
+   if(existsSync(path+'.original')){rmSync(path);renameSync(path+'.original',path);}
+  }
+  const retry=f.run();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(readFileSync(path),original);
+ }
+});
