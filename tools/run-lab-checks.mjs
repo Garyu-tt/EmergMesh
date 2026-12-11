@@ -81,7 +81,8 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
    const detail=result.error?(errorField(result.error,'message')??'invalid failure detail'):result.signal??('exit '+result.status);
    // Keep one diagnostic line even for adapter-controlled control characters.
-   const safeDetail=(typeof detail==='string'?detail:'invalid failure detail')
+   // Bound adapter-controlled text before expanding escaped code units.
+   const safeDetail=(typeof detail!=='string'?'invalid failure detail':detail.length>1024?`<diagnostic omitted; ${detail.length} UTF-16 code units>`:detail)
     .replaceAll('\\','\\\\')
     .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/gu,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
    error('FAILED: '+name+' ('+safeDetail+')');
