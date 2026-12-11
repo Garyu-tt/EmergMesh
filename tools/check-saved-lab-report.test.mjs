@@ -162,12 +162,13 @@ test('CLI rejects premature EOF on either evidence file but accepts short reads'
 test('POSIX refuses FIFO and symlink substitution at open for both saved inputs',{skip:process.platform==='win32'},t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-safe-open-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
- const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),fifo=join(dir,'fifo'),link=join(dir,'link'),preload=join(dir,'hook.cjs');
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),fifo=join(dir,'fifo'),reportLink=join(dir,'report-link'),statusLink=join(dir,'status-link'),preload=join(dir,'hook.cjs');
  const valid=JSON.stringify(record())+'\n';
  writeFileSync(file,valid);writeFileSync(side,'0\n');
  const created=spawnSync('mkfifo',[fifo],{encoding:'utf8',timeout:5000});
  assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
- symlinkSync(file,link);
+ // Followed links would open the exact original inode, so identity checks alone cannot reject them.
+ symlinkSync(file,reportLink);symlinkSync(side,statusLink);
  writeFileSync(preload,[
   "const fs=require('node:fs');const open=fs.openSync;",
   "fs.openSync=(path,...args)=>open(path===process.env.EM_TEST_PATH?process.env.EM_TEST_REPLACEMENT:path,...args);",
@@ -176,7 +177,7 @@ test('POSIX refuses FIFO and symlink substitution at open for both saved inputs'
  const invoke=(path,replacement)=>spawnSync(process.execPath,['--require',preload,cli,file,side],{
   encoding:'utf8',timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_REPLACEMENT:replacement}
  });
- for(const target of [file,side])for(const replacement of [fifo,link]){
+ for(const [target,link] of [[file,reportLink],[side,statusLink]])for(const replacement of [fifo,link]){
   const result=invoke(target,replacement);
   assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
   assert.equal(result.stdout,'');
