@@ -209,3 +209,41 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
 });
+
+test('requires complete stable manifest reads even when a valid prefix parses',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest);
+ const preload=join(f.dir,'manifest-read.mjs');
+ writeFileSync(preload,`import fs from 'node:fs/promises';
+import {writeFileSync,utimesSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const open=fs.open;
+fs.open=async(path,...args)=>{
+ const fd=await open(path,...args);
+ if(path===process.env.EM_MANIFEST_PATH){
+  const read=fd.read.bind(fd),mode=process.env.EM_READ_MODE,cut=Number(process.env.EM_READ_CUT);
+  fd.read=async(buf,offset,length,position)=>{
+   if(mode==='eof'&&position>=cut)return {bytesRead:0,buffer:buf};
+   const result=await read(buf,offset,Math.min(length,mode==='eof'?cut-position:3),position);
+   if(mode==='change'&&position===0){
+    writeFileSync(path,Buffer.from(process.env.EM_REPLACEMENT,'base64'));
+    utimesSync(path,1,1);
+   }
+   return result;
+  };
+ }
+ return fd;
+};
+syncBuiltinESMExports();
+`);
+ const run=(mode,replacement=original)=>f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href],env:{...process.env,EM_MANIFEST_PATH:f.manifest,EM_READ_MODE:mode,EM_READ_CUT:String(original.length),EM_REPLACEMENT:replacement.toString('base64')}});
+ const valid=run('short');assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ const malformed=Buffer.concat([original,Buffer.from('!')]);
+ writeFileSync(f.manifest,malformed);
+ f.refuse(run('eof'),/manifest changed/);
+ assert.deepEqual(readFileSync(f.manifest),malformed);
+ writeFileSync(f.manifest,original);
+ f.refuse(run('change'),/manifest changed/);
+ assert.deepEqual(readFileSync(f.manifest),original);
+ const retry=f.run();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
