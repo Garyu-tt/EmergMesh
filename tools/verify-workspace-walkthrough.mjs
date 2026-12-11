@@ -16,12 +16,23 @@ if (process.argv.length !== 2) {
 function durableSnapshot(database) {
  const db = new DatabaseSync(database,{readOnly:true});
  try {
-  return {
-   state:db.prepare('SELECT * FROM control_state ORDER BY id').all(),
-   operations:db.prepare('SELECT * FROM operations ORDER BY revision').all(),
-   outbox:db.prepare('SELECT * FROM outbox ORDER BY revision').all(),
-   receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),
+  db.exec('BEGIN');
+  // Preserve SQLite storage class and raw TEXT/BLOB bytes, not decoded JS strings.
+  const rows=(table,order,columns)=>{
+   const projection=columns.flatMap(c=>[`typeof(${c}) AS ${c}_type`,
+    `CASE WHEN typeof(${c}) IN ('text','blob') THEN hex(CAST(${c} AS BLOB)) ELSE ${c} END AS ${c}`]).join(', ');
+   const statement=db.prepare(`SELECT ${projection} FROM ${table} ORDER BY ${order}`);
+   statement.setReadBigInts(true);
+   return statement.all();
   };
+  const snapshot={
+   state:rows('control_state','id',['id','revision','payload']),
+   operations:rows('operations','revision',['id','tenant','actor','kind','fingerprint','result','revision']),
+   outbox:rows('outbox','revision',['id','tenant','kind','revision','delivered']),
+   receipts:rows('delivery_receipts','id',['id','consumer','receipt_digest']),
+  };
+  db.exec('COMMIT');
+  return snapshot;
  } finally {db.close()}
 }
 
