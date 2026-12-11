@@ -616,3 +616,18 @@ test('runner rejects signed-zero exit statuses and emits canonical zero elapsed 
   assert.ok(report.stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
  }
 });
+
+test('stage failure diagnostics have a bounded expansion and preserve the gate result',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal'])for(const detail of ['a'.repeat(1025),'\0'.repeat(100000),'😀'.repeat(513),'x'.repeat(1024),'\0'.repeat(1024)]){
+  const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),kind==='timeout'?{code:'ETIMEDOUT'}:{})};
+  let calls=0;const logs=[],errors=[],reports=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(errors.length,1);assert.equal(reports.length,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.ok(reports[0].stages.slice(index+1).every(s=>s.status==='not_run'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  const expected=detail.length>1024?'<diagnostic omitted; '+detail.length+' UTF-16 code units>':detail.replaceAll('\0','\\u0000');
+  assert.ok(errors[0].endsWith('('+expected+')'));
+  assert.ok(Buffer.byteLength(errors[0],'utf8')<6400);
+ }
+});
