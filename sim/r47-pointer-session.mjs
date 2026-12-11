@@ -14,7 +14,7 @@ export function createPointerSession(token, pointerId) {
 // State comes only from this model. Foreign, duplicate and delayed events
 // must not consume the current sequence or change any button owner.
 export function advancePointerSession(state, event) {
-  if (!event || typeof event.token !== 'string' || !Number.isSafeInteger(event.pointerId) ||
+  if (!event || typeof event.token !== 'string' || event.token.length === 0 || !Number.isSafeInteger(event.pointerId) ||
       !Number.isSafeInteger(event.sequence) || event.sequence < 0) {
     throw new TypeError('invalid pointer event stamp');
   }
