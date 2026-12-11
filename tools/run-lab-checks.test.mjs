@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs'}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -150,7 +150,7 @@ function cliFixture(t,{fail=false}={}){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path==='tools/check-architecture.mjs'&&fail
+   const code=path===failPath&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
    writeFileSync(target,code);
@@ -221,4 +221,20 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('each simulation file can independently fail the real CLI gate',async t=>{
+ for(const failPath of ['sim/test.mjs','sim/r47-pointer-ownership.test.mjs','sim/r47-multi-button.test.mjs','sim/r47-reconcile-release.test.mjs','sim/r47-release-sequence.test.mjs']){
+  await t.test(failPath,t=>{
+   const run=cliFixture(t,{fail:true,failPath});
+   const result=run('--report');
+   assert.notEqual(result.status,0);
+   const report=parseSingleReport(result);
+   assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','fail','not_run','not_run','not_run','not_run']);
+   assert.equal(report.stages[2].name,'simulation');
+   assert.equal(report.stages[2].failureKind,'exit');
+   assert.match(result.stderr,/FAILED: simulation \(exit [1-9]\d*\)/);
+   assert.doesNotMatch(result.stderr,/Checking storage and gateway|PASS: all/);
+  });
+ }
 });
