@@ -19,7 +19,7 @@ Record each row as **PASS**, **FAIL**, **NOT RUN**, or **OUT OF SCOPE** for the 
 
 | Pilot dependency | Evidence needed before use |
 | --- | --- |
-| Standalone node and native independent access | Authorized disposable deployment; successful setup, maintenance and access independently of the workspace path; all applicable [native inventory rehearsal](p0-native-inventory-rehearsal.md) gates I1–I6 (including I5a and I5b separately), with independent evidence and no inherited PASS |
+| Standalone node and native independent access | Authorized disposable deployment; successful setup, maintenance and access independently of the workspace path; all applicable [native inventory rehearsal](p0-native-inventory-rehearsal.md) gates I1–I6b (including I5a–I5c and I6a–I6b separately), with independent evidence and no inherited PASS |
 | Real authentication and network boundary | Explicitly authorized identity and network configuration; observed scope, revocation and isolation with approved lab identities |
 | One human workspace and remote desktop | Provision, connect, freeze/thaw where in scope, disconnect and recover an actual lab session; record the client/platform and any limits |
 | Microphone and SIP | Authorized end-to-end lab checks within the applicable network and permissions, with observed audio and call results recorded separately |
