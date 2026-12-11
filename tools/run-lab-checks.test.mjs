@@ -222,3 +222,26 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('real timeout takes precedence over signal and permits a fresh acceptance',()=>{
+ const timed=spawnGate(['-e','process.on("SIGTERM",()=>{}); setTimeout(()=>{},3500)'],'pipe',1500);
+ assert.equal(timed.error?.code,'ETIMEDOUT');
+ assert.equal(timed.status,null);
+ if(process.platform!=='win32')assert.equal(timed.signal,'SIGKILL');
+ for(let gate=0;gate<7;gate++){
+  let calls=0,report;const logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===gate?timed:{status:0},log:s=>logs.push(s),error:()=>{},report:r=>{report=r}}),1);
+  assert.equal(calls,gate+1);
+  assert.equal(report.exitCode,1);
+  assert.equal(report.stages[gate].failureKind,'timeout');
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(gate).fill('pass'),'fail',...Array(6-gate).fill('not_run')]);
+  assert.ok(report.stages.slice(gate+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ const fresh=spawnGate(['-e','process.stdout.write("fresh")'],'pipe',10000);
+ assert.ifError(fresh.error);assert.equal(fresh.status,0);assert.equal(fresh.stdout.toString(),'fresh');
+ let report;
+ assert.equal(runAcceptance({runStage:()=>fresh,log:()=>{},report:r=>{report=r}}),0);
+ assert.equal(report.exitCode,0);
+ assert.ok(report.stages.every(s=>s.status==='pass'&&!Object.hasOwn(s,'failureKind')));
+});
