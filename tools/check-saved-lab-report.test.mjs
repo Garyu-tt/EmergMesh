@@ -312,3 +312,36 @@ test('CLI assembles UTF-8 across short reads and rejects malformed diagnostic by
  writeFileSync(file,broken);const refused=invoke();assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
  assert.equal(refused.stdout,'');assert.deepEqual(readFileSync(file),broken);assert.equal(readFileSync(side,'utf8'),'0\n');
 });
+
+test('saved report byte boundary survives fragmented reads and refusal recovery',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-fragmented-budget-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'read.cjs');
+ const report=record(),empty=JSON.stringify({...report,diagnostic:''});
+ writeFileSync(side,'0\r\n');
+ writeFileSync(preload,[
+  "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync;let watched;",
+  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path==="+JSON.stringify(file)+")watched=fd;else if(fd===watched)watched=undefined;return fd;};",
+  "fs.readSync=(fd,buf,off,len,pos)=>read(fd,buf,off,fd===watched?Math.min(len,127):len,pos);",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ for(const fragmented of [false,true])for(const unit of ['x','é','😀']){
+  // Start with a refusal and then replace it with fresh valid evidence.
+  for(const length of [16_385,16_384,16_383]){
+   const budget=length-Buffer.byteLength(empty),width=Buffer.byteLength(unit);
+   assert.ok(budget>0);
+   const diagnostic=unit.repeat(Math.floor(budget/width))+'x'.repeat(budget%width);
+   const bytes=Buffer.from(JSON.stringify({...report,diagnostic}));
+   assert.equal(bytes.length,length);
+   writeFileSync(file,bytes);
+   const args=fragmented?['--require',preload,cli,file,side]:[cli,file,side];
+   const result=spawnSync(process.execPath,args,{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);
+   assert.equal(result.status,length<=16_384?0:1,result.stderr);
+   if(length<=16_384)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else {assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file within 16384 bytes/);}
+   assert.deepEqual(readFileSync(file),bytes);
+   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  }
+ }
+});
