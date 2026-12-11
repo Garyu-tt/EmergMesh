@@ -387,6 +387,40 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL negotiation does not start an expired retry',t=>{
+  const scenarios=[['sleep',1],['setup',1],['second BUSY',2],['success',2]];
+  for(const [scenario,expectedAttempts] of scenarios){
+   let now=0,attempts=0,waits=0;
+   const time=t.mock.method(performance,'now',()=>now);
+   const sleep=t.mock.method(Atomics,'wait',(_signal,_index,_value,ms)=>{
+    waits++;
+    assert.ok(ms>0&&ms<=20);
+    now+=scenario==='sleep'?5000:ms;
+    return 'timed-out';
+   });
+   const errors=[0,1].map(i=>Object.assign(Error('BUSY '+i),{code:'ERR_SQLITE_ERROR',errcode:5}));
+   const commands=[];
+   const db={exec(sql){
+    commands.push(sql);
+    if(scenario==='setup'&&attempts===1&&commands.length===2)now=5000;
+   },prepare(sql){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    return {get(){
+     const i=attempts++;
+     if(i===0)throw errors[0];
+     if(scenario==='second BUSY'&&i===1){now=5000;throw errors[1]}
+     return {journal_mode:'wal'};
+    }};
+   }};
+   try{
+    if(scenario==='success')requireWal(db);
+    else assert.throws(()=>requireWal(db),e=>e===errors[scenario==='second BUSY'?1:0],scenario);
+    assert.equal(attempts,expectedAttempts,scenario);
+    assert.equal(waits,1,scenario);
+    assert.equal(commands.at(-1),'PRAGMA busy_timeout=5000');
+   }finally{sleep.mock.restore();time.mock.restore()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
