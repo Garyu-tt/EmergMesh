@@ -396,3 +396,25 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('Gregorian century boundaries must not normalize nonexistent observation dates',()=>{
+ // Synthetic historical dates only. Use an independent table of leap years.
+ for(const [year,leap] of [[1600,true],[1700,false],[1800,false],[1900,false],[1996,true],[2000,true],[2100,false],[2200,false],[2300,false],[2400,true]]){
+  const r=make();
+  r.start=`${year}-02-28T00:00:00.000Z`;
+  r.end=`${year}-03-01T00:00:00.000Z`;
+  r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const rows=[...Object.values(r.rows),r.sip];
+  for(const row of rows)row.evidence[0].observedAt=r.start;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  for(const [i,row] of rows.entries()){
+   row.evidence[0].observedAt=`${year}-02-29T00:00:00.000Z`;
+   const result=check(r);
+   assert.equal(result.consistent,leap,`${year} row ${i}`);
+   assert.equal(result.allRowsReportedPass,leap,`${year} row ${i}`);
+   if(!leap)assert.equal(result.errors.length,1);
+   row.evidence[0].observedAt=r.end;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+});
