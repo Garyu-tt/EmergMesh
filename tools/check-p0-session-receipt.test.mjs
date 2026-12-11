@@ -482,3 +482,24 @@ test('compact receipt member order is not a hidden schema requirement',()=>{
   }
  }
 });
+
+test('multi-evidence ordering cannot change a shared reference conflict into a pass',()=>{
+ const orders=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+ for(const required of [false,true]){
+  for(const first of orders)for(const second of orders){
+   for(const conflict of [false,true]){
+    const [r,target]=receiptWithRow(required?'SIP':'Recovery');
+    const shared={...r.rows.F.evidence[0]};
+    const a=[shared,{...shared,ref:'independent-first',observedAt:r.end},{...shared}];
+    const b=[{...shared,observedAt:conflict?r.end:r.start},{...shared,ref:'independent-second',observedAt:r.end},{...shared}];
+    r.rows.F.evidence=first.map(i=>a[i]);
+    target.evidence=second.map(i=>b[i]);
+    const result=check(r);
+    assert.equal(result.consistent,!conflict);
+    assert.equal(result.allRowsReportedPass,!conflict);
+    if(conflict)assert.ok(result.errors.some(e=>e.includes('conflicting observation time')));
+    else assert.deepEqual(result.errors,[]);
+   }
+  }
+ }
+});
