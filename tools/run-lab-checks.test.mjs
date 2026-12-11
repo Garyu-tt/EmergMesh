@@ -252,3 +252,55 @@ test('CLI report fails once when both R19 receipt suites fail',t=>{
  assert.deepEqual(parseSingleReport(recovered).stages.map(s=>s.status),Array(7).fill('pass'));
  assert.match(recovered.stderr,/PASS: all 7 offline gates/);
 });
+
+test('mutating gate arguments cannot change later acceptance runs',()=>{
+ const baseline=[],during=[],after=[],retained=[];
+ const options={log:()=>{},error:()=>{}};
+ assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+  baseline.push([[...args],budget]);return {status:0};
+ }}),0);
+ assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+  during.push([[...args],budget]);retained.push(args);
+  args.splice(0,args.length,'--help');
+  return {status:0};
+ }}),0);
+ assert.deepEqual(during,baseline);
+ assert.equal(new Set(retained).size,7);
+ for(const args of retained)args.length=0;
+ assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+  after.push([[...args],budget]);return {status:0};
+ }}),0);
+ assert.deepEqual(after,baseline);
+ assert.equal(baseline.length,7);
+});
+
+test('failed gate argument mutation cannot omit either receipt suite on retry',()=>{
+ const options={log:()=>{},error:()=>{}};
+ const baseline=[];
+ assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+  baseline.push([[...args],budget]);return {status:0};
+ }}),0);
+ const receiptSuites=['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs'];
+ assert.ok(receiptSuites.every(path=>baseline[6][0].includes(path)));
+ for(let failed=0;failed<baseline.length;failed++){
+  let report,retained;
+  const calls=[],retry=[];
+  assert.equal(runAcceptance({...options,report:r=>{report=r},runStage:(args,budget)=>{
+   const index=calls.length;
+   calls.push([[...args],budget]);
+   if(index!==failed)return {status:0};
+   retained=args;
+   args.splice(0,args.length,'--help');
+   return {status:7};
+  }}),7);
+  assert.deepEqual(calls,baseline.slice(0,failed+1));
+  assert.deepEqual(report.stages.map(s=>s.status),[
+   ...Array(failed).fill('pass'),'fail',...Array(6-failed).fill('not_run')
+  ]);
+  retained.length=0;
+  assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+   retry.push([[...args],budget]);return {status:0};
+  }}),0);
+  assert.deepEqual(retry,baseline);
+ }
+});
