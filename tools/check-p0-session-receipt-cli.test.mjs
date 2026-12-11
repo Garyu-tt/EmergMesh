@@ -290,3 +290,28 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
   expect(json,2,true,false);
  }
 });
+
+test('stdin distinguishes null candidate refusal from byte overflow and incomplete outcomes at the exact budget',()=>{
+ for(const required of [false,true])for(const status of ['PASS','FAIL']){
+  const receipt=make();receipt.environment='e'.repeat(128);
+  if(required)receipt.sip={required:true,status:'PASS',evidence:[{...receipt.rows.F.evidence[0]}]};
+  const rows=[...Object.values(receipt.rows),...(required?[receipt.sip]:[])];
+  rows.at(-1).status=status;
+  for(const [g,row] of rows.entries())row.evidence=Array.from({length:32},(_,i)=>({
+   ...row.evidence[0],environment:receipt.environment,ref:`r${g}-${i}`
+  }));
+  const evidence=rows.flatMap(row=>row.evidence);
+  let remaining=65536-Buffer.byteLength(JSON.stringify(receipt));
+  assert.ok(remaining>=0);
+  for(const item of evidence){const n=Math.min(remaining,128-item.ref.length);item.ref+='x'.repeat(n);remaining-=n;}
+  assert.equal(remaining,0);
+  for(const candidate of ['0'.repeat(40),'0'.repeat(39)+'1']){
+   receipt.candidate=candidate;for(const item of evidence)item.candidate=candidate;
+   const json=JSON.stringify(receipt);assert.equal(Buffer.byteLength(json),65536);
+   const placeholder=candidate==='0'.repeat(40);
+   assert.deepEqual(expect(json,placeholder?1:status==='PASS'?0:2,!placeholder,!placeholder&&status==='PASS').errors,
+    placeholder?['recorded outcomes require a non-placeholder candidate']:[]);
+   assert.deepEqual(expect(json+' ',1,false,false).errors,['unreadable, invalid UTF-8 or oversized receipt']);
+  }
+ }
+});
