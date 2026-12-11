@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -208,4 +208,21 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.ifError(retry.error);assert.notEqual(retry.status,0);
  assert.equal(existsSync(join(fresh,'EmergMesh')),false);
 
+});
+
+// A malformed caller home must not invalidate a trusted, unchanged archive.
+test('isolates embedded commit probe from caller Git configuration',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t),home=join(f.dir,'home'),scratch=join(f.dir,'scratch');
+ mkdirSync(home);mkdirSync(scratch);
+ const config=join(home,'.gitconfig'),bad='[unterminated\n';writeFileSync(config,bad);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const env={...clean,HOME:home,XDG_CONFIG_HOME:home,TMPDIR:scratch};
+ const control=spawnSync('git',['get-tar-commit-id'],{input:f.bytes,env,encoding:'utf8',timeout:10000});
+ assert.ifError(control.error);assert.notEqual(control.status,0);assert.match(control.stderr,/bad config/i);
+ const before=readFileSync(f.manifest);
+ const valid=f.run(undefined,undefined,{env:{...env,GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'init.defaultObjectFormat',GIT_CONFIG_VALUE_0:'invalid'}});
+ assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.equal(readFileSync(config,'utf8'),bad);assert.deepEqual(readFileSync(f.archive),f.bytes);
+ assert.deepEqual(readFileSync(f.manifest),before);assert.deepEqual(readdirSync(scratch),[]);
 });
