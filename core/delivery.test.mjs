@@ -136,6 +136,16 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   assert.equal(calls,beforeReplayCalls+1);
   check(()=>assert.deepEqual(finishDelivery(reader,verify,event,consumer,'b'.repeat(64)),{ok:false,reason:'receipt_conflict'}));
   assert.equal(calls,beforeReplayCalls+2);
+  // Refusals must retain the same no-write and transaction-release guarantees.
+  const beforeRefusals=calls;
+  for(const candidate of [event,second]){
+   check(()=>assert.deepEqual(finishDelivery(reader,verify,candidate,'wrong-worker',digest),{ok:false,reason:'rejected'}));
+   check(()=>assert.deepEqual(finishDelivery(reader,verify,{...candidate,tenant:'wrong-tenant'},consumer,digest),{ok:false,reason:'rejected'}));
+  }
+  assert.equal(calls,beforeRefusals);
+  const deny=()=>{calls++;return false};
+  for(const candidate of [event,second])check(()=>assert.deepEqual(finishDelivery(reader,deny,candidate,consumer,digest),{ok:false,reason:'unverified'}));
+  assert.equal(calls,beforeRefusals+2);
   // Explicit query-only policy is stricter than the read-only open flag.
   reader.exec('PRAGMA query_only=ON');
   const beforeCalls=calls;
