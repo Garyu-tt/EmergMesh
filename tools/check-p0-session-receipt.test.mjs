@@ -458,3 +458,25 @@ test('all combinations of recorded and unrun gates preserve receipt outcome and 
   }
  }
 });
+
+test('all required gates reject parse-equivalent ambiguous incomplete receipts',()=>{
+ for(const name of rowNames)for(const status of ['FAIL','NOT RUN']){
+  const [r,row]=receiptWithRow(name);
+  row.status=status;row.evidence=[];
+  const json=JSON.stringify(r), marker='"status":"'+status+'"';
+  const expected={consistent:true,allRowsReportedPass:false,errors:[]};
+  assert.deepEqual(checkSessionReceipt(json),expected);
+  for(const alias of [
+   '"status":"PASS",'+marker,
+   '"st\\u0061tus":"'+status+'"',
+   '"status" : "'+status+'"',
+   marker+',"evidence":[]',
+  ]){
+   const input=json.replace(marker,alias);
+   assert.notEqual(input,json);
+   assert.equal(JSON.stringify(JSON.parse(input)),json);
+   assert.deepEqual(checkSessionReceipt(input),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']},name+' '+status);
+  }
+  assert.deepEqual(checkSessionReceipt(json),expected);
+ }
+});
