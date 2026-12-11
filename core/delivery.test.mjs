@@ -163,6 +163,20 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
    });
   }
   assert.equal(calls,beforeThrows+12);
+  // Only primitive true is authoritative; do not assimilate arbitrary thenables.
+  let resultReads=0;
+  const thenable={get then(){resultReads++;throw Error('unexpected then access')}};
+  const nonBoolean=[1,'true',{},new Boolean(true),thenable,Promise.resolve(true)];
+  const beforeNonBoolean=calls;
+  for(const candidate of [event,second])for(const value of nonBoolean){
+   check(()=>assert.deepEqual(finishDelivery(reader,evidence=>{
+    calls++;
+    assert.deepEqual(evidence,{...candidate,consumer,digest});
+    return value;
+   },candidate,consumer,digest),{ok:false,reason:'unverified'}));
+  }
+  assert.equal(calls,beforeNonBoolean+2*nonBoolean.length);
+  assert.equal(resultReads,0);
   // Explicit query-only policy is stricter than the read-only open flag.
   reader.exec('PRAGMA query_only=ON');
   const beforeCalls=calls;
