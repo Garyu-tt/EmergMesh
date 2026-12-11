@@ -128,7 +128,7 @@ test('reservation COMMIT failure does not leave an ambiguous claim',()=>{
  }finally{db.close()}
 });
 
-test('failed reservation COMMIT is invisible to a WAL observer and permits retry',()=>{
+test('failed reservation COMMIT and retry respect a held WAL reader snapshot',()=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-reserve-observer-'));
  const path=join(dir,'fixture.sqlite');
  let db,observer;
@@ -143,6 +143,7 @@ test('failed reservation COMMIT is invisible to a WAL observer and permits retry
   db.exec('CREATE TEMP TRIGGER fail_reserve AFTER INSERT ON delivery_receipts BEGIN INSERT INTO commit_guard VALUES(1); END');
   observer=new DatabaseSync(path,{readOnly:true});
   const state=conn=>['outbox','delivery_receipts','commit_guard'].map(table=>conn.prepare('SELECT * FROM '+table).all());
+  observer.exec('BEGIN');
   const before=state(observer);
   assert.deepEqual(state(db),before);
   assert.throws(()=>reserveDelivery(db,verify,event,consumer),/FOREIGN KEY constraint failed/);
@@ -151,6 +152,9 @@ test('failed reservation COMMIT is invisible to a WAL observer and permits retry
   assert.equal(db.isTransaction,false);
   db.exec('DROP TRIGGER fail_reserve');
   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  // A WAL reader holding the old snapshot must not see the retry yet.
+  assert.deepEqual(state(observer),before);
+  observer.exec('COMMIT');
   assert.deepEqual(state(observer),state(db));
   assert.deepEqual(state(observer)[1].map(r=>[r.id,r.consumer,r.receipt_digest]),[[event.id,consumer,null]]);
   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
