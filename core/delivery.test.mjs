@@ -170,3 +170,46 @@ test('delivery verifies only exact events and their durable claimant',t=>{
   assert.equal(secondBefore.receipts[0].receipt_digest,null);
  }
 });
+
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+for(const mode of ['delete','wal'])test('delivery holds the writer lock throughout verification ('+mode+')',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-delivery-verifier-lock-'));
+ let writer,peer;
+ try{
+  const path=join(dir,'fixture.sqlite');
+  writer=new DatabaseSync(path);
+  assert.equal(writer.prepare('PRAGMA journal_mode='+mode).get().journal_mode,mode);
+  writer.exec('PRAGMA busy_timeout=0; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  peer=new DatabaseSync(path);
+  peer.exec('PRAGMA busy_timeout=0');
+  const second={id:'second',tenant:'t2',kind:'move',revision:2};
+  const snapshot=db=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  assert.deepEqual(reserveDelivery(writer,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(peer,verify,second,'other'),{ok:true,state:'reserved'});
+  let calls=0;
+  for(const [completed,accepted] of [[false,false],[false,true],[true,false],[true,true]]){
+   const before=snapshot(peer);
+   const expected=accepted?{ok:true,replayed:completed}:{ok:false,reason:'unverified'};
+   assert.deepEqual(finishDelivery(writer,e=>{
+    calls++;
+    assert.deepEqual(e,{...event,consumer:'worker',digest});
+    assert.deepEqual(snapshot(peer),before);
+    assert.throws(()=>peer.exec('BEGIN IMMEDIATE'),error=>error?.code==='ERR_SQLITE_ERROR'&&error.errcode===5);
+    assert.deepEqual(snapshot(peer),before);
+    return accepted;
+   },event,'worker',digest),expected);
+   if(accepted&&!completed){before[0][0].delivered=1;before[1][0].receipt_digest=digest;}
+   assert.deepEqual(snapshot(peer),before);
+   peer.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  assert.equal(calls,4);
+  assert.deepEqual(finishDelivery(peer,verify,second,'other','b'.repeat(64)),{ok:true,replayed:false});
+ }finally{
+  try{peer?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
