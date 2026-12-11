@@ -1,5 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {constants} from 'node:fs';
 import {open, lstat} from 'node:fs/promises';
 import {join} from 'node:path';
 
@@ -9,7 +10,9 @@ const fields = ['archive','bytes','commit','mode','sha256','version'];
 async function regular(path) {
  const before = await lstat(path);
  if (!before.isFile()) throw Error('expected regular file');
- const fd = await open(path,'r');
+ const posix = process.platform !== 'win32';
+ if (posix && (!constants.O_NOFOLLOW || !constants.O_NONBLOCK)) throw Error('safe evidence open flags unavailable');
+ const fd = await open(path,posix ? constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK : 'r');
  try {
   const stat = await fd.stat();
   if (!stat.isFile()) throw Error('file changed');
