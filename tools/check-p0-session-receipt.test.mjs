@@ -482,3 +482,28 @@ test('compact receipt member order is not a hidden schema requirement',()=>{
   }
  }
 });
+
+test('nested duplicate receipt members cannot hide behind last-member-wins parsing',()=>{
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ const refusal={consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']};
+ for(const required of [false,true]){
+  const r=make();
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const original=JSON.stringify(r);
+  const targets=[ [r,'schemaVersion',2], [r,'reviewer',r.operator], [r.rows,'F',null], [r.rows.F,'status','FAIL'], [r.rows.F,'evidence',[]], [r.rows.F.evidence[0],'ref','wrong ref'], [r.rows.F.evidence[0],'candidate','0'.repeat(40)], [r.sip,'required',!required] ];
+  if(required)targets.push([r.sip,'status','FAIL'],[r.sip.evidence[0],'observedAt',r.end]);
+  else targets.push([r.sip,'scopeApprovalRef','']);
+  for(const [object,key,other] of targets){
+   const token=JSON.stringify(object),member=JSON.stringify(key)+':'+JSON.stringify(object[key]);
+   assert.ok(token.includes(member));
+   assert.equal(original.indexOf(token),original.lastIndexOf(token));
+   for(const alias of [JSON.stringify(key),'"\\u'+key.charCodeAt(0).toString(16).padStart(4,'0')+key.slice(1)+'"']){
+    const ambiguous=original.replace(token,token.replace(member,alias+':'+JSON.stringify(other)+','+member));
+    assert.notEqual(ambiguous,original);
+    assert.equal(JSON.stringify(JSON.parse(ambiguous)),original);
+    assert.deepEqual(checkSessionReceipt(ambiguous),refusal,key);
+    assert.deepEqual(checkSessionReceipt(original),pass,key);
+   }
+  }
+ }
+});
