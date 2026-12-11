@@ -387,6 +387,29 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL retry stops when the wait exhausts its deadline',()=>{
+  const originalNow=performance.now,originalWait=Atomics.wait;
+  const busy=Object.assign(Error('database is locked'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  try{
+   for(const elapsed of [4999,5000,5001]){
+    let now=0,attempts=0,waits=0;
+    const settings=[];
+    performance.now=()=>now;
+    Atomics.wait=()=>{waits++;now=elapsed;return 'timed-out'};
+    const db={exec:sql=>settings.push(sql),prepare:sql=>{
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     return {get:()=>{if(++attempts===1)throw busy;return {journal_mode:'wal'}}};
+    }};
+    if(elapsed<5000)requireWal(db);
+    else assert.throws(()=>requireWal(db),error=>error===busy);
+    assert.equal(attempts,elapsed<5000?2:1);
+    assert.equal(waits,1);
+    assert.deepEqual(settings,elapsed<5000?
+     ['PRAGMA busy_timeout=20','PRAGMA busy_timeout=1','PRAGMA busy_timeout=5000']:
+     ['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+   }
+  }finally{performance.now=originalNow;Atomics.wait=originalWait}
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
