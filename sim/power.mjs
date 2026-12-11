@@ -36,6 +36,26 @@ function runPowerTests(){
  const u2={...u,id:"u2",tenant:"t2"},r2={id:"c",workspace:"w2",action:"restart"},e2={...e,owner:"n2"};
  check("movable restart requires grant",!requestPower(s,u2,r2,e2).ok);
  check("movable restart with grant",requestPower(s,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+ // R48: connection/media controls are not VM power operations, even if a
+ // malformed policy accidentally grants a capability with a power prefix.
+ for(const status of ["running","stopped"]){
+  for(const action of ["connect","disconnect","reconnect","pin","unpin","mute","unmute","translation","voice"]){
+   const state=powerState();state.workspaces[0].status=status;
+   const actor={...u,capabilities:[...u.capabilities,"workspace.power."+action]};
+   const before=JSON.stringify(state);
+   check("R48 non-power command refused "+status+" "+action,
+    requestPower(state,actor,{...r,action,confirmed:true},e).reason==="unsupported"&&JSON.stringify(state)===before);
+   const allowed=status==="running"?"shutdown":"start";
+   const command={...r,action:allowed};
+   check("R48 power command remains available "+status+" "+action,
+    requestPower(state,actor,command,e).status==="queued");
+   const admitted=JSON.stringify(state);
+   check("R48 non-power command cannot reuse power ID "+status+" "+action,
+    requestPower(state,actor,{...r,action,confirmed:true},e).reason==="unsupported"&&JSON.stringify(state)===admitted);
+   check("R48 exact power replay unchanged "+status+" "+action,
+    requestPower(state,actor,command,e).replayed===true&&JSON.stringify(state)===admitted);
+  }
+ }
  return tests;
 }
 
