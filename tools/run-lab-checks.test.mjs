@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPath}={}){
+function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPath,directoryPath}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -151,6 +151,11 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPa
    if(path===omitPath)continue;
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
+   if(path===directoryPath){
+    mkdirSync(target);
+    writeFileSync(join(target,'index.js'),'console.log("unexpected directory execution");\n');
+    continue;
+   }
    const code=path===failPath&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
@@ -309,6 +314,40 @@ test('CLI missing test files in earlier gates leave all later gates not run',t=>
   assert.doesNotMatch(result.stderr,/PASS: all/);
   for(const stage of report.stages.slice(index+1)){
    assert.equal(result.stderr.includes('Checking '+stage.name),false,omitPath);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('CLI refuses absent or directory-backed standalone gate scripts',t=>{
+ const cases=[[0,'architecture','tools/check-architecture.mjs'],
+  [2,'simulation','sim/test.mjs'],
+  [4,'operator walkthrough','tools/verify-workspace-walkthrough.mjs'],
+  [5,'standalone recovery','tools/verify-lab-recovery.mjs']];
+ for(const [index,name,path] of cases){
+  for(const option of ['omitPath','directoryPath']){
+   const run=cliFixture(t,{[option]:path});
+   const result=run('--report');
+   assert.equal(result.status,1,path);
+   const report=parseSingleReport(result);
+   assert.deepEqual(report.stages.map(s=>s.status),[
+    ...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(report.stages[index].name,name);
+   assert.equal(report.stages[index].failureKind,'launch');
+   const diagnostic=option==='omitPath'?/ENOENT/:/Not a regular gate file:/;
+   assert.match(result.stderr,diagnostic);
+   assert.doesNotMatch(result.stderr,/unexpected directory execution|PASS: all/);
+   const ordinary=run();
+   assert.equal(ordinary.status,1,path);
+   assert.match(ordinary.stderr,diagnostic);
+   const output=ordinary.stdout+ordinary.stderr;
+   assert.doesNotMatch(output,/unexpected directory execution|PASS: all/);
+   for(const stage of report.stages.slice(index+1)){
+    assert.equal(result.stderr.includes('Checking '+stage.name),false,path);
+    assert.equal(output.includes('Checking '+stage.name),false,path);
+   }
   }
  }
  const retry=cliFixture(t)('--report');
