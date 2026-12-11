@@ -410,3 +410,29 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('all six gates share one observation namespace at full evidence capacity',()=>{
+ const [r]=receiptWithRow('SIP');
+ for(const name of rowNames){
+  const row=name==='SIP'?r.sip:r.rows[name];
+  const item=row.evidence[0];
+  row.evidence=Array.from({length:32},(_,i)=>({...item,ref:'full-'+name+'-'+i}));
+ }
+ const original=JSON.stringify(r);
+ assert.ok(Buffer.byteLength(original)<65536);
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ assert.deepEqual(checkSessionReceipt(original),pass);
+ const first=r.rows.F.evidence[0],last=r.sip.evidence[31];
+ const savedRef=last.ref;
+ last.ref=first.ref;
+ assert.deepEqual(check(r),pass);
+ last.observedAt=r.end;
+ assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']});
+ r.sip.status='FAIL';
+ assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']});
+ last.ref=savedRef;
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+ r.sip.status='PASS';
+ assert.deepEqual(check(r),pass);
+ assert.deepEqual(checkSessionReceipt(original),pass);
+});
