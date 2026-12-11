@@ -154,3 +154,27 @@ test('falsy thrown verifier values propagate unchanged in both delivery phases',
   assert.deepEqual(structuredClone(snapshot()),expected);
  }
 });
+
+test('delivery requires synchronous true for completion and replay',async t=>{
+ const db=fixture(t),consumer='worker';
+ let thenReads=0;
+ const thenable={get then(){thenReads++;throw Error('unexpected then access')}};
+ const callbacks=[()=>false,()=>1,()=>thenable,()=>Promise.resolve(true),()=>Promise.reject(Error('synthetic verifier rejection'))];
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  const before=snapshot();
+  for(const callback of callbacks){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,()=>{calls++;return callback()},event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);
+   db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  }
+  // Allow rejected promises to reach the unhandled-rejection checkpoint.
+  // node:test fails the test if a rejection escapes the synchronous verifier.
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(thenReads,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+ }
+});
