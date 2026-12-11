@@ -354,3 +354,25 @@ test('CLI refuses absent or directory-backed standalone gate scripts',t=>{
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('standalone gate refuses a directory without executing it and permits same-path repair',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh gate repair '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const gate=join(root,'gate.mjs'), marker=join(root,'executed');
+ const args=[gate];
+ const missing=spawnGate(args,'pipe',10_000);
+ assert.equal(missing.status,null);
+ assert.equal(missing.error?.code,'ENOENT');
+ mkdirSync(gate);
+ writeFileSync(join(gate,'index.js'),`require('node:fs').writeFileSync(${JSON.stringify(marker)},'unexpected');`);
+ const directory=spawnGate(args,'pipe',10_000);
+ assert.equal(directory.status,null);
+ assert.match(directory.error?.message??'',/Not a regular gate file:/);
+ assert.equal(existsSync(marker),false);
+ rmSync(gate,{recursive:true});
+ writeFileSync(gate,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ const repaired=spawnGate(args,'pipe',10_000);
+ assert.ifError(repaired.error);
+ assert.equal(repaired.status,0,String(repaired.stderr));
+ assert.equal(existsSync(marker),true);
+});
