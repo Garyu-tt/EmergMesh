@@ -127,6 +127,15 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   check(()=>assert.throws(()=>finishDelivery(reader,verify,event,consumer,digest),readonly));
   assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:false});
   check(()=>assert.throws(()=>finishDelivery(reader,verify,second,consumer,digest),readonly));
+  // Native read-only opening still allows transactions with no durable writes.
+  const beforeReplayCalls=calls;
+  check(()=>assert.deepEqual(reserveDelivery(reader,verify,event,consumer),{ok:true,state:'delivered'}));
+  check(()=>assert.deepEqual(reserveDelivery(reader,verify,second,consumer),{ok:true,state:'reconcile'}));
+  assert.equal(calls,beforeReplayCalls);
+  check(()=>assert.deepEqual(finishDelivery(reader,verify,event,consumer,digest),{ok:true,replayed:true}));
+  assert.equal(calls,beforeReplayCalls+1);
+  check(()=>assert.deepEqual(finishDelivery(reader,verify,event,consumer,'b'.repeat(64)),{ok:false,reason:'receipt_conflict'}));
+  assert.equal(calls,beforeReplayCalls+2);
   // Explicit query-only policy is stricter than the read-only open flag.
   reader.exec('PRAGMA query_only=ON');
   const beforeCalls=calls;
