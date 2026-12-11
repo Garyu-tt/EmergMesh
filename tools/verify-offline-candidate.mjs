@@ -30,6 +30,7 @@ async function verify(dir, commit, sha256) {
  const manifest = await regular(join(dir,'manifest.json'));
  let m;
  try {
+  const before = await manifest.stat();
   const buf = Buffer.alloc(4097);
   let n = 0;
   while (n < buf.length) {
@@ -38,6 +39,9 @@ async function verify(dir, commit, sha256) {
    n += bytesRead;
   }
   if (n === buf.length) throw Error('manifest too large');
+  const after = await manifest.stat();
+  if (n !== before.size || after.size !== before.size ||
+      after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw Error('manifest changed');
   const source = new TextDecoder('utf-8',{fatal:true}).decode(buf.subarray(0,n));
   m = JSON.parse(source);
   // JSON.parse silently keeps the last duplicate key. Count property names
