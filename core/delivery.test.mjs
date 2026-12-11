@@ -143,3 +143,44 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// Nested delivery must not end a caller-owned read transaction.
+for(const mode of ['delete','wal'])test('nested delivery preserves a read-only snapshot ('+mode+')',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-readonly-nested-'));
+ const path=join(dir,'fixture.sqlite');
+ const first={id:'first',tenant:'t1',kind:'move',revision:1};
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const consumer='worker',digest='a'.repeat(64),allow=()=>true;
+ let writer,reader,calls=0;
+ const verify=()=>{calls++;return true};
+ const state=db=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ try{
+  writer=new DatabaseSync(path);
+  assert.equal(writer.prepare('PRAGMA journal_mode='+mode).get().journal_mode,mode);
+  writer.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  assert.deepEqual(reserveDelivery(writer,allow,first,consumer),{ok:true,state:'reserved'});
+  reader=new DatabaseSync(path,{readOnly:true});
+  reader.exec('BEGIN');
+  const before=state(reader);
+  if(mode==='wal')assert.deepEqual(finishDelivery(writer,allow,first,consumer,digest),{ok:true,replayed:false});
+  const committed=state(writer);
+  for(const fn of [()=>reserveDelivery(reader,verify,second,consumer),()=>finishDelivery(reader,verify,first,consumer,digest)]){
+   assert.throws(fn,/cannot start a transaction within a transaction/);
+   assert.equal(reader.isTransaction,true);
+   assert.equal(calls,0);
+   assert.deepEqual(state(reader),before);
+   assert.deepEqual(state(writer),committed);
+  }
+  reader.exec('COMMIT');
+  assert.equal(reader.isTransaction,false);
+  assert.deepEqual(state(reader),committed);
+  assert.deepEqual(finishDelivery(writer,allow,first,consumer,digest),{ok:true,replayed:mode==='wal'});
+  assert.deepEqual(reserveDelivery(writer,allow,second,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(writer,allow,second,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(state(reader),state(writer));
+ }finally{
+  try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
