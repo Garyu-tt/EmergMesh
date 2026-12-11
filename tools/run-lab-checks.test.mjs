@@ -513,3 +513,44 @@ test('dangling gate links fail before any child executes and allow a repaired re
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('gate links preserve regular targets but reject directory targets before launch',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync,unlinkSync,readFileSync,lstatSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh linked targets '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const link=join(root,'linked.test.mjs'), target=join(root,'target.mjs');
+ const good=join(root,'good.test.mjs'), directory=join(root,'directory');
+ const marker=join(root,'target-ran'), sibling=join(root,'sibling-ran');
+ const code=path=>`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(path)},'ran');`;
+ mkdirSync(directory);
+ writeFileSync(join(directory,'index.js'),code(marker));
+ writeFileSync(target,code(marker));
+ writeFileSync(good,code(sibling));
+ symlinkSync('directory',link);
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  for(const args of [[link],['--test',good,link],['--test',link,good]]){
+   const result=spawnGate(args,'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.match(result.error?.message,/Not a regular (test|gate) file/);
+   assert.equal(existsSync(marker),false);
+   assert.equal(existsSync(sibling),false);
+  }
+  unlinkSync(link);
+  symlinkSync('target.mjs',link);
+  for(const args of [[link],['--test',good,link],['--test',link,good]]){
+   const result=spawnGate(args,'pipe',10_000);
+   assert.ifError(result.error);
+   assert.equal(result.status,0,String(result.stderr));
+   assert.equal(readFileSync(marker,'utf8'),'ran');
+   if(args[0]==='--test')assert.equal(readFileSync(sibling,'utf8'),'ran');
+   assert.equal(lstatSync(link).isSymbolicLink(),true);
+   unlinkSync(marker);
+   if(existsSync(sibling))unlinkSync(sibling);
+  }
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
