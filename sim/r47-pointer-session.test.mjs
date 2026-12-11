@@ -101,3 +101,35 @@ test('empty incarnation stamps are malformed even when stale or closed', () => {
   assert.equal(retry.state.lastSequence, 3);
   assert.equal(held.lastSequence, 2);
 });
+
+test('payload validation follows stamp fencing and permits corrected same-sequence retry', () => {
+  const choices = [null, 'bar', 'guest'];
+  const badPayloads = [{kind: 'snapshot', mask: 32}, {kind: 'snapshot', mask: '0'},
+    {kind: 'down', button: 5, overBar: false}, {kind: 'up', button: 0, overBar: null},
+    {kind: 'cancel-all', button: 0, overBar: false}, {kind: 'unknown'}];
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => choices[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [i, owner] of owners.entries()) if (owner !== null) {
+      state = advancePointerSession(state, {token: 'active', pointerId: 7, sequence: i, kind: 'down', button: i, overBar: owner === 'bar'}).state;
+    }
+    state = advancePointerSession(state, {token: 'active', pointerId: 7, sequence: 5, kind: 'snapshot', mask: 31}).state;
+    const closed = closePointerSession(state, 'active', 7).state;
+    for (const payload of badPayloads) {
+      const current = {token: 'active', pointerId: 7, sequence: 6, ...payload};
+      assert.throws(() => advancePointerSession(state, current), TypeError);
+      for (const [target, e] of [[state, {...current, token: 'old'}], [state, {...current, pointerId: 8}],
+        [state, {...current, sequence: 5}], [closed, current]]) {
+        const ignored = advancePointerSession(target, e);
+        assert.equal(ignored.state, target);
+        assert.deepEqual(ignored.actions, []);
+      }
+      assert.equal(state.lastSequence, 5);
+      assert.deepEqual(state.owners, owners);
+      const corrected = advancePointerSession(state, {token: 'active', pointerId: 7, sequence: 6, kind: 'snapshot', mask: 0});
+      assert.deepEqual(corrected.actions, owners.flatMap((target, button) => target === null ? [] : [{button, target, event: 'up'}]));
+      assert.equal(corrected.state.lastSequence, 6);
+      assert.deepEqual(corrected.state.owners, Array(5).fill(null));
+    }
+  }
+});
