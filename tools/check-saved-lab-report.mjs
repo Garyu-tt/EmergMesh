@@ -13,7 +13,7 @@ const maxBytes=16_384;
 function ownData(object,key){
  if(!object||typeof object!=='object'||types.isProxy(object))return undefined;
  const descriptor=Object.getOwnPropertyDescriptor(object,key);
- return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
+ return descriptor&&(Array.isArray(object)||descriptor.enumerable)&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
 }
 // Direct callers must provide local plain records or null-prototype records.
 function isRecord(value){

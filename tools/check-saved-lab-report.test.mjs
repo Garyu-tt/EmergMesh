@@ -471,3 +471,26 @@ test('revoked proxies fail with contextual evidence diagnostics at every boundar
   assert.equal(checkReport(record(),pin).passedStages,7);
  }
 });
+
+
+test('mandatory direct record fields must be visible in serialized evidence',()=>{
+ const hide=(object,key)=>Object.defineProperty(object,key,{enumerable:false});
+ for(const key of ['schemaVersion','mode','node','exitCode','stages']){
+  const r=record();hide(r,key);
+  assert.throws(()=>checkReport(r,pin),key);
+  assert.throws(()=>checkReport(JSON.parse(JSON.stringify(r)),pin),key);
+ }
+ for(let i=0;i<7;i++){
+  for(const key of ['name','status']){
+   const r=record();hide(r.stages[i],key);
+   assert.throws(()=>checkReport(r,pin),key);
+   assert.throws(()=>checkReport(JSON.parse(JSON.stringify(r)),pin),key);
+  }
+  // Array indices serialize even if nonenumerable. Optional diagnostics retain
+  // their existing descriptor contract; only mandatory record fields change.
+  const valid=record();hide(valid.stages,String(i));
+  Object.defineProperty(valid.stages[i],'durationMs',{value:0});
+  assert.equal(checkReport(valid,pin).passedStages,7);
+  assert.equal(checkReport(JSON.parse(JSON.stringify(valid)),pin).passedStages,7);
+ }
+});
