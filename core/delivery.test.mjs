@@ -193,3 +193,45 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// Rejected native promises must not escape as unhandled rejections. A
+// shadowed then getter must not be consulted, even for a completed claim.
+for(const mode of ['delete','wal'])test('read-only delivery drains rejected native verifier promises ('+mode+')',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-readonly-promise-'));
+ const path=join(dir,'fixture.sqlite');
+ const consumer='worker',second={id:'second',tenant:'t2',kind:'move',revision:2};
+ let writer,reader,reads=0,calls=0;
+ const state=db=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ try{
+  writer=new DatabaseSync(path);
+  assert.equal(writer.prepare('PRAGMA journal_mode='+mode).get().journal_mode,mode);
+  writer.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  for(const candidate of [event,second])assert.deepEqual(reserveDelivery(writer,verify,candidate,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:false});
+  reader=new DatabaseSync(path,{readOnly:true});
+  const before=state(writer);
+  for(const candidate of [event,second])for(const shadow of [false,true]){
+   assert.deepEqual(finishDelivery(reader,evidence=>{
+    calls++;
+    assert.deepEqual(evidence,{...candidate,consumer,digest});
+    const promise=Promise.reject(Error('injected verifier rejection'));
+    if(shadow)Object.defineProperty(promise,'then',{get(){reads++;throw Error('unexpected then access')}});
+    return promise;
+   },candidate,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(reader.isTransaction,false);
+   assert.deepEqual(state(reader),before);
+   assert.deepEqual(state(writer),before);
+  }
+  // Give Node a turn to report unhandled rejections to the test runner.
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,4);
+  assert.equal(reads,0);
+  reader.close();reader=undefined;
+  assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(finishDelivery(writer,verify,second,consumer,digest),{ok:true,replayed:false});
+ }finally{
+  try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
