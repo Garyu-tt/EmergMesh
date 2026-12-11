@@ -551,3 +551,28 @@ test('parse-equivalent noncanonical string and number tokens cannot attest a rec
   assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
  }
 });
+
+test('opaque evidence references preserve exact case and built-in-looking names',()=>{
+ const names=['constructor','Constructor','toString','ToString','hasOwnProperty','HasOwnProperty'];
+ for(const status of ['PASS','FAIL']){
+  const [r]=receiptWithRow('SIP');
+  const rows=[...Object.values(r.rows),r.sip];
+  for(let i=0;i<rows.length;i++){
+   rows[i].status=status;
+   rows[i].evidence[0].ref=names[i];
+   rows[i].evidence[0].observedAt=i%2?r.end:r.start;
+  }
+  const expected={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+  assert.deepEqual(check(r),expected);
+  for(let i=0;i<rows.length;i++){
+   const item=rows[i].evidence[0],ref=item.ref;
+   item.ref=names[i^1];
+   const bad=check(r);
+   assert.equal(bad.consistent,false);
+   assert.equal(bad.allRowsReportedPass,false);
+   assert.ok(bad.errors.some(e=>e.includes('conflicting observation time')));
+   item.ref=ref;
+   assert.deepEqual(check(r),expected);
+  }
+ }
+});
