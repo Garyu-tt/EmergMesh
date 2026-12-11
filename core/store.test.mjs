@@ -963,7 +963,7 @@ if(process.argv[2]==='race-child'){
   const opts=name==='malformed UTF-8 alias'?{...handlers,initial:{...handlers.initial,marker:'\uFFFD'}}:handlers;
   const path=fixture(t),s=new ControlStore(path,opts);
   const tables=['control_state','operations','outbox','delivery_receipts'];
-  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const rows=db=>tables.map(table=>db.prepare('SELECT *'+(table==='control_state'?', hex(payload) AS payload_hex':'')+' FROM '+table+' ORDER BY id').all());
   const next={...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}};
   let before;
   try{
@@ -991,6 +991,11 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,next).revision,2);
   assert.equal(reopened.execute(actor,next).replayed,true);
   assert.equal(reopened.snapshot().state.workspaces.w.active,false);
+  if(name==='malformed UTF-8 alias'){
+   assert.equal(reopened.snapshot().state.marker,'\uFFFD');
+   const raw=db.prepare('SELECT hex(payload) AS raw FROM control_state WHERE id=1').get().raw;
+   assert.equal(raw,Buffer.from(JSON.stringify(reopened.snapshot().state),'utf8').toString('hex').toUpperCase());
+  }
   assert.deepEqual(reopened.pending().map(x=>({...x})),[{id:'freeze',tenant:'t1',kind:'freeze',revision:2}]);
  });
  test('unfenced move does not commit',t=>{
