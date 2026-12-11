@@ -387,6 +387,30 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL handshake retries only SQLite BUSY and restores the configured timeout',()=>{
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const locked=Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6});
+  const foreign=Object.assign(Error('foreign'),{code:'OTHER',errcode:5});
+  for(const [results,error] of [[[busy,busy,'wal'],null],[[locked,'wal'],locked],[[foreign,'wal'],foreign]]){
+   const timeouts=[];let attempts=0;
+   const db={exec(sql){const m=/^PRAGMA busy_timeout=(\d+)$/.exec(sql);assert.ok(m);timeouts.push(Number(m[1]))},
+    prepare(sql){assert.equal(sql,'PRAGMA journal_mode=WAL');return {get(){const value=results[attempts++];if(value instanceof Error)throw value;return {journal_mode:value}}}}};
+   if(error)assert.throws(()=>requireWal(db),e=>e===error);
+   else requireWal(db);
+   assert.equal(attempts,error?1:3);
+   assert.equal(timeouts.length,attempts+1);
+   assert.ok(timeouts.slice(0,-1).every(ms=>ms>=0&&ms<=20));
+   assert.equal(timeouts.at(-1),5000);
+  }
+ });
+ test('WAL handshake refuses real in-memory SQLite mode and restores its timeout',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+   assert.throws(()=>requireWal(db),/wal_required/);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+  }finally{db.close()}
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
