@@ -513,3 +513,35 @@ test('dangling gate links fail before any child executes and allow a repaired re
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('cyclic gate symlinks fail before any child executes and permit repair',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync,unlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh cyclic gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const good=join(root,'good.test.mjs'), first=join(root,'first.test.mjs'), second=join(root,'second.test.mjs');
+ const marker=join(root,'executed');
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ symlinkSync('second.test.mjs',first);
+ symlinkSync('first.test.mjs',second);
+ for(const bad of [first,second]){
+  for(const args of [[bad],['--test',good,bad],['--test',bad,good]]){
+   const result=spawnGate(args,'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.equal(result.error?.code,'ELOOP');
+   assert.equal(existsSync(marker),false);
+  }
+ }
+ unlinkSync(second);
+ writeFileSync(second,'// repaired gate\n');
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,first],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
