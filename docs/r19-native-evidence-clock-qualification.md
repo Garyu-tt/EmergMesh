@@ -8,6 +8,8 @@ Use an explicitly authorized disposable P0 session with native recovery access. 
 
 A wall-clock timestamp within a receipt window is only structural evidence. If a source cannot bound its offset, if uncertainty overlaps an expiry or session boundary, or if source ordering cannot be established, classify the observation as ambiguous, not fresh. Do not adjust or re-label old evidence to fit a new session. No change to live time service or host clock is authorized here.
 
+For the freshness boundary, compare the full uncertainty interval with the authorized validity window at the decision point, not just at collection. Exercise an interval wholly inside the window, one overlapping either boundary, and one wholly outside it; only the first may qualify on time alone. Record the reference, interval and decision separately. Scope, authorization and source ordering remain independent prerequisites.
+
 ## Witness matrix
 
 | ID | Controlled lab scenario | Required native evidence and refusal | Status |
@@ -18,5 +20,6 @@ A wall-clock timestamp within a receipt window is only structural evidence. If a
 | C4 | Collector unavailable while source continues | Verify native source and separate recovery channel remain observable; no collector-generated timestamp may stand in for a missing observation. | NOT RUN |
 | C5 | Source restart or synchronization loss | Identify new source epoch, refuse old sequence/freshness claims; obtain a new qualified observation before resuming. | NOT RUN |
 | C6 | Recovery and independent disposition | Restore approved lab settings, obtain a new bounded reference comparison and fresh scoped evidence; preserve failed cases, require independent witness. | NOT RUN |
+| C7 | Correctly timed but misbound observation | In a disposable fixture, hold timestamps within approved limits while changing one of target, candidate, session, or source epoch at a time. Reject each mismatch; neither a collector recapture nor a matching wall-clock value can rebind the original evidence. Accept only a new observation from the authorized source in the correct context. | NOT RUN |
 
 Stop on loss of independent access, unknown clock authority, unexpected writes, or an uncertain session boundary. Do not expire real leases, advance production clocks or manipulate live identity infrastructure. Record original and recovered states and unresolved uncertainty privately. If any required case cannot be demonstrated, the dependent native gate remains NOT RUN or FAIL as applicable; no pilot approval follows from this document or from an offline test. Rollback: restore the authorized lab baseline through independent access; revert this documentation commit if superseded.
