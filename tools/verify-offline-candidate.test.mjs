@@ -303,3 +303,30 @@ syncBuiltinESMExports();
  const restored=run();assert.ifError(restored.error);assert.equal(restored.status,0,restored.stderr);
  assert.equal(readFileSync(trace,'utf8'),'open\n');
 });
+
+test('POSIX rejects a FIFO or symlink substituted immediately before open',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t),preload=join(f.dir,'replace-before-open.mjs');
+ for(const target of [f.manifest,f.archive]){
+  const original=readFileSync(target),backup=target+'.original';
+  for(const kind of ['fifo','symlink']){
+   writeFileSync(preload,[
+    "import fs from 'node:fs/promises';",
+    "import {renameSync,symlinkSync} from 'node:fs';",
+    "import {execFileSync} from 'node:child_process';",
+    "import {syncBuiltinESMExports} from 'node:module';",
+    "const open=fs.open, target="+JSON.stringify(target)+", backup="+JSON.stringify(backup)+";",
+    "fs.open=async function(path,...args){if(path===target){renameSync(target,backup);"+
+       (kind==='fifo'?"execFileSync('mkfifo',[target]);":"symlinkSync(backup,target);")+
+       "}return open.call(this,path,...args);};",
+    "syncBuiltinESMExports();"
+   ].join('\n'));
+   const result=f.run(undefined,undefined,{args:['--import',pathToFileURL(preload).href]});
+   f.refuse(result,/file changed|ELOOP/);
+   assert.deepEqual(readFileSync(backup),original);
+   assert.ok(kind==='fifo'?lstatSync(target).isFIFO():lstatSync(target).isSymbolicLink());
+   rmSync(target);renameSync(backup,target);
+   const retry=f.run();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+   assert.deepEqual(readFileSync(target),original);
+  }
+ }
+});
