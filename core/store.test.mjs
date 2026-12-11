@@ -1007,6 +1007,13 @@ if(process.argv[2]==='race-child'){
      ['operations','UPDATE operations SET result=result||char(0) WHERE id=NEW.id'],
      ['outbox',"UPDATE outbox SET tenant='t2' WHERE id=NEW.id"],
      ['outbox','UPDATE outbox SET delivered=1 WHERE id=NEW.id'],
+     // Agreement between journal and outbox is insufficient unless both match the intended command.
+     ['outbox',"UPDATE operations SET tenant='t2' WHERE id=NEW.id; UPDATE outbox SET tenant='t2' WHERE id=NEW.id"],
+     ['outbox',"UPDATE operations SET kind='other' WHERE id=NEW.id; UPDATE outbox SET kind='other' WHERE id=NEW.id"],
+     ['outbox','UPDATE operations SET revision=3 WHERE id=NEW.id; UPDATE outbox SET revision=3 WHERE id=NEW.id'],
+     ['operations',"UPDATE operations SET result=result||' ' WHERE id=NEW.id"],
+     ['operations','UPDATE operations SET fingerprint=CAST(fingerprint AS BLOB) WHERE id=NEW.id'],
+     ['outbox','DELETE FROM outbox WHERE id=NEW.id'],
      ['outbox',"INSERT INTO delivery_receipts(id,consumer) VALUES(NEW.id,'worker')"],
      ['outbox',"INSERT INTO delivery_receipts(id,consumer,receipt_digest) VALUES(NEW.id,'worker','"+'a'.repeat(64)+"')"],
      ...['operations','outbox'].flatMap(table=>[
