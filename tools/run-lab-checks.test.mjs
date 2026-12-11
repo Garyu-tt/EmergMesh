@@ -616,3 +616,26 @@ test('runner rejects signed-zero exit statuses and emits canonical zero elapsed 
   assert.ok(report.stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
  }
 });
+
+test('zero-duration failure evidence round trips at every gate',()=>{
+ for(let index=0;index<7;index++)for(const [failure,kind,code] of [
+  [{status:7},'exit',7],
+  [{status:null,signal:'SIGTERM'},'signal',1],
+  [{status:null,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},'timeout',1],
+  [{status:null,error:Error('launch')},'launch',1],
+  [{status:-0},'launch',1]
+ ])for(const [start,end] of [[0,-0],[-0,-0],[-0,0],[0,0],[0,0.25]]){
+  const ticks=[...Array(2*index).fill(0),start,end];
+  let calls=0;const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>calls++===index?failure:{status:0},
+   log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),code);
+  assert.equal(calls,index+1);assert.equal(ticks.length,0);assert.equal(reports.length,1);
+  const report=reports[0];assert.equal(report.exitCode,code);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(report.stages[index].failureKind,kind);
+  assert.ok(report.stages.slice(0,index+1).every(s=>Object.is(s.durationMs,0)));
+  assert.ok(report.stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  assert.deepEqual(JSON.parse(JSON.stringify(report)),report);
+  assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+});
