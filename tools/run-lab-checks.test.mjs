@@ -315,3 +315,42 @@ test('CLI missing test files in earlier gates leave all later gates not run',t=>
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('CLI missing standalone scripts stop acceptance in both output modes',t=>{
+ const cases=[
+  [0,'architecture','tools/check-architecture.mjs'],
+  [2,'simulation','sim/test.mjs'],
+  [4,'operator walkthrough','tools/verify-workspace-walkthrough.mjs'],
+  [5,'standalone recovery','tools/verify-lab-recovery.mjs']
+ ];
+ for(const [index,name,omitPath] of cases){
+  const run=cliFixture(t,{omitPath});
+  const result=run('--report');
+  assert.equal(result.status,1,omitPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[
+   ...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')
+  ],omitPath);
+  assert.equal(report.stages[index].name,name);
+  assert.equal(report.stages[index].failureKind,'exit');
+  assert.match(result.stderr,/MODULE_NOT_FOUND/,omitPath);
+  assert.ok(result.stderr.includes('FAILED: '+name+' (exit 1)'),omitPath);
+  const ordinary=run();
+  assert.equal(ordinary.status,1,omitPath);
+  assert.ok(ordinary.stderr.includes('FAILED: '+name+' (exit 1)'),omitPath);
+  assert.match(ordinary.stderr,/MODULE_NOT_FOUND/,omitPath);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  assert.doesNotMatch(ordinary.stdout,/PASS: all/);
+  for(const stage of report.stages.slice(index+1)){
+   assert.equal(result.stderr.includes('Checking '+stage.name),false,omitPath);
+   assert.equal(ordinary.stdout.includes('Checking '+stage.name),false,omitPath);
+  }
+ }
+ const retry=cliFixture(t);
+ const reportResult=retry('--report');
+ assert.equal(reportResult.status,0);
+ assert.deepEqual(parseSingleReport(reportResult).stages.map(s=>s.status),Array(7).fill('pass'));
+ const ordinary=retry();
+ assert.equal(ordinary.status,0);
+ assert.match(ordinary.stdout,/PASS: all 7 offline gates/);
+});
