@@ -354,3 +354,43 @@ test('CLI refuses absent or directory-backed standalone gate scripts',t=>{
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('gate preflight rejects dangling and directory symlinks, then permits repaired targets',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh gate link '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const target=join(root,'target.mjs'),link=join(root,'link.mjs');
+ const good=join(root,'good.test.mjs'),marker=join(root,'executed');
+ const code=`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`;
+ writeFileSync(good,code);
+ symlinkSync(target,link);
+ const calls=[[link],['--test',good,link],['--test',link,good]];
+ for(const kind of ['missing','directory']){
+  if(kind==='directory'){
+   mkdirSync(target);
+   writeFileSync(join(target,'index.js'),`require('node:fs').writeFileSync(${JSON.stringify(marker)},'unexpected');`);
+  }
+  for(const args of calls){
+   const result=spawnGate(args,'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.match(result.error?.message??'',kind==='missing'?/ENOENT/:/Not a regular (test|gate) file:/);
+   assert.equal(existsSync(marker),false);
+  }
+ }
+ rmSync(target,{recursive:true});
+ writeFileSync(target,code);
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  for(const args of calls){
+   rmSync(marker,{force:true});
+   const result=spawnGate(args,'pipe',10_000);
+   assert.ifError(result.error);
+   assert.equal(result.status,0,String(result.stderr));
+   assert.equal(existsSync(marker),true);
+  }
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
