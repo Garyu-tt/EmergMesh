@@ -290,3 +290,25 @@ test('noncompact incomplete receipts are invalid rather than consistent incomple
   expect(json,2,true,false);
  }
 });
+
+import {readFileSync} from 'node:fs';
+
+test('the checked-in operator template is compact and never implies an observed outcome',()=>{
+ const input=readFileSync(new URL('../examples/pilot-session-not-run.json',import.meta.url));
+ const receipt=JSON.parse(input.toString('utf8'));
+ const gates=['F','T','M','G','Recovery'];
+ assert.equal(input.toString('utf8'),JSON.stringify(receipt));
+ assert.equal(receipt.candidate,'0'.repeat(40));
+ assert.deepEqual(receipt.rows,Object.fromEntries(gates.map(g=>[g,{status:'NOT RUN',evidence:[]}])));
+ assert.deepEqual(receipt.sip,{required:true,status:'NOT RUN',evidence:[]});
+ assert.deepEqual(expect(input,2,true,false),{consistent:true,allRowsReportedPass:false,errors:[]});
+ for(const gate of [...gates,'SIP']){
+  const changed=structuredClone(receipt);
+  const row=gate==='SIP'?changed.sip:changed.rows[gate];
+  row.status='PASS';
+  const result=expect(JSON.stringify(changed),1,false,false);
+  assert.ok(result.errors.includes(gate+': missing evidence'));
+ }
+ expect(Buffer.concat([input,Buffer.from('\n')]),1,false,false);
+ expect(input,2,true,false);
+});
