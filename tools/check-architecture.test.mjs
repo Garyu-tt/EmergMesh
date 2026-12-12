@@ -67,3 +67,33 @@ test('allows ordinary production ESM URLs with encoded names and suffixes',t=>{
  f.source('core/store.mjs',"import './%68elper.mjs?cache=1#v';");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+
+test('encoded ESM dependencies are checked through import and re-export forms',t=>{
+ const f=fixture(t);const core=f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('core/helper.test.mjs');f.source('sim/model.mjs');
+ const forms=[
+  spec=>`import {ok} from ${spec}; export {ok};`,
+  spec=>`export {ok} from ${spec};`,
+  spec=>`export * from ${spec};`,
+  spec=>`export const {ok}=await import( ${spec} );`,
+  spec=>`export const {ok}=await import( ${spec}, {} );`,
+ ];
+ for(const form of forms)for(const quote of ['"',"'"])for(const [path,allowed] of [
+  ['./%68elper.mjs?cache=1#v',true],
+  ['./helper%2etest.mjs?cache=1#v',false],
+  ['../%73im/model.mjs?cache=1#v',false],
+ ]){
+  const spec=quote+path+quote;
+  f.source('core/store.mjs',form(spec));
+  // Verify that the literal specifier actually resolves under Node, not merely
+  // that the tripwire happens to match a string in an invalid module.
+  const actual=spawnSync(process.execPath,['--input-type=module','-e',
+   'if((await import("./store.mjs")).ok!==true)throw Error("wrong export");'],
+   {cwd:core,encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  const result=f.run();
+  if(allowed){assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);}
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
