@@ -339,3 +339,39 @@ test('simultaneous pointers sharing an incarnation cannot cross-release ownershi
     assert.deepEqual(b.owners, right);
   }
 });
+
+test('foreign up and queued teardown preserve the other pointer across all owner pairs', () => {
+  const values = [null, 'bar', 'guest'];
+  const states = Array.from({length: 243}, (_, code) =>
+    Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]));
+  const token = 'shared';
+  const stamp = (pointerId, sequence, kind, fields) => ({token, pointerId, sequence, kind, ...fields});
+  const releases = owners => owners.flatMap((target, button) =>
+    target === null ? [] : [{button, target, event: 'up'}]);
+  const seed = (id, owners) => owners.reduce((state, owner, button) => owner === null ? state :
+    advancePointerSession(state, stamp(id, button, 'down', {button, overBar: owner === 'bar'})).state,
+  createPointerSession(token, id));
+  const left = states.map(owners => seed(7, owners));
+  const right = states.map(owners => seed(8, owners));
+  for (const a of left) for (const b of right) {
+    for (const [first, second] of [[a, b], [b, a]]) {
+      for (let button = 0; button < 5; button++) {
+        const ignored = advancePointerSession(second, stamp(first.pointerId, 100 + button, 'up',
+          {button, overBar: false}));
+        assert.equal(ignored.state, second);
+        assert.deepEqual(ignored.actions, []);
+      }
+      const cancel = stamp(first.pointerId, 105, 'cancel-all', {button: null, overBar: false});
+      const closed = advancePointerSession(first, cancel);
+      assert.deepEqual(closed.actions, releases(first.owners));
+      assert.equal(closed.state.closed, true);
+      const ignored = advancePointerSession(second, cancel);
+      assert.equal(ignored.state, second);
+      assert.deepEqual(ignored.actions, []);
+      const done = closePointerSession(second, token, second.pointerId);
+      assert.deepEqual(done.actions, releases(second.owners));
+      assert.equal(done.state.closed, true);
+      assert.deepEqual(done.state.owners, Array(5).fill(null));
+    }
+  }
+});
