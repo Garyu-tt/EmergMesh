@@ -462,3 +462,21 @@ test('placeholder diagnostics remain fail-closed with malformed gate containers'
  }
  assert.deepEqual(check(blank()),{consistent:true,allRowsReportedPass:false,errors:[]});
 });
+
+test('malformed recorded rows retain the placeholder candidate diagnostic',()=>{
+ const placeholder='recorded outcomes require a non-placeholder candidate';
+ for(const gate of ['F','T','M','G','Recovery','SIP']){
+  for(const status of ['PASS','FAIL','NOT RUN']){
+   for(const candidate of ['0'.repeat(40),'a'.repeat(40)]){
+    const r=make();r.candidate=candidate;
+    for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+    r.sip={required:true,status:'NOT RUN',evidence:[]};
+    const row=gate==='SIP'?r.sip:r.rows[gate];
+    row.status=status;row.evidence=null;
+    const errors=[gate+': invalid row'];
+    if(candidate==='0'.repeat(40)&&status!=='NOT RUN')errors.push(placeholder);
+    assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors},`${gate} ${status} ${candidate[0]}`);
+   }
+  }
+ }
+});
