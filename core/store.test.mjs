@@ -566,6 +566,45 @@ if(process.argv[2]==='race-child'){
    }
   }finally{rmSync(dir,{recursive:true,force:true})}
  });
+ for(const phase of ['setup','prepare','get'])test('WAL dual failure after real BUSY preserves the later '+phase+' error',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'wal-dual-busy-'));
+  const path=join(dir,'probe.db');
+  const db=new DatabaseSync(path),reader=new DatabaseSync(path);
+  try{
+   assert.equal(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(1)');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT id FROM probe').get().id,1);
+   const original=Error('later '+phase+' failure'),restore=Error('restore failure');
+   let setups=0,prepares=0,gets=0,restores=0,busy;
+   const wrapped={exec(sql){
+    if(sql==='PRAGMA busy_timeout=5000'){restores++;throw restore}
+    if(++setups===2){
+     reader.exec('ROLLBACK');
+     if(phase==='setup')throw original;
+    }
+    db.exec(sql);
+   },prepare(sql){
+    if(++prepares===2&&phase==='prepare')throw original;
+    const stmt=db.prepare(sql);
+    return {get(){
+     if(++gets===2&&phase==='get')throw original;
+     try{return stmt.get()}catch(e){busy=e;throw e}
+    }};
+   }};
+   assert.throws(()=>requireWal(wrapped),e=>e instanceof AggregateError&&
+    e.cause===original&&e.errors.length===2&&e.errors[0]===original&&e.errors[1]===restore);
+   assert.equal(busy?.code,'ERR_SQLITE_ERROR');assert.equal(busy?.errcode,5);
+   assert.equal(setups,2);assert.equal(prepares,phase==='setup'?1:2);
+   assert.equal(gets,phase==='get'?2:1);assert.equal(restores,1);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   assert.equal(db.prepare('SELECT id FROM probe').get().id,1);
+  }finally{reader.close();db.close();rmSync(dir,{recursive:true,force:true})}
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
