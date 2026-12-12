@@ -432,3 +432,27 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('full evidence rows retain cross-row observation identity through the last entry',()=>{
+ for(let first=0;first<rowNames.length;first++)for(let second=first+1;second<rowNames.length;second++){
+  for(const firstStatus of ['PASS','FAIL'])for(const secondStatus of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const rows=rowNames.map(name=>name==='SIP'?r.sip:r.rows[name]);
+   for(const [index,row] of rows.entries()){
+    const seed=row.evidence[0];
+    row.evidence=Array.from({length:32},(_,i)=>({...seed,ref:`full-${index}-${i}`}));
+   }
+   rows[first].status=firstStatus;
+   rows[second].status=secondStatus;
+   const a=rows[first].evidence[31],b=rows[second].evidence[31];
+   b.ref=a.ref;
+   const good={consistent:true,allRowsReportedPass:firstStatus==='PASS'&&secondStatus==='PASS',errors:[]};
+   assert.ok(Buffer.byteLength(JSON.stringify(r))<=65536);
+   assert.deepEqual(check(r),good);
+   b.observedAt=r.end;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[rowNames[second]+': conflicting observation time for evidence ref']});
+   b.observedAt=r.start;
+   assert.deepEqual(check(r),good);
+  }
+ }
+});
