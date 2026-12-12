@@ -134,6 +134,14 @@ test('CLI scopes duplicate keys to objects even inside additive diagnostic array
   ['{"key":1,"child":[{"key":2,"key":3}]}',false],
   ['[{"child":{"key":1,"key":2}},{"key":3}]',false],
   ['[{"key":1},{"key":2,"key":3}]',false],
+  [String.raw`{"\u0000":1,"\u0000":2}`,false],
+  [String.raw`{"\ud800":1,"\uD800":2}`,false],
+  [String.raw`{"__proto__":1,"\u005f_proto__":2}`,false],
+  [String.raw`{"":1,"":2}`,false],
+  [String.raw`{"\u0000":1,"":2,"\ud800":3,"\udc00":4,"__proto__":5,"constructor":6}`,true],
+  [String.raw`{"😀":1,"\ud83d\ude00":2}`,false],
+  [String.raw`{"a\\b":1,"a\u005cb":2}`,false],
+  [String.raw`{"é":1,"e\u0301":2}`,true],
  ];
  for(const [diagnostics,pass] of diagnosticCases){
   const source=base.slice(0,-1)+',"diagnostics":'+diagnostics+'}\n';
