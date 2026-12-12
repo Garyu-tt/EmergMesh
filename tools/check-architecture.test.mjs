@@ -133,3 +133,33 @@ test('rejects CommonJS extensionless test and spec dependencies',t=>{
   else assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('opposite quote in a literal dependency path retains the complete target',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-opposite-quote-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ mkdirSync(join(root,'tools'));
+ const checker=join(root,'tools','check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ const run=path=>{const r=spawnSync(process.execPath,[path],{encoding:'utf8',timeout:10000});assert.ifError(r.error);return r};
+ const dirs=[["owner's",'"']];
+ if(process.platform!=='win32')dirs.push(['owner"s',"'"]);
+ for(const [dir,quote] of dirs){
+  mkdirSync(join(root,'core',dir),{recursive:true});
+  for(const [name,allowed] of [['helper.test',false],['helper.spec',false],['helper.testing',true]]){
+   writeFileSync(join(root,'core',dir,name+'.js'),'module.exports=42;');
+   writeFileSync(join(root,'core','store.cjs'),`if(require(${quote}./${dir}/${name}${quote})!==42)throw Error('wrong module');`);
+   const actual=run(join(root,'core','store.cjs'));assert.equal(actual.status,0,actual.stderr);
+   const result=run(checker);assert.equal(result.status,allowed?0:1,`${dir}/${name}: ${result.stdout}${result.stderr}`);
+   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+  }
+  rmSync(join(root,'core','store.cjs'));
+  for(const [name,allowed] of [['helper.test.mjs',false],['helper.spec.mjs',false],['helper.mjs',true]]){
+   writeFileSync(join(root,'core',dir,name),'export const value=42;');
+   writeFileSync(join(root,'core','store.mjs'),`import {value} from ${quote}./${dir}/${name}${quote}; if(value!==42)throw Error('wrong module');`);
+   const actual=run(join(root,'core','store.mjs'));assert.equal(actual.status,0,actual.stderr);
+   const result=run(checker);assert.equal(result.status,allowed?0:1,`${dir}/${name}: ${result.stdout}${result.stderr}`);
+   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+  }
+  rmSync(join(root,'core','store.mjs'));
+ }
+});
