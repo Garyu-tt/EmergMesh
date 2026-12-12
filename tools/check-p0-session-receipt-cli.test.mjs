@@ -117,6 +117,16 @@ test('stdin byte limit is inclusive for structurally valid receipts',()=>{
   assert.equal(Buffer.byteLength(json),bytes);
   const result=expect(json,status,status===0,status===0);
   if(status===1)assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
+  // FAIL and PASS occupy the same number of bytes. Check each gate and SIP
+  // independently: a consistent incomplete receipt is not a transport error.
+  for(const row of rows){
+   row.status='FAIL';
+   const incomplete=JSON.stringify(receipt);
+   assert.equal(Buffer.byteLength(incomplete),bytes);
+   const failed=expect(incomplete,status===1?1:2,status!==1,false);
+   assert.deepEqual(failed.errors,status===1?['unreadable, invalid UTF-8 or oversized receipt']:[]);
+   row.status='PASS';
+  }
  }
 });
 
