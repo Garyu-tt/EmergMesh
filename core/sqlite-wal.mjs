@@ -11,11 +11,11 @@ export function requireWal(db){
  try{
   for(;;){
    const budget=deadline-performance.now();
-   if(lastBusy&&budget<=0)throw lastBusy;
+   if(budget<=0)throw lastBusy??Error("wal_timeout");
    const remaining=Math.max(0,Math.floor(budget));
    db.exec('PRAGMA busy_timeout='+Math.min(walRetryPauseMs,remaining));
    // Timeout setup can itself consume the remaining retry budget.
-   if(lastBusy&&performance.now()>=deadline)throw lastBusy;
+   if(performance.now()>=deadline)throw lastBusy??Error("wal_timeout");
    try{
     const mode=db.prepare('PRAGMA journal_mode=WAL').get().journal_mode;
     if(mode!=='wal')throw Error('wal_required');
