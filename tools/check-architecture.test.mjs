@@ -6,8 +6,8 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 
-function fixture(t){
- const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
+function fixture(t,prefix='emergmesh-architecture-'){
+ const root=mkdtempSync(join(tmpdir(),prefix));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const tools=join(root,'tools');
  mkdirSync(tools);
@@ -139,5 +139,23 @@ test('checks absolute CommonJS paths literally as well as ESM URLs',t=>{
   const result=f.run();
   if(allowed)assert.equal(result.status,0,result.stderr);
   else rejected(result,/Forbidden production dependencies/);
+ }
+});
+
+test('absolute require paths work from checkout roots containing URL metacharacters',t=>{
+ for(const mark of ['#','%20',...(process.platform==='win32'?[]:['?'])]){
+  const f=fixture(t,'emergmesh-'+mark+'-');
+  f.dir('core');f.dir('sim');
+  for(const name of ['core/helper.cjs','core/helper.test.cjs','sim/helper.cjs'])f.source(name,'module.exports=42;');
+  for(const [name,allowed] of [['core/helper.cjs',true],['core/helper.test.cjs',false],['sim/helper.cjs',false]]){
+   for(const kind of ['require','import']){
+    const path=join(f.root,name);
+    const spec=kind==='require'?path.replaceAll('\\','/'):pathToFileURL(path).href;
+    f.source('core/store.cjs',kind+'('+JSON.stringify(spec)+');');
+    const result=f.run();
+    if(allowed)assert.equal(result.status,0,mark+' '+kind+' '+name+': '+result.stderr);
+    else rejected(result,/Forbidden production dependencies/);
+   }
+  }
  }
 });
