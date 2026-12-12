@@ -183,3 +183,28 @@ test('CLI accepts only canonical zero sidecar octets and preserves both files',t
   assert.deepEqual(readFileSync(side),bytes);
  }
 });
+
+test('CLI counts raw BOM and multibyte characters in exact report limits',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-bom-matrix-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const report=record();
+ writeFileSync(side,'0\r\n');
+ const empty=JSON.stringify({...report,diagnostic:''});
+ for(const bom of [Buffer.alloc(0),Buffer.from([0xef,0xbb,0xbf])])
+ for(const unit of ['x','é','😀'])for(const length of [16_383,16_384,16_385]){
+  const budget=length-bom.length-Buffer.byteLength(empty);
+  const width=Buffer.byteLength(unit);
+  const diagnostic=unit.repeat(Math.floor(budget/width))+'x'.repeat(budget%width);
+  const bytes=Buffer.concat([bom,Buffer.from(JSON.stringify({...report,diagnostic}))]);
+  assert.equal(bytes.length,length);
+  writeFileSync(file,bytes);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.status,length<=16_384?0:1,result.stderr);
+  if(length<=16_384)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file within 16384 bytes/)}
+  assert.deepEqual(readFileSync(file),bytes);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
