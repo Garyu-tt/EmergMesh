@@ -759,3 +759,22 @@ test('malformed evidence shapes cannot seed or conflict with valid observation r
   }
  }
 });
+
+test('malformed evidence does not suppress valid conflicts in the same row',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL']){
+  for(const badPosition of [0,1,2]){
+   const [r,row]=receiptWithRow(name);
+   row.status=status;
+   const item={...row.evidence[0],ref:'mixed-shape-observation'};
+   row.evidence=[{...item,observedAt:r.start},{...item,observedAt:r.end}];
+   row.evidence.splice(badPosition,0,{...item,observedAt:r.end,unexpected:true});
+   const invalid=name+': invalid evidence fields';
+   const conflict=name+': conflicting observation time for evidence ref';
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:badPosition===2?[conflict,invalid]:[invalid,conflict]});
+   row.evidence.splice(badPosition,1);
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[conflict]});
+   row.evidence[1].observedAt=r.start;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
