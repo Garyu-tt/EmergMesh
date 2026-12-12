@@ -396,3 +396,31 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('delayed duplicate write requires the grant returned by its own verification',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen(), request=freeze('a','delayed-duplicate');
+ const writer=who('red','a'), reader=who('red','a',[G]);
+ // Both contexts refer to the same actor, but only one has the write grant.
+ grants.set(viewer,writer);
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,request);
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ try{
+  assert.deepEqual(await second.handle(viewer,request),{ok:true,replayed:false,workspace:frozen});
+  assert.deepEqual(counts(),[1,1]);
+ }finally{release(reader)}
+ assert.deepEqual(await pending,denial);
+ grants.set(ctxA,reader);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,request),denial);
+ close(second);close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),denial);
+ assert.deepEqual(counts(),[1,1]);
+ grants.set(ctxA,writer);
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
