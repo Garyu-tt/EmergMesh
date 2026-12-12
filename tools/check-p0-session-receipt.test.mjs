@@ -550,3 +550,23 @@ test('mixed PASS and FAIL gates preserve canonical observation conflict order',(
   }
  }
 });
+
+test('invalid gate containers do not establish an observation timestamp',()=>{
+ for(let a=0;a<rowNames.length-1;a++)for(let b=a+1;b<rowNames.length;b++){
+  for(const reverse of [false,true])for(const malformed of ['extra','status','capacity']){
+   const [r]=receiptWithRow('SIP');
+   const first=r.rows[rowNames[a]],later=rowNames[b]==='SIP'?r.sip:r.rows[rowNames[b]];
+   const earlierTime=reverse?r.end:r.start,laterTime=reverse?r.start:r.end;
+   const shared={...first.evidence[0],ref:'invalid-container-shared',observedAt:earlierTime};
+   first.evidence=[shared];later.evidence=[{...shared,observedAt:laterTime}];
+   if(malformed==='extra')first.extra=true;
+   if(malformed==='status')first.status='invalid';
+   if(malformed==='capacity')first.evidence=Array.from({length:33},()=>({...shared}));
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[rowNames[a]+': invalid row']});
+   delete first.extra;first.status='PASS';first.evidence=[shared];
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[rowNames[b]+': conflicting observation time for evidence ref']});
+   later.evidence[0].observedAt=earlierTime;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+});
