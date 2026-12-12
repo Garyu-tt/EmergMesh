@@ -88,3 +88,40 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+// Exercise both commit orders on independent connections, not scheduler timing.
+for(const foreignFirst of [true,false])test('foreign claimant cannot acknowledge across connections; foreign first='+foreignFirst,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-claim-'));
+ let owner,other;
+ try{
+  const path=join(dir,'store.sqlite');
+  owner=new DatabaseSync(path);
+  owner.exec("CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)");
+  owner.exec(deliverySql);
+  owner.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  other=new DatabaseSync(path);
+  const event={id:'first',tenant:'t1',kind:'move',revision:1}, digest='a'.repeat(64);
+  const snapshot=()=>[other.prepare('SELECT * FROM outbox ORDER BY id').all(),other.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  assert.deepEqual(reserveDelivery(owner,()=>true,event,'owner'),{ok:true,state:'reserved'});
+  const foreign=()=>{
+   const before=snapshot();
+   assert.deepEqual(reserveDelivery(other,()=>true,event,'foreign'),{ok:true,state:foreignFirst?'reconcile':'delivered'});
+   for(const candidate of [digest,'b'.repeat(64)]){
+    assert.deepEqual(finishDelivery(other,()=>{throw Error('foreign verifier invoked')},event,'foreign',candidate),{ok:false,reason:'rejected'});
+    assert.deepEqual(snapshot(),before);
+    assert.equal(other.isTransaction,false);
+   }
+  };
+  if(foreignFirst)foreign();
+  assert.deepEqual(finishDelivery(owner,()=>true,event,'owner',digest),{ok:true,replayed:false});
+  if(!foreignFirst)foreign();
+  assert.deepEqual(finishDelivery(owner,()=>true,event,'owner',digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot().map(rows=>rows.map(row=>({...row}))),[[{...event,delivered:1},{id:'second',tenant:'t2',kind:'move',revision:2,delivered:0}],[{id:'first',consumer:'owner',receipt_digest:digest}]]);
+ }finally{
+  try{other?.close()}finally{try{owner?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
