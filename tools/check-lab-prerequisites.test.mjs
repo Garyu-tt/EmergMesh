@@ -43,7 +43,7 @@ test('preflight reports a version mismatch without suppressing other checks',t=>
  assert.equal(checks.sqlite.ok,true);
 });
 test('preflight reports missing and malformed pins as structured failures',t=>{
- for(const [pin,reason] of [[undefined,'pin-unreadable'],['not a version','pin-invalid']]){
+ for(const [pin,reason] of [[undefined,'pin-unreadable'],['not a version','pin-invalid'],['00.0.0','pin-invalid'],['0.01.0','pin-invalid'],['0.0.01','pin-invalid'],['01.02.03','pin-invalid'],['1.2.3-rc.1','pin-invalid'],['1.2.3.4','pin-invalid']]){
   const checks=report(fixture(t,pin)(),1);
   assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason});
   assert.equal(checks.sqlite.ok,true);
@@ -118,6 +118,11 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   ['process.exitCode=129','console.log("sha256")','sha256-init-exit-129'],
   ['','console.log("sha1")','sha256-format-mismatch'],
   ['','process.exitCode=3','sha256-format-exit-3'],
+  ['process.kill(process.pid,"SIGTERM")','console.log("sha256")','sha256-init-signal-SIGTERM'],
+  ['','process.kill(process.pid,"SIGTERM")','sha256-format-signal-SIGTERM'],
+  ['','console.log("   ")','sha256-format-mismatch'],
+  ['','process.stdout.write("x".repeat(131072))','sha256-format-ENOBUFS'],
+  ['','console.log("  sha256  ")',null],
   ['','console.log("sha256")',null]
  ]){
   put('git',`
