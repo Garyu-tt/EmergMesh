@@ -649,3 +649,26 @@ test('observation tracking is fresh even when the session identifier is reused',
   assert.deepEqual(check(second),pass,name+': '+context);
  }
 });
+
+test('reused receipt identity does not retain observations across disjoint intervals',()=>{
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ for(const name of rowNames)for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const [first,row]=receiptWithRow(name);
+  row.evidence[0].ref='shared-disjoint-interval';
+  const second=structuredClone(first);
+  second.start=new Date(Date.parse(first.start)+120000).toISOString();
+  second.end=new Date(Date.parse(first.end)+120000).toISOString();
+  const secondRow=name==='SIP'?second.sip:second.rows[name];
+  secondRow.status=status;
+  for(const r of [...Object.values(second.rows),...(second.sip.required?[second.sip]:[])])
+   for(const item of r.evidence)item.observedAt=second.start;
+  const expected={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+  const receipts=reverse?[[second,expected],[first,pass]]:[[first,pass],[second,expected]];
+  for(const [r,result] of receipts)assert.deepEqual(check(r),result);
+  const invalid=structuredClone(second);
+  const invalidRow=name==='SIP'?invalid.sip:invalid.rows[name];
+  invalidRow.evidence.push({...invalidRow.evidence[0],observedAt:second.end});
+  assert.deepEqual(check(invalid),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']});
+  for(const [r,result] of receipts)assert.deepEqual(check(r),result);
+ }
+});
