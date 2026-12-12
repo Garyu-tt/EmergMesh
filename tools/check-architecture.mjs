@@ -53,7 +53,7 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
    }
   }
   // CommonJS can resolve extensionless files and directory/package entry points.
-  if(/^require\b/.test(match[0])&&(/^(?:\.\.?\/)/.test(spec)||absoluteSpec)){
+  if(/^require\b/.test(match[0])&&(/^\.\.?(?:\/|$)/.test(spec)||absoluteSpec)){
    try{targets.push(relative(canonicalRoot,realpathSync.native(createRequire(path).resolve(spec))))}catch(error){
     if(error.code!=='MODULE_NOT_FOUND')throw error;
    }
