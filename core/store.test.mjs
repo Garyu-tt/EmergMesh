@@ -1027,6 +1027,44 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL retains the terminal falsy failure after an earlier BUSY',t=>{
+  for(const phase of ['setup','prepare','get'])for(const primary of [undefined,null,false,0,-0,NaN,''])for(const restoreFails of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const busy=Object.assign(Error('first BUSY'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const restore=Error('restore');
+   let now=0,attempts=0,setups=0,gets=0,waits=0,restored=0,caught=false;
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits++;assert.equal(ms,20);now+=ms;return 'timed-out'});
+   try{
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){
+      restored++;if(restoreFails)throw restore;
+     }else if(++setups===2&&phase==='setup')throw primary;
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     if(++attempts===1)throw busy;
+     if(phase==='prepare')throw primary;
+     return {get(){gets++;throw primary}};
+    }};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     if(restoreFails){
+      assert.ok(error instanceof AggregateError);
+      assert.ok(Object.hasOwn(error,'cause'));
+      assert.ok(Object.is(error.cause,primary));
+      assert.equal(error.errors.length,2);
+      assert.ok(Object.is(error.errors[0],primary));
+      assert.equal(error.errors[1],restore);
+     }else assert.ok(Object.is(error,primary));
+    }
+    assert.ok(caught);assert.equal(restored,1);assert.equal(waits,1);assert.equal(setups,2);
+    assert.equal(attempts,phase==='setup'?1:2);assert.equal(gets,phase==='get'?1:0);
+    if(!restoreFails)assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
