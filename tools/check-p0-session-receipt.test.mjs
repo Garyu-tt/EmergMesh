@@ -522,3 +522,21 @@ test('malformed evidence cannot establish a timestamp for a later valid referenc
   }
  }
 });
+
+test('observation identity is local to each receipt, including after a rejected receipt',()=>{
+ for(const name of rowNames)for(const reverse of [false,true]){
+  const first=receiptWithRow(name)[0],second=receiptWithRow(name)[0];
+  const row=r=>name==='SIP'?r.sip:r.rows[name];
+  const a=reverse?first.end:first.start,b=reverse?second.start:second.end;
+  row(first).evidence[0].observedAt=a;
+  row(second).evidence[0].observedAt=b;
+  const valid={consistent:true,allRowsReportedPass:true,errors:[]};
+  assert.deepEqual(check(first),valid);
+  assert.deepEqual(check(second),valid);
+  row(first).evidence.push({...row(first).evidence[0],observedAt:b});
+  assert.deepEqual(check(first),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']});
+  assert.deepEqual(check(second),valid);
+  row(first).evidence.pop();
+  assert.deepEqual(check(first),valid);
+ }
+});
