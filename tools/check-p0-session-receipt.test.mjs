@@ -603,3 +603,24 @@ test('repeated observation conflicts within one gate retain the first time and d
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('interleaved references retain independent first observation times across gates',()=>{
+ for(let a=0;a<rowNames.length-1;a++)for(let b=a+1;b<rowNames.length;b++){
+  for(const reverse of [false,true])for(const mask of [0,1,2,3]){
+   const [r]=receiptWithRow('SIP');
+   const first=r.rows[rowNames[a]],second=rowNames[b]==='SIP'?r.sip:r.rows[rowNames[b]];
+   first.status=mask&1?'FAIL':'PASS';second.status=mask&2?'FAIL':'PASS';
+   const x={...first.evidence[0],ref:'interleaved-x',observedAt:reverse?r.end:r.start};
+   const y={...x,ref:'interleaved-y',observedAt:reverse?r.start:r.end};
+   first.evidence=[x,y,{...x,observedAt:y.observedAt},{...y,observedAt:x.observedAt}];
+   second.evidence=[{...y},{...x},{...y,observedAt:x.observedAt},{...x,observedAt:y.observedAt}];
+   const e1=rowNames[a]+': conflicting observation time for evidence ref';
+   const e2=rowNames[b]+': conflicting observation time for evidence ref';
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[e1,e1,e2,e2]});
+   first.evidence[2].observedAt=x.observedAt;second.evidence[3].observedAt=x.observedAt;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[e1,e2]});
+   first.evidence[3].observedAt=y.observedAt;second.evidence[2].observedAt=y.observedAt;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:mask===0,errors:[]});
+  }
+ }
+});
