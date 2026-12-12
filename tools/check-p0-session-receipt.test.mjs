@@ -603,3 +603,22 @@ test('repeated observation conflicts within one gate retain the first time and d
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('invalid whole rows never establish a shared observation timestamp',()=>{
+ for(let i=0;i<rowNames.length;i++)for(let j=i+1;j<rowNames.length;j++){
+  for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+   const [r]=receiptWithRow('SIP');
+   const first=rowNames[i],later=rowNames[j];
+   const a=first==='SIP'?r.sip:r.rows[first],b=later==='SIP'?r.sip:r.rows[later];
+   a.status=status;
+   a.evidence[0].observedAt=reverse?r.end:r.start;
+   b.evidence=[{...a.evidence[0],observedAt:reverse?r.start:r.end}];
+   a.unexpected=true;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[first+': invalid row']});
+   delete a.unexpected;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[later+': conflicting observation time for evidence ref']});
+   b.evidence[0].observedAt=a.evidence[0].observedAt;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
