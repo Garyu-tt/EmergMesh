@@ -795,3 +795,19 @@ test('receipt-level references do not participate in evidence observation histor
   }
  }
 });
+
+test('required SIP and ordinary gates keep candidate and receipt identifiers outside observation history',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL']){
+  for(const field of (name==='SIP'?['candidate','environment','workspace','session','authorizationRef','operator','reviewer']:['candidate'])){
+   const [r,row]=receiptWithRow(name);
+   row.status=status;
+   const item={...row.evidence[0],ref:r[field],observedAt:r.end};
+   row.evidence=[{...item},{...item}];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+   row.evidence[1].observedAt=r.start;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']});
+   row.evidence[1].observedAt=r.end;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
