@@ -694,3 +694,26 @@ test('interleaved observation conflicts retain an independent first time for eac
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('mismatched identity and conflicting observation on the same evidence remain independent',()=>{
+ for(let a=0;a<rowNames.length-1;a++)for(let b=a+1;b<rowNames.length;b++){
+  for(const key of ['candidate','environment','workspace','session'])for(const status of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const row=name=>name==='SIP'?r.sip:r.rows[name];
+   const first=row(rowNames[a]).evidence[0],later=row(rowNames[b]);
+   later.status=status;
+   later.evidence=[{...first,observedAt:r.end,[key]:key==='candidate'?'b'.repeat(40):'different'}];
+   const item=later.evidence[0],label=rowNames[b]+': ';
+   const identity=label+'mismatched '+key,conflict=label+'conflicting observation time for evidence ref';
+   const bad=errors=>({consistent:false,allRowsReportedPass:false,errors});
+   assert.deepEqual(check(r),bad([identity,conflict]));
+   item[key]=r[key];
+   assert.deepEqual(check(r),bad([conflict]));
+   item[key]=key==='candidate'?'b'.repeat(40):'different';
+   item.observedAt=first.observedAt;
+   assert.deepEqual(check(r),bad([identity]));
+   item[key]=r[key];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
