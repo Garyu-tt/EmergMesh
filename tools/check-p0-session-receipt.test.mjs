@@ -670,3 +670,27 @@ test('partial and rejected receipt outcomes cannot affect later checks of the sa
   assert.deepEqual(check(second),pass,name+': '+status);
  }
 });
+
+test('interleaved observation conflicts retain an independent first time for each reference',()=>{
+ for(const reverse of [false,true])for(const status of ['PASS','FAIL'])for(const swapped of [false,true]){
+  const r=make();
+  const a=reverse?r.end:r.start,b=reverse?r.start:r.end;
+  const item=r.rows.F.evidence[0];
+  const first={...item,ref:'interleave-A',observedAt:a};
+  const second={...item,ref:'interleave-B',observedAt:b};
+  r.rows.F.evidence=swapped?[second,first]:[first,second];
+  r.rows.T.evidence=[{...second},{...first}];
+  r.rows.M={status,evidence:[{...first,observedAt:b},{...second}]};
+  r.rows.G.evidence=[{...first},{...second,observedAt:a}];
+  r.sip={required:true,status:'PASS',evidence:[{...second,observedAt:a},{...first,observedAt:b}]};
+  const conflict=name=>name+': conflicting observation time for evidence ref';
+  const bad=errors=>({consistent:false,allRowsReportedPass:false,errors});
+  assert.deepEqual(check(r),bad([conflict('M'),conflict('G'),conflict('SIP'),conflict('SIP')]));
+  r.rows.M.evidence[0].observedAt=a;
+  r.sip.evidence[1].observedAt=a;
+  assert.deepEqual(check(r),bad([conflict('G'),conflict('SIP')]));
+  r.rows.G.evidence[1].observedAt=b;
+  r.sip.evidence[0].observedAt=b;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
