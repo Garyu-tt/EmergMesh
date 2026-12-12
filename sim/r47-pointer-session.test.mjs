@@ -504,3 +504,36 @@ test('inert payload refusal and fencing preserve every ownership state', () => {
     assert.equal(retry.state.lastSequence,10);
   }
 });
+
+test('pointer events require own primitive fields, not inherited values or coercion', () => {
+  const stamp = {token:'active', pointerId:7, sequence:2};
+  let state = createPointerSession('active', 7);
+  state = advancePointerSession(state, {...stamp, sequence:0, kind:'down', button:0, overBar:true}).state;
+  state = advancePointerSession(state, {...stamp, sequence:1, kind:'down', button:1, overBar:false}).state;
+  const releases = [{button:0,target:'bar',event:'up'},{button:1,target:'guest',event:'up'}];
+  let calls = 0;
+  for (const record of [{...stamp,kind:'up',button:0,overBar:false},
+                        {...stamp,kind:'snapshot',mask:0},
+                        {...stamp,kind:'cancel-all',button:null,overBar:false}]) {
+    for (const [key,value] of Object.entries(record)) {
+      const rest = {...record}; delete rest[key];
+      const inherited = Object.assign(Object.create({[key]:value}),rest);
+      assert.throws(()=>advancePointerSession(state,inherited),TypeError,`inherited ${record.kind}.${key}`);
+      const proto = Object.defineProperty({},key,{get(){calls++; throw Error('inherited getter');}});
+      assert.throws(()=>advancePointerSession(state,Object.assign(Object.create(proto),rest)),TypeError);
+      const poison = new Proxy(Object.create(null),{get(){calls++; throw Error('coercion');}});
+      assert.throws(()=>advancePointerSession(state,{...record,[key]:poison}),TypeError);
+      // An own field must shadow even an inherited throwing getter.
+      const own = Object.create(proto);
+      for (const [name,field] of Object.entries(record)) Object.defineProperty(own,name,{value:field});
+      assert.deepEqual(advancePointerSession(state,own),advancePointerSession(state,record));
+      assert.deepEqual(state.owners,['bar','guest',null,null,null]);
+      assert.equal(state.lastSequence,1);
+    }
+  }
+  assert.equal(calls,0);
+  const retry = advancePointerSession(state,Object.assign(Object.create(null),{...stamp,kind:'cancel-all',button:null,overBar:false}));
+  assert.deepEqual(retry.actions,releases);
+  assert.equal(retry.state.closed,true);
+  assert.equal(retry.state.lastSequence,2);
+});
