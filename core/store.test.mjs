@@ -514,6 +514,28 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore()}
   }
  });
+ test('WAL timeout setup failures stop negotiation and restore the normal timeout',t=>{
+  for(const failAt of [1,2])for(const errcode of [5,10]){
+   const db=new DatabaseSync(':memory:');
+   const failure=Object.assign(Error('timeout setup failed'),{code:'ERR_SQLITE_ERROR',errcode});
+   const busy=Object.assign(Error('handshake busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let setups=0,prepares=0,waits=0,now=0;const timeouts=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits++;now+=ms;return 'timed-out'});
+   try{
+    db.exec('PRAGMA busy_timeout=5000');
+    const wrapped={exec(sql){
+     timeouts.push(sql);db.exec(sql);
+     if(sql!=='PRAGMA busy_timeout=5000'&&++setups===failAt)throw failure;
+    },prepare(sql){assert.equal(sql,'PRAGMA journal_mode=WAL');prepares++;throw busy}};
+    assert.throws(()=>requireWal(wrapped),e=>e===failure);
+    assert.equal(prepares,failAt-1);assert.equal(waits,failAt-1);
+    assert.deepEqual(timeouts,[...Array(failAt).fill('PRAGMA busy_timeout=20'),'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
