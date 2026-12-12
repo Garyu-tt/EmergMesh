@@ -445,6 +445,14 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(initial.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
    snapshot=initial.snapshot();
   }finally{initial.close()}
+  // Compare the full durable rows, including fingerprints, result payloads
+  // and the outstanding receipt, before contention and before owner recovery.
+  const durableRows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare(`SELECT * FROM ${table} ORDER BY id`).all())}
+   finally{db.close()}
+  };
+  const beforeRecovery=durableRows();
   const reader=new DatabaseSync(path);
   try{
    assert.equal(reader.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
@@ -475,8 +483,9 @@ if(process.argv[2]==='race-child'){
   assert.equal(peer.status,0,peer.stderr);
   const observed=JSON.parse(peer.stdout);
   assert.deepEqual(observed.claim,{ok:true,state:'reconcile'});
-  assert.equal(observed.finish.ok,false);
+  assert.deepEqual(observed.finish,{ok:false,reason:'rejected'});
   assert.deepEqual(observed.pending,[{...event}]);
+  assert.deepEqual(durableRows(),beforeRecovery);
   const reopened=use(t,path);
   assert.deepEqual(reopened.snapshot(),snapshot);
   assert.equal(reopened.execute(actor,req()).replayed,true);
