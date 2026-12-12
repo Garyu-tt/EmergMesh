@@ -96,6 +96,54 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ for(const preexisting of [false,true])for(const closeFails of [false,true])test('WAL refusal preserves committed schema (legacy '+preexisting+', close failure '+closeFails+')',t=>{
+  const path=fixture(t);
+  if(preexisting){
+   const old=new DatabaseSync(path);
+   try{legacy(old);old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial))}finally{old.close()}
+  }
+  const primary=Object.assign(Error('injected WAL IOERR'),{code:'ERR_SQLITE_ERROR',errcode:10});
+  const closeError=Error('injected close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalPrepare=DatabaseSync.prototype.prepare,originalClose=DatabaseSync.prototype.close;
+  const events=[];
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='COMMIT'||sql==='ROLLBACK')events.push(sql);
+   return originalExec.call(this,sql);
+  });
+  const prepare=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+   if(sql==='PRAGMA journal_mode=WAL'){events.push('wal');throw primary}
+   return originalPrepare.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   events.push('close');
+   const timeout=originalPrepare.call(this,'PRAGMA busy_timeout').get().timeout;
+   originalClose.call(this);
+   assert.equal(timeout,5000);
+   if(closeFails)throw closeError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),error=>{
+    if(!closeFails)return error===primary;
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause,primary);
+    assert.equal(error.errors.length,2);
+    assert.equal(error.errors[0],primary);
+    assert.equal(error.errors[1],closeError);
+    return true;
+   });
+   assert.deepEqual(events,['COMMIT','wal','close']);
+  }finally{close.mock.restore();prepare.mock.restore();exec.mock.restore()}
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(db),[0x454d4347,2]);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+   assert.deepEqual(JSON.parse(db.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+  }finally{db.close()}
+  const recovered=new ControlStore(path,{...handlers,initial:undefined});
+  try{assert.deepEqual(recovered.snapshot(),{revision:0,state:handlers.initial})}finally{recovered.close()}
+ });
  test('failed store construction preserves its primary error even if close fails',t=>{
   const originalClose=DatabaseSync.prototype.close;
   for(const primary of [Error('injected initialization failure'),undefined])for(const closeFails of [false,true]){
