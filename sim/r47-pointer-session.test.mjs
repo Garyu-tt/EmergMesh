@@ -207,3 +207,45 @@ test('mixed owner snapshot recovery and reacquisition preserves each independent
     assert.deepEqual(current.owners, expected);
   }
 });
+
+test('reconnection resets sequence but rejects every old-incarnation event and close', () => {
+  const values = [null, 'bar', 'guest'];
+  const stamp = (token, sequence, kind, fields) => ({token, pointerId: 7, sequence, kind, ...fields});
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let old = createPointerSession('old', 7);
+    for (const [button, owner] of owners.entries()) if (owner !== null) {
+      old = advancePointerSession(old, stamp('old', button, 'down', {button, overBar: owner !== 'bar'})).state;
+    }
+    old = advancePointerSession(old, stamp('old', Number.MAX_SAFE_INTEGER, 'snapshot', {mask: 31})).state;
+    const ended = closePointerSession(old, 'old', 7);
+    assert.equal(ended.state.lastSequence, Number.MAX_SAFE_INTEGER);
+    assert.equal(ended.state.closed, true);
+    assert.deepEqual(ended.actions, owners.flatMap((owner, button) => owner === null ? [] :
+      [{button, target: owner === 'bar' ? 'guest' : 'bar', event: 'up'}]));
+    let fresh = createPointerSession('fresh', 7);
+    for (const [button, owner] of owners.entries()) if (owner !== null) {
+      fresh = advancePointerSession(fresh, stamp('fresh', button, 'down', {button, overBar: owner === 'bar'})).state;
+    }
+    const sequence = Number.MAX_SAFE_INTEGER;
+    const delayed = [stamp('old', sequence, 'snapshot', {mask: 0}),
+      stamp('old', sequence, 'cancel-all', {button: null, overBar: false})];
+    for (let button = 0; button < 5; button++) for (const kind of ['down', 'up']) {
+      delayed.push(stamp('old', sequence, kind, {button, overBar: false}));
+    }
+    for (const event of delayed) {
+      const ignored = advancePointerSession(fresh, event);
+      assert.equal(ignored.state, fresh);
+      assert.deepEqual(ignored.actions, []);
+    }
+    const ignoredClose = closePointerSession(fresh, 'old', 7);
+    assert.equal(ignoredClose.state, fresh);
+    assert.deepEqual(ignoredClose.actions, []);
+    assert.deepEqual(fresh.owners, owners);
+    const final = advancePointerSession(fresh, stamp('fresh', 5, 'cancel-all', {button: null, overBar: false}));
+    assert.equal(final.state.lastSequence, 5);
+    assert.equal(final.state.closed, true);
+    assert.deepEqual(final.actions, owners.flatMap((target, button) => target === null ? [] : [{button, target, event: 'up'}]));
+    assert.deepEqual(final.state.owners, Array(5).fill(null));
+  }
+});
