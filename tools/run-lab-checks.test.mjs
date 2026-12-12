@@ -257,3 +257,33 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('every gate fails closed for every reported child failure kind',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const budgets=[60_000,120_000,60_000,120_000,60_000,60_000,120_000];
+ const failures=[
+  [{status:7},'exit',7],
+  [{status:null,signal:'SIGTERM'},'signal',1],
+  [{status:null,error:Object.assign(Error('launch'),{code:'ENOENT'})},'launch',1],
+  [{status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})},'timeout',1]
+ ];
+ for(let failed=0;failed<names.length;failed++)for(const [failure,kind,exitCode] of failures){
+  const context=names[failed]+' / '+kind;
+  const calls=[],logs=[],errors=[],reports=[];
+  let tick=0;
+  const result=runAcceptance({runStage:(args,budget)=>{
+   calls.push(budget);
+   return calls.length===failed+1?failure:{status:0};
+  },now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(result,exitCode,context);
+  assert.deepEqual(calls,budgets.slice(0,failed+1),context);
+  assert.equal(reports.length,1,context);
+  assert.equal(reports[0].exitCode,exitCode,context);
+  assert.deepEqual(reports[0].stages,names.map((name,i)=>({name,timeoutMs:budgets[i],
+   status:i<failed?'pass':i===failed?'fail':'not_run',
+   ...(i<=failed?{durationMs:1}:{}),...(i===failed?{failureKind:kind}:{})})),context);
+  assert.equal(errors.length,1,context);
+  assert.ok(errors[0].startsWith('FAILED: '+names[failed]+' ('),context);
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false,context);
+ }
+});
