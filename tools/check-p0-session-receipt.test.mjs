@@ -488,3 +488,21 @@ test('late conflicting observation at full receipt capacity is not hidden by the
   assert.deepEqual(check(),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('opaque reference keys remain case-sensitive and independent of object prototypes',()=>{
+ for(const ref of ['constructor','toString','valueOf','hasOwnProperty','isPrototypeOf','propertyIsEnumerable','toLocaleString','Constructor'])for(const status of ['PASS','FAIL']){
+  const r=make();
+  const first=r.rows.F.evidence[0];
+  first.ref=ref;
+  const distinct={...first,ref:ref[0]===ref[0].toUpperCase()?ref.toLowerCase():ref[0].toUpperCase()+ref.slice(1),observedAt:r.end};
+  r.rows.T.evidence.push(distinct);
+  const last={...first};
+  r.sip={required:true,status,evidence:[last]};
+  const expected={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+  assert.deepEqual(check(r),expected,ref+' '+status);
+  last.observedAt=r.end;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']});
+  last.observedAt=r.start;
+  assert.deepEqual(check(r),expected);
+ }
+});
