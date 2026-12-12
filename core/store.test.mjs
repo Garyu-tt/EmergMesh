@@ -66,6 +66,7 @@ if(process.argv[2]==='race-child'){
    assert.equal(message,'go');
    let result;
    if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
+   else if(mode==='finish-owner')result=s.finishDelivery(event,identity,receipt);
    else if(mode==='claim')result=s.reserveDelivery(event,identity);
    else result=s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
@@ -1233,6 +1234,25 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
    const rows=inspect(t,path).prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all();
    assert.deepEqual(rows.map(r=>[r.consumer,r.receipt_digest]),[['worker',digests[winner]]]);
+  });
+ }
+ for(const consumers of [['worker','other'],['other','worker'],['other','third']]){
+  test('independent receipt completion enforces the claimant: '+consumers.join('/'),async t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const results=await race(path,'finish-owner',consumers);
+   assert.deepEqual(results,consumers.map(consumer=>consumer==='worker'
+    ?{ok:true,replayed:false}:{ok:false,reason:'rejected'}));
+   const committed=consumers.includes('worker'),db=inspect(t,path);
+   assert.deepEqual(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,committed?1:0);
+   const row=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id);
+   assert.deepEqual([row.consumer,row.receipt_digest],['worker',committed?receipt:null]);
+   const restored=use(t,path);
+   assert.equal(restored.pending().length,committed?0:1);
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
+   assert.deepEqual(restored.finishDelivery(event,'other',receipt),{ok:false,reason:'rejected'});
+   assert.deepEqual(restored.pending(),[]);
   });
  }
  test('independent processes acquire only one durable delivery claim',async t=>{
