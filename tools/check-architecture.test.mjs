@@ -257,51 +257,63 @@ test('scans raw Unicode line and paragraph separators inside quoted dependency l
 });
 
 
+function checkResolverCases(f,cases){
+ const expected=[];let allowed=0;
+ for(const [i,{code,spec,blocked}] of cases.entries()){
+  if(blocked)continue;
+  f.source('core/case-'+i+'.mjs',code);allowed++;
+ }
+ const positive=f.run();assert.equal(positive.status,0,positive.stderr);
+ assert.match(positive.stdout,new RegExp('Architecture tripwire: '+(allowed+1)+' production source files checked'));
+ for(const [i,{code,spec,blocked}] of cases.entries()){
+  if(!blocked)continue;
+  const name='case-'+i+'.mjs';f.source('core/'+name,code);
+  expected.push(join('core',name)+' -> '+(spec.includes('\\')?'escaped dependency literal':spec));
+ }
+ const negative=f.run();rejected(negative,/Forbidden production dependencies/);
+ const actual=negative.stderr.split(/\r?\n/).filter(line=>line.startsWith(join('core','case-')));
+ assert.deepEqual(actual.sort(),expected.sort());
+}
+
 test('scans parenthesized literal dependency arguments with lexical gaps',t=>{
  const f=fixture(t);f.dir('core');f.dir('sim');
- f.source('core/helper.mjs');f.source('sim/model.mjs');
+ f.source('core/helper.mjs');f.source('sim/model.mjs');const cases=[];
  for(const fn of ['import','require'])for(const quote of ["'",'"',String.fromCharCode(96)])
  for(const depth of [1,2,3])for(const gap of ['', ' /* gap */ ', ' // gap\n ']){
   for(const spec of ['../sim/model.mjs','../%73im/model.mjs','./helper.mjs','node:fs']){
-   f.source('core/store.mjs',fn+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth)+';');
-   const result=f.run();
-   if(spec.startsWith('../'))rejected(result,/Forbidden production dependencies/);
-   else assert.equal(result.status,0,result.stderr);
+   cases.push({code:fn+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth)+';',spec,blocked:spec.startsWith('../')});
   }
  }
+ checkResolverCases(f,cases);
 });
 
 test('module resolution retains literal gap, parentheses and template policy',t=>{
- const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');const cases=[];
  for(const parts of [['require','resolve'],['import','meta','resolve']])
  for(const gap of ['', ' /* gap */ ', ' // gap\n '])for(const depth of [1,3])
  for(const quote of ["'",'"',String.fromCharCode(96)]){
   const method=parts.join(gap+'.'+gap);
   for(const [spec,blocked] of [['../sim/model.mjs',true],['../%73im/model.mjs',true],['./helper.test.mjs',true],['../../outside.mjs',true],[String.raw`./hel\x70er.mjs`,true],['./helper.mjs',false],['node:path',false]]){
-   f.source('core/store.mjs',method+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth)+';');
-   const result=f.run();
-   if(blocked)rejected(result,/Forbidden production dependencies/);
-   else assert.equal(result.status,0,result.stderr);
+   cases.push({code:method+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth)+';',spec,blocked});
   }
  }
+ checkResolverCases(f,cases);
 });
 
 test('bracketed literal resolver names retain dependency policy',t=>{
- const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');const cases=[];
  for(const obj of ['require','import.meta'])
  for(const gap of ['', ' /*gap*/ ', ' // gap\n '])
  for(const propQuote of ["'",'"',String.fromCharCode(96)])
  for(const argQuote of ["'",'"',String.fromCharCode(96)])
  for(const [spec,blocked] of [['../sim/model.mjs',true],['../%73im/model.mjs',true],['./helper.test.mjs',true],['./helper.mjs',false],['node:path',false]]){
-  f.source('core/store.mjs',obj+gap+'['+gap+propQuote+'resolve'+propQuote+gap+']'+gap+'('+argQuote+spec+argQuote+');');
-  const result=f.run();
-  if(blocked)rejected(result,/Forbidden production dependencies/);
-  else assert.equal(result.status,0,result.stderr);
+  cases.push({code:obj+gap+'['+gap+propQuote+'resolve'+propQuote+gap+']'+gap+'('+argQuote+spec+argQuote+');',spec,blocked});
  }
+ checkResolverCases(f,cases);
 });
 
 test('optional literal resolver calls retain dependency policy',t=>{
- const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');const cases=[];
  const tick=String.fromCharCode(96);
  for(const obj of ['require','import.meta'])
  for(const accessor of ['?.resolve',"?.['resolve']", '?.["resolve"]','?.['+tick+'resolve'+tick+']','.resolve',"['resolve']"])
@@ -309,10 +321,8 @@ test('optional literal resolver calls retain dependency policy',t=>{
   if(!accessor.startsWith('?.')&&!call)continue;
   for(const quote of ["'",'"',tick])
   for(const [spec,blocked] of [['../sim/model.mjs',true],['../%73im/model.mjs',true],['./helper.test.mjs',true],['./helper.mjs',false],['node:path',false]]){
-   f.source('core/store.mjs',obj+accessor+call+'('+quote+spec+quote+');');
-   const result=f.run();
-   if(blocked)rejected(result,/Forbidden production dependencies/);
-   else assert.equal(result.status,0,result.stderr);
+   cases.push({code:obj+accessor+call+'('+quote+spec+quote+');',spec,blocked});
   }
  }
+ checkResolverCases(f,cases);
 });
