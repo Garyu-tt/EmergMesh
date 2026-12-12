@@ -405,3 +405,21 @@ test('malformed sequence stamps are refused before lifecycle and ownership filte
   assert.deepEqual(closePointerSession(exhausted, 'active', 7).actions,
     [{button: 1, target: 'guest', event: 'up'}]);
 });
+
+ test('non-string tokens are invalid even on closed or foreign pointers', () => {
+  const bad = [undefined, null, false, 0, 1n, NaN, {}, [], new String('active'), Symbol('active'), () => 'active'];
+  const fresh = createPointerSession('active', 7);
+  const held = advancePointerSession(fresh, {token:'active', pointerId:7, sequence:0, kind:'down', button:0, overBar:true}).state;
+  const closed = closePointerSession(held, 'active', 7).state;
+  for (const token of bad) {
+    assert.throws(() => createPointerSession(token, 7), /invalid pointer session/);
+    for (const state of [fresh, held, closed]) for (const pointerId of [7, 8]) {
+      assert.throws(() => closePointerSession(state, token, pointerId), /invalid pointer session/);
+      for (const sequence of [0, 1]) {
+        assert.throws(() => advancePointerSession(state, {token,pointerId,sequence,kind:'snapshot',mask:0}), /invalid pointer event stamp/);
+      }
+    }
+  }
+  assert.deepEqual(held.owners, ['bar',null,null,null,null]);
+  assert.deepEqual(closePointerSession(held,'active',7).actions,[{button:0,target:'bar',event:'up'}]);
+});
