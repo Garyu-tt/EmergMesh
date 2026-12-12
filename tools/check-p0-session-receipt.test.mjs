@@ -570,3 +570,35 @@ test('invalid gate containers do not establish an observation timestamp',()=>{
   }
  }
 });
+
+
+test('interleaved shared references retain independent timestamps across gate pairs',()=>{
+ const names=['F','T','M','G','Recovery','SIP'];
+ for(let a=0;a<names.length-1;a++)for(let b=a+1;b<names.length;b++){
+  for(const reverseTime of [false,true])for(const reverseOrder of [false,true]){
+   const r=make();
+   r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+   const row=name=>name==='SIP'?r.sip:r.rows[name];
+   const first=row(names[a]),second=row(names[b]);
+   const [x,y]=reverseTime?[r.end,r.start]:[r.start,r.end];
+   const evidence=(ref,observedAt)=>({...first.evidence[0],ref,observedAt});
+   first.evidence=[evidence('shared-alpha',x),evidence('shared-beta',y)];
+   second.evidence=[evidence('shared-beta',y),evidence('shared-alpha',x)];
+   if(reverseOrder){first.evidence.reverse();second.evidence.reverse();}
+   const alpha=second.evidence.find(e=>e.ref==='shared-alpha');
+   const beta=second.evidence.find(e=>e.ref==='shared-beta');
+   const diagnostic=names[b]+': conflicting observation time for evidence ref';
+   const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+   const fail={consistent:false,allRowsReportedPass:false,errors:[diagnostic]};
+   assert.deepEqual(check(r),pass);
+   alpha.observedAt=y;
+   assert.deepEqual(check(r),fail);
+   beta.observedAt=x;
+   assert.deepEqual(check(r),{...fail,errors:[diagnostic,diagnostic]});
+   alpha.observedAt=x;
+   assert.deepEqual(check(r),fail);
+   beta.observedAt=y;
+   assert.deepEqual(check(r),pass);
+  }
+ }
+});
