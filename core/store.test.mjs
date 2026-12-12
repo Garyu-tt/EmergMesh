@@ -619,6 +619,37 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL retry stops on native terminal results after a BUSY handshake',t=>{
+  for(const kind of ['memory','readonly'])for(const phase of ['prepare','get']){
+   const path=fixture(t);
+   if(kind==='readonly'){
+    const writer=new DatabaseSync(path);
+    try{writer.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)')}
+    finally{writer.close()}
+   }
+   const db=kind==='memory'?new DatabaseSync(':memory:'):new DatabaseSync(path,{readOnly:true});
+   if(kind==='memory')db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+   const busy=Object.assign(Error('initial handshake busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0,waits=0;const timeouts=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    assert.equal(++waits,1);assert.equal(ms,20);now+=ms;return 'timed-out';
+   });
+   try{
+    const wrapped={exec(sql){timeouts.push(sql);db.exec(sql)},prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     if(++attempts===1){if(phase==='prepare')throw busy;return {get(){throw busy}}}
+     return db.prepare(sql);
+    }};
+    assert.throws(()=>requireWal(wrapped),kind==='memory'?/wal_required/:{code:'ERR_SQLITE_ERROR',errcode:8});
+    assert.equal(attempts,2);assert.equal(waits,1);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,kind==='memory'?'memory':'delete');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
