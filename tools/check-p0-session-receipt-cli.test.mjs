@@ -399,3 +399,43 @@ test('oversized live stdin is refused without waiting for producer EOF',async()=
   }
  }
 });
+
+test('live complete and incomplete receipts wait for EOF before reporting',async()=>{
+ const {spawn}=await import('node:child_process');
+ for(const status of [0,2]){
+  const receipt=make();
+  if(status===2)receipt.rows.G={status:'FAIL',evidence:[]};
+  const input=Buffer.from(JSON.stringify(receipt));
+  // Notify the parent just before the reader probes beyond the valid JSON.
+  // Unlike a timed sleep this proves the child reached the EOF probe.
+  const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;let total=0,notified=false;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ if(total===${input.length}&&!notified){notified=true;process.send('eof-probe');}
+ const n=read.call(this,fd,buffer,offset,length,position);total+=n;return n;
+};syncBuiltinESMExports();`;
+  const child=spawn(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{stdio:['pipe','pipe','pipe','ipc']});
+  let stdout='',stderr='',probe=false,timer;
+  child.stdout.setEncoding('utf8').on('data',chunk=>stdout+=chunk);
+  child.stderr.setEncoding('utf8').on('data',chunk=>stderr+=chunk);
+  try{
+   const closed=new Promise((resolve,reject)=>{
+    child.once('error',reject);child.stdin.once('error',reject);
+    child.once('message',message=>{
+     if(message!=='eof-probe'||stdout){reject(Error('unexpected output before EOF'));return;}
+     probe=true;child.stdin.end();
+    });
+    child.once('close',(code,signal)=>resolve({code,signal}));
+    timer=setTimeout(()=>reject(Error('reader did not complete EOF handshake')),5000);
+   });
+   child.stdin.write(input);
+   assert.deepEqual(await closed,{code:status,signal:null});
+   assert.equal(probe,true);assert.equal(stderr,'');
+   assert.equal(stdout,JSON.stringify({consistent:true,allRowsReportedPass:status===0,errors:[]})+'\n');
+  }finally{
+   clearTimeout(timer);child.stdin.destroy();
+   if(child.exitCode===null&&child.signalCode===null)child.kill();
+  }
+ }
+});
