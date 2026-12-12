@@ -1235,6 +1235,34 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(rows.map(r=>[r.consumer,r.receipt_digest]),[['worker',digests[winner]]]);
   });
  }
+ for(const [label,first,second] of [
+  ['two replays',receipt,receipt],
+  ['replay and conflict',receipt,'b'.repeat(64)],
+  ['replay and unverified',receipt,'c'.repeat(64)],
+  ['conflict and unverified','b'.repeat(64),'c'.repeat(64)]
+ ])test('independent workers on a completed delivery: '+label,async t=>{
+  const path=fixture(t),s=use(t,path);
+  assert.equal(s.execute(actor,req()).ok,true);
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  const db=inspect(t,path);
+  const rows=()=>[
+   db.prepare('SELECT * FROM control_state ORDER BY id').all(),
+   db.prepare('SELECT * FROM operations ORDER BY revision').all(),
+   db.prepare('SELECT * FROM outbox ORDER BY revision').all(),
+   db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()
+  ];
+  const before=rows();
+  const digests=[first,second];
+  const expected=d=>d===receipt?{ok:true,replayed:true}:
+   {ok:false,reason:d==='b'.repeat(64)?'receipt_conflict':'unverified'};
+  assert.deepEqual(await race(path,'finish',digests),digests.map(expected));
+  assert.deepEqual(rows(),before);
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(),before);
+ });
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
   assert.equal(s.execute(actor,req()).ok,true);
