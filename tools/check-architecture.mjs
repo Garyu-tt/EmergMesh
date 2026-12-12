@@ -32,7 +32,8 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
   // CommonJS absolute paths are literal too, including # and ? on POSIX.
   const targets=(relativeSpec||literalAbsolute)?[relative(root,resolve(dirname(path),spec))]:[];
-  try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
+  // An absolute require is not a URL; decoding it can invent an outside-root target.
+  if(!literalAbsolute)try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
    const parts=target.split(sep);
    // On Windows, a target on another drive can remain absolute after relative().
