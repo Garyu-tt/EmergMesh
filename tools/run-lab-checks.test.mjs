@@ -156,7 +156,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,failAt=fail?'tools/check-architecture.mjs':null}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -168,7 +168,7 @@ function cliFixture(t,{fail=false}={}){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path==='tools/check-architecture.mjs'&&fail
+   const code=path===failAt
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
    writeFileSync(target,code);
@@ -239,4 +239,24 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('CLI report refuses a failing candidate evidence test after six successful gates',t=>{
+ const run=cliFixture(t,{failAt:'tools/check-saved-lab-report.test.mjs'});
+ const result=run('--report');
+ assert.equal(result.status,1);
+ const report=parseSingleReport(result);
+ assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+ assert.equal(report.stages[6].timeoutMs,120_000);
+ assert.equal(report.stages[6].failureKind,'exit');
+ assert.match(result.stderr,/check-saved-lab-report\.test\.mjs/);
+ assert.match(result.stderr,/fixture stdout/);
+ assert.match(result.stderr,/fixture stderr/);
+ assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
+ assert.doesNotMatch(result.stderr,/PASS: all/);
+ const ordinary=run();
+ assert.equal(ordinary.status,1);
+ assert.match(ordinary.stdout,/Checking candidate evidence/);
+ assert.match(ordinary.stderr,/FAILED: candidate evidence \(exit 1\)/);
+ assert.doesNotMatch(ordinary.stdout,/PASS: all/);
 });
