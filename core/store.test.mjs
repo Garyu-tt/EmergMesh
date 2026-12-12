@@ -565,6 +565,32 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL retry wait failure propagates without a further handshake',t=>{
+  for(const phase of ['prepare','get'])for(const failAt of [1,2])for(const code of [5,10]){
+   const db=new DatabaseSync(':memory:');
+   const busy=Object.assign(Error('handshake busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const failure=Object.assign(Error('wait failed'),{code:'ERR_SQLITE_ERROR',errcode:code});
+   let now=0,prepares=0,gets=0,waits=0;const timeouts=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    assert.equal(ms,20);if(++waits===failAt)throw failure;
+    now+=ms;return 'timed-out';
+   });
+   try{
+    const wrapped={exec(sql){timeouts.push(sql);db.exec(sql)},prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');prepares++;
+     if(phase==='prepare')throw busy;
+     return {get(){gets++;throw busy}};
+    }};
+    assert.throws(()=>requireWal(wrapped),e=>e===failure);
+    assert.equal(prepares,failAt);assert.equal(waits,failAt);
+    assert.equal(gets,phase==='get'?failAt:0);
+    assert.deepEqual(timeouts,[...Array(failAt).fill('PRAGMA busy_timeout=20'),'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
