@@ -26,11 +26,11 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
  for(const pattern of patterns)for(const match of source.matchAll(pattern)){
   const spec=match[1];
   const commonJS=/^require\s*\(/.test(match[0]);
-  const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
+  const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/')||(commonJS&&isAbsolute(spec));
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
   // Retain the literal relative path check for CommonJS and conservative coverage.
-  const targets=relativeSpec?[relative(root,resolve(dirname(path),spec))]:[];
+  const targets=(relativeSpec||(commonJS&&absoluteSpec))?[relative(root,resolve(dirname(path),spec))]:[];
   try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
    const parts=target.split(sep);
