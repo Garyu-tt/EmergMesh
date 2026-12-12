@@ -514,6 +514,30 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore()}
   }
  });
+ test('WAL prepare and get share one deadline and preserve the last BUSY',t=>{
+  for(const stage of ['prepare','get'])for(const expiry of [4999,5000,5001]){
+   let now=0,prepares=0,gets=0;const waits=[],timeouts=[];
+   const first=Object.assign(Error('first busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const second=Object.assign(Error('second busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const fail=()=>{now=expiry;throw second};
+   const db={exec(sql){timeouts.push(sql)},prepare(sql){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    if(++prepares===1)throw first;
+    if(stage==='prepare')fail();
+    return {get(){gets++;fail()}};
+   }};
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    waits.push(ms);now+=ms;return 'timed-out';
+   });
+   try{
+    assert.throws(()=>requireWal(db),e=>e===second);
+    assert.equal(prepares,2);assert.equal(gets,stage==='get'?1:0);
+    assert.deepEqual(waits,expiry===4999?[20,1]:[20]);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+   }finally{wait.mock.restore();clock.mock.restore()}
+  }
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
