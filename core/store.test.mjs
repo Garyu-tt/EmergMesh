@@ -610,6 +610,40 @@ if(process.argv[2]==='race-child'){
    }finally{clock.mock.restore();db.close()}
   }
  });
+ test('WAL retry retains a fractional budget without rounding it up',t=>{
+  for(const phase of ['prepare','get'])for(const terminal of [false,true]){
+   const path=fixture(t),db=new DatabaseSync(path);
+   const first=Object.assign(Error('first busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const last=Object.assign(Error('last busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0;const timeouts=[],waits=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    waits.push(ms);assert.equal(waits.length,1);return 'timed-out';
+   });
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){timeouts.push(sql);db.exec(sql)},prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     const attempt=++attempts;
+     const fail=()=>{now=attempt===1?4999.75:5000;throw attempt===1?first:last};
+     if(attempt===1||terminal){
+      if(phase==='prepare')return fail();
+      return {get:fail};
+     }
+     return db.prepare(sql);
+    }};
+    if(terminal)assert.throws(()=>requireWal(wrapped),e=>e===last);
+    else requireWal(wrapped);
+    assert.equal(attempts,2);
+    assert.deepEqual(waits,[0.25]);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=0','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,terminal?'delete':'wal');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
