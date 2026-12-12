@@ -410,17 +410,22 @@ test('published pointer states remain immutable and detached from returned actio
   for (let encoded = 0; encoded < 243; encoded++) {
     const expected = Array.from({length: 5}, (_, i) => [null, 'bar', 'guest'][Math.floor(encoded / 3 ** i) % 3]);
     const history = [];
+    const oracle = Array(5).fill(null);
+    let oracleSequence = -1;
     let state = createPointerSession('immutable', 7);
     for (let i = 0; i < 5; i++) {
-      history.push([state, [...state.owners], state.lastSequence]);
+      history.push([state, [...oracle], oracleSequence]);
       if (expected[i] === null) continue;
       const pressed = advancePointerSession(state, {token: 'immutable', pointerId: 7,
         sequence: i, kind: 'down', button: i, overBar: expected[i] === 'bar'});
+      assert.deepEqual(pressed.actions, [{button: i, target: expected[i], event: 'down'}]);
+      oracle[i] = expected[i];
+      oracleSequence = i;
       pressed.actions[0].target = 'changed by caller';
       pressed.actions.length = 0;
       state = pressed.state;
     }
-    history.push([state, [...expected], state.lastSequence]);
+    history.push([state, [...oracle], oracleSequence]);
     const released = advancePointerSession(state, {token: 'immutable', pointerId: 7,
       sequence: 5, kind: 'snapshot', mask: 0});
     const closed = closePointerSession(state, 'immutable', 7);
@@ -428,7 +433,7 @@ test('published pointer states remain immutable and detached from returned actio
     if (released.actions.length) released.actions[0].target = 'changed by caller';
     assert.deepEqual(closed.actions, expected.flatMap((target, button) => target === null ? [] : [{button, target, event: 'up'}]));
     for (const [saved, owners, sequence] of [...history, [released.state, Array(5).fill(null), 5],
-      [closed.state, Array(5).fill(null), state.lastSequence]]) {
+      [closed.state, Array(5).fill(null), oracleSequence]]) {
       assert.ok(Object.isFrozen(saved) && Object.isFrozen(saved.owners));
       assert.throws(() => { saved.lastSequence = 100; }, TypeError);
       assert.throws(() => { saved.owners[0] = 'guest'; }, TypeError);
