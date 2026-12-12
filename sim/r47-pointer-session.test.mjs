@@ -374,3 +374,34 @@ test('pointer identifier validation precedes stale and closed filtering', () => 
   assert.deepEqual(advancePointerSession(held, stamp(7, 3)).actions,
     [{button: 0, target: 'bar', event: 'up'}]);
 });
+
+test('malformed sequence stamps are refused before lifecycle and ownership filtering', () => {
+  const invalid = [undefined, null, false, '3', -1, 0.5, NaN, Infinity, -Infinity,
+    Number.MAX_SAFE_INTEGER + 1, 3n, {}, Symbol('sequence')];
+  const initial = createPointerSession('active', 7);
+  const held = advancePointerSession(initial, {token: 'active', pointerId: 7,
+    sequence: 2, kind: 'down', button: 1, overBar: false}).state;
+  const closed = closePointerSession(held, 'active', 7).state;
+  const exhausted = advancePointerSession(held, {token: 'active', pointerId: 7,
+    sequence: Number.MAX_SAFE_INTEGER, kind: 'snapshot', mask: 31}).state;
+  for (const state of [initial, held, closed, exhausted]) {
+    for (const token of ['active', 'foreign']) for (const pointerId of [7, 8]) {
+      for (const sequence of invalid) {
+        assert.throws(() => advancePointerSession(state, {token, pointerId, sequence,
+          kind: 'snapshot', mask: 0}), /invalid pointer event stamp/);
+      }
+    }
+  }
+  assert.equal(initial.lastSequence, -1);
+  assert.equal(held.lastSequence, 2);
+  assert.deepEqual(held.owners, [null, 'guest', null, null, null]);
+  assert.equal(closed.closed, true);
+  assert.equal(exhausted.lastSequence, Number.MAX_SAFE_INTEGER);
+  assert.deepEqual(exhausted.owners, held.owners);
+  const retry = advancePointerSession(held, {token: 'active', pointerId: 7,
+    sequence: 3, kind: 'snapshot', mask: 0});
+  assert.deepEqual(retry.actions, [{button: 1, target: 'guest', event: 'up'}]);
+  assert.equal(retry.state.lastSequence, 3);
+  assert.deepEqual(closePointerSession(exhausted, 'active', 7).actions,
+    [{button: 1, target: 'guest', event: 'up'}]);
+});
