@@ -437,3 +437,37 @@ test('published pointer states remain immutable and detached from returned actio
     }
   }
 });
+
+test('ignored pointer stamps do not inspect transition payloads', () => {
+  const values = [null, 'bar', 'guest'];
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [button, owner] of owners.entries()) {
+      if (owner !== null) state = advancePointerSession(state, Object.freeze({token: 'active', pointerId: 7,
+        sequence: button, kind: 'down', button, overBar: owner === 'bar'})).state;
+    }
+    state = advancePointerSession(state, Object.freeze({token: 'active', pointerId: 7,
+      sequence: 10, kind: 'snapshot', mask: 31})).state;
+    const closed = closePointerSession(state, 'active', 7).state;
+    for (const [current, token, pointerId, sequence] of [
+      [state, 'foreign', 7, 11], [state, 'active', 8, 11],
+      [state, 'active', 7, 9], [state, 'active', 7, 10],
+      [closed, 'active', 7, 11],
+    ]) {
+      const event = {token, pointerId, sequence};
+      for (const key of ['kind', 'mask', 'button', 'overBar']) {
+        Object.defineProperty(event, key, {get() { throw Error('unexpected payload access: ' + key); }});
+      }
+      const ignored = advancePointerSession(current, Object.freeze(event));
+      assert.equal(ignored.state, current);
+      assert.deepEqual(ignored.actions, []);
+    }
+    assert.deepEqual(state.owners, owners);
+    const accepted = advancePointerSession(state, Object.freeze({token: 'active', pointerId: 7,
+      sequence: 11, kind: 'snapshot', mask: 0}));
+    assert.deepEqual(accepted.actions, owners.flatMap((target, button) => target === null ? [] : [{button, target, event: 'up'}]));
+    assert.equal(accepted.state.lastSequence, 11);
+    assert.deepEqual(accepted.state.owners, Array(5).fill(null));
+  }
+});
