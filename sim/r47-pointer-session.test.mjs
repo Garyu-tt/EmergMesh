@@ -537,3 +537,28 @@ test('pointer events require own primitive fields, not inherited values or coerc
   assert.equal(retry.state.closed,true);
   assert.equal(retry.state.lastSequence,2);
 });
+
+test('proxy event envelopes are rejected before lifecycle fencing, even without traps', () => {
+  const stamp = {token:'active', pointerId:7, sequence:2};
+  const initial = createPointerSession('active',7);
+  const held = advancePointerSession(initial,{...stamp,sequence:1,kind:'down',button:2,overBar:true}).state;
+  const closed = closePointerSession(held,'active',7).state;
+  let traps = 0;
+  const trap = () => { traps++; throw Error('unexpected proxy trap'); };
+  for (const state of [initial,held,closed]) {
+    for (const delta of [{},{token:'foreign'},{pointerId:8},{sequence:1}]) {
+      const event = {...stamp,...delta,kind:'snapshot',mask:0};
+      const revoked = Proxy.revocable(event,{}); revoked.revoke();
+      for (const wrapper of [new Proxy(event,{}), new Proxy(event,{getOwnPropertyDescriptor:trap,get:trap}), revoked.proxy]) {
+        assert.throws(()=>advancePointerSession(state,wrapper), /invalid pointer event stamp/);
+      }
+    }
+  }
+  assert.equal(traps,0);
+  assert.deepEqual(held.owners,[null,null,'bar',null,null]);
+  assert.equal(held.lastSequence,1);
+  const retry = advancePointerSession(held,{...stamp,kind:'snapshot',mask:0});
+  assert.deepEqual(retry.actions,[{button:2,target:'bar',event:'up'}]);
+  assert.equal(retry.state.lastSequence,2);
+  assert.equal(closed.closed,true);
+});
