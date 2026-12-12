@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 
@@ -446,4 +446,34 @@ test('CLI refuses missing or directory-backed explicit gate files before launch'
  assert.ifError(retry.error);
  assert.equal(retry.status,0);
  assert.deepEqual(JSON.parse(retry.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('dangling gate links fail before any child executes and allow a repaired retry',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync,unlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh dangling gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const good=join(root,'good.test.mjs'), broken=join(root,'broken.test.mjs');
+ const marker=join(root,'executed');
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ symlinkSync('absent.mjs',broken);
+ for(const args of [[broken],['--test',good,broken],['--test',broken,good]]){
+  const result=spawnGate(args,'pipe',10_000);
+  assert.equal(result.status,null);
+  assert.equal(result.error?.code,'ENOENT');
+  assert.equal(existsSync(marker),false);
+ }
+ assert.equal(existsSync(join(root,'absent.mjs')),false);
+ unlinkSync(broken);
+ writeFileSync(broken,'// repaired gate\n');
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,broken],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
 });
