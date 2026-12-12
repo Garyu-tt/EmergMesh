@@ -230,7 +230,7 @@ test('real dual-format Git probe preserves caller repositories on Linux',{skip:p
  }
 });
 
-test('all dual-format Git object stages bound both output streams on Linux',{skip:process.platform!=='linux'},t=>{
+test('all dual-format Git object stages bound both output streams and refuse signals on Linux',{skip:process.platform!=='linux'},t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh-git-object-output-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
@@ -240,7 +240,7 @@ test('all dual-format Git object stages bound both output streams on Linux',{ski
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch};
  const stages=['sha1','sha256'].flatMap(format=>['init','format','hash','read'].map(stage=>format+'-'+stage));
- for(const [target,stream] of [...stages.flatMap(stage=>['stdout','stderr'].map(stream=>[stage,stream])),[null,null]]){
+ for(const [target,stream] of [...stages.flatMap(stage=>['stdout','stderr','signal'].map(stream=>[stage,stream])),[null,null]]){
   writeFileSync(log,'');
   put('git',`
    const fs=require('node:fs'),path=require('node:path');
@@ -256,11 +256,14 @@ test('all dual-format Git object stages bound both output streams on Linux',{ski
      fs.readFileSync(0);
      console.log(({sha1:'3916f684e86f74f3afae1cb356db6fa61a6f31a6',sha256:'79a4a6a127e49fcd831b26fa62a1b8d6239ad766753fc2869b7c2cc39f8731a7'})[format]);
     }else if(args[0]==='cat-file')console.log('emergmesh-offline-preflight');
-    if(stage===${JSON.stringify(target)})fs.writeSync(${stream==='stderr'?2:1},'x'.repeat(131072));
+    if(stage===${JSON.stringify(target)}){
+     if(${JSON.stringify(stream)}==='signal')process.kill(process.pid,'SIGTERM');
+     else fs.writeSync(${stream==='stderr'?2:1},'x'.repeat(131072));
+    }
    }
   `);
   const checks=report(run([],env),target?1:0);
-  assert.deepEqual(checks.git,target?{ok:false,version:'synthetic git version',reason:target+'-ENOBUFS'}:{ok:true,version:'synthetic git version'});
+  assert.deepEqual(checks.git,target?{ok:false,version:'synthetic git version',reason:target+(stream==='signal'?'-signal-SIGTERM':'-ENOBUFS')}:{ok:true,version:'synthetic git version'});
   assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);assert.equal(checks.node.ok,true);
   assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),target?stages.slice(0,stages.indexOf(target)+1):stages);
   assert.deepEqual(readdirSync(scratch),[]);
