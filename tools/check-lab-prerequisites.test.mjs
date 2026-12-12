@@ -133,6 +133,10 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   ['sha1','read-exit-with-output','sha1-read-exit-8'],
   ['sha256','hash-exit-with-output','sha256-hash-exit-7'],
   ['sha256','read-exit-with-output','sha256-read-exit-8'],
+  ['sha1','read-missing-newline','sha1-read-mismatch'],
+  ['sha256','read-missing-newline','sha256-read-mismatch'],
+  ['sha1','read-extra-newline','sha1-read-mismatch'],
+  ['sha256','read-extra-newline','sha256-read-mismatch'],
   [null,null,null]
  ]){
   const log=join(root,'calls');writeFileSync(log,'');
@@ -174,7 +178,9 @@ test('preflight requires both Git object formats and cleans isolated probes on L
       fs.appendFileSync(${JSON.stringify(log)},format+'-read\\n');
       if(format===failed&&mode==='read')process.exitCode=8;
       else {
-       console.log(format===failed&&mode==='read-mismatch'?'wrong':'emergmesh-offline-preflight');
+       if(format===failed&&mode==='read-missing-newline')process.stdout.write('emergmesh-offline-preflight');
+       else if(format===failed&&mode==='read-extra-newline')console.log('emergmesh-offline-preflight\\n');
+       else console.log(format===failed&&mode==='read-mismatch'?'wrong':'emergmesh-offline-preflight');
        if(format===failed&&mode==='read-exit-with-output')process.exitCode=8;
       }
      }else{
