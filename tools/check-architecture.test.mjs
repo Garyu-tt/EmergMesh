@@ -316,3 +316,21 @@ test('optional literal resolver calls retain dependency policy',t=>{
   }
  }
 });
+
+test('optional resolver calls retain literal policy across lexical gaps and nested arguments',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const tick=String.fromCharCode(96);
+ for(const gap of [' /* gap */ ', ' // gap\n '])
+ for(const obj of ['require','import'+gap+'.'+gap+'meta'])
+ for(const accessor of ['?.'+gap+'resolve','?.'+gap+'['+gap+'"resolve"'+gap+']'])
+ for(const quote of ["'",'"',tick]){
+  for(const [spec,reason] of [['../%73im/model.mjs',/Forbidden production dependencies/],
+      [String.raw`./hel\x70er.mjs`,/escaped dependency literal/],
+      ['./helper.mjs',null],['node:path',null]]){
+   f.source('core/store.mjs',obj+gap+accessor+gap+'?.'+gap+'('+gap+'('+gap+quote+spec+quote+gap+'))'+';');
+   const result=f.run();
+   if(reason)rejected(result,reason);
+   else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
