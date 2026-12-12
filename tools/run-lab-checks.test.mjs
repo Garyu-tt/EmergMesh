@@ -289,3 +289,28 @@ test('every gate fails closed for each failure category and a subsequent run sta
   assert.deepEqual(reports[0].stages,expected);
  }
 });
+
+test('stage argument mutation cannot escape any failed or successful run',()=>{
+ const options={log:()=>{},error:()=>{}};
+ const snapshot=()=>{
+  const calls=[];
+  assert.equal(runAcceptance({...options,runStage:(args,timeout)=>{calls.push({args:[...args],timeout});return {status:0}}}),0);
+  return calls;
+ };
+ const baseline=snapshot();
+ assert.equal(baseline.length,7);
+ for(let failedAt=0;failedAt<=baseline.length;failedAt++){
+  let index=0;
+  const retained=[];
+  assert.equal(runAcceptance({...options,runStage:(args,timeout)=>{
+   assert.deepEqual({args,timeout},baseline[index]);
+   retained.push(args);
+   args.splice(0,args.length,'--help');
+   return {status:index++===failedAt?17:0};
+  }}),failedAt===baseline.length?0:17);
+  assert.equal(index,Math.min(failedAt+1,baseline.length));
+  assert.equal(new Set(retained).size,index);
+  for(const args of retained)args.length=0;
+  assert.deepEqual(snapshot(),baseline);
+ }
+});
