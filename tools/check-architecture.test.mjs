@@ -158,3 +158,25 @@ test('literal absolute CommonJS paths survive failed URL decoding',t=>{
   }
  }
 });
+
+test('relative CommonJS literal paths match actual Node resolution',t=>{
+ const f=fixture(t);
+ const segments=['literal%2Fname','literal%ZZname','literal#name'];
+ if(process.platform!=='win32')segments.push('literal?name');
+ for(const segment of segments){
+  for(const [name,allowed] of [['SiM/helper.cjs',false],['ordinary/helper.SPEC.cjs',false],['ordinary/helper.cjs',true]]){
+   const file='core/'+segment+'/'+name;
+   f.dir(file.slice(0,file.lastIndexOf('/')));
+   f.source(file,'module.exports=42;');
+   const spec='./'+segment+'/'+name;
+   for(const quote of ["'",'"']){
+    f.source('core/store.cjs','if(require('+quote+spec+quote+')!==42)process.exit(3);');
+    const actual=spawnSync(process.execPath,[join(f.root,'core','store.cjs')],{encoding:'utf8',timeout:10000});
+    assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+    const result=f.run();
+    if(allowed)assert.equal(result.status,0,result.stderr);
+    else rejected(result,/Forbidden production dependencies/);
+   }
+  }
+ }
+});
