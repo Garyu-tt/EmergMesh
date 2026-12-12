@@ -363,3 +363,41 @@ test('CLI always resolves gates from its own checkout, not the caller cwd',t=>{
   assert.doesNotMatch(ordinary.stderr,/WRONG GATE/);
  }
 });
+
+// Every real fixture emits a distinct identity; a decoy in the caller directory
+// must never run, and failure must prevent every subsequent fixture invocation.
+test('CLI runs exactly the expected gate files from a foreign directory',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh gate identity '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args.filter(arg=>arg.endsWith('.mjs')));return {status:0}},log:()=>{}});
+ const files=gates.flat();
+ const cwd=join(root,'foreign');
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ for(const path of files){
+  const decoy=join(cwd,path);
+  mkdirSync(dirname(decoy),{recursive:true});
+  writeFileSync(decoy,'console.log("DECOY_GATE"); process.exitCode=99;\n');
+ }
+ for(const failAt of [null,files[0],files.at(-1)]){
+  for(const path of files){
+   const target=join(root,path);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,`console.log("GATE_ID:tools/run-lab-checks.test.mjs");\n`+(path===failAt?'process.exitCode=7;\n':''));
+  }
+  const expected=(failAt===files[0]?gates[0]:files).slice().sort();
+  for(const args of [[],['--report']]){
+   const result=spawnSync(process.execPath,[runner,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+   assert.ifError(result.error);
+   assert.equal(result.signal,null);
+   assert.equal(result.status,failAt===files[0]?7:failAt?1:0);
+   const output=result.stdout+'\n'+result.stderr;
+   assert.doesNotMatch(output,/DECOY_GATE/);
+   assert.deepEqual([...output.matchAll(/GATE_ID:([^\r\n]+)/g)].map(match=>match[1]).sort(),expected);
+  }
+ }
+});
