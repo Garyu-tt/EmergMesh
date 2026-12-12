@@ -401,3 +401,49 @@ test('CLI runs exactly the expected gate files from a foreign directory',t=>{
   }
  }
 });
+
+test('CLI refuses missing or directory-backed explicit gate files before launch',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh explicit gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args.filter(arg=>arg.endsWith('.mjs')));return {status:0}},log:()=>{}});
+ for(const path of gates.flat()){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'console.log('+JSON.stringify('GATE_ID:'+path)+');\n');
+ }
+ const env={...process.env}; delete env.NODE_TEST_CONTEXT;
+ const run=(...args)=>spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+ for(const [index,path] of [[0,'tools/check-architecture.mjs'],[3,'core/store.test.mjs'],[6,'tools/check-saved-lab-report.test.mjs']]){
+  const target=join(root,path);
+  rmSync(target);
+  for(const directory of [false,true]){
+   if(directory){mkdirSync(target);writeFileSync(join(target,'index.js'),'console.log("DECOY_DIRECTORY");\n');}
+   for(const args of [[],['--report']]){
+    const result=run(...args);
+    assert.ifError(result.error);
+    assert.equal(result.signal,null);
+    assert.equal(result.status,1,path);
+    assert.match(result.stderr,directory?/Not a regular (test|gate) file:/:/ENOENT/);
+    const output=result.stdout+'\n'+result.stderr;
+    assert.doesNotMatch(output,/DECOY_DIRECTORY|PASS: all/);
+    assert.deepEqual([...output.matchAll(/GATE_ID:([^\r\n]+)/g)].map(m=>m[1]).sort(),gates.slice(0,index).flat().sort());
+    if(args.length){
+     const report=JSON.parse(result.stdout);
+     assert.equal(report.exitCode,1);
+     assert.equal(report.stages[index].failureKind,'launch');
+     assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+    }
+   }
+  }
+  rmSync(target,{recursive:true,force:true});
+  writeFileSync(target,'console.log('+JSON.stringify('GATE_ID:'+path)+');\n');
+ }
+ const retry=run('--report');
+ assert.ifError(retry.error);
+ assert.equal(retry.status,0);
+ assert.deepEqual(JSON.parse(retry.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
+});
