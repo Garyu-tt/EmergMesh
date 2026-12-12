@@ -4,7 +4,7 @@ import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync} fro
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 function fixture(t){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
@@ -139,5 +139,22 @@ test('checks absolute CommonJS paths literally as well as ESM URLs',t=>{
   const result=f.run();
   if(allowed)assert.equal(result.status,0,result.stderr);
   else rejected(result,/Forbidden production dependencies/);
+ }
+});
+
+test('literal absolute CommonJS paths survive failed URL decoding',t=>{
+ const f=fixture(t);
+ for(const segment of ['literal%2Fname','literal%ZZname','literal%name']){
+  for(const [name,allowed] of [['sim/helper.cjs',false],['ordinary/helper.test.cjs',false],['ordinary/helper.cjs',true]]){
+   const file='core/'+segment+'/'+name;
+   f.dir(file.slice(0,file.lastIndexOf('/')));
+   f.source(file,'module.exports=1;');
+   const spec=join(f.root,file).replaceAll('\\','/');
+   assert.throws(()=>fileURLToPath(new URL(spec,pathToFileURL(join(f.root,'core','store.cjs')))));
+   f.source('core/store.cjs',`require('${spec}');`);
+   const result=f.run();
+   if(allowed)assert.equal(result.status,0,result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
  }
 });
