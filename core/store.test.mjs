@@ -96,6 +96,31 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('failed store construction preserves its primary error even if close fails',t=>{
+  const originalClose=DatabaseSync.prototype.close;
+  for(const primary of [Error('injected initialization failure'),undefined])for(const closeFails of [false,true]){
+   const closeError=Error('injected close failure');
+   let closes=0;
+   const setup=t.mock.method(DatabaseSync.prototype,'exec',()=>{throw primary});
+   const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+    closes++;originalClose.call(this);
+    if(closeFails)throw closeError;
+   });
+   try{
+    let caught=false;
+    try{new ControlStore(':memory:',handlers)}catch(error){
+     caught=true;
+     if(closeFails){
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause,primary);
+      assert.deepEqual(error.errors,[primary,closeError]);
+     }else assert.equal(error,primary);
+    }
+    assert.equal(caught,true);
+    assert.equal(closes,1);
+   }finally{close.mock.restore();setup.mock.restore()}
+  }
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
