@@ -158,3 +158,18 @@ test('literal absolute CommonJS paths survive failed URL decoding',t=>{
   }
  }
 });
+
+test('rejects CommonJS test and spec stems resolved through implicit .js',t=>{
+ const f=fixture(t);f.dir('core');
+ for(const [stem,allowed] of [['helper.test',false],['helper.spec',false],['upper.TEST',false],['mixed.SpEc',false],['ordinary',true]]){
+  f.source('core/'+stem+'.js','module.exports=1;');
+  for(const spec of ['./'+stem,join(f.root,'core',stem).replaceAll('\\','/')]){
+   f.source('core/store.cjs',`require('${spec}');`);
+   const actual=spawnSync(process.execPath,[join(f.root,'core','store.cjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   const result=f.run();
+   if(allowed)assert.equal(result.status,0,result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+});
