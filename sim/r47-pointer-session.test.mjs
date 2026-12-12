@@ -140,3 +140,38 @@ test('queued cancellation rejects malformed fresh payloads without consuming the
     assert.deepEqual(local.actions, []);
   }
 });
+
+test('malformed stamp fields are rejected before stale, foreign and closed fences', () => {
+  const initial = createPointerSession('current', 7);
+  const held = advancePointerSession(initial, {token: 'current', pointerId: 7, sequence: 2, kind: 'down', button: 0, overBar: false}).state;
+  const closed = closePointerSession(held, 'current', 7).state;
+  const badIds = [undefined, null, '7', 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1];
+  const badTokens = [undefined, null, 7, false, {}, []];
+  const badSequences = [...badIds, -1];
+  for (const state of [initial, held, closed]) {
+    const baseline = {token: 'current', pointerId: 7, sequence: 3, kind: 'snapshot', mask: 0};
+    const before = {...state, owners: [...state.owners]};
+    for (const sequence of [0, 2, 3]) {
+      for (const pointerId of badIds) for (const token of ['current', 'foreign']) {
+        assert.throws(() => advancePointerSession(state, {...baseline, sequence, pointerId, token}), /invalid pointer event stamp/);
+      }
+      for (const token of badTokens) for (const pointerId of [7, 8]) {
+        assert.throws(() => advancePointerSession(state, {...baseline, sequence, pointerId, token}), /invalid pointer event stamp/);
+      }
+    }
+    for (const sequence of badSequences) for (const token of ['current', 'foreign']) for (const pointerId of [7, 8]) {
+      assert.throws(() => advancePointerSession(state, {...baseline, sequence, token, pointerId}), /invalid pointer event stamp/);
+    }
+    for (const pointerId of badIds) assert.throws(() => closePointerSession(state, 'foreign', pointerId), /invalid pointer session/);
+    for (const token of badTokens) assert.throws(() => closePointerSession(state, token, 8), /invalid pointer session/);
+    assert.deepEqual(state, before);
+    for (const e of [{...baseline, token: 'foreign'}, {...baseline, pointerId: 8}]) {
+      const ignored = advancePointerSession(state, e);
+      assert.equal(ignored.state, state);
+      assert.deepEqual(ignored.actions, []);
+    }
+  }
+  const recovered = advancePointerSession(held, {token: 'current', pointerId: 7, sequence: 3, kind: 'snapshot', mask: 0});
+  assert.deepEqual(recovered.actions, [{button: 0, target: 'guest', event: 'up'}]);
+  assert.equal(recovered.state.lastSequence, 3);
+});
