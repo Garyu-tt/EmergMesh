@@ -435,6 +435,33 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore()}
   }
  });
+ test('WAL retry propagates terminal failures after BUSY and restores timeout',t=>{
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const locked=Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6});
+  const io=Object.assign(Error('io'),{code:'ERR_SQLITE_ERROR',errcode:10});
+  const foreign=Object.assign(Error('foreign'),{code:'OTHER',errcode:5});
+  for(const terminal of [locked,io,foreign,'delete','memory']){
+   let now=0,attempts=0,waits=0;const timeouts=[];
+   const db={exec(sql){timeouts.push(sql)},prepare(sql){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    return {get(){
+     if(++attempts===1)throw busy;
+     if(typeof terminal==='string')return {journal_mode:terminal};
+     throw terminal;
+    }};
+   }};
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    assert.equal(ms,20);waits++;now+=ms;return 'timed-out';
+   });
+   try{
+    assert.throws(()=>requireWal(db),e=>typeof terminal==='string'?e.message==='wal_required':e===terminal);
+    assert.equal(attempts,2);
+    assert.equal(waits,1);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+   }finally{wait.mock.restore();clock.mock.restore()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
