@@ -1,4 +1,4 @@
-import {readdirSync,readFileSync,lstatSync} from 'node:fs';
+import {readdirSync,readFileSync,lstatSync,realpathSync} from 'node:fs';
 import {resolve,relative,dirname,sep,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
@@ -43,6 +43,13 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   // Retain the literal relative path check for CommonJS and conservative coverage.
   const targets=relativeSpec?[relative(root,resolve(dirname(path),spec))]:[];
   try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
+  // Existing literal targets can traverse aliases outside the scanned roots.
+  // Check canonical paths too; missing targets retain the lexical policy.
+  for(const target of [...targets]){
+   try{targets.push(relative(root,realpathSync.native(resolve(root,target))))}catch(error){
+    if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')throw error;
+   }
+  }
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
    const parts=target.split(sep);
    // On Windows, a target on another drive can remain absolute after relative().
