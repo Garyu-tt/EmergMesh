@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -422,6 +422,26 @@ test('checks bare dot CommonJS directory entry points',t=>{
    const result=f.run();
    if(allowed)assert.equal(result.status,0,result.stderr);
    else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+});
+
+test('literal CommonJS resolution checks package entry without executing it',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-package-resolution-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const dir of ['core','tools','sim','aliases/pkg'])mkdirSync(join(root,dir),{recursive:true});
+ const checker=join(root,'tools','check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ const entry=join(root,'core','entry.cjs');
+ const run=path=>{const result=spawnSync(process.execPath,[path],{encoding:'utf8',timeout:10000});assert.ifError(result.error);return result};
+ for(const [target,allowed] of [['core/helper.cjs',true],['sim/hidden.cjs',false],['core/helper.test.cjs',false],['core/helper.spec.cjs',false]]){
+  writeFileSync(join(root,target),"throw Error('must not execute package entry');");
+  writeFileSync(join(root,'aliases/pkg/package.json'),JSON.stringify({main:'../../'+target}));
+  for(const expr of ['require.resolve("../aliases/pkg")',"require['resolve']('../aliases/pkg')",'require["resolve"](`../aliases/pkg`)','require/* gap */.resolve(("../aliases/pkg"))']){
+   writeFileSync(entry,`console.log(${expr});`);
+   const actual=run(entry);assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout.trim(),realpathSync.native(join(root,target)));
+   const result=run(checker);assert.equal(result.status,allowed?0:1,expr+' -> '+target+'\n'+result.stdout+result.stderr);
+   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
   }
  }
 });
