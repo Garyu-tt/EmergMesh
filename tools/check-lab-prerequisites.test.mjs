@@ -145,3 +145,26 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight rejects a stalled tar despite a version banner and recovers on retry',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-timeout-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const started=join(root,'started'),terminated=join(root,'term');
+ const executable=join(bin,'tar');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin+':'+process.env.PATH,TMPDIR:scratch};
+ writeFileSync(executable,`#!${process.execPath}\nconst {writeFileSync}=require('node:fs');\nprocess.on('SIGTERM',()=>writeFileSync(${JSON.stringify(terminated)},''));\nwriteFileSync(${JSON.stringify(started)},'');\nconsole.log('synthetic tar version');\nsetTimeout(()=>{},8000);\n`,{mode:0o700});
+ const checks=report(run([],env),1);
+ assert.equal(existsSync(started),true);
+ assert.equal(existsSync(terminated),false);
+ assert.deepEqual(checks.tar,{ok:false,reason:'ETIMEDOUT'});
+ for(const key of ['node','sqlite','git'])assert.equal(checks[key].ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ writeFileSync(executable,`#!${process.execPath}\nconsole.log('synthetic tar version');\n`);
+ const retry=report(run([],env),0);
+ assert.deepEqual(retry.tar,{ok:true,version:'synthetic tar version'});
+ for(const key of ['node','sqlite','git'])assert.deepEqual(retry[key],checks[key]);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
