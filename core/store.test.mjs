@@ -440,6 +440,25 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   }finally{db.close()}
  });
+ test('WAL retry rechecks deadline after setting the timeout',t=>{
+  for(const afterSetup of [4999,5000,5001,5100]){
+   let now=0,attempts=0;const timeouts=[];
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const db={exec(sql){timeouts.push(sql);if(timeouts.length===2)now=afterSetup},prepare(sql){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    return {get(){if(++attempts===1){now=4970;throw busy}return {journal_mode:'wal'}}};
+   }};
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    assert.equal(ms,20);now+=ms;return 'timed-out';
+   });
+   try{
+    if(afterSetup<5000){requireWal(db);assert.equal(attempts,2)}
+    else{assert.throws(()=>requireWal(db),e=>e===busy);assert.equal(attempts,1)}
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=10','PRAGMA busy_timeout=5000']);
+   }finally{wait.mock.restore();clock.mock.restore()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
