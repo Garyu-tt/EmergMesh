@@ -245,6 +245,24 @@ test('CLI architecture regression failure retains its budget and prevents simula
  assert.doesNotMatch(ordinary.stdout+ordinary.stderr,/Checking simulation|PASS: all/);
 });
 
+test('CLI standalone recovery failure prevents candidate evidence in both modes',t=>{
+ const run=cliFixture(t,{failAt:'tools/verify-lab-recovery.mjs'});
+ const result=run('--report');
+ assert.equal(result.status,7);
+ const report=parseSingleReport(result);
+ assert.deepEqual(report.stages.map(s=>s.status),[...Array(5).fill('pass'),'fail','not_run']);
+ assert.equal(report.stages[5].timeoutMs,60_000);
+ assert.equal(report.stages[5].failureKind,'exit');
+ assert.equal(report.stages[6].timeoutMs,120_000);
+ assert.match(result.stderr,/FAILED: standalone recovery \(exit 7\)/);
+ assert.doesNotMatch(result.stderr,/Checking candidate evidence|PASS: all/);
+ const ordinary=run();
+ assert.equal(ordinary.status,7);
+ assert.match(ordinary.stdout,/Checking standalone recovery/);
+ assert.match(ordinary.stderr,/FAILED: standalone recovery \(exit 7\)/);
+ assert.doesNotMatch(ordinary.stdout+ordinary.stderr,/Checking candidate evidence|PASS: all/);
+});
+
 test('CLI help and invalid report arguments do not execute gates',t=>{
  const run=cliFixture(t,{fail:true});
  const help=run('--help');
