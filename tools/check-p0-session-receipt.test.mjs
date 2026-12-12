@@ -432,3 +432,25 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('prototype-like opaque evidence refs retain exact identity across every receipt row',()=>{
+ const names=['constructor','toString','hasOwnProperty','valueOf','isPrototypeOf','propertyIsEnumerable','toLocaleString'];
+ const gates=['F','T','M','G','Recovery','SIP'];
+ for(const name of names)for(const first of gates)for(const second of gates){
+  const r=make();
+  r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const row=g=>g==='SIP'?r.sip:r.rows[g];
+  const left={...row(first).evidence[0],ref:name};
+  const right={...row(second).evidence[0],ref:name};
+  row(first).evidence.push(left);
+  row(second).evidence.push(right);
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name+' '+first+' '+second);
+  right.observedAt=r.end;
+  const invalid=check(r);
+  assert.equal(invalid.consistent,false);
+  assert.equal(invalid.allRowsReportedPass,false);
+  assert.ok(invalid.errors.some(e=>e.includes('conflicting observation time for evidence ref')));
+  right.ref=name+'-distinct';
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
