@@ -406,3 +406,22 @@ test('checks resolved literal CommonJS targets without loading modules',t=>{
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('checks bare dot CommonJS directory entry points',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.cjs','module.exports=42;');
+ f.source('sim/hidden.cjs','module.exports=42;');
+ for(const allowed of [true,false])for(const spec of ['.','..']){
+  const pkg=spec==='.'?'core/package.json':'package.json';
+  const main=spec==='.'?(allowed?'helper.cjs':'../sim/hidden.cjs'):(allowed?'core/helper.cjs':'sim/hidden.cjs');
+  f.source(pkg,JSON.stringify({main}));
+  for(const expr of ['require("'+spec+'")','require.resolve("'+spec+'")','require(`'+spec+'`)']){
+   f.source('core/entry.cjs',expr+';');
+   const actual=spawnSync(process.execPath,[join(f.root,'core','entry.cjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   const result=f.run();
+   if(allowed)assert.equal(result.status,0,result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+});
