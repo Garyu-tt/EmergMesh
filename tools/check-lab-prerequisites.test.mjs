@@ -100,7 +100,7 @@ test('preflight distinguishes signal, exit, empty and excessive version output o
   assert.equal(checks.node.ok,true);
   assert.equal(checks.sqlite.ok,true);
  }
- put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="init")require("node:fs").mkdirSync(process.argv[6]);else if(process.argv[2]==="rev-parse")console.log(require("node:path").basename(process.cwd()));');
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="init")require("node:fs").mkdirSync(process.argv[6]);else if(process.argv[2]==="rev-parse")console.log(require("node:path").basename(process.cwd()));else if(process.argv[2]==="hash-object")console.log(({"sha1":"3916f684e86f74f3afae1cb356db6fa61a6f31a6","sha256":"79a4a6a127e49fcd831b26fa62a1b8d6239ad766753fc2869b7c2cc39f8731a7"})[require("node:path").basename(process.cwd())]);else if(process.argv[2]==="cat-file")console.log("emergmesh-offline-preflight");');
  const checks=report(run([],env),0);
  assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
 });
@@ -121,6 +121,10 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   ['sha1','init','sha1-init-exit-129'],['sha256','init','sha256-init-exit-129'],
   ['sha1','mismatch','sha1-format-mismatch'],['sha256','mismatch','sha256-format-mismatch'],
   ['sha1','format','sha1-format-exit-3'],['sha256','format','sha256-format-exit-3'],
+  ['sha1','hash','sha1-hash-exit-7'],['sha256','hash','sha256-hash-exit-7'],
+  ['sha1','hash-mismatch','sha1-hash-mismatch'],['sha256','hash-mismatch','sha256-hash-mismatch'],
+  ['sha1','read','sha1-read-exit-8'],['sha256','read','sha256-read-exit-8'],
+  ['sha1','read-mismatch','sha1-read-mismatch'],['sha256','read-mismatch','sha256-read-mismatch'],
   [null,null,null]
  ]){
   const log=join(root,'calls');writeFileSync(log,'');
@@ -144,10 +148,24 @@ test('preflight requires both Git object formats and cleans isolated probes on L
      else fs.mkdirSync(args[4]);
     }else{
      const format=path.basename(process.cwd());
+     const expected=({"sha1":"3916f684e86f74f3afae1cb356db6fa61a6f31a6","sha256":"79a4a6a127e49fcd831b26fa62a1b8d6239ad766753fc2869b7c2cc39f8731a7"})[format];
+     if(args[0]==='hash-object'){
+      assert.deepEqual(args,['hash-object','-w','--stdin']);
+      assert.equal(fs.readFileSync(0,'utf8'),'emergmesh-offline-preflight\\n');
+      fs.appendFileSync(${JSON.stringify(log)},format+'-hash\\n');
+      if(format===failed&&mode==='hash')process.exitCode=7;
+      else console.log(format===failed&&mode==='hash-mismatch'?'0'.repeat(expected.length):expected);
+     }else if(args[0]==='cat-file'){
+      assert.deepEqual(args,['cat-file','blob',expected]);
+      fs.appendFileSync(${JSON.stringify(log)},format+'-read\\n');
+      if(format===failed&&mode==='read')process.exitCode=8;
+      else console.log(format===failed&&mode==='read-mismatch'?'wrong':'emergmesh-offline-preflight');
+     }else{
      assert.deepEqual(args,['rev-parse','--show-object-format']);
      fs.appendFileSync(${JSON.stringify(log)},format+'-format\\n');
      if(format===failed&&mode==='format')process.exitCode=3;
      else console.log(format===failed&&mode==='mismatch'?(format==='sha1'?'sha256':'sha1'):format);
+     }
     }
    }
   `);
@@ -155,8 +173,8 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
   assert.equal(checks.tar.ok,true);
   assert.equal(checks.sqlite.ok,true);
-  const calls=['sha1-init','sha1-format','sha256-init','sha256-format'];
-  const expected=failedFormat?calls.slice(0,calls.indexOf(failedFormat+'-'+(mode==='init'?'init':'format'))+1):calls;
+  const calls=['sha1-init','sha1-format','sha1-hash','sha1-read','sha256-init','sha256-format','sha256-hash','sha256-read'];
+  const expected=failedFormat?calls.slice(0,calls.indexOf(failedFormat+'-'+(mode==='mismatch'?'format':mode.split('-')[0]))+1):calls;
   assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),expected);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
