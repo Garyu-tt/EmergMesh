@@ -462,3 +462,27 @@ test('placeholder diagnostics remain fail-closed with malformed gate containers'
  }
  assert.deepEqual(check(blank()),{consistent:true,allRowsReportedPass:false,errors:[]});
 });
+
+test('a recorded gate is diagnosed even when another gate and SIP are malformed',()=>{
+ const gates=['F','T','M','G','Recovery'];
+ const placeholder='recorded outcomes require a non-placeholder candidate';
+ const clean=()=>({status:'NOT RUN',evidence:[]});
+ for(const broken of gates)for(const recorded of gates.filter(g=>g!==broken)){
+  for(const status of ['PASS','FAIL'])for(const malformed of [null,false,{},[]]){
+   const r=make();r.candidate='0'.repeat(40);
+   const evidence={...r.rows[recorded].evidence[0],candidate:r.candidate};
+   for(const g of gates)r.rows[g]=clean();
+   r.rows[broken]=malformed;
+   r.rows[recorded]={status,evidence:[evidence]};
+   r.sip=null;
+   const reject=errors=>assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors});
+   reject([broken+': invalid row','SIP: missing explicit scope decision',placeholder]);
+   r.rows[broken]=clean();
+   reject(['SIP: missing explicit scope decision',placeholder]);
+   r.sip={required:true,...clean()};
+   reject([placeholder]);
+   r.rows[recorded]=clean();
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+  }
+ }
+});
