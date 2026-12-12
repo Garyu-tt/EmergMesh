@@ -543,3 +543,45 @@ test('valid relative gate symlinks run and directory symlinks fail preflight',{s
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('multi-hop relative gate links fail closed and recover without replacing the alias',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync,existsSync,unlinkSync,readlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh multi-hop gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const nested=join(root,'nested'), target=join(root,'target.mjs');
+ const intermediate=join(nested,'intermediate.mjs'), alias=join(root,'alias.mjs');
+ const sibling=join(root,'sibling.mjs'), marker=join(root,'sibling-ran'), targetMarker=join(root,'target-ran');
+ mkdirSync(nested);
+ writeFileSync(sibling,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ writeFileSync(target,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(targetMarker)},'ran');`);
+ symlinkSync('nested/intermediate.mjs',alias);
+ symlinkSync('../target.mjs',intermediate);
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const run=()=>{
+   const result=spawnGate(['--test',sibling,alias],'pipe',10_000);
+   assert.ifError(result.error);
+   assert.equal(result.status,0,String(result.stderr));
+   assert.equal(existsSync(marker),true);
+   assert.equal(existsSync(targetMarker),true);
+   unlinkSync(marker);
+   unlinkSync(targetMarker);
+  };
+  run();
+  unlinkSync(intermediate);
+  for(const args of [[alias],['--test',sibling,alias],['--test',alias,sibling]]){
+   const result=spawnGate(args,'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.equal(result.error?.code,'ENOENT');
+   assert.equal(existsSync(marker),false);
+   assert.equal(existsSync(targetMarker),false);
+  }
+  assert.equal(readlinkSync(alias),'nested/intermediate.mjs');
+  symlinkSync('../target.mjs',intermediate);
+  run();
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
