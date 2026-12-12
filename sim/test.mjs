@@ -1,3 +1,4 @@
+import {runR48LifecycleIntentTests} from './r48-lifecycle-intent.mjs';
 import {runTests} from './model.mjs';
 import {runMembershipTests} from './membership.mjs';
 import {runAutonomyTests} from './autonomy.mjs';
@@ -12,6 +13,6 @@ import {runEconomyTests} from './economy.mjs';
 import {runModuleTests} from './modules.mjs';
 import {runIntegrationTests} from './integration.mjs';
 import {runFaultTests} from './transactions.mjs';
-const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests(),...runSipTests(),...runEconomyTests(),...runModuleTests(),...runIntegrationTests(),...runFaultTests()];
+const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests(),...runSipTests(),...runEconomyTests(),...runModuleTests(),...runIntegrationTests(),...runFaultTests(),...runR48LifecycleIntentTests()];
 for(const t of tests)console.log('PASS '+t);
 console.log(tests.length+' tests passed');
