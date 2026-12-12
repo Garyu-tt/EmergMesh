@@ -550,3 +550,27 @@ test('mixed PASS and FAIL gates preserve canonical observation conflict order',(
   }
  }
 });
+
+test('independent observation references retain separate first timestamps',()=>{
+ for(let a=0;a<rowNames.length-1;a++)for(let b=a+1;b<rowNames.length;b++){
+  for(const reverse of [false,true])for(const status of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const names=[rowNames[a],rowNames[b]];
+   const [first,later]=names.map(name=>name==='SIP'?r.sip:r.rows[name]);
+   const start=reverse?r.end:r.start,end=reverse?r.start:r.end;
+   first.evidence=[{...first.evidence[0],ref:'obs-A',observedAt:start},{...first.evidence[0],ref:'obs-B',observedAt:end}];
+   later.status=status;
+   later.evidence=[{...first.evidence[1]},{...first.evidence[0]}];
+   const success={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+   const diagnostic=names[1]+': conflicting observation time for evidence ref';
+   assert.deepEqual(check(r),success);
+   later.evidence[0].observedAt=start;
+   later.evidence[1].observedAt=end;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic,diagnostic]});
+   later.evidence[0].observedAt=end;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic]});
+   later.evidence[1].observedAt=start;
+   assert.deepEqual(check(r),success);
+  }
+ }
+});
