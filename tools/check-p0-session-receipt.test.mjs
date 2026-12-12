@@ -488,3 +488,19 @@ test('late conflicting observation at full receipt capacity is not hidden by the
   assert.deepEqual(check(),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('conflicting observations never replace the first timestamp for the same reference',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const [r,row]=receiptWithRow(name);
+  row.status=status;
+  const first=reverse?r.end:r.start,other=reverse?r.start:r.end;
+  const item={...row.evidence[0],observedAt:first};
+  row.evidence=[item,{...item,observedAt:other},{...item,observedAt:other},{...item}];
+  const diagnostic=name+': conflicting observation time for evidence ref';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic,diagnostic]});
+  row.evidence[1].observedAt=first;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic]});
+  row.evidence[2].observedAt=first;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
