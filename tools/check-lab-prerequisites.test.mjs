@@ -334,3 +334,25 @@ test('dual-format preflight isolates Git version from caller configuration and c
  assert.deepEqual(unavailable.git,{ok:false,reason:'ENOENT'});
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+
+test('real dual-format Git preflight resolves relative scratch before changing cwd',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-relative-tmp-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),cwd=join(root,'other cwd'),scratch=join(cwd,'scratch space');
+ mkdirSync(tools);mkdirSync(cwd);mkdirSync(scratch);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const caller=join(root,'caller.config');writeFileSync(caller,'[unterminated\n');
+ for(const temp of ['scratch space','./scratch space',scratch]){
+  const result=spawnSync(process.execPath,[script],{cwd,env:{...clean,TMPDIR:temp,GIT_CONFIG_GLOBAL:caller},encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  const checks=report(result,0);
+  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+  assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
+  assert.equal(readFileSync(caller,'utf8'),'[unterminated\n');
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
