@@ -432,3 +432,18 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('deep compact inputs respect the byte cap and do not poison later receipts',()=>{
+ for(const [prefix,suffix] of [['',''],['{"schemaVersion":','}']])for(const size of [65535,65536,65537]){
+  const depth=Math.floor((size-prefix.length-suffix.length-1)/2);
+  const scalar='1'.repeat(size-prefix.length-suffix.length-2*depth);
+  const json=prefix+'['.repeat(depth)+scalar+']'.repeat(depth)+suffix;
+  assert.equal(Buffer.byteLength(json),size);
+  const result=checkSessionReceipt(json);
+  assert.equal(result.consistent,false);
+  assert.equal(result.allRowsReportedPass,false);
+  if(size>65536)assert.deepEqual(result.errors,['invalid receipt input']);
+  else assert.ok(result.errors.length>0);
+  assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
