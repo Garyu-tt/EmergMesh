@@ -1091,16 +1091,30 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(x=>({...x})),
    [{id:second.id,consumer:'worker',receipt_digest:receipt}]);
  });
- test('v1 delivered rows remain closed without inventing a receipt',t=>{
+ test('v1 delivered rows remain closed across competing receipt processes',async t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
   old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
   old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move',createHash('sha256').update(JSON.stringify({actor:'admin',args:{epoch:1,fenced:true,target:'n2',workspace:'w'},kind:'move',tenant:'t1'})).digest('hex'),'{"ok":true}',1);
   old.exec("INSERT INTO outbox VALUES('move','t1','move',1,1)");old.close();
+  // Migrate before releasing competing processes against the historical row.
+  new ControlStore(path,handlers).close();
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(
+   name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+  const before=rows();
+  assert.deepEqual(before[3],[]);
+  assert.deepEqual(await race(path,'claim',['worker','other']),[
+   {ok:true,state:'delivered'},{ok:true,state:'delivered'}]);
+  assert.deepEqual(rows(),before);
+  assert.deepEqual(await race(path,'finish',[receipt,'b'.repeat(64)]),[
+   {ok:false,reason:'rejected'},{ok:false,reason:'rejected'}]);
+  assert.deepEqual(rows(),before);
   const s=use(t,path);
   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
   assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
   assert.deepEqual(s.pending(),[]);
+  assert.deepEqual(rows(),before);
  });
  test('policy cannot persist unrelated workspace changes or alter transition input',t=>{
   const path=fixture(t);
