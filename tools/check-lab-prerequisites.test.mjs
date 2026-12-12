@@ -313,3 +313,24 @@ test('Git object-stage timeouts reject even correct output and clean scratch on 
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('dual-format preflight isolates Git version from caller configuration and cleans failures',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-version-isolation-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),caller=join(root,'caller.git'),config=join(root,'bad-config'),empty=join(root,'empty-path');
+ mkdirSync(scratch);mkdirSync(empty);const bad='[unterminated\n';writeFileSync(config,bad);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const env={...clean,TMPDIR:scratch};
+ const global={GIT_DIR:caller,GIT_CONFIG_GLOBAL:config};
+ const inline={GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'',GIT_CONFIG_VALUE_0:'invalid'};
+ const run=fixture(t,process.versions.node);
+ for(const extra of [{},global,inline,{...global,...inline}]){
+  const checks=report(run([],{...env,...extra}),0);
+  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+  assert.equal(existsSync(caller),false);assert.equal(readFileSync(config,'utf8'),bad);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ const unavailable=report(run([],{...env,PATH:empty}),1);
+ assert.deepEqual(unavailable.git,{ok:false,reason:'ENOENT'});
+ assert.deepEqual(readdirSync(scratch),[]);
+});
