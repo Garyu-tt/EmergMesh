@@ -416,8 +416,10 @@ test('live receipt status includes bytes arriving after the first complete JSON 
  const {spawn}=await import('node:child_process');
  const malformed=['invalid or excessively nested JSON'];
  const transport=['unreadable, invalid UTF-8 or oversized receipt'];
+ const noncompact=['receipt must be compact JSON.stringify output'];
  for(const [receiptStatus,tail,status,errors] of [
   [0,'',0,[]],[2,'',2,[]],[0,'{}',1,malformed],[2,'{}',1,malformed],
+  [0,'\n',1,noncompact],[2,'\n',1,noncompact],
   [0,Buffer.from([0xc0,0xaf]),1,transport],[2,Buffer.from([0xc0,0xaf]),1,transport],
   [0,Buffer.from([0xe2,0x82]),1,transport],[2,Buffer.from([0xe2,0x82]),1,transport],
  ]){
