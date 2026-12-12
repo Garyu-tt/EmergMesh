@@ -74,11 +74,12 @@ if(process.argv[2]==='race-child'){
  const db=new DatabaseSync(process.argv[3]);
  try{requireWal(db)}finally{db.close()}
 }else if(process.argv[2]==='reconcile-other-child'){
- const s=new ControlStore(process.argv[3],handlers);
+ let verifyCalls=0;
+ const s=new ControlStore(process.argv[3],{...handlers,verifyReceipt:e=>{verifyCalls++;return handlers.verifyReceipt(e)}});
  try{
   const claim=s.reserveDelivery(event,'other-worker');
   const finish=s.finishDelivery(event,'other-worker',receipt);
-  console.log(JSON.stringify({claim,finish,pending:s.pending()}));
+  console.log(JSON.stringify({claim,finish,pending:s.pending(),verifyCalls}));
  }finally{s.close()}
 }else if(process.argv[2]==='open-child'){
  const s=new ControlStore(process.argv[3],handlers);
@@ -475,7 +476,8 @@ if(process.argv[2]==='race-child'){
   assert.equal(peer.status,0,peer.stderr);
   const observed=JSON.parse(peer.stdout);
   assert.deepEqual(observed.claim,{ok:true,state:'reconcile'});
-  assert.equal(observed.finish.ok,false);
+  assert.deepEqual(observed.finish,{ok:false,reason:'rejected'});
+  assert.equal(observed.verifyCalls,0,'non-owner must be refused before receipt verification');
   assert.deepEqual(observed.pending,[{...event}]);
   const reopened=use(t,path);
   assert.deepEqual(reopened.snapshot(),snapshot);
