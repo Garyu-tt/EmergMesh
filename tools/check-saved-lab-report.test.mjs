@@ -150,3 +150,35 @@ test('CLI scopes duplicate keys to objects even inside additive diagnostic array
   assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+test('CLI rejects malformed UTF-8 in nested diagnostic keys and values',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-nested-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ writeFileSync(side,'0\n');
+ for(const diagnostics of [[{PLACEHOLDER:'value'}],[{note:'PLACEHOLDER'}]]){
+  const parts=JSON.stringify({...record(),diagnostics}).split('PLACEHOLDER');
+  assert.equal(parts.length,2);
+  const [prefix,suffix]=parts;
+  for(const [octets,pass] of [
+   [[0xef,0xbf,0xbd],true], // actual replacement character, not a decoding error
+   [[0xf0,0x9f,0x98,0x80],true], // well-formed supplementary scalar
+   [[0xff],false],[[0xc0,0xaf],false],[[0xe2,0x82],false],[[0xed,0xa0,0x80],false],
+   [[0xf4,0x90,0x80,0x80],false],[[0x80],false],
+  ]){
+   const bytes=Buffer.concat([Buffer.from(prefix),Buffer.from(octets),Buffer.from(suffix)]);
+   assert.doesNotThrow(()=>JSON.parse(bytes.toString('utf8')));
+   writeFileSync(file,bytes);
+   const result=invoke();
+   assert.equal(result.status,pass?0:1,result.stderr);
+   if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else{
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,/UTF-8/i);
+   }
+   assert.deepEqual(readFileSync(file),bytes);
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
