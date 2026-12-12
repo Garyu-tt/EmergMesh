@@ -158,6 +158,43 @@ if(process.argv[2]==='race-child'){
   }finally{db.close()}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ for(const closeFails of [false,true])test('failed schema rollback preserves all errors (close failure '+closeFails+')',t=>{
+  const path=fixture(t);
+  const primary=Error('injected failure after DDL'),rollbackError=Error('injected rollback failure'),closeError=Error('injected close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  const events=[];
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK'){events.push('rollback');throw rollbackError}
+   const result=originalExec.call(this,sql);
+   if(sql.startsWith('CREATE TABLE operations ')){events.push('ddl');throw primary}
+   return result;
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   events.push('close');originalClose.call(this);if(closeFails)throw closeError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),error=>{
+    if(closeFails){
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.errors[1],closeError);
+     assert.equal(error.cause,error.errors[0]);
+     error=error.cause;
+    }
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause,primary);
+    assert.deepEqual(error.errors,[primary,rollbackError]);
+    return true;
+   });
+   assert.deepEqual(events,['ddl','rollback','close']);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const db=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};

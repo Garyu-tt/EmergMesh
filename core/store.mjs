@@ -185,7 +185,12 @@ function openSchema(db,initial){
    db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}`);
   }
   db.exec('COMMIT');
- }catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
+ }catch(e){
+  try{db.exec('ROLLBACK')}catch(rollbackError){
+   throw new AggregateError([e,rollbackError], 'schema initialization and rollback failed',{cause:e});
+  }
+  throw e;
+ }
 }
 
 export class ControlStore {
