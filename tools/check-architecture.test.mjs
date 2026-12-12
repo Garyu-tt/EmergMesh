@@ -133,3 +133,17 @@ test('rejects CommonJS extensionless test and spec dependencies',t=>{
   else assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks literal absolute CommonJS paths containing hash characters',t=>{
+ const f=fixture(t);f.dir('core/with#hash');
+ for(const name of ['helper.test','helper.spec','helper.testing']){
+  f.source('core/with#hash/'+name+'.js','module.exports=42;');
+  const spec=join(f.root,'core','with#hash',name).replaceAll('\\','/');
+  f.source('core/store.cjs',`if(require(${JSON.stringify(spec)})!==42)throw Error('bad module');`);
+  const actual=spawnSync(process.execPath,[join(f.root,'core','store.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  const result=f.run();
+  if(/\.(test|spec)$/.test(name))rejected(result,/Forbidden production dependencies/);
+  else assert.equal(result.status,0,result.stderr);
+ }
+});
