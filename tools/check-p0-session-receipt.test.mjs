@@ -432,3 +432,33 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('placeholder diagnostics remain fail-closed with malformed gate containers',()=>{
+ const placeholder='recorded outcomes require a non-placeholder candidate';
+ const blank=()=>{
+  const r=make();r.candidate='0'.repeat(40);
+  for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+  r.sip={required:true,status:'NOT RUN',evidence:[]};
+  return r;
+ };
+ const rejected=(r,errors)=>assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors});
+ for(const rows of [null,[],false,'bad',{}]){
+  const r=blank();r.rows=rows;r.sip.status='FAIL';
+  rejected(r,['required gates must occur exactly once',placeholder]);
+  r.sip.status='NOT RUN';
+  rejected(r,['required gates must occur exactly once']);
+ }
+ for(const name of ['F','T','M','G','Recovery']){
+  const r=blank();r.rows[name]=null;r.sip.status='FAIL';
+  rejected(r,[name+': invalid row',placeholder]);
+  r.sip.status='NOT RUN';
+  rejected(r,[name+': invalid row']);
+ }
+ for(const sip of [null,[],false,'bad',{}]){
+  const r=blank();r.sip=sip;
+  rejected(r,['SIP: missing explicit scope decision']);
+  r.rows.F.status='FAIL';
+  rejected(r,['SIP: missing explicit scope decision',placeholder]);
+ }
+ assert.deepEqual(check(blank()),{consistent:true,allRowsReportedPass:false,errors:[]});
+});
