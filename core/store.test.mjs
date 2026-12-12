@@ -539,6 +539,28 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('SELECT id FROM probe').get().id,1);
   }finally{db.close()}
  });
+ for(const mode of ['delete','wal']){
+  test('WAL negotiation preserves an active '+mode+' transaction',t=>{
+   const path=fixture(t),db=new DatabaseSync(path);
+   try{
+    assert.equal(db.prepare('PRAGMA journal_mode='+mode).get().journal_mode,mode);
+    db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(1); BEGIN; INSERT INTO probe VALUES(2)');
+    let attempts=0;
+    const observed={exec:sql=>db.exec(sql),prepare:sql=>{attempts++;return db.prepare(sql)}};
+    if(mode==='wal')requireWal(observed);
+    else assert.throws(()=>requireWal(observed),/wal_required|cannot change into wal mode/i);
+    assert.equal(attempts,1);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,mode);
+    assert.deepEqual(db.prepare('SELECT id FROM probe ORDER BY id').all().map(r=>r.id),[1,2]);
+    const reader=new DatabaseSync(path,{readOnly:true});
+    try{assert.deepEqual(reader.prepare('SELECT id FROM probe ORDER BY id').all().map(r=>r.id),[1])}
+    finally{reader.close()}
+    db.exec('ROLLBACK');
+    assert.deepEqual(db.prepare('SELECT id FROM probe ORDER BY id').all().map(r=>r.id),[1]);
+   }finally{db.close()}
+  });
+ }
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
