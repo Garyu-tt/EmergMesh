@@ -339,3 +339,38 @@ test('simultaneous pointers sharing an incarnation cannot cross-release ownershi
     assert.deepEqual(b.owners, right);
   }
 });
+
+test('pointer identifier validation precedes stale and closed filtering', () => {
+  const invalid = [undefined, null, true, '7', 0.5, NaN, Infinity, -Infinity,
+    Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1, 7n, {}];
+  const stamp = (pointerId, sequence, token = 'active') =>
+    ({token, pointerId, sequence, kind: 'snapshot', mask: 0});
+  const initial = createPointerSession('active', 7);
+  const held = advancePointerSession(initial, {token: 'active', pointerId: 7,
+    sequence: 2, kind: 'down', button: 0, overBar: true}).state;
+  const closed = closePointerSession(held, 'active', 7).state;
+  for (const id of invalid) {
+    assert.throws(() => createPointerSession('active', id), TypeError);
+    for (const state of [initial, held, closed]) {
+      for (const token of ['active', 'foreign']) {
+        assert.throws(() => closePointerSession(state, token, id), TypeError);
+        for (const sequence of [0, 2, 3]) {
+          assert.throws(() => advancePointerSession(state, stamp(id, sequence, token)), TypeError);
+        }
+      }
+    }
+  }
+  for (const id of [Number.MIN_SAFE_INTEGER, 0, Number.MAX_SAFE_INTEGER]) {
+    const start = createPointerSession('active', id);
+    const press = advancePointerSession(start, {token: 'active', pointerId: id,
+      sequence: 0, kind: 'down', button: 4, overBar: false});
+    const end = closePointerSession(press.state, 'active', id);
+    assert.deepEqual(press.actions, [{button: 4, target: 'guest', event: 'down'}]);
+    assert.deepEqual(end.actions, [{button: 4, target: 'guest', event: 'up'}]);
+    assert.equal(end.state.pointerId, id);
+  }
+  assert.equal(held.lastSequence, 2);
+  assert.deepEqual(held.owners, ['bar', null, null, null, null]);
+  assert.deepEqual(advancePointerSession(held, stamp(7, 3)).actions,
+    [{button: 0, target: 'bar', event: 'up'}]);
+});
