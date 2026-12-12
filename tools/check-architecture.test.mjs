@@ -380,3 +380,28 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('optional literal calls retain dependency policy',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.cjs','module.exports=true;');
+ f.source('sim/helper.cjs','module.exports=true;');
+ const calls=[
+  'require?.(', 'require.resolve?.(', 'require?.resolve(', 'require?.resolve?.(',
+  "require['resolve']?.(", "require?.['resolve'](", 'require?.[`resolve`]?.(',
+  'require /*a*/ ?. /*b*/ resolve /*c*/ ?. /*d*/ (',
+  'import.meta.resolve?.(', 'import.meta?.resolve(', 'import.meta?.resolve?.(',
+  "import.meta['resolve']?.(", "import.meta?.['resolve'](", 'import.meta?.[`resolve`]?.(',
+  'import.meta /*a*/ ?. /*b*/ resolve /*c*/ ?. /*d*/ ('
+ ];
+ for(const call of calls)for(const quote of ["'",'"','`'])for(const [spec,allowed] of [['./helper.cjs',true],['../sim/helper.cjs',false]]){
+  const esm=call.startsWith('import.meta');
+  const name=esm?'entry.mjs':'entry.cjs';
+  const other=esm?'entry.cjs':'entry.mjs';
+  f.source('core/'+other,'');
+  f.source('core/'+name,`if(!(${call}${quote}${spec}${quote})))throw Error('fixture');`);
+  const actual=spawnSync(process.execPath,[join(f.root,'core',name)],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,call+' '+actual.stderr);
+  const result=f.run();assert.equal(result.status,allowed?0:1,call+quote+spec+quote+'\n'+result.stdout+result.stderr);
+  if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+ }
+});
