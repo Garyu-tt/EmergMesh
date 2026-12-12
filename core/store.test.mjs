@@ -586,6 +586,30 @@ if(process.argv[2]==='race-child'){
    }finally{clock.mock.restore();db.close()}
   }
  });
+ test('WAL uses an integer timeout without rounding up a fractional final budget',t=>{
+  for(const remaining of [0.25,0.75,1.25,19.75])for(const succeeds of [true,false]){
+   const db=new DatabaseSync(':memory:');
+   const first=Object.assign(Error('first busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const last=Object.assign(Error('last busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0,waits=0;
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_signal,_index,_expected,ms)=>{
+    assert.equal(++waits,1);assert.equal(ms,20);now=5000-remaining;return 'timed-out';
+   });
+   try{
+    const wrapped={exec:sql=>db.exec(sql),prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     if(++attempts===1){now=4950;throw first}
+     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,Math.floor(remaining));
+     return {get(){if(succeeds)return {journal_mode:'wal'};now=5000;throw last}};
+    }};
+    if(succeeds)requireWal(wrapped);
+    else assert.throws(()=>requireWal(wrapped),e=>e===last);
+    assert.equal(attempts,2);assert.equal(waits,1);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
