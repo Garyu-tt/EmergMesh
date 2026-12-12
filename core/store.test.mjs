@@ -1282,19 +1282,34 @@ if(process.argv[2]==='race-child'){
   test('independent reservation rejects stale event identity: '+identities.join('/'),async t=>{
    const path=fixture(t),s=use(t,path);
    assert.equal(s.execute(actor,req()).ok,true);
-   const db=inspect(t,path),before=db.prepare('SELECT * FROM outbox').all();
+   const db=inspect(t,path);
+   const snapshot=()=>['control_state','operations','outbox'].map(table=>
+    db.prepare('SELECT * FROM '+table+' ORDER BY id').all().map(row=>({...row})));
+   const claims=()=>db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts ORDER BY id').all()
+    .map(row=>[row.id,row.consumer,row.receipt_digest]);
+   const before=snapshot();
+   assert.deepEqual(claims(),[]);
    const results=await race(path,'reserve-event',identities);
    assert.deepEqual(results,identities.map(identity=>identity==='valid'
     ?{ok:true,state:'reserved'}:{ok:false,reason:'rejected'}));
    const claimed=identities.includes('valid');
-   assert.deepEqual(db.prepare('SELECT * FROM outbox').all(),before);
-   const claims=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all();
-   assert.deepEqual(claims.map(r=>[r.consumer,r.receipt_digest]),claimed?[['worker',null]]:[]);
+   assert.deepEqual(snapshot(),before);
+   assert.deepEqual(claims(),claimed?[[event.id,'worker',null]]:[]);
    const restored=use(t,path);
    assert.equal(restored.pending().length,1);
    assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:claimed?'reconcile':'reserved'});
+   assert.deepEqual(snapshot(),before);
+   assert.deepEqual(claims(),[[event.id,'worker',null]]);
    assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
    assert.deepEqual(restored.pending(),[]);
+   const after=[before[0],before[1],before[2].map(row=>({...row,delivered:1}))];
+   assert.deepEqual(snapshot(),after);
+   assert.deepEqual(claims(),[[event.id,'worker',receipt]]);
+   const reopened=use(t,path);
+   assert.deepEqual(reopened.pending(),[]);
+   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(snapshot(),after);
+   assert.deepEqual(claims(),[[event.id,'worker',receipt]]);
   });
  }
  test('independent processes acquire only one durable delivery claim',async t=>{
