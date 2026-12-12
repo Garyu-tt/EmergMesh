@@ -234,10 +234,10 @@ if(process.argv[2]==='race-child'){
   }finally{try{holder.exec('ROLLBACK')}finally{holder.close()}}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
- for(const closeFails of [false,true])test('native schema COMMIT busy rolls back owned transaction (close failure '+closeFails+')',t=>{
+ for(const rollbackFails of [false,true])for(const closeFails of [false,true])test('native schema COMMIT busy rolls back owned transaction (rollback failure '+rollbackFails+', close failure '+closeFails+')',t=>{
   const path=fixture(t);
   const holder=new DatabaseSync(path);
-  const closeError=Error('injected close failure');
+  const closeError=Error('injected close failure'),rollbackError=Error('injected rollback failure');
   const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
   let primary;
   const events=[];
@@ -249,7 +249,10 @@ if(process.argv[2]==='race-child'){
      events.push('commit');
      try{return originalExec.call(this,sql)}catch(error){primary=error;throw error}
     }
-    if(sql==='ROLLBACK')events.push('rollback');
+    if(sql==='ROLLBACK'){
+     events.push('rollback');
+     if(rollbackFails)throw rollbackError;
+    }
     const result=originalExec.call(this,sql);
     if(sql.startsWith('PRAGMA busy_timeout='))originalExec.call(this,'PRAGMA busy_timeout=0');
     return result;
@@ -260,10 +263,16 @@ if(process.argv[2]==='race-child'){
    try{
     assert.throws(()=>new ControlStore(path,handlers),error=>{
      assert.equal(primary?.errcode,5);
-     if(!closeFails)return error===primary;
+     if(closeFails){
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors[1],closeError);
+      assert.equal(error.cause,error.errors[0]);
+      error=error.cause;
+     }
+     if(!rollbackFails)return error===primary;
      assert.ok(error instanceof AggregateError);
      assert.equal(error.cause,primary);
-     assert.deepEqual(error.errors,[primary,closeError]);
+     assert.deepEqual(error.errors,[primary,rollbackError]);
      return true;
     });
     assert.deepEqual(events,['commit','rollback','close']);
