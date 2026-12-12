@@ -34,7 +34,8 @@ function requestPower(s,subject,r,env){
  const deny=reason=>({ok:false,reason});
  subject=powerInput(subject,["valid","id","tenant","capabilities"]);
  r=powerInput(r,["id","workspace","action","confirmed"]);
- if(!subject||!r)return deny("invalid_request");
+ env=powerInput(env,["now","localAvailable","policyFresh","storageAvailable","owner","epoch","bootGuardValid","transferPending","currentOwnerGrant"]);
+ if(!subject||!r||!env)return deny("invalid_request");
  if(subject?.valid!==true||typeof subject.id!=="string"||!subject.id||typeof subject.tenant!=="string"||!subject.tenant||!plainList(subject.capabilities)||!r||typeof r.id!=="string"||!r.id||typeof r.workspace!=="string"||!r.workspace||typeof r.action!=="string"||!Number.isFinite(env?.now))return deny("invalid_request");
  const workspaces=s.workspaces.filter(w=>w.id===r.workspace);
  if(workspaces.length!==1)return deny("not_authorized");
@@ -59,6 +60,39 @@ function requestPower(s,subject,r,env){
  if((r.action==="restart"||r.action==="force_restart")&&w.status!=="running")return deny("not_running");
  if(s.requests.some(q=>q.workspace===w.id&&q.status!=="already_satisfied"&&(!Number.isFinite(q.time)||env.now-q.time<60)))return deny("cooldown");
  s.requests.push({id:r.id,tenant:subject.tenant,subject:subject.id,workspace:w.id,owner:w.owner,epoch:w.epoch,action:r.action,time:env.now,status:"queued"});return {ok:true,status:"queued"};
+}
+
+// Admission and replay must never execute environment evidence getters or proxies.
+function environmentRegression(){
+ const u={id:"u1",tenant:"t1",valid:true,capabilities:["workspace.power.restart"]};
+ const r={id:"env-test",workspace:"w1",action:"restart"};
+ const e={now:100,localAvailable:true,policyFresh:true,storageAvailable:true,owner:"n1",epoch:1,bootGuardValid:true,transferPending:false,currentOwnerGrant:true};
+ const checks=[];
+ const check=(n,v)=>{if(!v)throw Error(n);checks.push(n)};
+ for(const replay of [false,true]){
+  const state=powerState();
+  if(replay)check("prepare environment replay",requestPower(state,u,r,e).status==="queued");
+  const before=JSON.stringify(state);
+  let reads=0;
+  for(const field of Object.keys(e)){
+   const getter=Object.defineProperty({...e},field,{enumerable:true,get(){reads++;return e[field]}});
+   const hidden=Object.defineProperty({...e},field,{enumerable:false,value:e[field]});
+   const inherited={...e};delete inherited[field];Object.setPrototypeOf(inherited,{[field]:e[field]});
+   for(const bad of [getter,hidden,inherited]){
+    check("invalid environment evidence "+field,requestPower(state,u,r,bad).reason==="invalid_request"&&reads===0&&JSON.stringify(state)===before);
+   }
+  }
+  const live=new Proxy(e,{get(){reads++;throw Error("get")},getPrototypeOf(){reads++;throw Error("proto")},getOwnPropertyDescriptor(){reads++;throw Error("descriptor")}});
+  const revoked=Proxy.revocable(e,{});revoked.revoke();
+  for(const bad of [live,revoked.proxy,null,[]]){
+   check("malformed environment refused",requestPower(state,u,r,bad).reason==="invalid_request"&&reads===0&&JSON.stringify(state)===before);
+  }
+  const inert=Object.freeze(Object.assign(Object.create(null),e));
+  const result=requestPower(state,u,r,inert);
+  check("valid environment accepted",result.ok===true&&(replay?result.replayed===true:result.status==="queued"));
+  check("single receipt",state.requests.length===1);
+ }
+ return checks;
 }
 
 function runPowerTests(){
@@ -398,6 +432,7 @@ function runPowerTests(){
  const inert=powerState(),inertActor=Object.freeze(Object.assign(Object.create(null),u)),inertRequest=Object.freeze({...r});
  check("frozen own power inputs admitted",requestPower(inert,inertActor,inertRequest,e).status==="queued");
  check("frozen own power inputs replayed",requestPower(inert,inertActor,inertRequest,e).replayed===true);
+ tests.push(...environmentRegression());
  return tests;
 }
 
