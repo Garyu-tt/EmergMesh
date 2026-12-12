@@ -462,3 +462,23 @@ test('placeholder diagnostics remain fail-closed with malformed gate containers'
  }
  assert.deepEqual(check(blank()),{consistent:true,allRowsReportedPass:false,errors:[]});
 });
+
+test('conflicting shared observation does not replace its first timestamp',()=>{
+ const names=['F','T','M','G','Recovery','SIP'];
+ for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  for(let i=0;i<names.length-2;i++)for(let j=i+1;j<names.length-1;j++)for(let k=j+1;k<names.length;k++){
+   const r=make();
+   r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+   const row=name=>name==='SIP'?r.sip:r.rows[name];
+   const first=reverse?r.end:r.start,other=reverse?r.start:r.end;
+   const shared={...r.rows.F.evidence[0],ref:'shared-observation',observedAt:first};
+   for(const index of [i,j,k])row(names[index]).evidence.push({...shared});
+   row(names[j]).status=status;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+   row(names[j]).evidence.at(-1).observedAt=other;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[names[j]+': conflicting observation time for evidence ref']});
+   row(names[k]).evidence.at(-1).observedAt=other;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[names[j]+': conflicting observation time for evidence ref',names[k]+': conflicting observation time for evidence ref']});
+  }
+ }
+});
