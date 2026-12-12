@@ -125,6 +125,10 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   ['sha1','hash-mismatch','sha1-hash-mismatch'],['sha256','hash-mismatch','sha256-hash-mismatch'],
   ['sha1','read','sha1-read-exit-8'],['sha256','read','sha256-read-exit-8'],
   ['sha1','read-mismatch','sha1-read-mismatch'],['sha256','read-mismatch','sha256-read-mismatch'],
+  ['sha1','init-after-create','sha1-init-exit-129'],
+  ['sha256','init-after-create','sha256-init-exit-129'],
+  ['sha1','format-exit-with-output','sha1-format-exit-3'],
+  ['sha256','format-exit-with-output','sha256-format-exit-3'],
   ['sha1','hash-exit-with-output','sha1-hash-exit-7'],
   ['sha1','read-exit-with-output','sha1-read-exit-8'],
   ['sha256','hash-exit-with-output','sha256-hash-exit-7'],
@@ -149,7 +153,10 @@ test('preflight requires both Git object formats and cleans isolated probes on L
      assert.deepEqual(args,['init','--bare','--object-format='+format,'--template=',path.join(process.cwd(),format)]);
      fs.appendFileSync(${JSON.stringify(log)},format+'-init\\n');
      if(format===failed&&mode==='init')process.exitCode=129;
-     else fs.mkdirSync(args[4]);
+     else {
+      fs.mkdirSync(args[4]);
+      if(format===failed&&mode==='init-after-create')process.exitCode=129;
+     }
     }else{
      const format=path.basename(process.cwd());
      const expected=({"sha1":"3916f684e86f74f3afae1cb356db6fa61a6f31a6","sha256":"79a4a6a127e49fcd831b26fa62a1b8d6239ad766753fc2869b7c2cc39f8731a7"})[format];
@@ -174,7 +181,10 @@ test('preflight requires both Git object formats and cleans isolated probes on L
      assert.deepEqual(args,['rev-parse','--show-object-format']);
      fs.appendFileSync(${JSON.stringify(log)},format+'-format\\n');
      if(format===failed&&mode==='format')process.exitCode=3;
-     else console.log(format===failed&&mode==='mismatch'?(format==='sha1'?'sha256':'sha1'):format);
+     else {
+      console.log(format===failed&&mode==='mismatch'?(format==='sha1'?'sha256':'sha1'):format);
+      if(format===failed&&mode==='format-exit-with-output')process.exitCode=3;
+     }
      }
     }
    }
