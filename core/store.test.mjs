@@ -528,11 +528,24 @@ if(process.argv[2]==='race-child'){
   const restored=use(t,recoveryPath);
   assert.deepEqual(restored.snapshot(),snapshot);
   assert.deepEqual(restored.pending(),[event]);
+  const restoredDb=inspect(t,recoveryPath);
+  const durableRows=database=>['operations','outbox','delivery_receipts'].map(table=>
+   database.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=durableRows(restoredDb),sourceBefore=durableRows(db);
+  // Recovery must preserve the original consumer's claim, not transfer it.
+  assert.deepEqual(restored.reserveDelivery(event,'other-worker'),{ok:true,state:'reconcile'});
+  assert.equal(restored.finishDelivery(event,'other-worker',receipt).ok,false);
+  assert.deepEqual(durableRows(restoredDb),before);
+  assert.deepEqual(durableRows(db),sourceBefore);
   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
+  assert.deepEqual(durableRows(restoredDb),sourceBefore);
+  assert.deepEqual(durableRows(db),sourceBefore);
+  assert.equal(restoredDb.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.deepEqual(restoredDb.prepare('PRAGMA foreign_key_check').all(),[]);
  });
  test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
   const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
