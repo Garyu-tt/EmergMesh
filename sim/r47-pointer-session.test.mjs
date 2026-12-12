@@ -537,3 +537,36 @@ test('pointer events require own primitive fields, not inherited values or coerc
   assert.equal(retry.state.closed,true);
   assert.equal(retry.state.lastSequence,2);
 });
+
+test('pointer records never consult a proxy prototype or irrelevant fields', () => {
+  let traps = 0;
+  const poison = () => { traps++; throw new Error('unexpected record access'); };
+  const proto = new Proxy({}, {get:poison, has:poison, ownKeys:poison,
+    getOwnPropertyDescriptor:poison, getPrototypeOf:poison});
+  const stamp = {token:'active', pointerId:7, sequence:2};
+  let state = createPointerSession('active', 7);
+  state = advancePointerSession(state, {...stamp, sequence:0, kind:'down', button:0, overBar:true}).state;
+  state = advancePointerSession(state, {...stamp, sequence:1, kind:'down', button:1, overBar:false}).state;
+  for (const fields of [{kind:'down',button:2,overBar:true}, {kind:'up',button:0,overBar:false},
+                        {kind:'snapshot',mask:0}, {kind:'cancel-all',button:null,overBar:false}]) {
+    const plain = {...stamp,...fields};
+    for (const missing of Object.keys(plain)) {
+      const record = Object.create(proto);
+      for (const [key,value] of Object.entries(plain)) if (key !== missing) {
+        Object.defineProperty(record,key,{value});
+      }
+      assert.throws(()=>advancePointerSession(state,record),TypeError);
+    }
+    const record = Object.create(proto);
+    for (const [key,value] of Object.entries(plain)) Object.defineProperty(record,key,{value});
+    for (const key of ['mask','button','overBar','extra',Symbol('extra')]) {
+      if (!Object.hasOwn(record,key)) Object.defineProperty(record,key,{get:poison,enumerable:true});
+    }
+    assert.deepEqual(advancePointerSession(state,record),advancePointerSession(state,plain));
+    assert.deepEqual(state.owners,['bar','guest',null,null,null]);
+    assert.equal(state.lastSequence,1);
+  }
+  assert.equal(traps,0);
+  assert.deepEqual(closePointerSession(state,'active',7).actions,
+    [{button:0,target:'bar',event:'up'},{button:1,target:'guest',event:'up'}]);
+});
