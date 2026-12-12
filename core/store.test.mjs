@@ -195,6 +195,53 @@ if(process.argv[2]==='race-child'){
   }finally{db.close()}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ for(const closeFails of [false,true])test('native schema COMMIT BUSY rolls back stamps before closing (close failure '+closeFails+')',t=>{
+  const path=fixture(t),reader=new DatabaseSync(path);
+  const closeError=Error('injected close failure'),events=[];
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let primary;
+  try{
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    if(sql==='COMMIT'){
+     assert.deepEqual(meta(this),[0x454d4347,2]);
+     assert.equal(this.prepare('SELECT count(*) AS n FROM control_state').get().n,1);
+     assert.equal(this.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='delivery_receipts'").get().n,1);
+     assert.equal(this.prepare('PRAGMA busy_timeout').get().timeout,5000);
+     // Keep the actual reader lock and native COMMIT failure; shorten only the wait.
+     originalExec.call(this,'PRAGMA busy_timeout=0');
+     events.push('commit');
+     try{return originalExec.call(this,sql)}catch(error){primary=error;throw error}
+    }
+    if(sql==='ROLLBACK')events.push('rollback');
+    return originalExec.call(this,sql);
+   });
+   const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+    events.push('close');originalClose.call(this);if(closeFails)throw closeError;
+   });
+   try{
+    assert.throws(()=>new ControlStore(path,handlers),error=>{
+     assert.equal(primary?.code,'ERR_SQLITE_ERROR');
+     assert.equal(primary.errcode,5);
+     if(!closeFails)return error===primary;
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.cause,primary);
+     assert.deepEqual(error.errors,[primary,closeError]);
+     return true;
+    });
+    assert.deepEqual(events,['commit','rollback','close']);
+    assert.deepEqual(meta(reader),[0,0]);
+   }finally{close.mock.restore();exec.mock.restore()}
+  }finally{reader.close()}
+  const db=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
