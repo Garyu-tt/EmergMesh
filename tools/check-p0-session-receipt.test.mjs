@@ -670,3 +670,27 @@ test('partial and rejected receipt outcomes cannot affect later checks of the sa
   assert.deepEqual(check(second),pass,name+': '+status);
  }
 });
+
+test('caller mutation of a returned diagnostic cannot affect later receipt checks',()=>{
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ const bad=make();
+ bad.rows.F.evidence=[];
+ const failure={consistent:false,allRowsReportedPass:false,errors:['F: missing evidence']};
+ const cases=[
+  [JSON.stringify(make()),pass],
+  [JSON.stringify(bad),failure],
+  ['{',{consistent:false,allRowsReportedPass:false,errors:['invalid or excessively nested JSON']}],
+  ['null',{consistent:false,allRowsReportedPass:false,errors:['invalid receipt fields']}],
+  [' '.repeat(65537),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']}]
+ ];
+ for(const [input,expected] of cases){
+  const result=checkSessionReceipt(input);
+  assert.deepEqual(result,expected);
+  result.errors.splice(0,result.errors.length,'caller-owned diagnostic');
+  result.consistent=!result.consistent;
+  result.allRowsReportedPass=!result.allRowsReportedPass;
+  assert.deepEqual(checkSessionReceipt(input),expected);
+  assert.deepEqual(check(make()),pass);
+  assert.deepEqual(check(bad),failure);
+ }
+});
