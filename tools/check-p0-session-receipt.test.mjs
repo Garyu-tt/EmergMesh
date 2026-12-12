@@ -649,3 +649,24 @@ test('observation tracking is fresh even when the session identifier is reused',
   assert.deepEqual(check(second),pass,name+': '+context);
  }
 });
+
+test('independent interleaved observation references retain their own first timestamps',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const [r,row]=receiptWithRow(name);
+  row.status=status;
+  const first=reverse?r.end:r.start,second=reverse?r.start:r.end;
+  const a={...row.evidence[0],ref:'interleaved-a',observedAt:first};
+  const b={...row.evidence[0],ref:'interleaved-b',observedAt:second};
+  row.evidence=[a,b,{...a},{...b},{...a},{...b}];
+  const pass={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+  const conflict=name+': conflicting observation time for evidence ref';
+  assert.deepEqual(check(r),pass);
+  row.evidence[2].observedAt=second;
+  row.evidence[3].observedAt=first;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[conflict,conflict]});
+  row.evidence[2].observedAt=first;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[conflict]});
+  row.evidence[3].observedAt=second;
+  assert.deepEqual(check(r),pass);
+ }
+});
