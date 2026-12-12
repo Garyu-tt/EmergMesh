@@ -463,7 +463,7 @@ if(process.argv[2]==='race-child'){
   }
  });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
-  const path=fixture(t);
+  const path=fixture(t),recoveryPath=path+".offline";
   const initial=new ControlStore(path,handlers);
   let event,snapshot;
   try{
@@ -491,6 +491,10 @@ if(process.argv[2]==='race-child'){
    // Leave margin for clock/scheduler variance; catch an immediate BUSY.
    assert.ok(performance.now()-mark>=4000,'WAL returned BUSY without its wait budget');
    assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   // Capture an independent recovery image while the reader still holds
+   // its lock and WAL negotiation has already timed out.
+   const backup=new DatabaseSync(path,{readOnly:true});
+   try{backup.prepare('VACUUM INTO ?').run(recoveryPath)}finally{backup.close()}
    reader.exec('ROLLBACK');
   }finally{reader.close()}
   // A different worker is first to reopen after the timeout. Even a
@@ -520,6 +524,15 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  // Source delivery is complete; the earlier image still needs reconciliation.
+  const restored=use(t,recoveryPath);
+  assert.deepEqual(restored.snapshot(),snapshot);
+  assert.deepEqual(restored.pending(),[event]);
+  assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(restored.pending(),[]);
+  assert.deepEqual(restored.snapshot(),snapshot);
  });
  test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
   const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
