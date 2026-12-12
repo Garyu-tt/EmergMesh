@@ -195,6 +195,48 @@ if(process.argv[2]==='race-child'){
   }finally{db.close()}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ for(const version of [0,1])test('legacy v'+version+' migration rolls back version stamps and preserves history',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const history=db=>['control_state','operations','outbox'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  let before;
+  const old=new DatabaseSync(path);
+  try{
+   old.exec('PRAGMA journal_mode=DELETE; DROP TABLE delivery_receipts');
+   old.exec(version===0?'PRAGMA application_id=0; PRAGMA user_version=0':'PRAGMA user_version=1');
+   before=history(old);
+  }finally{old.close()}
+  const primary=Error('injected failure after migration stamps');
+  const originalExec=DatabaseSync.prototype.exec;
+  let stamped=false,rolledBack=false;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   const result=originalExec.call(this,sql);
+   if(sql.startsWith('PRAGMA application_id=')&&sql.includes('PRAGMA user_version=2')){
+    stamped=true;
+    assert.deepEqual(meta(this),[0x454d4347,2]);
+    assert.equal(this.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+    throw primary;
+   }
+   if(sql==='ROLLBACK')rolledBack=true;
+   return result;
+  });
+  try{assert.throws(()=>new ControlStore(path,handlers),error=>error===primary)}finally{exec.mock.restore()}
+  assert.equal(stamped,true);assert.equal(rolledBack,true);
+  const db=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(db),[version===0?0:0x454d4347,version]);
+   assert.deepEqual(history(db),before);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='delivery_receipts'").get().n,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+  const upgraded=use(t,path);
+  assert.equal(upgraded.snapshot().revision,1);
+  assert.equal(upgraded.execute(actor,req()).replayed,true);
+  assert.equal(upgraded.pending().length,1);
+  const reopened=inspect(t,path);
+  assert.deepEqual(meta(reopened),[0x454d4347,2]);
+  assert.deepEqual(history(reopened),before);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
