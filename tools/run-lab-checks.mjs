@@ -8,7 +8,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const defaultTimeoutMs=60_000;
 const stages=[
  ['architecture',['tools/check-architecture.mjs']],
- ['architecture regressions',['--test','tools/check-architecture.test.mjs']],
+ ['architecture regressions',['--test','tools/check-architecture.test.mjs'],120_000],
  ['simulation',['sim/test.mjs']],
  ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],120_000],
  ['operator walkthrough',['tools/verify-workspace-walkthrough.mjs']],
@@ -16,7 +16,7 @@ const stages=[
  ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs']]
 ];
 // The growing SQLite suite exceeded 60s on a clean Windows CI extraction.
-// Keep a finite budget for each gate; only storage and gateway gets extra time.
+// Keep a finite budget for each gate; storage/gateway and the expanded architecture regression suite get extra time.
 // A synchronous spawn otherwise waits indefinitely when a child ignores SIGTERM.
 // Force termination of the direct child on timeout; this is not process-tree cleanup.
 export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
