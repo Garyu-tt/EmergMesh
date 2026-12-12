@@ -96,7 +96,7 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
- for(const preexisting of [false,true])for(const closeFails of [false,true])test('WAL refusal preserves committed schema (legacy '+preexisting+', close failure '+closeFails+')',t=>{
+ for(const preexisting of [false,true])for(const closeFails of [false,true])for(const restoreFails of [false,true])test('WAL refusal preserves committed schema (legacy '+preexisting+', close failure '+closeFails+', restore failure '+restoreFails+')',t=>{
   const path=fixture(t);
   if(preexisting){
    const old=new DatabaseSync(path);
@@ -104,10 +104,16 @@ if(process.argv[2]==='race-child'){
   }
   const primary=Object.assign(Error('injected WAL IOERR'),{code:'ERR_SQLITE_ERROR',errcode:10});
   const closeError=Error('injected close failure');
+  const restoreError=Error('injected timeout restoration failure');
   const originalExec=DatabaseSync.prototype.exec,originalPrepare=DatabaseSync.prototype.prepare,originalClose=DatabaseSync.prototype.close;
   const events=[];
+  let lastTimeout;
   const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
    if(sql==='COMMIT'||sql==='ROLLBACK')events.push(sql);
+   if(sql==='PRAGMA busy_timeout=5000'){
+    events.push('restore');
+    if(restoreFails)throw restoreError;
+   }else if(/^PRAGMA busy_timeout=\d+$/.test(sql))lastTimeout=Number(sql.split('=')[1]);
    return originalExec.call(this,sql);
   });
   const prepare=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
@@ -118,20 +124,29 @@ if(process.argv[2]==='race-child'){
    events.push('close');
    const timeout=originalPrepare.call(this,'PRAGMA busy_timeout').get().timeout;
    originalClose.call(this);
-   assert.equal(timeout,5000);
+   assert.equal(timeout,restoreFails?lastTimeout:5000);
    if(closeFails)throw closeError;
   });
   try{
    assert.throws(()=>new ControlStore(path,handlers),error=>{
-    if(!closeFails)return error===primary;
-    assert.ok(error instanceof AggregateError);
-    assert.equal(error.cause,primary);
-    assert.equal(error.errors.length,2);
-    assert.equal(error.errors[0],primary);
-    assert.equal(error.errors[1],closeError);
+    let walError=error;
+    if(closeFails){
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.errors.length,2);
+     assert.equal(error.errors[1],closeError);
+     walError=error.errors[0];
+     assert.equal(error.cause,walError);
+    }
+    if(restoreFails){
+     assert.ok(walError instanceof AggregateError);
+     assert.equal(walError.cause,primary);
+     assert.equal(walError.errors.length,2);
+     assert.equal(walError.errors[0],primary);
+     assert.equal(walError.errors[1],restoreError);
+    }else assert.equal(walError,primary);
     return true;
    });
-   assert.deepEqual(events,['COMMIT','wal','close']);
+   assert.deepEqual(events,['COMMIT','wal','restore','close']);
   }finally{close.mock.restore();prepare.mock.restore();exec.mock.restore()}
   const db=new DatabaseSync(path,{readOnly:true});
   try{
