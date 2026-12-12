@@ -30,4 +30,20 @@ Capture the exact push, actual archive receipt, individual stage outcomes and in
 
 If verification fails, keep the outputs and the rejected SHA, discard only the disposable extracted lab directory, and restart from the previous accepted SHA with a fresh synthetic database. Do not overwrite the archive or change a real database to make the drill pass. Store any real-world rollback plan separately; this handoff does not authorize restoring to a live target.
 
-**Baseline evidence, 4 December (not a December 7 sign-off):** Working SHA `d9c7303aeb7720cc0ba53aa2ae056d3625cb4ae7`, [native CI](https://github.com/Garyu-tt/EmergMesh/actions/runs/47317712384) green. Windows clean extract with no .git, Node 26.1.0: architecture, 292 simulator cases, 34 Node tests and standalone synthetic recovery passed. Archive SHA-256 for that local export: `4c8a23a0070ac2943c6d540631873c10716840dc78712e2c982aaeb80958bb0e`. Node 26.1.0 is additional local evidence, not a replacement for the pinned CI runtime. Independent operator sign-off, a real workspace, live identity, remote desktop/audio/SIP, power-loss and pilot approval remain unverified here.
+## Verified rehearsal baseline (4 December)
+
+This is previous synthetic evidence, not a December 7 sign-off. Use it as a fallback reference; rerun the procedure for the actual handoff.
+
+| Evidence | Verified value |
+| --- | --- |
+| Exact working-branch commit | `f409d6c9886cc70e9fcff345dd372f82da04c63a` |
+| Push jobs for that commit | [Windows](https://github.com/Garyu-tt/EmergMesh/actions/runs/47380575128/job/145207253171) PASS; [Linux](https://github.com/Garyu-tt/EmergMesh/actions/runs/47380575128/job/145207253660) PASS |
+| Actual transferred archive | `EmergMesh-f409d6c9886cc70e9fcff345dd372f82da04c63a.tar`; 532480 bytes |
+| SHA-256 of those transferred bytes | `93b12dc7d1e9defff3bf732847da467759ed51f2a14ce0b59cab45333b24e912` |
+| Local rehearsal of that same tar | [Windows](https://github.com/Garyu-tt/EmergMesh/issues/46#issuecomment-7418689303) and [Ubuntu under WSL](https://github.com/Garyu-tt/EmergMesh/issues/46#issuecomment-7419664086): Node 22.16.0, fresh extraction without `.git`, all seven gates passed, separately captured process exit 0 |
+| Independent operator sign-off / live workspace, identity, desktop, microphone, SIP, physical power-loss | Pending / NOT RUN |
+
+The local Windows export was transferred to Ubuntu/WSL without repacking. Each copy was verified before extraction against the separately recorded commit and digest. Do not substitute a checksum from the hosted job or a new export. The receipt documents this particular file's transfer, not authenticity of other archives, independent operator approval, or readiness for a live pilot.
+
+
+**Earlier rehearsal, 4 December (not a December 7 sign-off):** Working SHA `d9c7303aeb7720cc0ba53aa2ae056d3625cb4ae7`, [native CI](https://github.com/Garyu-tt/EmergMesh/actions/runs/47317712384) green. Windows clean extract with no .git, Node 26.1.0: architecture, 292 simulator cases, 34 Node tests and standalone synthetic recovery passed. Archive SHA-256 for that local export: `4c8a23a0070ac2943c6d540631873c10716840dc78712e2c982aaeb80958bb0e`. Node 26.1.0 is additional local evidence, not a replacement for the pinned CI runtime. Independent operator sign-off, a real workspace, live identity, remote desktop/audio/SIP, power-loss and pilot approval remain unverified here.
