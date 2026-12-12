@@ -418,3 +418,26 @@ test('all combinations of recorded and unrun gates preserve receipt outcome and 
   }
  }
 });
+
+test('parse-equivalent noncanonical string and number tokens cannot attest a receipt',()=>{
+ for(const required of [false,true]){
+  const [r]=receiptWithRow(required?'SIP':'F');
+  const json=JSON.stringify(r);
+  const aliases=[];
+  // Each key and string value can have a different wire spelling but the same decoded value.
+  for(const token of json.matchAll(/"([A-Za-z0-9][^"\\]*)"/g)){
+   const at=token.index+1;
+   const escaped='\\u'+json.charCodeAt(at).toString(16).padStart(4,'0');
+   aliases.push(json.slice(0,at)+escaped+json.slice(at+1));
+  }
+  for(const version of ['1.0','1e0','1E+0','10e-1','0.1e1'])
+   aliases.push(json.replace('"schemaVersion":1','"schemaVersion":'+version));
+  assert.ok(aliases.length>50);
+  for(const alias of aliases){
+   assert.notEqual(alias,json);
+   assert.equal(JSON.stringify(JSON.parse(alias)),json);
+   assert.deepEqual(checkSessionReceipt(alias),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']});
+  }
+  assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
