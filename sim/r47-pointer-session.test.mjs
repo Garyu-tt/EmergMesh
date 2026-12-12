@@ -339,3 +339,37 @@ test('simultaneous pointers sharing an incarnation cannot cross-release ownershi
     assert.deepEqual(b.owners, right);
   }
 });
+
+
+test('trusted teardown rejects malformed identities before checking closed or foreign state', () => {
+  const invalid = [[null, 7], [undefined, 7], [7, 7], ['', 7],
+    ['active', NaN], ['active', Infinity], ['active', 7.5], ['active', '7'],
+    ['active', Number.MAX_SAFE_INTEGER + 1], ['active', null], ['old', '7']];
+  const values = [null, 'bar', 'guest'];
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [button, target] of owners.entries()) if (target !== null) {
+      state = advancePointerSession(state, {token: 'active', pointerId: 7, sequence: button,
+        kind: 'down', button, overBar: target === 'bar'}).state;
+    }
+    const last = state.lastSequence;
+    for (const [token, pointerId] of invalid) {
+      assert.throws(() => closePointerSession(state, token, pointerId), TypeError);
+      assert.deepEqual(state.owners, owners);
+      assert.equal(state.closed, false);
+      assert.equal(state.lastSequence, last);
+    }
+    const closed = closePointerSession(state, 'active', 7);
+    assert.deepEqual(closed.actions, owners.flatMap((target, button) =>
+      target === null ? [] : [{button, target, event: 'up'}]));
+    assert.deepEqual(closed.state.owners, Array(5).fill(null));
+    assert.equal(closed.state.closed, true);
+    for (const [token, pointerId] of invalid) {
+      assert.throws(() => closePointerSession(closed.state, token, pointerId), TypeError);
+    }
+    const again = closePointerSession(closed.state, 'active', 7);
+    assert.equal(again.state, closed.state);
+    assert.deepEqual(again.actions, []);
+  }
+});
