@@ -460,14 +460,27 @@ if(process.argv[2]==='race-child'){
    reader.exec('ROLLBACK');
   }finally{reader.close()}
   const reopened=use(t,path);
+  const db=inspect(t,path);
+  // Inspect complete durable identities, not just the filtered pending view.
+  function assertRows(delivered,digest){
+   assert.deepEqual(db.prepare('SELECT id,tenant,actor,kind,revision FROM operations').all().map(row=>({...row})),[{id:'move',tenant:'t1',actor:'admin',kind:'move',revision:1}]);
+   assert.deepEqual(db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox').all().map(row=>({...row})),[{id:'move',tenant:'t1',kind:'move',revision:1,delivered}]);
+   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:'move',consumer:'worker',receipt_digest:digest}]);
+  }
   assert.deepEqual(reopened.snapshot(),snapshot);
+  assertRows(0,null);
   assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.snapshot(),snapshot);
+  assertRows(0,null);
   assert.deepEqual(reopened.pending(),[event]);
   assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+  assertRows(0,null);
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assertRows(1,receipt);
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assertRows(1,receipt);
+  assert.deepEqual(reopened.snapshot(),snapshot);
   assert.deepEqual(reopened.pending(),[]);
-  const db=inspect(t,path);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
