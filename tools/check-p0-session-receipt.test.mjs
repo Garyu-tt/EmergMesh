@@ -462,3 +462,29 @@ test('placeholder diagnostics remain fail-closed with malformed gate containers'
  }
  assert.deepEqual(check(blank()),{consistent:true,allRowsReportedPass:false,errors:[]});
 });
+
+test('late conflicting observation at full receipt capacity is not hidden by the byte limit',()=>{
+ for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const candidate='a'.repeat(40),environment='e'.repeat(128),workspace='ws-1',session='run-1';
+  const start='2026-01-01T00:00:00.000Z',end='2026-01-01T00:01:00.000Z';
+  const observedAt=reverse?end:start;
+  const row=()=>({status:'PASS',evidence:Array.from({length:32},()=>({ref:'r',candidate,environment,workspace,session,observedAt}))});
+  const rows=Object.fromEntries(['F','T','M','G','Recovery'].map(g=>[g,row()]));
+  const sip={required:true,...row(),status};
+  const receipt={schemaVersion:1,candidate,environment,workspace,session,start,end,authorizationRef:'synthetic-auth',operator:'operator-1',reviewer:'reviewer-2',rows,sip};
+  const first=rows.F.evidence[0],last=sip.evidence[31];
+  first.ref=last.ref='shared-observation';
+  let budget=65536-Buffer.byteLength(JSON.stringify(receipt));
+  for(const r of [...Object.values(rows),sip])for(const item of r.evidence){
+   if(item===first||item===last)continue;
+   const n=Math.min(budget,127);item.ref+='x'.repeat(n);budget-=n;
+  }
+  assert.equal(budget,0);
+  const check=()=>{const json=JSON.stringify(receipt);assert.equal(Buffer.byteLength(json),65536);return checkSessionReceipt(json)};
+  assert.deepEqual(check(),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  last.observedAt=reverse?start:end;
+  assert.deepEqual(check(),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']});
+  last.observedAt=observedAt;
+  assert.deepEqual(check(),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
