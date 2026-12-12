@@ -13,6 +13,10 @@ export function evaluateProfileChange(policyJson, snapshotJson, requestJson) {
   const list = (v,check) => Array.isArray(v) && v.every(check) && new Set(v).size === v.length;
   const denied = reason => Object.freeze({status:'denied',reason});
   if (![policyJson,snapshotJson,requestJson].every(v => typeof v === 'string')) return denied('invalid');
+  // Offline v1 resource budget: at most 64 KiB of UTF-8 per document.
+  // Check code units first to avoid scanning an arbitrarily large string.
+  if ([policyJson,snapshotJson,requestJson].some(v => v.length > 65536 ||
+      Buffer.byteLength(v,'utf8') > 65536)) return denied('invalid');
   let p,s,r;
   // All numeric fields in this v1 contract are canonical unsigned integers.
   // Node 22 exposes the original token, before IEEE-754 rounding.
