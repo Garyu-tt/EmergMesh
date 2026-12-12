@@ -1295,6 +1295,18 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:claimed?'reconcile':'reserved'});
    assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
    assert.deepEqual(restored.pending(),[]);
+   // Delivered is only an answer for the exact event, never a stale tuple.
+   const completedOutbox=db.prepare('SELECT * FROM outbox ORDER BY id').all();
+   const completedClaims=db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all();
+   assert.deepEqual(await race(path,'reserve-event',identities),identities.map(identity=>identity==='valid'
+    ?{ok:true,state:'delivered'}:{ok:false,reason:'rejected'}));
+   assert.deepEqual(db.prepare('SELECT * FROM outbox ORDER BY id').all(),completedOutbox);
+   assert.deepEqual(db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),completedClaims);
+   const reopened=use(t,path);
+   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(reopened.pending(),[]);
+   assert.deepEqual(db.prepare('SELECT * FROM outbox ORDER BY id').all(),completedOutbox);
+   assert.deepEqual(db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),completedClaims);
   });
  }
  test('independent processes acquire only one durable delivery claim',async t=>{
