@@ -1263,6 +1263,33 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(receiptRows(db),completed);
   });
  }
+ // Three participants exercise a verified replay or conflict together with
+ // a digest that must never be accepted, regardless of scheduling order.
+ for(const digests of [[receipt,receipt,'c'.repeat(64)],[receipt,'b'.repeat(64),'c'.repeat(64)],
+  ['c'.repeat(64),receipt,receipt],['c'.repeat(64),'b'.repeat(64),receipt]]){
+  test('three independent receipt completions preserve verified ownership '+digests.map(d=>d[0]).join(''),async t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const db=inspect(t,path),before=receiptRows(db);
+   const results=await race(path,'finish',digests);
+   const winners=results.map((r,i)=>r.ok&&r.replayed===false?i:-1).filter(i=>i!==-1);
+   assert.equal(winners.length,1);
+   const winner=winners[0],digest=digests[winner];
+   assert.ok(digest===receipt||digest==='b'.repeat(64));
+   for(let i=0;i<digests.length;i++){
+    if(i===winner)continue;
+    assert.deepEqual(results[i],digests[i]==='c'.repeat(64)?{ok:false,reason:'unverified'}:
+     digests[i]===digest?{ok:true,replayed:true}:{ok:false,reason:'receipt_conflict'});
+   }
+   const expected=completedRows(before,digest);
+   assert.deepEqual(receiptRows(db),expected);
+   const restored=use(t,path);
+   assert.deepEqual(restored.pending(),[]);
+   assert.deepEqual(restored.finishDelivery(event,'worker',digest),{ok:true,replayed:true});
+   assert.deepEqual(receiptRows(db),expected);
+  });
+ }
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
   assert.equal(s.execute(actor,req()).ok,true);
