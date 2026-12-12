@@ -626,3 +626,26 @@ test('observation reference tracking is isolated to each receipt invocation',()=
   assert.deepEqual(check(second),pass,name);
  }
 });
+
+test('observation tracking is fresh even when the session identifier is reused',()=>{
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ for(const name of rowNames)for(const context of ['same','candidate','environment','workspace']){
+  const [first,row]=receiptWithRow(name);
+  row.evidence[0].ref='shared-reused-session';
+  const second=structuredClone(first);
+  if(context==='candidate')second.candidate='b'.repeat(40);
+  else if(context!=='same')second[context]='other-'+context;
+  for(const r of [...Object.values(second.rows),...(second.sip.required?[second.sip]:[])])for(const item of r.evidence){
+   for(const key of ['candidate','environment','workspace','session'])item[key]=second[key];
+   item.observedAt=second.end;
+  }
+  assert.deepEqual(check(first),pass,name+': '+context);
+  assert.deepEqual(check(second),pass,name+': '+context);
+  const bad=structuredClone(second);
+  const badRow=name==='SIP'?bad.sip:bad.rows[name];
+  badRow.evidence.push({...badRow.evidence[0],observedAt:bad.start});
+  assert.deepEqual(check(bad),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']});
+  assert.deepEqual(check(first),pass,name+': '+context);
+  assert.deepEqual(check(second),pass,name+': '+context);
+ }
+});
