@@ -380,3 +380,26 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('canonical lookup distinguishes absent paths from filesystem errors',t=>{
+ const f=fixture(t);f.dir('core');f.dir('aliases');f.dir('sim');
+ f.source('aliases/plain');f.source('sim/plain');
+ // An absent literal, including a child of an ordinary file, retains lexical policy.
+ for(const [path,allowed] of [['aliases/missing.mjs',true],['aliases/plain/child.mjs',true],
+  ['sim/missing.mjs',false],['sim/plain/child.mjs',false]]){
+  for(const spec of ['../'+path,pathToFileURL(join(f.root,path)).href+'?v=1']){
+   f.source('core/entry.mjs',`import '${spec}';`);
+   const result=f.run();
+   if(allowed)assert.equal(result.status,0,spec+'\n'+result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+ if(process.platform!=='win32'){
+  // A cycle outside the scanned roots must not become an accepted missing target.
+  symlinkSync('loop',join(f.root,'aliases','loop'));
+  for(const spec of ['../aliases/loop/file.mjs',pathToFileURL(join(f.root,'aliases','loop','file.mjs')).href]){
+   f.source('core/entry.mjs',`import '${spec}';`);
+   rejected(f.run(),/ELOOP/);
+  }
+ }
+});
