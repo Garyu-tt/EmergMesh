@@ -184,7 +184,7 @@ test('documented Windows extraction handles literal paths and refuses reused des
  const encoded=Buffer.from(script,'utf16le').toString('base64');
  const archive=join(f.dir,"verified [copy] O'Brien.tar");renameSync(f.archive,archive);
  const destination=join(f.dir,"new [copy] O'Brien");
- const run=path=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,EM_TEST_ARCHIVE:archive,EM_TEST_DESTINATION:path}});
+ const run=(path,inputArchive=archive)=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,EM_TEST_ARCHIVE:inputArchive,EM_TEST_DESTINATION:path}});
  const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
  assert.equal(readFileSync(join(destination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
  const existing=join(f.dir,'existing');mkdirSync(existing);
@@ -195,4 +195,17 @@ test('documented Windows extraction handles literal paths and refuses reused des
  }
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
+ const fresh=join(f.dir,'fresh');
+ const absent=run(fresh,join(f.dir,'missing.tar'));
+ assert.ifError(absent.error);assert.notEqual(absent.status,0);
+ assert.equal(existsSync(fresh),false);
+ const corrupt=join(f.dir,'damaged.tar');
+ writeFileSync(corrupt,'invalid archive');
+ const failed=run(fresh,corrupt);
+ assert.ifError(failed.error);assert.notEqual(failed.status,0);
+ assert.equal(existsSync(fresh),true);
+ const retry=run(fresh);
+ assert.ifError(retry.error);assert.notEqual(retry.status,0);
+ assert.equal(existsSync(join(fresh,'EmergMesh')),false);
+
 });
