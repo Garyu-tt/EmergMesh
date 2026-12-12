@@ -88,3 +88,32 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+// A throwing verifier is not an acknowledgment, even for a completed receipt.
+// Retain the exact exception, end the transaction and allow the owner to retry.
+for(const [label,failure] of [['Error',Error('verifier failed')],['undefined',undefined],
+ ['null',null],['false',false],['negative zero',-0],['NaN',NaN]]){
+ test('verifier failure preserves pending and completed delivery: '+label,t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  const event={id:'first',tenant:'t1',kind:'move',revision:1};
+  const other={id:'second',tenant:'t2',kind:'move',revision:2};
+  const consumer='worker',digest='a'.repeat(64),verify=()=>true;
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  for(const replayed of [false,true]){
+   const before=snapshot();let calls=0,caught=false;
+   try{
+    finishDelivery(db,e=>{calls++;assert.deepEqual(e,{...event,consumer,digest});assert.ok(Object.isFrozen(e));throw failure},event,consumer,digest);
+   }catch(e){caught=true;assert.ok(Object.is(e,failure),'original verifier exception must propagate')}
+   assert.equal(caught,true);assert.equal(calls,1);
+   assert.deepEqual(snapshot(),before);assert.equal(db.isTransaction,false);
+   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed});
+  }
+  assert.deepEqual(finishDelivery(db,verify,other,'other-worker','b'.repeat(64)),{ok:true,replayed:false});
+  assert.equal(db.prepare('SELECT sum(delivered) AS n FROM outbox').get().n,2);
+ });
+}
