@@ -778,3 +778,20 @@ test('malformed evidence does not suppress valid conflicts in the same row',()=>
   }
  }
 });
+
+test('receipt-level references do not participate in evidence observation history',()=>{
+ for(const name of rowNames.filter(name=>name!=='SIP'))for(const status of ['PASS','FAIL']){
+  for(const field of ['environment','workspace','session','authorizationRef','operator','reviewer','scopeApprovalRef']){
+   const [r,row]=receiptWithRow(name);
+   row.status=status;
+   const ref=field==='scopeApprovalRef'?r.sip.scopeApprovalRef:r[field];
+   const item={...row.evidence[0],ref};
+   row.evidence=[{...item,observedAt:r.end},{...item,observedAt:r.end}];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+   row.evidence[1].observedAt=r.start;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']});
+   row.evidence[1].observedAt=r.end;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
