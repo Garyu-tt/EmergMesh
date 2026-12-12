@@ -543,3 +543,38 @@ test('valid relative gate symlinks run and directory symlinks fail preflight',{s
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('FIFO gates fail preflight without running siblings and allow a regular-file retry',{skip:process.platform==='win32'},async t=>{
+ const {existsSync,symlinkSync,unlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh fifo gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const fifo=join(root,'fifo.mjs'), linked=join(root,'linked.mjs');
+ const sibling=join(root,'sibling.mjs'), marker=join(root,'executed');
+ const created=spawnSync('mkfifo',[fifo],{encoding:'utf8',timeout:5000});
+ if(created.error?.code==='ENOENT'){t.skip('mkfifo unavailable');return;}
+ assert.ifError(created.error);
+ assert.equal(created.status,0,created.stderr);
+ symlinkSync('fifo.mjs',linked);
+ writeFileSync(sibling,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ for(const bad of [fifo,linked]){
+  for(const args of [[bad],['--test',sibling,bad],['--test',bad,sibling]]){
+   const result=spawnGate(args,'pipe',1000);
+   assert.equal(result.status,null);
+   assert.match(result.error?.message??'',/Not a regular/);
+   assert.equal(existsSync(marker),false);
+  }
+ }
+ unlinkSync(fifo);
+ writeFileSync(fifo,'export {};');
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const result=spawnGate(['--test',sibling,linked],'pipe',10_000);
+  assert.ifError(result.error);
+  assert.equal(result.status,0,String(result.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
