@@ -550,3 +550,22 @@ test('mixed PASS and FAIL gates preserve canonical observation conflict order',(
   }
  }
 });
+
+test('opaque observation refs remain case-sensitive and preserve complete identifier keys',()=>{
+ for(const firstRef of ['shared','Shared','constructor','toString','hasOwnProperty']){
+  for(const secondRef of [firstRef.toUpperCase(),firstRef+'-suffix']){
+   for(let a=0;a<rowNames.length-1;a++)for(let b=a+1;b<rowNames.length;b++){
+    const [r]=receiptWithRow('SIP');
+    const row=name=>name==='SIP'?r.sip:r.rows[name];
+    const first=row(rowNames[a]),second=row(rowNames[b]);
+    first.evidence=[{...first.evidence[0],ref:firstRef,observedAt:r.start}];
+    second.evidence=[{...second.evidence[0],ref:secondRef,observedAt:r.end}];
+    assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+    second.evidence[0].ref=firstRef;
+    assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[rowNames[b]+': conflicting observation time for evidence ref']});
+    second.evidence[0].observedAt=r.start;
+    assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+   }
+  }
+ }
+});
