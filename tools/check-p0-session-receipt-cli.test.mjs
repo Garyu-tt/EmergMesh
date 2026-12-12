@@ -358,3 +358,25 @@ test('rebind every evidence item even within one gate',()=>{
   }
  }
 });
+
+test('incomplete receipts cannot mask a transport error after the final byte',()=>{
+ for(const gate of ['F','T','M','G','Recovery','SIP'])for(const status of ['FAIL','NOT RUN']){
+  const r=make();
+  if(gate==='SIP')r.sip={required:true,status,evidence:[]};
+  else r.rows[gate]={status,evidence:[]};
+  const input=JSON.stringify(r),size=Buffer.byteLength(input);
+  for(const fail of [false,true]){
+   const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;let total=0;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ if(${fail}&&total===${size})throw Error('PRIVATE-SYNTHETIC-EOF-FAILURE');
+ const n=read.call(this,fd,buffer,offset,Math.min(length,127),position);total+=n;return n;
+};syncBuiltinESMExports();`;
+   const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.stderr,'');
+   assert.equal(p.status,fail?1:2,gate+': '+status);
+   assert.equal(p.stdout,JSON.stringify({consistent:!fail,allRowsReportedPass:false,errors:fail?['unreadable, invalid UTF-8 or oversized receipt']:[]})+'\n');
+  }
+ }
+});
