@@ -591,6 +591,34 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL retry floors fractional SQLite timeouts without rounding the wait budget',t=>{
+  for(const remaining of [0.125,0.5,0.875,1.5])for(const expires of [false,true]){
+   const path=fixture(t),db=new DatabaseSync(path);
+   const busy=Object.assign(Error('fractional deadline BUSY'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0,waits=0;const timeouts=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    assert.equal(ms,2*remaining);waits++;
+    now+=expires?ms:remaining;return 'timed-out';
+   });
+   try{
+    assert.equal(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+    db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){timeouts.push(sql);db.exec(sql)},prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     if(++attempts===1){now=5000-2*remaining;throw busy}
+     return db.prepare(sql);
+    }};
+    if(expires)assert.throws(()=>requireWal(wrapped),e=>e===busy);
+    else requireWal(wrapped);
+    assert.equal(attempts,expires?1:2);assert.equal(waits,1);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20',...(!expires?['PRAGMA busy_timeout='+Math.floor(remaining)]:[]),'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,expires?'delete':'wal');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
