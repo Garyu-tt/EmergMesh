@@ -121,6 +121,43 @@ if(process.argv[2]==='race-child'){
    }finally{close.mock.restore();setup.mock.restore()}
   }
  });
+ for(const closeFails of [false,true])test('failed schema DDL rolls back before closing (close failure '+closeFails+')',t=>{
+  const path=fixture(t);
+  const primary=Error('injected failure after DDL'),closeError=Error('injected close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  const events=[];
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   const result=originalExec.call(this,sql);
+   if(sql.startsWith('CREATE TABLE operations ')){
+    events.push('ddl');
+    throw primary;
+   }
+   if(sql==='ROLLBACK')events.push('rollback');
+   return result;
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   events.push('close');
+   originalClose.call(this);
+   if(closeFails)throw closeError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),error=>{
+    if(!closeFails)return error===primary;
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause,primary);
+    assert.deepEqual(error.errors,[primary,closeError]);
+    return true;
+   });
+   assert.deepEqual(events,['ddl','rollback','close']);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const db=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
