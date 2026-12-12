@@ -1027,6 +1027,45 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL aggregate retains the last BUSY error after repeated negotiation failures',t=>{
+  for(const phase of ['prepare','get'])for(const restoreFails of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const errors=[1,2,3].map(i=>Object.assign(Error('busy '+i),{code:'ERR_SQLITE_ERROR',errcode:5}));
+   const restore=Error('restore failure');
+   let now=0,attempts=0;const timeouts=[],waits=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now+=ms;return 'timed-out'});
+   try{
+    db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){
+     timeouts.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000'&&restoreFails)throw restore;
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     const attempt=attempts++;
+     assert.ok(attempt<errors.length);
+     const fail=()=>{now=[4950,4975,5000][attempt];throw errors[attempt]};
+     if(phase==='prepare')return fail();
+     return {get:fail};
+    }};
+    assert.throws(()=>requireWal(wrapped),error=>{
+     if(restoreFails){
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause,errors[2]);
+      assert.deepEqual(error.errors,[errors[2],restore]);
+     }else assert.equal(error,errors[2]);
+     return true;
+    });
+    assert.equal(attempts,3);
+    assert.deepEqual(waits,[20,20]);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=20','PRAGMA busy_timeout=5','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,restoreFails?5:5000);
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
