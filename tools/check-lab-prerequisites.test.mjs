@@ -267,7 +267,7 @@ test('all dual-format Git object stages bound both output streams on Linux',{ski
  }
 });
 
-test('Git hash and read timeouts reject even correct output and clean scratch on Linux',{skip:process.platform!=='linux'},t=>{
+test('Git object-stage timeouts reject even correct output and clean scratch on Linux',{skip:process.platform!=='linux'},t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh-object-timeout-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls'),term=join(root,'term');
@@ -277,7 +277,7 @@ test('Git hash and read timeouts reject even correct output and clean scratch on
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch};
  const stages=['sha1','sha256'].flatMap(format=>['init','format','hash','read'].map(stage=>format+'-'+stage));
- for(const target of ['sha1-hash','sha1-read','sha256-hash','sha256-read',null]){
+ for(const target of [...stages,null]){
   writeFileSync(log,'');
   put('git',`
    const fs=require('node:fs'),path=require('node:path');
