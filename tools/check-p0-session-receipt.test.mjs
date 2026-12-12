@@ -396,3 +396,158 @@ test('a null Git object ID cannot bind a recorded gate or SIP outcome',()=>{
   assert.equal(check(r).consistent,false,gate+' '+status);
  }
 });
+
+test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
+ for(const glyph of ['é','€','😀'])for(const size of [65535,65536,65537]){
+  const width=Buffer.byteLength(glyph);
+  const count=Math.floor((size-2)/width);
+  const json=JSON.stringify(glyph.repeat(count)+'a'.repeat(size-2-count*width));
+  assert.equal(Buffer.byteLength(json),size);
+  assert.ok(json.length<65536);
+  assert.deepEqual(checkSessionReceipt(json),{
+   consistent:false,allRowsReportedPass:false,
+   errors:[size>65536?'invalid receipt input':'invalid receipt fields']
+  },`${width} bytes per glyph, ${size} bytes total`);
+ }
+});
+
+test('all six gates share one observation namespace at full evidence capacity',()=>{
+ const [r]=receiptWithRow('SIP');
+ for(const name of rowNames){
+  const row=name==='SIP'?r.sip:r.rows[name];
+  const item=row.evidence[0];
+  row.evidence=Array.from({length:32},(_,i)=>({...item,ref:'full-'+name+'-'+i}));
+ }
+ const original=JSON.stringify(r);
+ assert.ok(Buffer.byteLength(original)<65536);
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ assert.deepEqual(checkSessionReceipt(original),pass);
+ const first=r.rows.F.evidence[0],last=r.sip.evidence[31];
+ const savedRef=last.ref;
+ last.ref=first.ref;
+ assert.deepEqual(check(r),pass);
+ last.observedAt=r.end;
+ assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']});
+ r.sip.status='FAIL';
+ assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']});
+ last.ref=savedRef;
+ assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+ r.sip.status='PASS';
+ assert.deepEqual(check(r),pass);
+ assert.deepEqual(checkSessionReceipt(original),pass);
+});
+
+test('all combinations of recorded and unrun gates preserve receipt outcome and placeholder rules',()=>{
+ const statuses=['PASS','FAIL','NOT RUN'];
+ for(const required of [false,true]){
+  const names=required?rowNames:rowNames.slice(0,-1);
+  for(let code=0;code<3**names.length;code++){
+   const [r]=receiptWithRow(required?'SIP':'F');
+   let digits=code;
+   const selected=names.map(()=>{const status=statuses[digits%3];digits=Math.floor(digits/3);return status;});
+   for(const [index,name] of names.entries()){
+    const row=name==='SIP'?r.sip:r.rows[name];
+    row.status=selected[index];
+    if(row.status!=='PASS')row.evidence=[];
+   }
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:selected.every(s=>s==='PASS'),errors:[]});
+   r.candidate='0'.repeat(40);
+   for(const name of names)for(const item of (name==='SIP'?r.sip:r.rows[name]).evidence)item.candidate=r.candidate;
+   const untouched=selected.every(s=>s==='NOT RUN');
+   assert.deepEqual(check(r),{consistent:untouched,allRowsReportedPass:false,errors:untouched?[]:['recorded outcomes require a non-placeholder candidate']});
+  }
+ }
+});
+
+test('compact receipt member order is not a hidden schema requirement',()=>{
+ const reverse=o=>Object.fromEntries(Object.entries(o).reverse());
+ for(const required of [false,true]){
+  const [r]=receiptWithRow(required?'SIP':'F');
+  const original=JSON.stringify(r);
+  const reversed=reverse(r);
+  reversed.rows=reverse(r.rows);
+  for(const name of Object.keys(reversed.rows)){
+   const row=reverse(reversed.rows[name]);
+   row.evidence=row.evidence.map(reverse);
+   reversed.rows[name]=row;
+  }
+  reversed.sip=reverse(r.sip);
+  if(required)reversed.sip.evidence=reversed.sip.evidence.map(reverse);
+  assert.notEqual(JSON.stringify(reversed),original);
+  assert.deepEqual(check(reversed),check(r));
+  assert.equal(check(reversed).allRowsReportedPass,true);
+  for(const key of ['0','4294967294','__proto__']){
+   const bad={...reversed,[key]:'unexpected'};
+   assert.deepEqual(check(bad),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt fields']});
+  }
+ }
+});
+
+test('receipt envelope byte cap counts raw Unicode and escaped lone surrogates before field validation',()=>{
+ for(const glyph of ['é','€','😀','\u2028','\ud800','\udfff']){
+  const r=make();
+  r.authorizationRef='';
+  const base=Buffer.byteLength(JSON.stringify(r),'utf8');
+  const width=Buffer.byteLength(JSON.stringify(glyph),'utf8')-2;
+  for(const size of [65535,65536,65537]){
+   const count=Math.floor((size-base)/width);
+   r.authorizationRef=glyph.repeat(count)+'a'.repeat(size-base-count*width);
+   const json=JSON.stringify(r);
+   assert.equal(Buffer.byteLength(json,'utf8'),size);
+   assert.deepEqual(checkSessionReceipt(json),{
+    consistent:false,allRowsReportedPass:false,
+    errors:[size>65536?'invalid receipt input':'invalid authorizationRef']
+   },'serialized glyph width '+width+', size '+size);
+  }
+  assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
+
+test('duplicate member aliases at every receipt nesting level fail closed before semantics',()=>{
+ for(const required of [false,true]){
+  const [r]=receiptWithRow(required?'SIP':'F');
+  const json=JSON.stringify(r);
+  const cases=[
+   ['"schemaVersion":1','"schemaVersion":2,"schemaVersion":1'],
+   ['"F":'+JSON.stringify(r.rows.F),'"F":null,"F":'+JSON.stringify(r.rows.F)],
+   ['"status":"PASS"','"status":"FAIL","status":"PASS"'],
+   ['"ref":"synthetic-F"','"ref":"other","ref":"synthetic-F"'],
+   ['"observedAt":"'+r.start+'"','"observedAt":null,"observedAt":"'+r.start+'"'],
+   ['"required":'+required,'"required":'+!required+',"required":'+required],
+   required
+    ? ['"ref":"synthetic-SIP"','"ref":"different","ref":"synthetic-SIP"']
+    : ['"scopeApprovalRef":"synthetic-scope"','"scopeApprovalRef":null,"scopeApprovalRef":"synthetic-scope"']
+  ];
+  for(const [from,to] of cases)for(const escaped of [false,true]){
+   const replacement=escaped?to.replace(/,"([A-Za-z])/,(_,letter)=>',"'+String.fromCharCode(92)+'u00'+letter.charCodeAt(0).toString(16)):to;
+   const alias=json.replace(from,replacement);
+   assert.notEqual(alias,json);
+   assert.equal(JSON.stringify(JSON.parse(alias)),json);
+   assert.deepEqual(checkSessionReceipt(alias),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']});
+   assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+});
+
+test('parse-equivalent noncanonical string and number tokens cannot attest a receipt',()=>{
+ for(const required of [false,true]){
+  const [r]=receiptWithRow(required?'SIP':'F');
+  const json=JSON.stringify(r);
+  const aliases=[];
+  // Each key and string value can have a different wire spelling but the same decoded value.
+  for(const token of json.matchAll(/"([A-Za-z0-9][^"\\]*)"/g)){
+   const at=token.index+1;
+   const escaped='\\u'+json.charCodeAt(at).toString(16).padStart(4,'0');
+   aliases.push(json.slice(0,at)+escaped+json.slice(at+1));
+  }
+  for(const version of ['1.0','1e0','1E+0','10e-1','0.1e1'])
+   aliases.push(json.replace('"schemaVersion":1','"schemaVersion":'+version));
+  assert.ok(aliases.length>50);
+  for(const alias of aliases){
+   assert.notEqual(alias,json);
+   assert.equal(JSON.stringify(JSON.parse(alias)),json);
+   assert.deepEqual(checkSessionReceipt(alias),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']});
+  }
+  assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+ }
+});
