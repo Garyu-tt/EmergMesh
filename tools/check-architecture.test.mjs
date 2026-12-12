@@ -119,3 +119,25 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks absolute CommonJS paths literally as well as ESM URLs',t=>{
+ const f=fixture(t);f.dir('core/hash#dir/sim');f.dir('core/hash#dir/ordinary');
+ const paths=[
+  ['core/hash#dir/sim/helper.cjs',false],
+  ['core/hash#dir/ordinary/helper.cjs',true],
+  ['core/hash#dir/ordinary/helper.test.cjs',false],
+  ['core/hash#dir/ordinary/helper.spec.cjs',false],
+ ];
+ if(process.platform!=='win32'){
+  f.dir('core/query?dir/tests');f.dir('core/query?dir/ordinary');
+  paths.push(['core/query?dir/tests/helper.cjs',false],['core/query?dir/ordinary/helper.cjs',true]);
+ }
+ for(const [name,allowed] of paths){
+  f.source(name);
+  const spec=join(f.root,name).replaceAll('\\','/');
+  f.source('core/store.cjs',`require('${spec}');`);
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
