@@ -2,6 +2,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 
 function runCommand(command,args,options={}){
  return spawnSync(command,args,{
@@ -36,6 +37,15 @@ function checkGit(){
     const format=runCommand('git',['rev-parse','--show-object-format'],{...options,cwd:repo});
     if(format.error||format.status!==0)return fail(objectFormat+'-format-'+failureReason(format));
     if(format.stdout.trim()!==objectFormat)return fail(objectFormat+'-format-mismatch');
+    // A usable object database must write and read actual objects in that format.
+    const payload='emergmesh-offline-preflight\n';
+    const expected=createHash(objectFormat).update(`blob ${Buffer.byteLength(payload)}\0`).update(payload).digest('hex');
+    const written=runCommand('git',['hash-object','-w','--stdin'],{...options,cwd:repo,input:payload});
+    if(written.error||written.status!==0)return fail(objectFormat+'-hash-'+failureReason(written));
+    if(written.stdout.trim()!==expected)return fail(objectFormat+'-hash-mismatch');
+    const read=runCommand('git',['cat-file','blob',expected],{...options,cwd:repo});
+    if(read.error||read.status!==0)return fail(objectFormat+'-read-'+failureReason(read));
+    if(read.stdout!==payload)return fail(objectFormat+'-read-mismatch');
    }
    return version;
   }finally{rmSync(dir,{recursive:true,force:true})}
