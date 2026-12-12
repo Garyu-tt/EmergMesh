@@ -389,3 +389,44 @@ test('oversized live stdin is refused without waiting for producer EOF',async()=
   }
  }
 });
+
+test('live stdin at exact byte cap distinguishes EOF from delayed overflow',async()=>{
+ const {spawn}=await import('node:child_process');
+ const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;let total=0;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ if(total===65536)fs.writeSync(2,'probe\\n');
+ const n=read.call(this,fd,buffer,offset,length,position);total+=n;return n;
+};syncBuiltinESMExports();`;
+ for(const glyph of ['a','é'])for(const overflow of [false,true]){
+  const input=Buffer.from(JSON.stringify({x:glyph.repeat(65528/Buffer.byteLength(glyph))}));
+  assert.equal(input.length,65536);
+  const child=spawn(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{stdio:['pipe','pipe','pipe']});
+  let stdout='',stderr='',sent=false,inputError,timer;
+  child.stdout.setEncoding('utf8').on('data',chunk=>stdout+=chunk);
+  child.stdin.on('error',error=>{inputError=error;});
+  child.stderr.setEncoding('utf8').on('data',chunk=>{
+   stderr+=chunk;
+   if(!sent&&stderr.includes('probe\n')){
+    sent=true;
+    // Only release EOF or supply byte 65537 once the reader attempts the probe.
+    if(overflow)child.stdin.write(' ');else child.stdin.end();
+   }
+  });
+  try{
+   const closed=new Promise((resolve,reject)=>{
+    child.once('error',reject);
+    child.once('close',(status,signal)=>resolve({status,signal}));
+    timer=setTimeout(()=>reject(new Error('live stdin probe stalled')),5000);
+   });
+   child.stdin.write(input);
+   assert.deepEqual(await closed,{status:1,signal:null});
+   assert.ifError(inputError);assert.equal(sent,true);assert.equal(stderr,'probe\n');
+   assert.equal(stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:[overflow?'unreadable, invalid UTF-8 or oversized receipt':'invalid receipt fields']})+'\n');
+  }finally{
+   clearTimeout(timer);child.stdin.destroy();
+   if(child.exitCode===null&&child.signalCode===null)child.kill();
+  }
+ }
+});
