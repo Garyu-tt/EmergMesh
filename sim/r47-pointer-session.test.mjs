@@ -291,3 +291,51 @@ test('replacement incarnation resets sequence without accepting delayed old inpu
     assert.deepEqual(old.owners, owners);
   }
 });
+
+test('simultaneous pointers sharing an incarnation cannot cross-release ownership', () => {
+  const values = [null, 'bar', 'guest'];
+  const stamp = (pointerId, sequence, kind, fields = {}) =>
+    ({token: 'shared', pointerId, sequence, kind, ...fields});
+  const release = owners => owners.flatMap((target, button) =>
+    target === null ? [] : [{button, target, event: 'up'}]);
+  for (let code = 0; code < 243; code++) {
+    const left = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    const right = left.map(owner => values[(values.indexOf(owner) + 1) % 3]);
+    let a = createPointerSession('shared', 7);
+    let b = createPointerSession('shared', 8);
+    for (const [id, expected] of [[7, left], [8, right]]) {
+      let state = id === 7 ? a : b;
+      for (const [button, owner] of expected.entries()) if (owner !== null) {
+        state = advancePointerSession(state, stamp(id, button, 'down',
+          {button, overBar: owner === 'bar'})).state;
+      }
+      if (id === 7) a = state; else b = state;
+    }
+    // A high sequence from another pointer must not change either ownership
+    // or sequence, even when the connection token matches.
+    for (const [state, other] of [[a, 8], [b, 7]]) {
+      for (const event of [stamp(other, 100, 'snapshot', {mask: 0}),
+        stamp(other, 101, 'cancel-all', {button: null, overBar: false}),
+        stamp(other, 102, 'down', {button: 0, overBar: true})]) {
+        const ignored = advancePointerSession(state, event);
+        assert.equal(ignored.state, state);
+        assert.deepEqual(ignored.actions, []);
+      }
+      const ignoredClose = closePointerSession(state, 'shared', other);
+      assert.equal(ignoredClose.state, state);
+      assert.deepEqual(ignoredClose.actions, []);
+    }
+    const closed = closePointerSession(a, 'shared', 7);
+    assert.deepEqual(closed.actions, release(left));
+    assert.equal(closed.state.closed, true);
+    assert.deepEqual(closed.state.owners, Array(5).fill(null));
+    assert.deepEqual(b.owners, right);
+    const recovered = advancePointerSession(b, stamp(8, 5, 'snapshot', {mask: 0}));
+    assert.deepEqual(recovered.actions, release(right));
+    assert.equal(recovered.state.lastSequence, 5);
+    assert.equal(recovered.state.closed, false);
+    assert.deepEqual(recovered.state.owners, Array(5).fill(null));
+    assert.deepEqual(a.owners, left);
+    assert.deepEqual(b.owners, right);
+  }
+});
