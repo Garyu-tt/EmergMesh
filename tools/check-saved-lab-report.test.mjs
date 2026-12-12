@@ -208,3 +208,37 @@ test('CLI counts raw BOM and multibyte characters in exact report limits',t=>{
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+
+test('CLI rejects malformed UTF-8 inside otherwise valid additive diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const report=record();
+ const prefix=Buffer.from(JSON.stringify(report).slice(0,-1)+',"diagnostic":"');
+ const suffix=Buffer.from('"}\n');
+ writeFileSync(side,'0\n');
+ const cases=[
+  [Buffer.from('é😀�'),true],
+  [Buffer.from([0x80]),false],
+  [Buffer.from([0xc0,0xaf]),false],
+  [Buffer.from([0xe2,0x82]),false],
+  [Buffer.from([0xed,0xa0,0x80]),false],
+  [Buffer.from([0xf4,0x90,0x80,0x80]),false],
+  [Buffer.from([0xff]),false],
+ ];
+ for(const bom of [Buffer.alloc(0),Buffer.from([0xef,0xbb,0xbf])])
+ for(const [payload,pass] of cases){
+  const bytes=Buffer.concat([bom,prefix,payload,suffix]);
+  // A replacement decoder would produce syntactically valid, passing JSON.
+  assert.doesNotThrow(()=>JSON.parse(new TextDecoder().decode(bytes)));
+  writeFileSync(file,bytes);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/UTF-8/i)}
+  assert.deepEqual(readFileSync(file),bytes);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
