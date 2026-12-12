@@ -195,6 +195,46 @@ if(process.argv[2]==='race-child'){
   }finally{db.close()}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ for(const closeFails of [false,true])test('failed schema BEGIN preserves lock owner and never rolls back (close failure '+closeFails+')',t=>{
+  const path=fixture(t),owner=new DatabaseSync(path);
+  owner.exec('BEGIN IMMEDIATE; CREATE TABLE owner_probe (n INTEGER); INSERT INTO owner_probe VALUES (7)');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  const closeError=Error('injected close failure'),events=[];
+  let primary;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){
+    events.push('begin');originalExec.call(this,'PRAGMA busy_timeout=0');
+    try{return originalExec.call(this,sql)}catch(error){primary=error;throw error}
+   }
+   if(sql==='ROLLBACK')events.push('rollback');
+   return originalExec.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   events.push('close');originalClose.call(this);if(closeFails)throw closeError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),error=>{
+    assert.equal(primary?.errcode,5);
+    if(!closeFails)return error===primary;
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause,primary);
+    assert.deepEqual(error.errors,[primary,closeError]);
+    return true;
+   });
+   assert.deepEqual(events,['begin','close']);
+   assert.equal(owner.prepare('SELECT n FROM owner_probe').get().n,7);
+  }finally{
+   close.mock.restore();exec.mock.restore();
+   try{owner.exec('ROLLBACK')}finally{owner.close()}
+  }
+  const db=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
