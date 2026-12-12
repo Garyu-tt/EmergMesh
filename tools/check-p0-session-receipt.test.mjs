@@ -432,3 +432,26 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('observation references are scoped to one receipt validation, including after failure',()=>{
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ const build=(session,atEnd,ref)=>{
+  const r=make();r.session=session;
+  for(const row of Object.values(r.rows))for(const item of row.evidence){
+   item.session=session;item.ref=ref;item.observedAt=atEnd?r.end:r.start;
+  }
+  r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0]}]};
+  return r;
+ };
+ for(const ref of ['constructor','toString','hasOwnProperty','synthetic-ref']){
+  const a=build('session-a',false,ref),b=build('session-b',true,ref);
+  assert.deepEqual(check(a),pass);
+  assert.deepEqual(check(b),pass);
+  b.sip.evidence[0].observedAt=b.start;
+  assert.deepEqual(check(b),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']});
+  assert.deepEqual(check(a),pass);
+  b.sip.evidence[0].observedAt=b.end;
+  assert.deepEqual(check(b),pass);
+  assert.deepEqual(check(a),pass);
+ }
+});
