@@ -457,3 +457,28 @@ fs.readSync=function(fd,buffer,offset,length,position){
   }
  }
 });
+
+test('multiple malformed gates report in schema order independent of receipt member order',()=>{
+ const receipt=make();
+ receipt.sip={required:true,status:'PASS',evidence:[{...receipt.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+ const labels=['F','T','M','G','Recovery','SIP'];
+ const rows=[...labels.slice(0,-1).map(g=>receipt.rows[g]),receipt.sip];
+ const normal=receipt.rows;
+ const reverse=Object.fromEntries(Object.entries(normal).reverse());
+ for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
+  const k=(j+1)%rows.length===i?(j+2)%rows.length:(j+1)%rows.length;
+  rows[i].status='NOPE';rows[j].status='BAD!';rows[k].status='FAIL';
+  for(const ordered of [normal,reverse]){
+   receipt.rows=ordered;
+   const json=JSON.stringify(receipt);
+   assert.deepEqual(expect(json,1,false,false).errors,[labels[i]+': invalid row',labels[j]+': invalid row']);
+   rows[i].status='PASS';
+   assert.deepEqual(expect(JSON.stringify(receipt),1,false,false).errors,[labels[j]+': invalid row']);
+   rows[j].status='PASS';
+   assert.deepEqual(expect(JSON.stringify(receipt),2,true,false).errors,[]);
+   rows[i].status='NOPE';rows[j].status='BAD!';
+  }
+  rows[i].status='PASS';rows[j].status='PASS';rows[k].status='PASS';
+  assert.deepEqual(expect(JSON.stringify(receipt),0,true,true).errors,[]);
+ }
+});
