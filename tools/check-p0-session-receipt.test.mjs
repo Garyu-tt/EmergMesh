@@ -718,3 +718,23 @@ test('structurally invalid rows do not seed or conflict with valid observation r
   }
  }
 });
+
+test('invalid status values cannot seed shared observation timestamps',()=>{
+ for(const invalidName of rowNames)for(const validName of rowNames){
+  if(invalidName===validName)continue;
+  for(const invalidStatus of [null,0,['PASS'],'pass','OUT OF SCOPE'])for(const status of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const row=name=>name==='SIP'?r.sip:r.rows[name];
+   const invalid=row(invalidName),valid=row(validName);
+   const item={...valid.evidence[0],ref:'invalid-status-shared'};
+   invalid.status=invalidStatus;
+   invalid.evidence=[{...item,observedAt:r.end}];
+   valid.status=status;
+   valid.evidence=[{...item,observedAt:r.start}];
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[invalidName+': invalid row']});
+   invalid.status='PASS';
+   invalid.evidence[0].observedAt=r.start;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
