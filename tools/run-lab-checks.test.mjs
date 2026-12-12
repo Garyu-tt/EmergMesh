@@ -22,11 +22,29 @@ test('local lab runner includes every gate and reports success only at the end',
  ]);
  assert.equal(logs.at(-1),'PASS: all 7 offline gates');
 });
-test('only storage and gateway receives the longer bounded timeout',()=>{
+test('only storage and candidate evidence receive the longer bounded timeout',()=>{
  const budgets=[];
  const status=runAcceptance({runStage:(args,timeout)=>{budgets.push(timeout);return {status:0}},log:()=>{}});
  assert.equal(status,0);
- assert.deepEqual(budgets,[60_000,60_000,60_000,120_000,60_000,60_000,60_000]);
+ assert.deepEqual(budgets,[60_000,60_000,60_000,120_000,60_000,60_000,120_000]);
+});
+
+test('candidate evidence timeout still fails closed with its longer finite budget',()=>{
+ let calls=0,report;
+ const logs=[],errors=[];
+ const timeoutError=Object.assign(Error('synthetic ETIMEDOUT'),{code:'ETIMEDOUT'});
+ const status=runAcceptance({runStage:(args,timeout)=>{
+  if(++calls!==7)return {status:0};
+  assert.equal(timeout,120_000);
+  return {status:null,error:timeoutError};
+ },log:s=>logs.push(s),error:s=>errors.push(s),report:r=>{report=r}});
+ assert.equal(status,1);
+ assert.equal(calls,7);
+ assert.match(errors[0],/^FAILED: candidate evidence .*ETIMEDOUT/);
+ assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
+ assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','pass','pass','pass','pass','fail']);
+ assert.equal(report.stages[6].timeoutMs,120_000);
+ assert.equal(report.stages[6].failureKind,'timeout');
 });
 
 test('timed out gate is forcibly terminated even if it ignores SIGTERM',()=>{
@@ -129,7 +147,7 @@ test('report distinguishes failure causes and shows the configured budget even f
   });
   assert.equal(result,exitCode);
   assert.equal(report.exitCode,exitCode);
-  assert.deepEqual(report.stages.map(s=>s.timeoutMs),[60000,60000,60000,120000,60000,60000,60000]);
+  assert.deepEqual(report.stages.map(s=>s.timeoutMs),[60000,60000,60000,120000,60000,60000,120000]);
   assert.equal(report.stages[1].failureKind,kind);
   assert.ok(report.stages.filter((_,i)=>i!==1).every(s=>!Object.hasOwn(s,'failureKind')));
   assert.ok(report.stages.slice(2).every(s=>s.status==='not_run'&&!Object.hasOwn(s,'durationMs')));
