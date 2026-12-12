@@ -380,3 +380,29 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('checks resolved literal CommonJS targets without loading modules',t=>{
+ const f=fixture(t);
+ for(const dir of ['core','sim/pkg','aliases/pkg','aliases/allowed'])f.dir(dir);
+ for(const file of ['core/helper.js','sim/hidden.js','sim/pkg/index.js','aliases/allowed/index.js'])
+  f.source(file,'module.exports=42;');
+ f.link('sim/pkg','aliases/dir');
+ f.source('aliases/pkg/package.json',JSON.stringify({main:'../../sim/hidden.js'}));
+ const cases=[['require("../aliases/pkg")',false],['require("../aliases/dir")',false],
+  ['require("../aliases/allowed")',true],['require("./helper")',true],['require("./missing")',true]];
+ if(process.platform!=='win32'){
+  symlinkSync(join(f.root,'sim','hidden.js'),join(f.root,'aliases','hidden.js'),'file');
+  cases.push(['require("../aliases/hidden")',false],['require.resolve("../aliases/hidden")',false],
+   ['require(`../aliases/hidden`)',false]);
+ }
+ for(const [expr,allowed] of cases){
+  f.source('core/entry.cjs',expr+';');
+  if(!expr.includes('missing')){
+   const actual=spawnSync(process.execPath,[join(f.root,'core','entry.cjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  }
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
