@@ -380,3 +380,28 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('canonical checkout alias keeps sibling-prefix and nested-target boundaries',t=>{
+ const outer=mkdtempSync(join(tmpdir(),'emergmesh-root-boundary-'));
+ t.after(()=>rmSync(outer,{recursive:true,force:true}));
+ const root=join(outer,'real'),alias=join(outer,'alias'),outside=join(outer,'real-sibling');
+ for(const dir of [root,outside,join(root,'core'),join(root,'tools'),join(root,'sim'),join(root,'aliases')])mkdirSync(dir);
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),join(root,'tools','check-architecture.mjs'));
+ for(const file of [join(root,'core','helper.mjs'),join(root,'sim','model.mjs'),join(outside,'helper.mjs')])writeFileSync(file,'export const ok=true;');
+ const kind=process.platform==='win32'?'junction':'dir';
+ symlinkSync(root,alias,kind);
+ symlinkSync(join(root,'core'),join(root,'aliases','good'),kind);
+ symlinkSync(join(root,'sim'),join(root,'aliases','bad'),kind);
+ symlinkSync(outside,join(root,'aliases','sibling'),kind);
+ symlinkSync(join(root,'aliases'),join(root,'nested'),kind);
+ for(const [spec,allowed] of [['../nested/good/helper.mjs',true],['../nested/bad/model.mjs',false],['../nested/sibling/helper.mjs',false],
+  [pathToFileURL(join(alias,'nested','good','helper.mjs')).href+'?v=1',true],
+  [pathToFileURL(join(alias,'nested','bad','model.mjs')).href+'?v=1',false],
+  [pathToFileURL(join(alias,'nested','sibling','helper.mjs')).href+'?v=1',false]]){
+  writeFileSync(join(root,'core','entry.mjs'),`import '${spec}';`);
+  const result=spawnSync(process.execPath,['--preserve-symlinks-main',join(alias,'tools','check-architecture.mjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);
+  assert.equal(result.status,allowed?0:1,spec+'\n'+result.stdout+result.stderr);
+  if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+ }
+});
