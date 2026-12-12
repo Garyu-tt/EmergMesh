@@ -73,6 +73,13 @@ if(process.argv[2]==='race-child'){
 }else if(process.argv[2]==='wal-child'){
  const db=new DatabaseSync(process.argv[3]);
  try{requireWal(db)}finally{db.close()}
+}else if(process.argv[2]==='reconcile-other-child'){
+ const s=new ControlStore(process.argv[3],handlers);
+ try{
+  const claim=s.reserveDelivery(event,'other-worker');
+  const finish=s.finishDelivery(event,'other-worker',receipt);
+  console.log(JSON.stringify({claim,finish,pending:s.pending()}));
+ }finally{s.close()}
 }else if(process.argv[2]==='open-child'){
  const s=new ControlStore(process.argv[3],handlers);
  console.log(s.snapshot().revision);
@@ -459,6 +466,17 @@ if(process.argv[2]==='race-child'){
    assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
    reader.exec('ROLLBACK');
   }finally{reader.close()}
+  // A different worker is first to reopen after the timeout. Even a
+  // valid digest must not let it complete the original worker's claim.
+  const peer=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reconcile-other-child',path],{
+   encoding:'utf8',timeout:10000,windowsHide:true,
+  });
+  assert.ifError(peer.error);
+  assert.equal(peer.status,0,peer.stderr);
+  const observed=JSON.parse(peer.stdout);
+  assert.deepEqual(observed.claim,{ok:true,state:'reconcile'});
+  assert.equal(observed.finish.ok,false);
+  assert.deepEqual(observed.pending,[{...event}]);
   const reopened=use(t,path);
   assert.deepEqual(reopened.snapshot(),snapshot);
   assert.equal(reopened.execute(actor,req()).replayed,true);
