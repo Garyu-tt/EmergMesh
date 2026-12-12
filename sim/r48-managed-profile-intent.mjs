@@ -16,11 +16,28 @@ export function evaluateProfileChange(policyJson, snapshotJson, requestJson) {
   let p,s,r;
   // All numeric fields in this v1 contract are canonical unsigned integers.
   // Node 22 exposes the original token, before IEEE-754 rounding.
-  const parse = json => JSON.parse(json, (_key,v,context) => {
-    if (typeof v === 'number' && !/^(?:0|[1-9][0-9]*)$/.test(context?.source ?? ''))
-      throw Error('noncanonical numeric token');
-    return v;
-  });
+  const parse = json => {
+    const value = JSON.parse(json, (_key,v,context) => {
+      if (typeof v === 'number' && !/^(?:0|[1-9][0-9]*)$/.test(context?.source ?? ''))
+        throw Error('noncanonical numeric token');
+      return v;
+    });
+    // JSON.parse has already checked grammar, but silently discards duplicate
+    // members. Scan complete strings and delimiters, comparing decoded keys
+    // only within their own object (never across separate records).
+    const stack=[];
+    let lastString;
+    for (const [token] of json.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]:]/g)) {
+      if (token==='{' || token==='[') stack.push(token==='{' ? new Set() : null);
+      else if (token==='}' || token===']') stack.pop();
+      else if (token===':') {
+        const keys=stack.at(-1), key=JSON.parse(lastString);
+        if (keys.has(key)) throw Error('duplicate JSON member');
+        keys.add(key);
+      } else lastString=token;
+    }
+    return value;
+  };
   try { p=parse(policyJson); s=parse(snapshotJson); r=parse(requestJson); }
   catch { return denied('invalid'); }
   if (!record(p,['version',...keys,'revision','grants','locked','languages','voiceProfiles']) ||
