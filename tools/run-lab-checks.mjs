@@ -13,10 +13,11 @@ const stages=[
  ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],120_000],
  ['operator walkthrough',['tools/verify-workspace-walkthrough.mjs']],
  ['standalone recovery',['tools/verify-lab-recovery.mjs']],
- ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs']]
+ ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs'],120_000]
 ];
 // The growing SQLite suite exceeded 60s on a clean Windows CI extraction.
-// Keep a finite budget for each gate; only storage and gateway gets extra time.
+// Candidate evidence includes nine intentional five-second probe timeouts.
+// Keep both larger suites bounded; all other gates retain the default budget.
 // A synchronous spawn otherwise waits indefinitely when a child ignores SIGTERM.
 // Force termination of the direct child on timeout; this is not process-tree cleanup.
 export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
