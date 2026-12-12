@@ -1,4 +1,5 @@
 // Structural consistency only: never authenticates evidence or authorizes a pilot.
+export const maxSessionReceiptBytes=65536;
 const gates=['F','T','M','G','Recovery'];
 const statuses=['PASS','FAIL','NOT RUN'];
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
@@ -10,7 +11,7 @@ export function checkSessionReceipt(json){
  const errors=[];
  const fail=message=>errors.push(message);
  let receipt;
- if(typeof json!=='string'||json.length>65536||Buffer.byteLength(json,'utf8')>65536)return {consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']};
+ if(typeof json!=='string'||json.length>maxSessionReceiptBytes||Buffer.byteLength(json,'utf8')>maxSessionReceiptBytes)return {consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']};
  try{
   receipt=JSON.parse(json);
   if(JSON.stringify(receipt)!==json)return {consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']};
