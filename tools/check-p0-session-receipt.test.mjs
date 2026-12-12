@@ -432,3 +432,34 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('placeholder outcome diagnostics remain total for malformed rows and SIP combinations',()=>{
+ const malformed=[null,false,0,'PASS',[],{}, {status:'PASS'}, {status:'FAIL',evidence:null}, {status:['PASS'],evidence:[]}];
+ const placeholder='0'.repeat(40);
+ const diagnostic='recorded outcomes require a non-placeholder candidate';
+ for(const candidate of [placeholder,'a'.repeat(40)]){
+  for(const rows of malformed)for(const sip of malformed){
+   const r={...make(),candidate,rows,sip};
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[
+    'required gates must occur exactly once','SIP: missing explicit scope decision'
+   ]});
+   for(const status of ['PASS','FAIL']){
+    r.sip={required:true,status,evidence:[]};
+    const errors=['required gates must occur exactly once'];
+    if(status==='PASS')errors.push('SIP: missing evidence');
+    if(candidate===placeholder)errors.push(diagnostic);
+    assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors});
+    r.sip=sip;
+   }
+  }
+  for(const gate of ['F','T','M','G','Recovery'])for(const row of malformed){
+   const r=make();r.candidate=candidate;
+   for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+   r.rows[gate]=row;
+   const errors=[gate+': invalid row'];
+   if(candidate===placeholder&&['PASS','FAIL'].includes(row?.status))errors.push(diagnostic);
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors});
+  }
+ }
+ assert.deepEqual(check(make()),{consistent:true,allRowsReportedPass:true,errors:[]});
+});
