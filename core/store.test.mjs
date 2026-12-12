@@ -491,6 +491,29 @@ if(process.argv[2]==='race-child'){
   }finally{reader.close();db.close()}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ test('WAL negotiation handles prepare failures before a statement exists',t=>{
+  for(const terminal of [null,1,6,10]){
+   let now=0,prepares=0,gets=0,waits=0;const timeouts=[];
+   const busy=Object.assign(Error('prepare busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const failure=Object.assign(Error('prepare terminal'),{code:'ERR_SQLITE_ERROR',errcode:terminal});
+   const db={exec(sql){timeouts.push(sql)},prepare(sql){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    if(++prepares===1)throw busy;
+    if(terminal!==null)throw failure;
+    return {get(){gets++;return {journal_mode:'wal'}}};
+   }};
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    assert.equal(ms,20);waits++;now+=ms;return 'timed-out';
+   });
+   try{
+    if(terminal===null)requireWal(db);
+    else assert.throws(()=>requireWal(db),e=>e===failure);
+    assert.equal(prepares,2);assert.equal(gets,terminal===null?1:0);assert.equal(waits,1);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+   }finally{wait.mock.restore();clock.mock.restore()}
+  }
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
