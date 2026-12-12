@@ -431,7 +431,13 @@ if(process.argv[2]==='race-child'){
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
-  initial.close();
+  let event,snapshot;
+  try{
+   assert.equal(initial.execute(actor,req()).revision,1);
+   [event]=initial.pending();
+   assert.deepEqual(initial.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   snapshot=initial.snapshot();
+  }finally{initial.close()}
   const reader=new DatabaseSync(path);
   try{
    assert.equal(reader.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
@@ -439,7 +445,7 @@ if(process.argv[2]==='race-child'){
    // A real read starts the transaction and keeps its shared lock until
    // the child exits. Exercise the actual post-validation helper so
    // the fixture cannot get stuck earlier at the schema transaction.
-   assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+   assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,1);
    const mark=performance.now();
    const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'wal-child',path],{
     encoding:'utf8',timeout:10000,windowsHide:true,
@@ -454,7 +460,13 @@ if(process.argv[2]==='race-child'){
    reader.exec('ROLLBACK');
   }finally{reader.close()}
   const reopened=use(t,path);
-  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(reopened.snapshot(),snapshot);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.pending(),[event]);
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
   const db=inspect(t,path);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
