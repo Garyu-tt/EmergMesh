@@ -1027,6 +1027,46 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL preserves a later retry failure rather than the earlier BUSY',t=>{
+  for(const phase of ['wait','setup','prepare','get'])for(const restoreFails of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const busy=Object.assign(Error('first BUSY'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const primary=Error('later '+phase+' failure'),restore=Error('restoration failure');
+   let setups=0,attempts=0,waits=0,restores=0;
+   const clock=t.mock.method(performance,'now',()=>0);
+   const wait=t.mock.method(Atomics,'wait',()=>{
+    waits++;if(phase==='wait')throw primary;return 'timed-out';
+   });
+   try{
+    db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){
+      restores++;if(restoreFails)throw restore;
+     }else if(++setups===2&&phase==='setup')throw primary;
+     db.exec(sql);
+    },prepare(){
+     attempts++;
+     if(attempts===2&&phase==='prepare')throw primary;
+     return {get(){if(attempts===1)throw busy;throw primary}};
+    }};
+    assert.throws(()=>requireWal(wrapped),error=>{
+     if(!restoreFails)assert.equal(error,primary);
+     else{
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause,primary);
+      assert.deepEqual(error.errors,[primary,restore]);
+     }
+     return true;
+    });
+    assert.equal(waits,1);
+    assert.equal(setups,phase==='wait'?1:2);
+    assert.equal(attempts,['wait','setup'].includes(phase)?1:2);
+    assert.equal(restores,1);
+    if(!restoreFails)assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
