@@ -440,6 +440,36 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   }finally{db.close()}
  });
+ test('WAL retry preserves the later error across both statement phases',t=>{
+  // Adapt #831 to the integrated helper and exercise both statement phases.
+  for(const first of ['prepare','get'])for(const second of ['prepare','get']){
+   const db=new DatabaseSync(fixture(t));
+   try{
+    db.exec('CREATE TABLE wal_probe(value INTEGER); INSERT INTO wal_probe VALUES(42)');
+    const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+    const denied=Object.assign(Error('denied'),{code:'ERR_SQLITE_ERROR',errcode:8});
+    let attempts=0;
+    const wrapped={exec:sql=>db.exec(sql),prepare:sql=>{
+     const attempt=++attempts;
+     if(attempt===1&&first==='prepare')throw busy;
+     if(attempt===2&&second==='prepare')throw denied;
+     return {get(){
+      if(attempt===1)throw busy;
+      if(attempt===2)throw denied;
+      return db.prepare(sql).get();
+     }};
+    }};
+    assert.throws(()=>requireWal(wrapped),e=>e===denied);
+    assert.equal(attempts,2);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+    assert.equal(db.prepare('SELECT value FROM wal_probe').get().value,42);
+    requireWal(db);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
