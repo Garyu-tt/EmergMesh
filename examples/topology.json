@@ -1,0 +1,1042 @@
+{
+  "schemaVersion": 1,
+  "mode": "synthetic",
+  "nodes": [
+    {
+      "id": "tenant-0",
+      "type": "tenant"
+    },
+    {
+      "id": "tenant-1",
+      "type": "tenant"
+    },
+    {
+      "id": "tenant-2",
+      "type": "tenant"
+    },
+    {
+      "id": "site-a",
+      "type": "site",
+      "available": true
+    },
+    {
+      "id": "site-b",
+      "type": "site",
+      "available": true
+    },
+    {
+      "id": "site-c",
+      "type": "site",
+      "available": true
+    },
+    {
+      "id": "host-0",
+      "type": "host",
+      "online": true
+    },
+    {
+      "id": "host-1",
+      "type": "host",
+      "online": true
+    },
+    {
+      "id": "host-2",
+      "type": "host",
+      "online": true
+    },
+    {
+      "id": "vm-0",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-1",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-2",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-3",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-4",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-5",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-6",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-7",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-8",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-9",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-10",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-11",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-12",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-13",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-14",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-15",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-16",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-17",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-18",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-19",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-20",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-21",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-22",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-23",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-24",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-25",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-26",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-27",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-28",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-29",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-30",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-31",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-32",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-33",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-34",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-35",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-36",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-37",
+      "type": "workspace",
+      "tenant": "tenant-1",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-38",
+      "type": "workspace",
+      "tenant": "tenant-2",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "vm-39",
+      "type": "workspace",
+      "tenant": "tenant-0",
+      "epoch": 1,
+      "running": true
+    },
+    {
+      "id": "identity",
+      "type": "identity"
+    },
+    {
+      "id": "directory",
+      "type": "directory"
+    },
+    {
+      "id": "broker",
+      "type": "broker"
+    },
+    {
+      "id": "network",
+      "type": "overlay"
+    },
+    {
+      "id": "control",
+      "type": "controller"
+    },
+    {
+      "id": "registry",
+      "type": "graph_registry"
+    },
+    {
+      "id": "audio",
+      "type": "audio_transport"
+    },
+    {
+      "id": "translation",
+      "type": "translation"
+    },
+    {
+      "id": "backup",
+      "type": "backup"
+    },
+    {
+      "id": "vault",
+      "type": "key_vault"
+    },
+    {
+      "id": "support",
+      "type": "support"
+    },
+    {
+      "id": "resource",
+      "type": "resource_controller"
+    },
+    {
+      "id": "office",
+      "type": "gateway"
+    }
+  ],
+  "edges": [
+    {
+      "from": "host-0",
+      "to": "site-a",
+      "type": "located_at"
+    },
+    {
+      "from": "host-1",
+      "to": "site-b",
+      "type": "located_at"
+    },
+    {
+      "from": "host-2",
+      "to": "site-c",
+      "type": "located_at"
+    },
+    {
+      "from": "vm-0",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-0",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-0",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-1",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-1",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-1",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-2",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-2",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-2",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-3",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-3",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-3",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-4",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-4",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-4",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-5",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-5",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-5",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-6",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-6",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-6",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-7",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-7",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-7",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-8",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-8",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-8",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-9",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-9",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-9",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-10",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-10",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-10",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-11",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-11",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-11",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-12",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-12",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-12",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-13",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-13",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-13",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-14",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-14",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-14",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-15",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-15",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-15",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-16",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-16",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-16",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-17",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-17",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-17",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-18",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-18",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-18",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-19",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-19",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-19",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-20",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-20",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-20",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-21",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-21",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-21",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-22",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-22",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-22",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-23",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-23",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-23",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-24",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-24",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-24",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-25",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-25",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-25",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-26",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-26",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-26",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-27",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-27",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-27",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-28",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-28",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-28",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-29",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-29",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-29",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-30",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-30",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-30",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-31",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-31",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-31",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-32",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-32",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-32",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-33",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-33",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-33",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-34",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-34",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-34",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-35",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-35",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-35",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-36",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-36",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-36",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-37",
+      "to": "tenant-1",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-37",
+      "to": "host-1",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-37",
+      "to": "host-1",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-38",
+      "to": "tenant-2",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-38",
+      "to": "host-2",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-38",
+      "to": "host-2",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "vm-39",
+      "to": "tenant-0",
+      "type": "owned_by"
+    },
+    {
+      "from": "vm-39",
+      "to": "host-0",
+      "type": "assigned_host"
+    },
+    {
+      "from": "vm-39",
+      "to": "host-0",
+      "type": "recorded_running_on"
+    },
+    {
+      "from": "broker",
+      "to": "identity",
+      "type": "requires_for_new_login"
+    },
+    {
+      "from": "broker",
+      "to": "directory",
+      "type": "requires_for_windows_login"
+    },
+    {
+      "from": "control",
+      "to": "registry",
+      "type": "reads"
+    },
+    {
+      "from": "resource",
+      "to": "registry",
+      "type": "reads"
+    },
+    {
+      "from": "resource",
+      "to": "control",
+      "type": "requests_action"
+    },
+    {
+      "from": "translation",
+      "to": "audio",
+      "type": "receives_opt_in_audio"
+    },
+    {
+      "from": "backup",
+      "to": "vault",
+      "type": "requires_for_restore"
+    },
+    {
+      "from": "support",
+      "to": "registry",
+      "type": "reports"
+    },
+    {
+      "from": "office",
+      "to": "network",
+      "type": "routes_via"
+    }
+  ]
+}

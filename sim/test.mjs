@@ -1,0 +1,17 @@
+import {runTests} from './model.mjs';
+import {runMembershipTests} from './membership.mjs';
+import {runAutonomyTests} from './autonomy.mjs';
+import {runLayerTests} from './layers.mjs';
+import {runPowerTests} from './power.mjs';
+import {runAccessTests} from './access.mjs';
+import {runExitTests} from './exit.mjs';
+import {runAutopilotTests} from './autopilot.mjs';
+import {runLifecycleTests} from './lifecycle.mjs';
+import {runSipTests} from './telephony.mjs';
+import {runEconomyTests} from './economy.mjs';
+import {runModuleTests} from './modules.mjs';
+import {runIntegrationTests} from './integration.mjs';
+import {runFaultTests} from './transactions.mjs';
+const tests=[...runTests(),...runMembershipTests(),...runAutonomyTests(),...runLayerTests(),...runPowerTests(),...runAccessTests(),...runExitTests(),...runAutopilotTests(),...runLifecycleTests(),...runSipTests(),...runEconomyTests(),...runModuleTests(),...runIntegrationTests(),...runFaultTests()];
+for(const t of tests)console.log('PASS '+t);
+console.log(tests.length+' tests passed');

@@ -1,0 +1,9 @@
+# Synthetic control-store reopen timing
+
+Run `node tools/measure-offline-reopen.mjs` with the lab's pinned Node runtime. No arguments or paths are accepted. The probe generates six disposable SQLite stores with 0, 128 and 1,024 committed operations for each of two profiles: pending-only (no reservations), and mixed-receipts (round-robin unreserved, reserved but incomplete, and completed with synthetic SHA-256 receipts). All fixtures use public store methods, a deterministic local synthetic verifier and no external dispatch or existing databases.
+
+The JSON report is schemaVersion 2 (version 1 contained only pending-only measurements). Each row identifies its profile and reports operations, unreserved, reserved, delivered, databaseBytes, all five constructor times in milliseconds, and their median. Counts exclude completed deliveries from the pending list; the three delivery-state counts sum to operations. Timings exclude fixture writes, snapshot and pending-list assertions, final receipt replay and close. Every reopen verifies the exact revision, domain count and ordered pending events; after the fifth measured constructor, the probe checks all expected reservations still reconcile and all completed receipts replay without changing the pending list or state.
+
+The OS cache is not flushed; these are in-process observations, not cold-disk timings. Record the exact commit, runtime, platform and comparable hardware when comparing runs. Do not treat a single run or median as a release threshold.
+
+This optional diagnostic does not replace the offline acceptance runner, recovery drill, or operational load and latency acceptance on approved infrastructure. It does not measure a production workload or verify real receipt authenticity. It changes no store schema or runtime. Rollback: revert the diagnostic and documentation changes together to restore report version 1.
