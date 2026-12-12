@@ -246,3 +246,48 @@ test('accepted no-op pointer events still fence earlier captured transitions', (
     assert.deepEqual(initial.owners, owners);
   }
 });
+
+test('replacement incarnation resets sequence without accepting delayed old input', () => {
+  const values = [null, 'bar', 'guest'];
+  const stamp = (token, sequence, kind, fields = {}) => ({token, pointerId: 7, sequence, kind, ...fields});
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let old = createPointerSession('old', 7);
+    for (const [button, owner] of owners.entries()) if (owner !== null) {
+      old = advancePointerSession(old, stamp('old', button, 'down', {button, overBar: owner === 'bar'})).state;
+    }
+    old = advancePointerSession(old, stamp('old', Number.MAX_SAFE_INTEGER, 'snapshot', {mask: 31})).state;
+    const closed = closePointerSession(old, 'old', 7);
+    assert.deepEqual(closed.actions, owners.flatMap((target, button) =>
+      target === null ? [] : [{button, target, event: 'up'}]));
+    assert.equal(closed.state.closed, true);
+    let current = createPointerSession('replacement', 7);
+    assert.equal(current.lastSequence, -1);
+    assert.deepEqual(current.owners, Array(5).fill(null));
+    for (const [button, previous] of owners.entries()) {
+      const target = previous === 'bar' ? 'guest' : 'bar';
+      const next = advancePointerSession(current, stamp('replacement', button, 'down', {button, overBar: target === 'bar'}));
+      assert.deepEqual(next.actions, [{button, target, event: 'down'}]);
+      current = next.state;
+    }
+    for (const stale of [
+      stamp('old', Number.MAX_SAFE_INTEGER, 'snapshot', {mask: 0}),
+      stamp('old', Number.MAX_SAFE_INTEGER, 'cancel-all', {button: null, overBar: false}),
+      ...owners.map((_, button) => stamp('old', Number.MAX_SAFE_INTEGER, 'up', {button, overBar: false}))
+    ]) {
+      const ignored = advancePointerSession(current, stale);
+      assert.equal(ignored.state, current);
+      assert.deepEqual(ignored.actions, []);
+    }
+    const oldClose = closePointerSession(current, 'old', 7);
+    assert.equal(oldClose.state, current);
+    assert.deepEqual(oldClose.actions, []);
+    const released = advancePointerSession(current, stamp('replacement', 5, 'snapshot', {mask: 0}));
+    assert.deepEqual(released.actions, owners.map((previous, button) =>
+      ({button, target: previous === 'bar' ? 'guest' : 'bar', event: 'up'})));
+    assert.deepEqual(released.state.owners, Array(5).fill(null));
+    assert.equal(released.state.lastSequence, 5);
+    assert.equal(released.state.closed, false);
+    assert.deepEqual(old.owners, owners);
+  }
+});
