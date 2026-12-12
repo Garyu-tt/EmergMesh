@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,failAt=fail?'tools/check-architecture.mjs':null}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -150,7 +150,7 @@ function cliFixture(t,{fail=false}={}){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path==='tools/check-architecture.mjs'&&fail
+   const code=path===failAt
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
    writeFileSync(target,code);
@@ -208,6 +208,23 @@ test('CLI report preserves nonzero exit and fail-fast diagnostics; default remai
  assert.match(ordinary.stdout,/fixture stdout/);
  assert.match(ordinary.stderr,/fixture stderr/);
  assert.match(ordinary.stderr,/FAILED: architecture \(exit 7\)/);
+});
+
+test('CLI architecture regression failure retains its budget and prevents simulation',t=>{
+ const run=cliFixture(t,{failAt:'tools/check-architecture.test.mjs'});
+ const result=run('--report');
+ assert.equal(result.status,1);
+ const report=parseSingleReport(result);
+ assert.deepEqual(report.stages.map(s=>s.status),['pass','fail',...Array(5).fill('not_run')]);
+ assert.equal(report.stages[1].timeoutMs,120_000);
+ assert.equal(report.stages[1].failureKind,'exit');
+ assert.match(result.stderr,/FAILED: architecture regressions \(exit 1\)/);
+ assert.doesNotMatch(result.stderr,/Checking simulation|PASS: all/);
+ const ordinary=run();
+ assert.equal(ordinary.status,1);
+ assert.match(ordinary.stdout,/Checking architecture regressions/);
+ assert.match(ordinary.stderr,/FAILED: architecture regressions \(exit 1\)/);
+ assert.doesNotMatch(ordinary.stdout+ordinary.stderr,/Checking simulation|PASS: all/);
 });
 
 test('CLI help and invalid report arguments do not execute gates',t=>{
