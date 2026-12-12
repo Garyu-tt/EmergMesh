@@ -285,3 +285,17 @@ test('module resolution retains literal gap, parentheses and template policy',t=
   }
  }
 });
+
+test('bracketed literal resolver names retain dependency policy',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const obj of ['require','import.meta'])
+ for(const gap of ['', ' /*gap*/ ', ' // gap\n '])
+ for(const propQuote of ["'",'"',String.fromCharCode(96)])
+ for(const argQuote of ["'",'"',String.fromCharCode(96)])
+ for(const [spec,blocked] of [['../sim/model.mjs',true],['../%73im/model.mjs',true],['./helper.test.mjs',true],['./helper.mjs',false],['node:path',false]]){
+  f.source('core/store.mjs',obj+gap+'['+gap+propQuote+'resolve'+propQuote+gap+']'+gap+'('+argQuote+spec+argQuote+');');
+  const result=f.run();
+  if(blocked)rejected(result,/Forbidden production dependencies/);
+  else assert.equal(result.status,0,result.stderr);
+ }
+});
