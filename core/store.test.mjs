@@ -13,6 +13,8 @@ import {runInNewContext} from 'node:vm';
 const actor={id:'admin',tenant:'t1',allowed:true};
 const receipt="a".repeat(64);
 const event={id:"move",tenant:"t1",kind:"move",revision:1};
+const receiptEventVariants={valid:event,id:{...event,id:'other'},tenant:{...event,tenant:'t2'},
+ kind:{...event,kind:'other'},revision:{...event,revision:2}};
 const handlers={
  verifyReceipt:e=>e.digest===receipt||e.digest==="b".repeat(64),
  initial:{workspaces:{w:{tenant:'t1',owner:'n1',epoch:1,active:true}}},
@@ -65,7 +67,10 @@ if(process.argv[2]==='race-child'){
   try{
    assert.equal(message,'go');
    let result;
-   if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
+   if(mode==='finish-event'){
+    assert.ok(Object.hasOwn(receiptEventVariants,identity));
+    result=s.finishDelivery(receiptEventVariants[identity],'worker',receipt);
+   }else if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
    else if(mode==='claim')result=s.reserveDelivery(event,identity);
    else result=s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
@@ -1235,6 +1240,26 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(rows.map(r=>[r.consumer,r.receipt_digest]),[['worker',digests[winner]]]);
   });
  }
+ for(const field of ['id','tenant','kind','revision'])test('independent receipt completion rejects mismatched '+field,async t=>{
+  const path=fixture(t),s=use(t,path);
+  assert.equal(s.execute(actor,req()).ok,true);
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(await race(path,'finish-event',['valid',field]),[
+   {ok:true,replayed:false},{ok:false,reason:'rejected'}
+  ]);
+  const restored=use(t,path),db=inspect(t,path);
+  assert.deepEqual(restored.pending(),[]);
+  const rows=()=>({
+   receipts:db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(r=>({...r})),
+   outbox:db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox').all().map(r=>({...r}))
+  });
+  const expected={receipts:[{id:event.id,consumer:'worker',receipt_digest:receipt}],
+   outbox:[{...event,delivered:1}]};
+  assert.deepEqual(rows(),expected);
+  assert.deepEqual(restored.finishDelivery(receiptEventVariants[field],'worker',receipt),{ok:false,reason:'rejected'});
+  assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(rows(),expected);
+ });
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
   assert.equal(s.execute(actor,req()).ok,true);
