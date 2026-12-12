@@ -504,3 +504,25 @@ test('conflicting observations never replace the first timestamp for the same re
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('first observation remains authoritative across three distinct gates',()=>{
+ for(let i=0;i<rowNames.length-2;i++)for(let j=i+1;j<rowNames.length-1;j++)for(let k=j+1;k<rowNames.length;k++){
+  for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+   const [r]=receiptWithRow('SIP');
+   const [a,b,c]=[i,j,k].map(n=>rowNames[n]);
+   const row=name=>name==='SIP'?r.sip:r.rows[name];
+   const first=reverse?r.end:r.start,other=reverse?r.start:r.end;
+   const item={...row(a).evidence[0],observedAt:first};
+   row(a).evidence=[item];
+   row(b).status=status;
+   row(b).evidence=[{...item,observedAt:other}];
+   row(c).evidence=[{...item,observedAt:other},{...item}];
+   const diagnostic=name=>name+': conflicting observation time for evidence ref';
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic(b),diagnostic(c)]});
+   row(b).evidence[0].observedAt=first;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic(c)]});
+   row(c).evidence[0].observedAt=first;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
