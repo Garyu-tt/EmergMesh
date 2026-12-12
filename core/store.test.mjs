@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {requireWal} from './sqlite-wal.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -72,6 +73,9 @@ if(process.argv[2]==='race-child'){
   }finally{s.close();process.disconnect()}
  });
  process.send('ready');
+}else if(process.argv[2]==='wal-child'){
+ const db=new DatabaseSync(process.argv[3]);
+ try{requireWal(db)}finally{db.close()}
 }else if(process.argv[2]==='open-child'){
  const s=new ControlStore(process.argv[3],handlers);
  console.log(s.snapshot().revision);
@@ -383,6 +387,109 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(await Promise.all(Array.from({length:4},open)),['0','0','0','0']);
   const db=inspect(t,path);
   assert.deepEqual(meta(db),[0x454d4347,2]);
+  assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ test('WAL retry does not start a new handshake after the deadline',t=>{
+  for(const overshoot of [-1,0,1,100]){
+   let now=0,attempts=0;const timeouts=[];
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const db={exec(sql){timeouts.push(sql)},prepare(sql){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    return {get(){if(++attempts===1){now=4990;throw busy}return {journal_mode:'wal'}}};
+   }};
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    assert.equal(ms,10);now+=ms+overshoot;return 'timed-out';
+   });
+   try{
+    if(overshoot<0){
+     requireWal(db);assert.equal(attempts,2);
+     assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=1','PRAGMA busy_timeout=5000']);
+    }else{
+     assert.throws(()=>requireWal(db),e=>e===busy);
+     assert.equal(attempts,1);
+     assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+    }
+   }finally{wait.mock.restore();clock.mock.restore()}
+  }
+ });
+ test('WAL retry does not start after timeout setup consumes the budget',t=>{
+  for(const setupTime of [0,1,2,100]){
+   let now=0,attempts=0;const timeouts=[];
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const db={exec(sql){timeouts.push(sql);if(timeouts.length===2)now+=setupTime},prepare(sql){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    return {get(){if(++attempts===1){now=4990;throw busy}return {journal_mode:'wal'}}};
+   }};
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{assert.equal(ms,10);now+=9;return 'timed-out'});
+   try{
+    if(setupTime===0){requireWal(db);assert.equal(attempts,2)}
+    else{assert.throws(()=>requireWal(db),e=>e===busy);assert.equal(attempts,1)}
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=1','PRAGMA busy_timeout=5000']);
+   }finally{wait.mock.restore();clock.mock.restore()}
+  }
+ });
+ test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
+  const path=fixture(t);
+  const initial=new ControlStore(path,handlers);
+  initial.close();
+  const reader=new DatabaseSync(path);
+  try{
+   assert.equal(reader.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   reader.exec('BEGIN');
+   // A real read starts the transaction and keeps its shared lock until
+   // the child exits. Exercise the actual post-validation helper so
+   // the fixture cannot get stuck earlier at the schema transaction.
+   assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+   const mark=performance.now();
+   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'wal-child',path],{
+    encoding:'utf8',timeout:10000,windowsHide:true,
+   });
+   assert.ifError(child.error);
+   assert.equal(child.status,1,child.stderr);
+   assert.match(child.stderr,/database is locked/);
+   assert.match(child.stderr,/at requireWal\b/);
+   // Leave margin for clock/scheduler variance; catch an immediate BUSY.
+   assert.ok(performance.now()-mark>=4000,'WAL returned BUSY without its wait budget');
+   assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   reader.exec('ROLLBACK');
+  }finally{reader.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  const db=inspect(t,path);
+  assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
+  const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
+  const db=new DatabaseSync(path),reader=new DatabaseSync(path);
+  try{
+   assert.equal(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+   let attempts=0,busy=0;
+   // Keep a real shared lock for exactly two WAL attempts.
+   const wrapped={exec:sql=>db.exec(sql),prepare:sql=>({get(){
+    if(++attempts===3)reader.exec('COMMIT');
+    try{return db.prepare(sql).get()}catch(e){if(e.errcode===5)busy++;throw e}
+   }})};
+   requireWal(wrapped);
+   assert.equal(attempts,3);
+   assert.equal(busy,2);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   const error=Object.assign(Error('injected non-BUSY'),{code:'ERR_SQLITE_ERROR',errcode:1});
+   let failures=0;
+   assert.throws(()=>requireWal({exec:sql=>db.exec(sql),prepare:()=>({get(){
+    failures++;throw error;
+   }})}),e=>e===error);
+   assert.equal(failures,1);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+  }finally{reader.close();db.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
