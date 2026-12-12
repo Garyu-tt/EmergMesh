@@ -358,3 +358,16 @@ test('rebind every evidence item even within one gate',()=>{
   }
  }
 });
+
+test('nested receipt input fails with the validator diagnostic rather than a transport failure',()=>{
+ const json=JSON.stringify(make());
+ for(const [open,close,depth] of [['[',']',15000],['{"x":','}',9000]]){
+  const nested=open.repeat(depth)+'0'+close.repeat(depth);
+  const input=json.replace('"operator-1"',nested);
+  assert.ok(Buffer.byteLength(input)<65536);
+  assert.doesNotThrow(()=>JSON.parse(input));
+  assert.deepEqual(expect(input,1,false,false).errors,['invalid or excessively nested JSON']);
+  assert.deepEqual(expect(input.slice(0,-1),1,false,false).errors,['invalid or excessively nested JSON']);
+  expect(json,0,true,true);
+ }
+});
