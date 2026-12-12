@@ -438,8 +438,17 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(initial.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
    snapshot=initial.snapshot();
   }finally{initial.close()}
+  const durableRows=db=>({
+   state:db.prepare('SELECT * FROM control_state ORDER BY id').all(),
+   operations:db.prepare('SELECT * FROM operations ORDER BY revision').all(),
+   outbox:db.prepare('SELECT * FROM outbox ORDER BY revision').all(),
+   receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),
+  });
   const reader=new DatabaseSync(path);
+  let before;
   try{
+   before=durableRows(reader);
+   for(const rows of Object.values(before))assert.equal(rows.length,1);
    assert.equal(reader.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
    reader.exec('BEGIN');
    // A real read starts the transaction and keeps its shared lock until
@@ -460,14 +469,23 @@ if(process.argv[2]==='race-child'){
    reader.exec('ROLLBACK');
   }finally{reader.close()}
   const reopened=use(t,path);
+  const db=inspect(t,path);
   assert.deepEqual(reopened.snapshot(),snapshot);
+  assert.deepEqual(durableRows(db),before);
   assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.snapshot(),snapshot);
+  assert.deepEqual(durableRows(db),before);
   assert.deepEqual(reopened.pending(),[event]);
   assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(durableRows(db),before);
+  const completed=durableRows(db);
+  completed.outbox[0].delivered=1;
+  completed.receipts[0].receipt_digest=receipt;
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(durableRows(db),completed);
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(durableRows(db),completed);
   assert.deepEqual(reopened.pending(),[]);
-  const db=inspect(t,path);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
