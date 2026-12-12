@@ -678,6 +678,42 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL retains both failures if restoring the timeout also fails',t=>{
+  for(const phase of ['none','setup','prepare','get'])for(const restoreFails of [false,true]){
+   const db=new DatabaseSync(fixture(t));
+   const primary=Error('injected negotiation failure'),restore=Error('injected restoration failure');
+   const calls=[];let attempts=0;
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){
+     calls.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000'&&restoreFails)throw restore;
+     if(sql!=='PRAGMA busy_timeout=5000'&&phase==='setup')throw primary;
+     db.exec(sql);
+    },prepare(sql){
+     attempts++;
+     if(phase==='prepare')throw primary;
+     return {get(){if(phase==='get')throw primary;return db.prepare(sql).get()}};
+    }};
+    if(phase==='none'&&!restoreFails)requireWal(wrapped);
+    else assert.throws(()=>requireWal(wrapped),error=>{
+     if(phase==='none')assert.equal(error,restore);
+     else if(!restoreFails)assert.equal(error,primary);
+     else{
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause,primary);
+      assert.deepEqual(error.errors,[primary,restore]);
+     }
+     return true;
+    });
+    assert.equal(calls.filter(sql=>sql==='PRAGMA busy_timeout=5000').length,1);
+    assert.equal(attempts,phase==='setup'?0:1);
+    if(!restoreFails)assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,phase==='none'?'wal':'delete');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+   }finally{db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
