@@ -173,3 +173,25 @@ test('rejects CommonJS test and spec stems resolved through implicit .js',t=>{
   }
  }
 });
+
+test('absolute CommonJS stems and literal names in URL-delimited checkouts',t=>{
+ for(const prefix of ['emergmesh-#checkout-','emergmesh-%73im-']){
+  const root=mkdtempSync(join(tmpdir(),prefix));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for(const dir of ['tools','core','core/sim'])mkdirSync(join(root,dir));
+  const script=join(root,'tools','check-architecture.mjs');
+  copyFileSync(new URL('./check-architecture.mjs',import.meta.url),script);
+  const store=join(root,'core','store.cjs');
+  for(const [name,stem,allowed] of [['helper.js','helper',true],['helper.test.js','helper.test',false],['helper.spec.js','helper.spec',false],['sim/helper.js','sim/helper',false],['plain.cjs','plain.cjs',true],['plain.test.cjs','plain.test.cjs',false]]){
+   writeFileSync(join(root,'core',name),'module.exports=1;');
+   const spec=join(root,'core',stem).replaceAll('\\','/');
+   writeFileSync(store,`require(${JSON.stringify(spec)});`);
+   const native=spawnSync(process.execPath,[store],{encoding:'utf8',timeout:10000});
+   assert.ifError(native.error);assert.equal(native.status,0,native.stderr);
+   const result=spawnSync(process.execPath,[script],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);
+   if(allowed)assert.equal(result.status,0,`${prefix} ${stem}: ${result.stderr}`);
+   else {assert.equal(result.status,1,result.stderr);assert.match(result.stderr,/Forbidden production dependencies/);}
+  }
+ }
+});
