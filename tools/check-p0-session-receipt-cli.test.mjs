@@ -127,6 +127,18 @@ test('stdin byte limit is inclusive for structurally valid receipts',()=>{
    assert.deepEqual(failed.errors,status===1?['unreadable, invalid UTF-8 or oversized receipt']:[]);
    row.status='PASS';
   }
+  // Malformed status must win over a different, legitimate failed gate.
+  // All status strings have equal byte length, so the transport boundary stays fixed.
+  const labels=[...Object.keys(receipt.rows),'SIP'];
+  for(let i=0;i<rows.length;i++)for(let j=0;j<rows.length;j++){
+   if(i===j)continue;
+   rows[i].status='NOPE';rows[j].status='FAIL';
+   const mixed=JSON.stringify(receipt);
+   assert.equal(Buffer.byteLength(mixed),bytes);
+   assert.deepEqual(expect(mixed,1,false,false).errors,status===1?
+    ['unreadable, invalid UTF-8 or oversized receipt']:[labels[i]+': invalid row']);
+   rows[i].status='PASS';rows[j].status='PASS';
+  }
  }
 });
 
