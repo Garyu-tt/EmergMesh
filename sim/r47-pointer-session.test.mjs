@@ -405,3 +405,39 @@ test('malformed sequence stamps are refused before lifecycle and ownership filte
   assert.deepEqual(closePointerSession(exhausted, 'active', 7).actions,
     [{button: 1, target: 'guest', event: 'up'}]);
 });
+
+// A malformed fresh payload must not consume its stamp. Foreign or stale
+// payloads must not be interpreted at all; retry the same fresh stamp safely.
+test('snapshot mask refusal and retry preserve all five owners', () => {
+  const values = [null, 'bar', 'guest'];
+  const invalid = [undefined, null, false, '0', -1, 32, 1.5, NaN, Infinity, 0n, {}];
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [button, owner] of owners.entries()) if (owner !== null) {
+      state = advancePointerSession(state, {token: 'active', pointerId: 7, sequence: button,
+        kind: 'down', button, overBar: owner === 'bar'}).state;
+    }
+    const snap = {token: 'active', pointerId: 7, sequence: 10, kind: 'snapshot', mask: 31};
+    state = advancePointerSession(state, snap).state;
+    const closed = closePointerSession(state, 'active', 7).state;
+    for (const mask of invalid) {
+      const fresh = {...snap, sequence: 11, mask};
+      assert.throws(() => advancePointerSession(state, fresh), TypeError);
+      for (const [current, stamp] of [[state, {...fresh, sequence: 10}],
+        [state, {...fresh, token: 'old'}], [state, {...fresh, pointerId: 8}], [closed, fresh]]) {
+        const ignored = advancePointerSession(current, stamp);
+        assert.equal(ignored.state, current);
+        assert.deepEqual(ignored.actions, []);
+      }
+    }
+    assert.equal(state.lastSequence, 10);
+    assert.deepEqual(state.owners, owners);
+    const retry = advancePointerSession(state, {...snap, sequence: 11, mask: 0});
+    assert.deepEqual(retry.actions, owners.flatMap((target, button) =>
+      target === null ? [] : [{button, target, event: 'up'}]));
+    assert.deepEqual(retry.state.owners, Array(5).fill(null));
+    assert.equal(retry.state.lastSequence, 11);
+    assert.equal(retry.state.closed, false);
+  }
+});
