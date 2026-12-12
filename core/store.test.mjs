@@ -67,6 +67,11 @@ if(process.argv[2]==='race-child'){
    let result;
    if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
    else if(mode==='finish-owner')result=s.finishDelivery(event,identity,receipt);
+   else if(mode==='finish-event'){
+    const variants={valid:event,id:{...event,id:'other'},tenant:{...event,tenant:'t2'},kind:{...event,kind:'freeze'},revision:{...event,revision:2}};
+    assert.ok(Object.hasOwn(variants,identity));
+    result=s.finishDelivery(variants[identity],'worker',receipt);
+   }
    else if(mode==='claim')result=s.reserveDelivery(event,identity);
    else result=s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
@@ -1252,6 +1257,24 @@ if(process.argv[2]==='race-child'){
    assert.equal(restored.pending().length,committed?0:1);
    assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
    assert.deepEqual(restored.finishDelivery(event,'other',receipt),{ok:false,reason:'rejected'});
+   assert.deepEqual(restored.pending(),[]);
+  });
+ }
+ for(const field of ['id','tenant','kind','revision'])for(const identities of [['valid',field],[field,'valid'],[field,field]]){
+  test('independent receipt completion rejects stale event identity: '+identities.join('/'),async t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const results=await race(path,'finish-event',identities);
+   assert.deepEqual(results,identities.map(identity=>identity==='valid'
+    ?{ok:true,replayed:false}:{ok:false,reason:'rejected'}));
+   const committed=identities.includes('valid'),db=inspect(t,path);
+   assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,committed?1:0);
+   const row=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id);
+   assert.deepEqual([row.consumer,row.receipt_digest],['worker',committed?receipt:null]);
+   const restored=use(t,path);
+   assert.equal(restored.pending().length,committed?0:1);
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
    assert.deepEqual(restored.pending(),[]);
   });
  }
