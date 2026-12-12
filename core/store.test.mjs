@@ -565,6 +565,41 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL refusal after BUSY is terminal and does not poison later openers',t=>{
+  for(const phase of ['prepare','get'])for(const busyCount of [1,2,3]){
+   const db=new DatabaseSync(':memory:');
+   const busy=Object.assign(Error('handshake busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,prepares=0,gets=0,waits=0;const timeouts=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    assert.equal(ms,20);waits++;assert.ok(waits<=busyCount);now+=ms;return 'timed-out';
+   });
+   try{
+    db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){timeouts.push(sql);db.exec(sql)},prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     const attempt=++prepares;
+     if(attempt<=busyCount&&phase==='prepare')throw busy;
+     return {get(){gets++;if(attempt<=busyCount)throw busy;return db.prepare(sql).get()}};
+    }};
+    assert.throws(()=>requireWal(wrapped),{message:'wal_required'});
+    assert.equal(prepares,busyCount+1);
+    assert.equal(gets,phase==='get'?busyCount+1:1);
+    assert.equal(waits,busyCount);
+    assert.deepEqual(timeouts,[...Array(busyCount+1).fill('PRAGMA busy_timeout=20'),'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    // A second real connection can still negotiate WAL normally.
+    const reopened=new DatabaseSync(fixture(t));
+    try{
+     requireWal(reopened);
+     assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+     assert.equal(reopened.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    }finally{reopened.close()}
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
