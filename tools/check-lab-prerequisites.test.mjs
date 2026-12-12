@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,readFileSync,rmSync,writeFileSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -212,20 +212,29 @@ test('real dual-format Git probe preserves caller repositories on Linux',{skip:p
   const result=spawnSync('git',args,{env:isolated,encoding:'utf8',timeout:5000,windowsHide:true});
   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);return result.stdout.trim();
  };
+ const seed=join(root,'seed');writeFileSync(seed,'caller-owned object\n');
  const callers=['sha1','sha256'].map(format=>{
   const dir=join(root,format+'.git');git(['init','--bare','--object-format='+format,'--template=',dir]);
-  return {dir,format};
+  const digest=git(['--git-dir='+dir,'hash-object','-w',seed]);
+  return {dir,format,digest};
  });
- const snapshot=()=>callers.map(({dir})=>({files:readdirSync(dir,{recursive:true}).sort(),config:readFileSync(join(dir,'config')),head:readFileSync(join(dir,'HEAD'))}));
+ const snapshot=()=>callers.map(({dir})=>readdirSync(dir,{recursive:true}).sort().map(name=>{
+  const path=join(dir,name);return [name,statSync(path).isDirectory()?null:readFileSync(path)];
+ }));
  const before=snapshot(),run=fixture(t,process.versions.node);
  for(const {dir,format} of callers)for(const pollution of [
   {GIT_DIR:dir,GIT_DEFAULT_HASH:format},
-  {GIT_DIR:dir,GIT_CONFIG_COUNT:'not-a-number'}
+  {GIT_DIR:dir,GIT_CONFIG_COUNT:'not-a-number'},
+  {GIT_DIR:dir,GIT_OBJECT_DIRECTORY:join(dir,'objects')},
+  {GIT_DIR:dir,GIT_ALTERNATE_OBJECT_DIRECTORIES:join(dir,'objects')}
  ]){
   const checks=report(run([],{...clean,TMPDIR:scratch,...pollution}),0);
   assert.equal(checks.git.ok,true);
   assert.deepEqual(snapshot(),before);
-  for(const caller of callers)assert.equal(git(['--git-dir='+caller.dir,'rev-parse','--show-object-format']),caller.format);
+  for(const caller of callers){
+   assert.equal(git(['--git-dir='+caller.dir,'rev-parse','--show-object-format']),caller.format);
+   assert.equal(git(['--git-dir='+caller.dir,'cat-file','blob',caller.digest]),'caller-owned object');
+  }
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
