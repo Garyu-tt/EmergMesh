@@ -430,3 +430,34 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('malformed envelopes never invoke the identity verifier; valid envelopes do',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-decode-first-'));
+ let calls=0,reads=0;
+ const contexts=[];
+ const context=Object.freeze({});
+ const api=openWorkspaceGateway(join(dir,'db'),{
+  initial:{workspaces:{a:{tenant:'red',active:true,epoch:7}}},
+  verifyPrincipal:async received=>{calls++;contexts.push(received);return null}
+ });
+ t.after(()=>{api.close();rmSync(dir,{recursive:true,force:true})});
+ const list={version:1,kind:'workspace.list'};
+ const thaw={...freeze(),kind:'workspace.thaw'};
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const requests=[null,[],revoked.proxy,Object.create(get()),
+  {...list,workspaceId:'a'}, {...list,version:'1'}, {...get(),workspaceId:''},
+  {...get(),workspaceId:'x'.repeat(97)}, {...freeze(),requestId:'bad/id'},
+  {...freeze(),expectedEpoch:-1}, {...thaw,expectedEpoch:0.5},
+  {...thaw,expectedEpoch:Number.MAX_SAFE_INTEGER+1},
+  Object.defineProperty(get(),'workspaceId',{enumerable:true,get(){reads++;return 'a'}}),
+  Object.defineProperty({...thaw},'requestId',{enumerable:false,value:'r1'})];
+ for(const request of requests)assert.deepEqual(await api.handle(context,request),invalid);
+ assert.equal(calls,0);assert.equal(reads,0);
+ for(const request of [list,get(),freeze(),thaw]){
+  const before=calls;
+  assert.deepEqual(await api.handle(context,request),denial);
+  assert.equal(calls,before+1);
+ }
+ assert.equal(calls,4);
+ assert.deepEqual(contexts,[context,context,context,context]);
+});
