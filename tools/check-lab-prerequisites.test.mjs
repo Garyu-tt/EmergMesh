@@ -125,6 +125,7 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   ['sha1','hash-mismatch','sha1-hash-mismatch'],['sha256','hash-mismatch','sha256-hash-mismatch'],
   ['sha1','read','sha1-read-exit-8'],['sha256','read','sha256-read-exit-8'],
   ['sha1','read-mismatch','sha1-read-mismatch'],['sha256','read-mismatch','sha256-read-mismatch'],
+  ...['sha1','sha256'].flatMap(format=>['read-no-lf','read-extra-lf','read-crlf','read-leading-space'].map(mode=>[format,mode,format+'-read-mismatch'])),
   ['sha1','init-after-create','sha1-init-exit-129'],
   ['sha256','init-after-create','sha256-init-exit-129'],
   ['sha1','format-exit-with-output','sha1-format-exit-3'],
@@ -174,7 +175,13 @@ test('preflight requires both Git object formats and cleans isolated probes on L
       fs.appendFileSync(${JSON.stringify(log)},format+'-read\\n');
       if(format===failed&&mode==='read')process.exitCode=8;
       else {
-       console.log(format===failed&&mode==='read-mismatch'?'wrong':'emergmesh-offline-preflight');
+       const payload='emergmesh-offline-preflight\\n';
+       const altered={
+        'read-mismatch':'wrong\\n', 'read-no-lf':payload.slice(0,-1),
+        'read-extra-lf':payload+'\\n', 'read-crlf':payload.slice(0,-1)+'\\r\\n',
+        'read-leading-space':' '+payload
+       };
+       process.stdout.write(format===failed?(altered[mode]??payload):payload);
        if(format===failed&&mode==='read-exit-with-output')process.exitCode=8;
       }
      }else{
