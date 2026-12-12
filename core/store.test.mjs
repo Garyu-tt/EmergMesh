@@ -644,6 +644,27 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL BUSY exhaustion restores timeout on the same connection before retry',t=>{
+  const path=fixture(t),reader=new DatabaseSync(path),opener=new DatabaseSync(path);
+  try{
+   reader.exec('CREATE TABLE wal_probe(value INTEGER); INSERT INTO wal_probe VALUES(42)');
+   assert.equal(reader.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT value FROM wal_probe').get().value,42);
+   opener.exec('PRAGMA busy_timeout=123');
+   const mark=performance.now();
+   assert.throws(()=>requireWal(opener),e=>e.code==='ERR_SQLITE_ERROR'&&e.errcode===5);
+   assert.ok(performance.now()-mark>=4000,'WAL returned BUSY without its wait budget');
+   assert.equal(opener.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   reader.exec('ROLLBACK');
+   requireWal(opener);
+   assert.equal(opener.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(opener.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(opener.prepare('SELECT value FROM wal_probe').get().value,42);
+   assert.equal(opener.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{opener.close();reader.close()}
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
