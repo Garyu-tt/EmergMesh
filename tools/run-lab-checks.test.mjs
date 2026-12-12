@@ -387,7 +387,7 @@ test('CLI runs exactly the expected gate files from a foreign directory',t=>{
   for(const path of files){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   writeFileSync(target,`console.log("GATE_ID:tools/run-lab-checks.test.mjs");\n`+(path===failAt?'process.exitCode=7;\n':''));
+   writeFileSync(target,'console.log('+JSON.stringify('GATE_ID:'+path)+');\n'+(path===failAt?'process.exitCode=7;\n':''));
   }
   const expected=(failAt===files[0]?gates[0]:files).slice().sort();
   for(const args of [[],['--report']]){
