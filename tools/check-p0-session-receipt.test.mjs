@@ -462,3 +462,22 @@ test('placeholder diagnostics remain fail-closed with malformed gate containers'
  }
  assert.deepEqual(check(blank()),{consistent:true,allRowsReportedPass:false,errors:[]});
 });
+
+test('each combination of evidence binding defects retains exact ordered diagnostics',()=>{
+ const names=['F','T','M','G','Recovery','SIP'];
+ const fields=['candidate','environment','workspace','session','observedAt'];
+ for(const name of names)for(const status of ['PASS','FAIL']){
+  for(let mask=0;mask<2**fields.length;mask++){
+   const r=make();
+   if(name==='SIP')r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+   const row=name==='SIP'?r.sip:r.rows[name];
+   row.status=status;
+   const errors=[];
+   for(const [index,key] of fields.entries())if(mask&(1<<index)){
+    row.evidence[0][key]=key==='observedAt'?'2026-01-01T00:01:00.001Z':'different';
+    errors.push(name+(key==='observedAt'?': observation outside session':': mismatched '+key));
+   }
+   assert.deepEqual(check(r),{consistent:!mask,allRowsReportedPass:!mask&&status==='PASS',errors},name+' '+status+' mask '+mask);
+  }
+ }
+});
