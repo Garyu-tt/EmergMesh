@@ -425,3 +425,16 @@ test('checks bare dot CommonJS directory entry points',t=>{
   }
  }
 });
+
+test('unresolved absolute CommonJS literals retain raw filesystem policy',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);f.dir('core');
+ for(const delimiter of ['#','?'])for(const [leaf,blocked] of [['tests/missing.cjs',true],['missing.test.cjs',true],['ordinary/missing.cjs',false]]){
+  const spec=join(f.root,'abs'+delimiter+'name',leaf);
+  for(const call of ['require','require.resolve']){
+   f.source('core/entry.cjs',call+'('+JSON.stringify(spec)+');');
+   const result=f.run();
+   if(blocked)rejected(result,/Forbidden production dependencies/);
+   else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
