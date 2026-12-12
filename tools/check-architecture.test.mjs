@@ -133,3 +133,56 @@ test('rejects CommonJS extensionless test and spec dependencies',t=>{
   else assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks absolute CommonJS paths literally as well as ESM URLs',t=>{
+ const f=fixture(t);f.dir('core/hash#dir/sim');f.dir('core/hash#dir/ordinary');
+ const paths=[
+  ['core/hash#dir/sim/helper.cjs',false],
+  ['core/hash#dir/ordinary/helper.cjs',true],
+  ['core/hash#dir/ordinary/helper.test.cjs',false],
+  ['core/hash#dir/ordinary/helper.spec.cjs',false],
+ ];
+ if(process.platform!=='win32'){
+  f.dir('core/query?dir/tests');f.dir('core/query?dir/ordinary');
+  paths.push(['core/query?dir/tests/helper.cjs',false],['core/query?dir/ordinary/helper.cjs',true]);
+ }
+ for(const [name,allowed] of paths){
+  f.source(name);
+  const spec=join(f.root,name).replaceAll('\\','/');
+  f.source('core/store.cjs',`require('${spec}');`);
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
+
+
+// Both literal absolute path handling (#971) and extensionless test/spec
+// handling (#1010) must hold when CommonJS resolves the actual file.
+test('absolute extensionless CommonJS paths retain literal reserved components',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-absolute-require-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ mkdirSync(join(root,'tools'));
+ const checker=join(root,'tools','check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ const run=path=>{
+  const r=spawnSync(process.execPath,[path],{encoding:'utf8',timeout:10000});
+  assert.ifError(r.error);return r;
+ };
+ const dirs=['hash#dir'];
+ if(process.platform!=='win32')dirs.push('query?dir');
+ const cases=[['ordinary/helper.test',false],['ordinary/helper.SpEc',false],
+  ['sim/helper',false],['tests/helper',false],['ordinary/helper.testing',true],
+  ['ordinary/helper.spectator',true],['simulator/helper',true]];
+ for(const dir of dirs)for(const [name,allowed] of cases){
+  const target=join(root,'core',dir,name);
+  mkdirSync(join(target,'..'),{recursive:true});
+  writeFileSync(target+'.js','module.exports=42;');
+  const source=join(root,'core','store.cjs');
+  writeFileSync(source,`if(require(${JSON.stringify(target.replaceAll('\\','/'))})!==42)throw Error('wrong module');`);
+  const actual=run(source);assert.equal(actual.status,0,actual.stderr);
+  const checked=run(checker);
+  assert.equal(checked.status,allowed?0:1,`${dir}/${name}: ${checked.stdout}${checked.stderr}`);
+  if(!allowed)assert.match(checked.stderr,/Forbidden production dependencies/);
+ }
+});
