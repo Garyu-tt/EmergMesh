@@ -209,3 +209,46 @@ test('real dual-format Git probe preserves caller repositories on Linux',{skip:p
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git object probes fail closed on signal and excessive output from hash/read on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-object-faults-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const originalPath=process.env.PATH;
+ const env={...process.env,PATH:bin+':'+originalPath,TMPDIR:scratch};
+ const calls=['sha1-hash','sha1-read','sha256-hash','sha256-read'];
+ for(const target of calls)for(const [fault,reason] of [['signal','signal-SIGTERM'],['stdout','ENOBUFS'],['stderr','ENOBUFS']]){
+  writeFileSync(log,'');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}\n
+   const fs=require('node:fs'),path=require('node:path');
+   const {spawnSync}=require('node:child_process');
+   const args=process.argv.slice(2);
+   const stage=({ 'hash-object':'hash','cat-file':'read' })[args[0]];
+   if(stage){
+    const key=path.basename(process.cwd())+'-'+stage;
+    fs.appendFileSync(${JSON.stringify(log)},key+'\\n');
+    if(key===${JSON.stringify(target)}){
+     if(${JSON.stringify(fault)}==='signal')process.kill(process.pid,'SIGTERM');
+     else fs.writeFileSync(${fault==='stderr'?2:1},Buffer.alloc(131072,120));
+     process.exit(0);
+    }
+   }
+   const result=spawnSync('git',args,{env:{...process.env,PATH:${JSON.stringify(originalPath)}},stdio:'inherit'});
+   if(result.error)throw result.error;
+   process.exit(result.status??1);
+  `,{mode:0o700});
+  const checks=report(run([],env),1);
+  assert.equal(checks.git.ok,false);
+  assert.equal(checks.git.reason,target+'-'+reason);
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.equal(checks.tar.ok,true);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),calls.slice(0,calls.indexOf(target)+1));
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ rmSync(join(bin,'git'));
+ assert.equal(report(run([],env),0).git.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
