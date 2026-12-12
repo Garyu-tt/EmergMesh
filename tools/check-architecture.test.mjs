@@ -380,3 +380,20 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('optional literal resolver calls retain dependency policy',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const tick=String.fromCharCode(96);
+ for(const obj of ['require','import.meta'])
+ for(const accessor of ['?.resolve',"?.['resolve']", '?.["resolve"]','?.['+tick+'resolve'+tick+']','.resolve',"['resolve']"])
+ for(const call of ['?.','']){
+  if(!accessor.startsWith('?.')&&!call)continue;
+  for(const quote of ["'",'"',tick])
+  for(const [spec,blocked] of [['../sim/model.mjs',true],['../%73im/model.mjs',true],['./helper.test.mjs',true],['./helper.mjs',false],['node:path',false]]){
+   f.source('core/store.mjs',obj+accessor+call+'('+quote+spec+quote+');');
+   const result=f.run();
+   if(blocked)rejected(result,/Forbidden production dependencies/);
+   else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
