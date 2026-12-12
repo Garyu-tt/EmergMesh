@@ -140,3 +140,38 @@ test('queued cancellation rejects malformed fresh payloads without consuming the
     assert.deepEqual(local.actions, []);
   }
 });
+
+test('accepted actionless events fence older ownership-changing events', () => {
+  const values = [null, 'bar', 'guest'];
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [button, owner] of owners.entries()) {
+      if (owner !== null) state = advancePointerSession(state, {token: 'active', pointerId: 7, sequence: button, kind: 'down', button, overBar: owner === 'bar'}).state;
+    }
+    for (const [button, owner] of owners.entries()) for (const overBar of [false, true]) {
+      const event = {token: 'active', pointerId: 7, sequence: 10, button, overBar};
+      const noop = advancePointerSession(state, {...event, kind: owner === null ? 'up' : 'down'});
+      assert.deepEqual(noop.actions, []);
+      assert.deepEqual(noop.state.owners, owners);
+      assert.equal(noop.state.lastSequence, 10);
+      assert.equal(noop.state.closed, false);
+      const changing = {...event, kind: owner === null ? 'down' : 'up'};
+      for (const sequence of [9, 10]) {
+        const ignored = advancePointerSession(noop.state, {...changing, sequence});
+        assert.equal(ignored.state, noop.state);
+        assert.deepEqual(ignored.actions, []);
+      }
+      const accepted = advancePointerSession(noop.state, {...changing, sequence: 11});
+      const target = owner ?? (overBar ? 'bar' : 'guest');
+      const expected = owners.slice();
+      expected[button] = owner === null ? target : null;
+      assert.deepEqual(accepted.actions, [{button, target, event: changing.kind}]);
+      assert.deepEqual(accepted.state.owners, expected);
+      assert.equal(accepted.state.lastSequence, 11);
+      assert.deepEqual(state.owners, owners);
+      assert.equal(state.closed, false);
+      assert.deepEqual(noop.state.owners, owners);
+    }
+  }
+});
