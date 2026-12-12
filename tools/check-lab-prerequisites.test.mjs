@@ -209,3 +209,44 @@ test('real dual-format Git probe preserves caller repositories on Linux',{skip:p
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+
+test('object roundtrip reports killed and oversized probes without continuing on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-object-errors-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const stages=['sha1-init','sha1-format','sha1-hash','sha1-read','sha256-init','sha256-format','sha256-hash','sha256-read'];
+ for(const failed of ['sha1-hash','sha1-read','sha256-hash','sha256-read',null]){
+  for(const mode of failed?['signal','overflow']:['normal']){
+   writeFileSync(log,'');
+   put('git',`
+    const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+    const args=process.argv.slice(2);
+    if(args[0]==='--version'){console.log('synthetic git version');process.exit(0)}
+    const format=args[0]==='init'?args[2].split('=')[1]:path.basename(process.cwd());
+    const stage=({'init':'init','rev-parse':'format','hash-object':'hash','cat-file':'read'})[args[0]];
+    const key=format+'-'+stage;
+    fs.appendFileSync(${JSON.stringify(log)},key+'\\n');
+    if(stage==='hash')fs.readFileSync(0);
+    if(key===${JSON.stringify(failed)}){
+     if(${JSON.stringify(mode)}==='signal')process.kill(process.pid,'SIGTERM');
+     else process.stdout.write('x'.repeat(131072));
+    }else if(stage==='init')fs.mkdirSync(args[4]);
+    else if(stage==='format')console.log(format);
+    else if(stage==='hash')console.log(crypto.createHash(format).update('blob 28\\0emergmesh-offline-preflight\\n').digest('hex'));
+    else if(stage==='read')console.log('emergmesh-offline-preflight');
+    else process.exitCode=99;
+   `);
+   const checks=report(run([],{...process.env,PATH:bin,TMPDIR:scratch}),failed?1:0);
+   const reason=failed+'-'+(mode==='signal'?'signal-SIGTERM':'ENOBUFS');
+   assert.deepEqual(checks.git,failed?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
+   assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
+   assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),failed?stages.slice(0,stages.indexOf(failed)+1):stages);
+   assert.deepEqual(readdirSync(scratch),[]);
+  }
+ }
+});
