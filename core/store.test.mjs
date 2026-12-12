@@ -66,6 +66,7 @@ if(process.argv[2]==='race-child'){
    assert.equal(message,'go');
    let result;
    if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
+   else if(mode==='finish-as'){const [consumer,digest]=JSON.parse(identity);result=s.finishDelivery(event,consumer,digest)}
    else if(mode==='claim')result=s.reserveDelivery(event,identity);
    else result=s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
@@ -1250,6 +1251,27 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(db.prepare('SELECT delivered FROM outbox').all().map(r=>r.delivered),[committed?1:0]);
    assert.deepEqual(db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all().map(r=>[r.consumer,r.receipt_digest]),[['worker',committed?receipt:null]]);
    assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
+   assert.deepEqual(restored.pending(),[]);
+  });
+ }
+ for(const identities of [[['worker',receipt],['other',receipt]],[['other','b'.repeat(64)],['worker',receipt]],[['other',receipt],['another','b'.repeat(64)]]]){
+  test('independent receipt completions enforce owner '+identities.map(x=>x[0]).join('/'),async t=>{
+   const path=fixture(t),s=new ControlStore(path,handlers);
+   try{
+    assert.equal(s.execute(actor,req()).ok,true);
+    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   }finally{s.close()}
+   const results=await race(path,'finish-as',identities.map(x=>JSON.stringify(x)));
+   const committed=identities.some(([consumer])=>consumer==='worker');
+   assert.deepEqual(results,identities.map(([consumer])=>consumer==='worker'?{ok:true,replayed:false}:{ok:false,reason:'rejected'}));
+   const restored=use(t,path),db=inspect(t,path);
+   const rows=()=>db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all().map(r=>[r.consumer,r.receipt_digest]);
+   assert.deepEqual(rows(),[['worker',committed?receipt:null]]);
+   assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,committed?1:0);
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
+   assert.deepEqual(restored.finishDelivery(event,'other',receipt),{ok:false,reason:'rejected'});
+   assert.deepEqual(rows(),[['worker',receipt]]);
+   assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,1);
    assert.deepEqual(restored.pending(),[]);
   });
  }
