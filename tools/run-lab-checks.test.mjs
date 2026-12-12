@@ -343,3 +343,40 @@ test('CLI classifies real POSIX child termination as signal and stops subsequent
   assert.match(result.stderr,/fixture stderr/);
  }
 });
+
+test('CLI late POSIX recovery signal preserves passed gates and prevents candidate evidence',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh late signal '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const [index,args] of gates.entries())for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  const code=index===5?'console.log("RECOVERY_SIGNAL"); process.kill(process.pid,"SIGTERM");\n'
+   :index===6?'console.log("UNEXPECTED_CANDIDATE");\n':'console.log("EARLIER_GATE");\n';
+  writeFileSync(target,code);
+ }
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ for(const args of [['--report'],[]]){
+  const result=spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/FAILED: standalone recovery \(SIGTERM\)/);
+  assert.doesNotMatch(result.stdout+result.stderr,/UNEXPECTED_CANDIDATE|Checking candidate evidence|PASS: all/);
+  if(args.length){
+   assert.equal(result.stdout.trim().split(/\r?\n/).length,1);
+   const report=JSON.parse(result.stdout);
+   assert.equal(report.exitCode,1);
+   assert.deepEqual(report.stages.map(s=>s.status),[...Array(5).fill('pass'),'fail','not_run']);
+   assert.equal(report.stages[5].failureKind,'signal');
+   assert.ok(report.stages.slice(0,5).every(s=>!Object.hasOwn(s,'failureKind')));
+   assert.equal(Object.hasOwn(report.stages[6],'durationMs'),false);
+   assert.match(result.stderr,/RECOVERY_SIGNAL/);
+  }else assert.match(result.stdout,/RECOVERY_SIGNAL/);
+ }
+});
