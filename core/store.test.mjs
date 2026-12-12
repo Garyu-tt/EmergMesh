@@ -195,6 +195,54 @@ if(process.argv[2]==='race-child'){
   }finally{db.close()}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ for(const version of [0,1])test('failed v'+version+' migration restores version stamps and journal before close',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  const state={workspaces:{w:{tenant:'t1',owner:'n2',epoch:2,active:true}}};
+  const args={epoch:1,fenced:true,target:'n2',workspace:'w'};
+  const hash=createHash('sha256').update(JSON.stringify({actor:'admin',args,kind:'move',tenant:'t1'})).digest('hex');
+  const stamps=version===0?[0,0]:[0x454d4347,1];
+  try{
+   legacy(old);
+   old.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(state));
+   old.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move',hash,'{"ok":true,"epoch":2}',1);
+   old.exec("INSERT INTO outbox VALUES('move','t1','move',1,1)");
+   if(version===1)old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+   assert.deepEqual(meta(old),stamps);
+  }finally{old.close()}
+  const bytes=readFileSync(path),primary=Error('injected failure after migration stamps');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  const events=[];
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   const result=originalExec.call(this,sql);
+   if(sql.startsWith('PRAGMA application_id=')){
+    assert.deepEqual(meta(this),[0x454d4347,2]);
+    assert.equal(this.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='delivery_receipts'").get().n,1);
+    events.push('stamps');throw primary;
+   }
+   if(sql==='ROLLBACK'){
+    assert.deepEqual(meta(this),stamps);
+    assert.equal(this.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='delivery_receipts'").get().n,0);
+    events.push('rollback');
+   }
+   return result;
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){events.push('close');return originalClose.call(this)});
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),error=>error===primary);
+   assert.deepEqual(events,['stamps','rollback','close']);
+  }finally{close.mock.restore();exec.mock.restore()}
+  assert.deepEqual(readFileSync(path),bytes);
+  const s=use(t,path);
+  assert.deepEqual(s.snapshot(),{revision:1,state});
+  const db=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(db),[0x454d4347,2]);
+   assert.equal(db.prepare('SELECT fingerprint FROM operations WHERE id=?').get('move').fingerprint,hash);
+   assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get('move').delivered,1);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
