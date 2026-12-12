@@ -358,3 +358,34 @@ test('rebind every evidence item even within one gate',()=>{
   }
  }
 });
+
+test('oversized live stdin is refused without waiting for producer EOF',async()=>{
+ const {spawn}=await import('node:child_process');
+ for(const input of [Buffer.alloc(65537,32),Buffer.from(JSON.stringify({x:'é'.repeat(32764)+'a'}))]){
+  assert.equal(input.length,65537);
+  const child=spawn(process.execPath,[cli],{stdio:['pipe','pipe','pipe']});
+  let stdout='',stderr='';
+  child.stdout.setEncoding('utf8').on('data',chunk=>stdout+=chunk);
+  child.stderr.setEncoding('utf8').on('data',chunk=>stderr+=chunk);
+  let inputError;
+  child.stdin.on('error',error=>{inputError=error;});
+  let timer;
+  try{
+   const closed=new Promise((resolve,reject)=>{
+    child.once('error',reject);
+    child.once('close',(status,signal)=>resolve({status,signal}));
+    timer=setTimeout(()=>reject(new Error('oversized reader waited for EOF')),5000);
+   });
+   // Deliberately do not call end(): an oversized stream must be rejected
+   // on the overflow byte even when the producer keeps its pipe open.
+   child.stdin.write(input);
+   assert.deepEqual(await closed,{status:1,signal:null});
+   assert.ifError(inputError);
+   assert.equal(stderr,'');
+   assert.equal(stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
+  }finally{
+   clearTimeout(timer);child.stdin.destroy();
+   if(child.exitCode===null&&child.signalCode===null)child.kill();
+  }
+ }
+});
