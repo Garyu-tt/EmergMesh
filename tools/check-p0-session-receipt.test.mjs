@@ -718,3 +718,22 @@ test('structurally invalid rows do not seed or conflict with valid observation r
   }
  }
 });
+
+test('malformed evidence items cannot seed or conflict with a valid shared observation',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL'])
+  for(const malformed of ['extra','missing candidate'])for(const invalidFirst of [false,true]){
+   const [r,row]=receiptWithRow(name);
+   row.status=status;
+   const good={...row.evidence[0],observedAt:r.start};
+   const bad={...good,observedAt:r.end};
+   if(malformed==='extra')bad.unexpected=true;
+   else delete bad.candidate;
+   row.evidence=invalidFirst?[bad,good]:[good,bad];
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': invalid evidence fields']});
+   delete bad.unexpected;
+   bad.candidate=r.candidate;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']});
+   bad.observedAt=r.start;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+});
