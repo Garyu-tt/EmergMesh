@@ -307,3 +307,47 @@ test('Git object-stage timeouts reject even correct output and clean scratch on 
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('real Git blob probe rejects byte corruption after successful cat-file on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-blob-bytes-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin+':'+process.env.PATH,TMPDIR:scratch};
+ const stages=['sha1','sha256'].flatMap(format=>['init','rev-parse','hash-object','cat-file'].map(stage=>format+'-'+stage));
+ for(const target of ['sha1','sha256',null])for(const fault of target?['crlf','nul','invalid-utf8','embedded-nul']:[null]){
+  writeFileSync(log,'');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}
+   const fs=require('node:fs'),path=require('node:path');
+   const {spawnSync}=require('node:child_process');
+   const args=process.argv.slice(2),stage=args[0];
+   const format=stage==='init'?args[2].split('=')[1]:path.basename(process.cwd());
+   if(stage!=='--version')fs.appendFileSync(${JSON.stringify(log)},format+'-'+stage+'\\n');
+   const result=spawnSync('git',args,{env:{...process.env,PATH:${JSON.stringify(process.env.PATH)}},
+    input:stage==='hash-object'?fs.readFileSync(0):undefined});
+   if(result.error||result.status!==0)process.exit(result.status||1);
+   let data=result.stdout;
+   if(stage==='cat-file'&&format===${JSON.stringify(target)}){
+    switch(${JSON.stringify(fault)}){
+     case 'crlf':data=Buffer.concat([data.subarray(0,-1),Buffer.from([13,10])]);break;
+     case 'nul':data=Buffer.concat([data,Buffer.from([0])]);break;
+     case 'invalid-utf8':data=Buffer.concat([data,Buffer.from([255])]);break;
+     case 'embedded-nul':data=Buffer.concat([data.subarray(0,1),Buffer.from([0]),data.subarray(1)]);break;
+    }
+   }
+   process.stdout.write(data);
+   process.stderr.write(result.stderr);
+  `,{mode:0o700});
+  const checks=report(run([],env),target?1:0);
+  if(target){
+   assert.equal(checks.git.ok,false);
+   assert.equal(checks.git.reason,target+'-read-mismatch');
+  }else assert.equal(checks.git.ok,true);
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.equal(checks.tar.ok,true);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),target?stages.slice(0,stages.indexOf(target+'-cat-file')+1):stages);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
