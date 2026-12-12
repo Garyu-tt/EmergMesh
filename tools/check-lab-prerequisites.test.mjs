@@ -307,3 +307,44 @@ test('Git object-stage timeouts reject even correct output and clean scratch on 
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('both version probes reject correct output followed by failure on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-version-failure-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const realGit=spawnSync('git',['--version'],{encoding:'utf8',timeout:5000});
+ assert.ifError(realGit.error);assert.equal(realGit.status,0);
+ // Preserve access to the real Git for object probes while intercepting versions.
+ const env={...process.env,PATH:bin+':'+process.env.PATH,TMPDIR:scratch};
+ const run=fixture(t,process.versions.node);
+ const cases=[['exit','exit-7'],['signal','signal-SIGTERM'],['stdout','ENOBUFS'],['stderr','ENOBUFS']];
+ for(const [target,mode,reason] of [...['git','tar'].flatMap(tool=>cases.map(([mode,reason])=>[tool,mode,reason])),[null,null,null]]){
+  writeFileSync(log,'');
+  for(const tool of ['git','tar'])writeFileSync(join(bin,tool),`#!${process.execPath}
+   const fs=require('node:fs'),cp=require('node:child_process');
+   const tool=${JSON.stringify(tool)},args=process.argv.slice(2);
+   fs.appendFileSync(${JSON.stringify(log)},tool+':'+args[0]+'\\n');
+   if(args[0]==='--version'){
+    fs.writeSync(1,'synthetic '+tool+' version\\n');
+    if(tool===${JSON.stringify(target)}){
+     const mode=${JSON.stringify(mode)};
+     if(mode==='exit')process.exitCode=7;
+     else if(mode==='signal')process.kill(process.pid,'SIGTERM');
+     else fs.writeSync(mode==='stderr'?2:1,'x'.repeat(131072));
+    }
+   }else{
+    const env={...process.env,PATH:${JSON.stringify(process.env.PATH)}};
+    const result=cp.spawnSync(tool,args,{env,stdio:'inherit'});
+    if(result.error)throw result.error;
+    process.exitCode=result.status??1;
+   }
+  `,{mode:0o700});
+  const checks=report(run([],env),target?1:0);
+  for(const tool of ['git','tar'])assert.deepEqual(checks[tool],tool===target?{ok:false,reason}:{ok:true,version:'synthetic '+tool+' version'});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);
+  const expected=['git:--version',...(target==='git'?[]:['git:init','git:rev-parse','git:hash-object','git:cat-file','git:init','git:rev-parse','git:hash-object','git:cat-file']),'tar:--version'];
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),expected);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
