@@ -229,3 +229,46 @@ test('real dual-format Git probe preserves caller repositories on Linux',{skip:p
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git object probes fail closed on signals and output overflow at every stage on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-abnormal-probe-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls'),caller=join(root,'caller.config');
+ mkdirSync(bin);mkdirSync(scratch);writeFileSync(caller,'unchanged');
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_CONFIG_GLOBAL:caller,GIT_DIR:join(root,'caller.git')};
+ const stages=['init','format','hash','read'];
+ const calls=['sha1','sha256'].flatMap(format=>stages.map(stage=>format+'-'+stage));
+ for(const failed of [...calls,null])for(const fault of failed?['signal-SIGTERM','ENOBUFS']:['none']){
+  writeFileSync(log,'');
+  put('git',`
+   const fs=require('node:fs'),path=require('node:path');
+   const [command,...args]=process.argv.slice(2);
+   if(command==='--version'){console.log('synthetic git version');process.exit(0);}
+   const stage=({'init':'init','rev-parse':'format','hash-object':'hash','cat-file':'read'})[command];
+   if(!stage)throw Error('unexpected command');
+   const format=stage==='init'?path.basename(args.at(-1)):path.basename(process.cwd());
+   const key=format+'-'+stage;
+   fs.appendFileSync(${JSON.stringify(log)},key+'\\n');
+   const hash=({'sha1':'3916f684e86f74f3afae1cb356db6fa61a6f31a6','sha256':'79a4a6a127e49fcd831b26fa62a1b8d6239ad766753fc2869b7c2cc39f8731a7'})[format];
+   if(stage==='init')fs.mkdirSync(args.at(-1));
+   if(stage==='hash')fs.readFileSync(0);
+   const output=({'init':'','format':format+'\\n','hash':hash+'\\n','read':'emergmesh-offline-preflight\\n'})[stage];
+   fs.writeSync(1,output);
+   if(key===${JSON.stringify(failed)}){
+    if(${JSON.stringify(fault)}==='signal-SIGTERM')process.kill(process.pid,'SIGTERM');
+    else fs.writeSync(1,' '.repeat(131072));
+   }
+  `);
+  const checks=report(run([],env),failed?1:0);
+  assert.deepEqual(checks.git,failed?{ok:false,version:'synthetic git version',reason:failed+'-'+fault}:{ok:true,version:'synthetic git version'});
+  assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),failed?calls.slice(0,calls.indexOf(failed)+1):calls);
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(readFileSync(caller,'utf8'),'unchanged');
+  assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
