@@ -1223,6 +1223,16 @@ if(process.argv[2]==='race-child'){
    const path=fixture(t),s=use(t,path);
    assert.equal(s.execute(actor,req()).ok,true);
    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   // A pending reservation and a completed delivery must not be affected.
+   const reserved={...event,id:'reserved',revision:2};
+   const delivered={...event,id:'delivered',revision:3};
+   for(const e of [reserved,delivered]){
+    const command=req(e.id,e.revision-1);
+    command.args.epoch=e.revision;
+    assert.equal(s.execute(actor,command).ok,true);
+    assert.deepEqual(s.reserveDelivery(e,'other-worker'),{ok:true,state:'reserved'});
+   }
+   assert.deepEqual(s.finishDelivery(delivered,'other-worker','b'.repeat(64)),{ok:true,replayed:false});
    const db=inspect(t,path);
    const snapshot=()=>['control_state','operations','outbox','delivery_receipts']
     .map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
@@ -1233,11 +1243,11 @@ if(process.argv[2]==='race-child'){
    assert.notEqual(winner,-1);
    assert.deepEqual(results[1-winner],identical?{ok:true,replayed:true}:{ok:false,reason:'receipt_conflict'});
    const expected=[before[0],before[1],
-    before[2].map(r=>Object.assign(Object.create(null),r,{delivered:1})),
-    before[3].map(r=>Object.assign(Object.create(null),r,{receipt_digest:digests[winner]}))];
+    before[2].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{delivered:1}):r),
+    before[3].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{receipt_digest:digests[winner]}):r)];
    assert.deepEqual(snapshot(),expected);
    const restored=use(t,path);
-   assert.deepEqual(restored.pending(),[]);
+   assert.deepEqual(restored.pending().map(e=>e.id),[reserved.id]);
    assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
    assert.deepEqual(snapshot(),expected);
   });
