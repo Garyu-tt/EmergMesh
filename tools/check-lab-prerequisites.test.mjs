@@ -137,6 +137,14 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   ['sha256','read-missing-newline','sha256-read-mismatch'],
   ['sha1','read-extra-newline','sha1-read-mismatch'],
   ['sha256','read-extra-newline','sha256-read-mismatch'],
+  ['sha1','hash-signal','sha1-hash-signal-SIGTERM'],
+  ['sha1','hash-overflow','sha1-hash-ENOBUFS'],
+  ['sha1','read-signal','sha1-read-signal-SIGTERM'],
+  ['sha1','read-overflow','sha1-read-ENOBUFS'],
+  ['sha256','hash-signal','sha256-hash-signal-SIGTERM'],
+  ['sha256','hash-overflow','sha256-hash-ENOBUFS'],
+  ['sha256','read-signal','sha256-read-signal-SIGTERM'],
+  ['sha256','read-overflow','sha256-read-ENOBUFS'],
   [null,null,null]
  ]){
   const log=join(root,'calls');writeFileSync(log,'');
@@ -168,7 +176,9 @@ test('preflight requires both Git object formats and cleans isolated probes on L
       assert.deepEqual(args,['hash-object','-w','--stdin']);
       assert.equal(fs.readFileSync(0,'utf8'),'emergmesh-offline-preflight\\n');
       fs.appendFileSync(${JSON.stringify(log)},format+'-hash\\n');
-      if(format===failed&&mode==='hash')process.exitCode=7;
+      if(format===failed&&mode==='hash-signal')process.kill(process.pid,'SIGTERM');
+      else if(format===failed&&mode==='hash-overflow')process.stdout.write('x'.repeat(131072));
+      else if(format===failed&&mode==='hash')process.exitCode=7;
       else {
        console.log(format===failed&&mode==='hash-mismatch'?'0'.repeat(expected.length):expected);
        if(format===failed&&mode==='hash-exit-with-output')process.exitCode=7;
@@ -176,7 +186,9 @@ test('preflight requires both Git object formats and cleans isolated probes on L
      }else if(args[0]==='cat-file'){
       assert.deepEqual(args,['cat-file','blob',expected]);
       fs.appendFileSync(${JSON.stringify(log)},format+'-read\\n');
-      if(format===failed&&mode==='read')process.exitCode=8;
+      if(format===failed&&mode==='read-signal')process.kill(process.pid,'SIGTERM');
+      else if(format===failed&&mode==='read-overflow')process.stdout.write('x'.repeat(131072));
+      else if(format===failed&&mode==='read')process.exitCode=8;
       else {
        if(format===failed&&mode==='read-missing-newline')process.stdout.write('emergmesh-offline-preflight');
        else if(format===failed&&mode==='read-extra-newline')console.log('emergmesh-offline-preflight\\n');
