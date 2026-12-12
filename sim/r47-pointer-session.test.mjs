@@ -207,3 +207,35 @@ test('mixed owner snapshot recovery and reacquisition preserves each independent
     assert.deepEqual(current.owners, expected);
   }
 });
+
+test('accepted no-action events still fence older transitions across all owners', () => {
+  const values = [null, 'bar', 'guest'];
+  const e = (sequence, kind, fields) => ({token: 'active', pointerId: 7, sequence, kind, ...fields});
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [button, owner] of owners.entries()) if (owner !== null) {
+      state = advancePointerSession(state, e(button, 'down', {button, overBar: owner === 'bar'})).state;
+    }
+    const noops = [e(20, 'snapshot', {mask: 31}), ...owners.map((owner, button) =>
+      e(20, owner === null ? 'up' : 'down', {button, overBar: owner !== 'bar'}))];
+    for (const noop of noops) {
+      const accepted = advancePointerSession(state, noop);
+      assert.deepEqual(accepted.actions, []);
+      assert.deepEqual(accepted.state.owners, owners);
+      assert.equal(accepted.state.lastSequence, 20);
+      for (const sequence of [19, 20]) for (const [button, owner] of owners.entries()) {
+        const stale = advancePointerSession(accepted.state,
+          e(sequence, owner === null ? 'down' : 'up', {button, overBar: owner !== 'bar'}));
+        assert.equal(stale.state, accepted.state);
+        assert.deepEqual(stale.actions, []);
+      }
+      const fresh = advancePointerSession(accepted.state, e(21, 'snapshot', {mask: 0}));
+      assert.deepEqual(fresh.actions, owners.flatMap((target, button) => target === null ? [] : [{button, target, event: 'up'}]));
+      assert.equal(fresh.state.lastSequence, 21);
+      assert.deepEqual(fresh.state.owners, Array(5).fill(null));
+      assert.deepEqual(closePointerSession(fresh.state, 'active', 7).actions, []);
+      assert.deepEqual(state.owners, owners);
+    }
+  }
+});
