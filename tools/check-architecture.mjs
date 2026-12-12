@@ -1,6 +1,7 @@
 import {readdirSync,readFileSync,lstatSync,realpathSync} from 'node:fs';
 import {resolve,relative,dirname,sep,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {createRequire} from 'node:module';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const canonicalRoot=realpathSync.native(root);
@@ -49,6 +50,12 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   for(const target of [...targets]){
    try{targets.push(relative(canonicalRoot,realpathSync.native(resolve(root,target))))}catch(error){
     if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')throw error;
+   }
+  }
+  // CommonJS can resolve extensionless files and directory/package entry points.
+  if(/^require\b/.test(match[0])&&(/^(?:\.\.?\/)/.test(spec)||absoluteSpec)){
+   try{targets.push(relative(canonicalRoot,realpathSync.native(createRequire(path).resolve(spec))))}catch(error){
+    if(error.code!=='MODULE_NOT_FOUND')throw error;
    }
   }
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
