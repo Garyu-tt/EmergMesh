@@ -343,3 +343,43 @@ test('CLI classifies real POSIX child termination as signal and stops subsequent
   assert.match(result.stderr,/fixture stderr/);
  }
 });
+
+test('CLI preserves earlier passes when a later direct child receives SIGTERM',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh late signal '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ for(const [at,name,path] of [[2,'simulation','sim/test.mjs'],[4,'operator walkthrough','tools/verify-workspace-walkthrough.mjs'],[5,'standalone recovery','tools/verify-lab-recovery.mjs']]){
+  for(const [index,args] of gates.entries())for(const file of args.filter(arg=>arg.endsWith('.mjs'))){
+   const target=join(root,file);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,file===path?'console.error("LATE_SIGNAL"); process.kill(process.pid,"SIGTERM");\n':`console.log(${JSON.stringify('GATE_'+index+'_EXECUTED')});\n`);
+  }
+  for(const args of [['--report'],[]]){
+   const result=spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+   assert.ifError(result.error);
+   assert.equal(result.signal,null);
+   assert.equal(result.status,1);
+   const output=result.stdout+result.stderr;
+   assert.ok(result.stderr.includes('FAILED: '+name+' (SIGTERM)'));
+   assert.match(result.stderr,/LATE_SIGNAL/);
+   for(let i=0;i<at;i++)assert.ok(output.includes('GATE_'+i+'_EXECUTED'));
+   for(let i=at+1;i<gates.length;i++)assert.ok(!output.includes('GATE_'+i+'_EXECUTED'));
+   assert.doesNotMatch(output,/PASS: all/);
+   if(args.length){
+    assert.equal(result.stdout.trim().split(/\r?\n/).length,1);
+    const report=JSON.parse(result.stdout);
+    assert.equal(report.exitCode,1);
+    assert.deepEqual(report.stages.map(s=>s.status),[...Array(at).fill('pass'),'fail',...Array(gates.length-at-1).fill('not_run')]);
+    assert.equal(report.stages[at].failureKind,'signal');
+    assert.ok(report.stages.slice(0,at+1).every(s=>Number.isSafeInteger(s.durationMs)&&s.durationMs>=0));
+    assert.ok(report.stages.slice(at+1).every(s=>!Object.hasOwn(s,'durationMs')));
+   }
+  }
+ }
+});
