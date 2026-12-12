@@ -401,3 +401,44 @@ test('CLI runs exactly the expected gate files from a foreign directory',t=>{
   }
  }
 });
+
+
+test('CLI report and actual gate identities agree at every failure boundary',t=>{
+ const groups=[
+  ['architecture',['tools/check-architecture.mjs'],60000],
+  ['architecture regressions',['tools/check-architecture.test.mjs'],120000],
+  ['simulation',['sim/test.mjs'],60000],
+  ['storage and gateway',['core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],120000],
+  ['operator walkthrough',['tools/verify-workspace-walkthrough.mjs'],60000],
+  ['standalone recovery',['tools/verify-lab-recovery.mjs'],60000],
+  ['candidate evidence',['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs'],120000]
+ ];
+ const root=mkdtempSync(join(tmpdir(),'emergmesh report identity '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const cwd=join(root,'foreign');
+ mkdirSync(cwd);
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ for(let failAt=0;failAt<=groups.length;failAt++){
+  for(const [index,[,files]] of groups.entries())for(const file of files){
+   const target=join(root,file);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,'console.log('+JSON.stringify('GATE_ID:'+file)+');\n'+
+    (index===failAt&&file===files[0]?'process.exitCode=7;\n':''));
+  }
+  const result=spawnSync(process.execPath,[runner,'--report'],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  const expectedExit=failAt===groups.length?0:groups[failAt][1][0].endsWith('.test.mjs')?1:7;
+  assert.equal(result.status,expectedExit);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>[s.name,s.status,s.timeoutMs,s.failureKind]),groups.map(([name,,budget],i)=>
+   [name,i<failAt?'pass':i===failAt?'fail':'not_run',budget,i===failAt?'exit':undefined]));
+  assert.deepEqual([...result.stderr.matchAll(/GATE_ID:([^\r\n]+)/g)].map(m=>m[1]).sort(),
+   groups.slice(0,failAt+1).flatMap(([,files])=>files).sort());
+  assert.equal(result.stderr.includes('PASS: all 7 offline gates'),failAt===groups.length);
+ }
+});
