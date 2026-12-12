@@ -437,3 +437,32 @@ test('published pointer states remain immutable and detached from returned actio
     }
   }
 });
+
+test('pointer events use inert own fields without invoking getters or proxies', () => {
+  const base = {token:'active', pointerId:7, sequence:0, kind:'down', button:0, overBar:false};
+  const initial = createPointerSession('active',7);
+  for (const field of Object.keys(base)) {
+    let calls = 0;
+    const event = {...base};
+    Object.defineProperty(event,field,{get(){calls++; return base[field];}});
+    assert.throws(()=>advancePointerSession(initial,event),TypeError);
+    assert.equal(calls,0);
+    assert.deepEqual(initial.owners,Array(5).fill(null));
+  }
+  let calls = 0;
+  const proxy = new Proxy(base,{get(){calls++; throw Error('trap');},getOwnPropertyDescriptor(){calls++; throw Error('trap');}});
+  assert.throws(()=>advancePointerSession(initial,proxy),TypeError);
+  assert.equal(calls,0);
+  const revoked = Proxy.revocable(base,{}); revoked.revoke();
+  assert.throws(()=>advancePointerSession(initial,revoked.proxy),TypeError);
+  assert.throws(()=>advancePointerSession(initial,Object.create(base)),TypeError);
+  const state = advancePointerSession(initial,Object.freeze({...base})).state;
+  const stale = {...base, get kind(){throw Error('stale payload read');}};
+  assert.deepEqual(advancePointerSession(state,stale),{state,actions:[]});
+  const snapshot = {...base,sequence:1,kind:'snapshot',get mask(){throw Error('mask getter');}};
+  assert.throws(()=>advancePointerSession(state,snapshot),TypeError);
+  const plain = Object.assign(Object.create(null),{token:'active',pointerId:7,sequence:1,kind:'snapshot',mask:0});
+  const released = advancePointerSession(state,plain);
+  assert.deepEqual(released.actions,[{button:0,target:'guest',event:'up'}]);
+  assert.deepEqual(closePointerSession(state,'active',7).actions,released.actions);
+});
