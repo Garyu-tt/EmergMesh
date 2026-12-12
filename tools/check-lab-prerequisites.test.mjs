@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 function fixture(t,pin){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-'));
@@ -187,4 +188,19 @@ test('preflight also requires actual Git SHA-1 capability and cleans both probes
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
  }
+});
+
+test('both Git object format probes and version run in isolated configuration', {skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-version-isolation-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar');\n`,{mode:0o700});
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\nconst assert=require('node:assert/strict');\nconst fs=require('node:fs');\nconst path=require('node:path');\nassert.equal(process.env.GIT_DIR,undefined);\nassert.equal(process.env.git_config_count,undefined);\nassert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');\nassert.equal(path.dirname(process.env.GIT_CONFIG_GLOBAL),process.cwd().includes('sha1-')?path.dirname(process.cwd()):process.cwd());\nassert.ok(process.cwd().startsWith(${JSON.stringify(scratch)}+path.sep));\nconst args=process.argv.slice(2);\nconst sha1=path.basename(process.cwd()).startsWith('sha1-');\nfs.appendFileSync(${JSON.stringify(trace)},args[0]+(sha1?':sha1':':sha256')+'\\n');\nif(args[0]==='--version')console.log('synthetic git');\nelse if(args[0]==='rev-parse')console.log(sha1?'sha1':'sha256');\n`,{mode:0o700});
+ const cli=fileURLToPath(new URL('./check-lab-prerequisites.mjs',import.meta.url));
+ const result=spawnSync(process.execPath,[cli],{cwd:root,env:{...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),git_config_count:'bad'},encoding:'utf8',timeout:30000});
+ assert.ifError(result.error);assert.equal(result.status,0,result.stdout+result.stderr);
+ assert.equal(JSON.parse(result.stdout).checks.git.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ assert.equal(readFileSync(trace,'utf8'),'--version:sha256\ninit:sha256\nrev-parse:sha256\ninit:sha1\nrev-parse:sha1\n');
 });
