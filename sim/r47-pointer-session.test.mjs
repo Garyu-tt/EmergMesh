@@ -537,3 +537,31 @@ test('pointer events require own primitive fields, not inherited values or coerc
   assert.equal(retry.state.closed,true);
   assert.equal(retry.state.lastSequence,2);
 });
+
+test('fresh event kinds ignore irrelevant accessor fields', () => {
+  let state = createPointerSession('active', 7);
+  let calls = 0;
+  const poison = () => { calls++; throw Error('irrelevant accessor'); };
+  const cases = [
+    ['down', {button:0,overBar:true}, ['mask'], [{button:0,target:'bar',event:'down'}]],
+    ['down', {button:1,overBar:false}, ['mask'], [{button:1,target:'guest',event:'down'}]],
+    ['up', {button:0,overBar:false}, ['mask'], [{button:0,target:'bar',event:'up'}]],
+    ['snapshot', {mask:0}, ['button','overBar'], [{button:1,target:'guest',event:'up'}]],
+    ['down', {button:2,overBar:false}, ['mask'], [{button:2,target:'guest',event:'down'}]],
+    ['cancel-all', {button:null,overBar:false}, ['mask'], [{button:2,target:'guest',event:'up'}]]
+  ];
+  for (const [sequence,[kind,fields,ignored,actions]] of cases.entries()) {
+    const record = {token:'active',pointerId:7,sequence,kind,...fields};
+    const clean = advancePointerSession(state,record);
+    for (const key of ignored) Object.defineProperty(record,key,{get:poison});
+    const actual = advancePointerSession(state,record);
+    assert.deepEqual(actual,clean);
+    assert.deepEqual(actual.actions,actions);
+    assert.equal(actual.state.lastSequence,sequence);
+    assert.equal(state.lastSequence,sequence-1);
+    state = actual.state;
+  }
+  assert.equal(calls,0);
+  assert.equal(state.closed,true);
+  assert.deepEqual(state.owners,Array(5).fill(null));
+});
