@@ -198,7 +198,12 @@ export class ControlStore {
    this.#db.exec('PRAGMA busy_timeout='+busyTimeoutMs+'; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
    openSchema(this.#db,initial);
    requireWal(this.#db);
-  }catch(e){this.#db.close();throw e}
+  }catch(e){
+   try{this.#db.close()}catch(closeError){
+    throw new AggregateError([e,closeError], 'store initialization and close failed',{cause:e});
+   }
+   throw e;
+  }
  }
  // Internal trusted operator view only. Never expose this raw snapshot to tenants.
  snapshot(){const row=this.#db.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();return {revision:row.revision,state:JSON.parse(row.payload)}}
