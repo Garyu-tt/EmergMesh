@@ -2,7 +2,8 @@
 // dispatches them. The broker must enforce current scoped grants, fencing,
 // idempotency and disruptive-operation confirmation independently.
 export function prepareLifecycleIntent(action, workspace, id, confirmedAction, confirmedWorkspace, confirmedId) {
- const validId=value=>typeof value==='string'&&value.length>0&&value.trim()===value;
+ // Match the R48 synthetic profile scope token grammar; no coercion.
+ const validId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(value);
  if(!validId(workspace)||!validId(id))return {kind:'refused',reason:'invalid_identity'};
  let kind;
  switch(action){
@@ -47,6 +48,15 @@ export function runR48LifecycleIntentTests(){
  for(const invalid of ['',null,undefined,0,' w1','w1 ',{},Symbol('id')]){
   check('invalid workspace refused',call('connect',invalid,'id1').reason==='invalid_identity');
   check('invalid request refused',call('connect','w1',invalid).reason==='invalid_identity');
+ }
+ // A matching confirmation cannot turn an invalid identity into a power intent.
+ for(const invalid of ['a b','a\nb','a\rb','a\x00b','a\t','a/b','a:b','-a','é','a'.repeat(97)]){
+  check('invalid confirmed workspace refused',call('restart',invalid,'id1','restart',invalid,'id1').reason==='invalid_identity');
+  check('invalid confirmed request refused',call('shutdown','w1',invalid,'shutdown','w1',invalid).reason==='invalid_identity');
+ }
+ for(const valid of ['a','A0_.-','a'.repeat(96)]){
+  const intent=call('restart',valid,valid,'restart',valid,valid);
+  check('valid token boundary accepted',intent.kind==='power'&&intent.command.workspace===valid&&intent.command.id===valid);
  }
  const first=call('restart','w1','id1','restart','w1','id1');
  check('confirmation cannot carry to next request',first.kind==='power'&&call('restart','w1','id2','restart','w1','id1').kind==='confirmation_required');
