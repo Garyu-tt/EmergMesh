@@ -400,11 +400,11 @@ test('oversized live stdin is refused without waiting for producer EOF',async()=
  }
 });
 
-test('live complete and incomplete receipts wait for EOF before reporting',async()=>{
+test('live receipt status includes bytes arriving after the first complete JSON value',async()=>{
  const {spawn}=await import('node:child_process');
- for(const status of [0,2]){
+ for(const [receiptStatus,tail,status] of [[0,'',0],[2,'',2],[0,'{}',1],[2,'{}',1]]){
   const receipt=make();
-  if(status===2)receipt.rows.G={status:'FAIL',evidence:[]};
+  if(receiptStatus===2)receipt.rows.G={status:'FAIL',evidence:[]};
   const input=Buffer.from(JSON.stringify(receipt));
   // Notify the parent just before the reader probes beyond the valid JSON.
   // Unlike a timed sleep this proves the child reached the EOF probe.
@@ -424,7 +424,7 @@ fs.readSync=function(fd,buffer,offset,length,position){
     child.once('error',reject);child.stdin.once('error',reject);
     child.once('message',message=>{
      if(message!=='eof-probe'||stdout){reject(Error('unexpected output before EOF'));return;}
-     probe=true;child.stdin.end();
+     probe=true;child.stdin.end(tail);
     });
     child.once('close',(code,signal)=>resolve({code,signal}));
     timer=setTimeout(()=>reject(Error('reader did not complete EOF handshake')),5000);
@@ -432,7 +432,13 @@ fs.readSync=function(fd,buffer,offset,length,position){
    child.stdin.write(input);
    assert.deepEqual(await closed,{code:status,signal:null});
    assert.equal(probe,true);assert.equal(stderr,'');
-   assert.equal(stdout,JSON.stringify({consistent:true,allRowsReportedPass:status===0,errors:[]})+'\n');
+   if(tail){
+    const report=JSON.parse(stdout);
+    assert.equal(report.consistent,false);assert.equal(report.allRowsReportedPass,false);
+    assert.ok(report.errors.length>0);
+   }else{
+    assert.equal(stdout,JSON.stringify({consistent:true,allRowsReportedPass:status===0,errors:[]})+'\n');
+   }
   }finally{
    clearTimeout(timer);child.stdin.destroy();
    if(child.exitCode===null&&child.signalCode===null)child.kill();
