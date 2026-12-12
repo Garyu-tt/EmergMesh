@@ -644,6 +644,40 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL keeps a successful in-flight handshake that crosses the deadline',t=>{
+  for(const phase of ['none','prepare','get'])for(const finished of [5000,5001]){
+   const path=fixture(t),db=new DatabaseSync(path);
+   const busy=Object.assign(Error('first busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0,gets=0;const waits=[],timeouts=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    waits.push(ms);now+=ms;return 'timed-out';
+   });
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){timeouts.push(sql);db.exec(sql)},prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     if(++attempts===1&&phase!=='none'){
+      const fail=()=>{now=4979;throw busy};
+      if(phase==='prepare')return fail();
+      return {get:fail};
+     }
+     assert.ok(now<5000,'handshake started after deadline');
+     return {get(){gets++;const row=db.prepare(sql).get();now=finished;return row}};
+    }};
+    requireWal(wrapped);
+    assert.equal(attempts,phase==='none'?1:2);
+    assert.equal(gets,1);
+    assert.deepEqual(waits,phase==='none'?[]:[20]);
+    assert.deepEqual(timeouts,phase==='none'?['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']:
+     ['PRAGMA busy_timeout=20','PRAGMA busy_timeout=1','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
