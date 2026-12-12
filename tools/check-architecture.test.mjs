@@ -6,8 +6,8 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
-function fixture(t){
- const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
+function fixture(t,prefix='emergmesh-architecture-'){
+ const root=mkdtempSync(join(tmpdir(),prefix));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const tools=join(root,'tools');
  mkdirSync(tools);
@@ -152,6 +152,22 @@ test('literal absolute CommonJS paths survive failed URL decoding',t=>{
    const spec=join(f.root,file).replaceAll('\\','/');
    assert.throws(()=>fileURLToPath(new URL(spec,pathToFileURL(join(f.root,'core','store.cjs')))));
    f.source('core/store.cjs',`require('${spec}');`);
+   const result=f.run();
+   if(allowed)assert.equal(result.status,0,result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+});
+
+test('absolute CommonJS resolves literal paths in a checkout with URL delimiters',t=>{
+ for(const prefix of ['emergmesh-#checkout-','emergmesh-%73im-']){
+  const f=fixture(t,prefix);f.dir('core');f.dir('core/sim');
+  for(const [name,allowed] of [['core/helper.cjs',true],['core/sim/helper.cjs',false],['core/helper.test.cjs',false]]){
+   f.source(name,'module.exports=1;');
+   const spec=join(f.root,name).replaceAll('\\','/');
+   f.source('core/store.cjs',`require('${spec}');`);
+   const native=spawnSync(process.execPath,[join(f.root,'core/store.cjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(native.error);assert.equal(native.status,0,native.stderr);
    const result=f.run();
    if(allowed)assert.equal(result.status,0,result.stderr);
    else rejected(result,/Forbidden production dependencies/);
