@@ -85,6 +85,22 @@ function runLifecycleTests(){
  check("verified cleanup allowed before deadline",cloudCleanup(s,"r1",{...cleanup,now:199}).ok&&!cloudCleanup(s,"r1",{...cleanup,now:199}).deadlineReached);
  check("hold protection required",!cloudCleanup(s,"r1",{...cleanup,protectedArchiveVerified:false}).ok);
  check("reviewed cleanup eligibility",cloudCleanup(s,"r1",cleanup).ok);
+ // A returning principal gets a new workspace, never the retired identity's
+ // evidence or cleanup authority. Keep the old retirement record available.
+ const retired=JSON.stringify(s.records[0]);
+ check("retired workspace cannot be reused",!onboard(s,{...r,id:"r3"},p,a).ok);
+ check("returning principal gets a fresh workspace",onboard(s,{...r,id:"r3",workspace:"w3"},p,a).ok);
+ const fresh=s.records.find(x=>x.id==="r3");
+ check("fresh lifecycle starts closed",fresh.state==="provisioning"&&fresh.generation===1&&fresh.step===0&&!fresh.accessEnabled&&fresh.evidence.length===0);
+ const beforeRetry=JSON.stringify(s);
+ check("retired onboarding and offboarding replay are inert",onboard(s,r,p,a).replayed===true&&beginOffboard(s,"r1",q,a)&&JSON.stringify(s)===beforeRetry);
+ check("old workspace proof cannot advance fresh lifecycle",!provision(s,"r3",ev("identity_created",0))&&JSON.stringify(s)===beforeRetry);
+ for(const [i,step] of ["identity_created","policy_applied","capacity_reserved","image_verified","workspace_ready","backup_verified","access_verified"].entries())check("returning principal provision "+step,provision(s,"r3",ev(step,100+i,{workspace:"w3"})));
+ check("returning principal has independently verified access",fresh.state==="active"&&fresh.accessEnabled&&fresh.evidence.length===7);
+ const beforeCleanup=JSON.stringify(s);
+ check("retired cleanup cannot be retargeted to new workspace",!cloudCleanup(s,"r1",{...cleanup,workspace:"w3"}).ok);
+ check("retired cleanup cannot apply to fresh active record",!cloudCleanup(s,"r3",{...cleanup,workspace:"w3",generation:1}).ok);
+ check("retired cleanup stays eligible and cannot change fresh state",cloudCleanup(s,"r1",cleanup).ok&&JSON.stringify(s)===beforeCleanup&&JSON.stringify(s.records[0])===retired);
  return t;
 }
 
