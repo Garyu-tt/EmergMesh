@@ -462,3 +462,21 @@ test('placeholder diagnostics remain fail-closed with malformed gate containers'
  }
  assert.deepEqual(check(blank()),{consistent:true,allRowsReportedPass:false,errors:[]});
 });
+
+test('evidence reference history is local to each receipt, even after a conflict',()=>{
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ for(const ref of ['constructor','toString','valueOf','hasOwnProperty','isPrototypeOf','propertyIsEnumerable','toLocaleString']){
+  const a=make(),b=make();
+  b.session='run-2';
+  for(const row of Object.values(b.rows))for(const e of row.evidence)e.session=b.session;
+  a.rows.F.evidence[0].ref=ref;
+  a.sip={required:true,status:'PASS',evidence:[{...a.rows.F.evidence[0],observedAt:a.end}]};
+  b.rows.F.evidence[0].ref=ref;b.rows.F.evidence[0].observedAt=b.end;
+  b.sip={required:true,status:'PASS',evidence:[{...b.rows.F.evidence[0]}]};
+  assert.deepEqual(check(a),{consistent:false,allRowsReportedPass:false,errors:['SIP: conflicting observation time for evidence ref']},ref);
+  assert.deepEqual(check(b),pass,ref);
+  a.sip.evidence[0].observedAt=a.start;
+  assert.deepEqual(check(a),pass,ref);
+  assert.deepEqual(check(b),pass,ref);
+ }
+});
