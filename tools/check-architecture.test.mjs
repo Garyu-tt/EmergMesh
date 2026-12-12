@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -404,5 +404,24 @@ test('checks resolved literal CommonJS targets without loading modules',t=>{
   const result=f.run();
   if(allowed)assert.equal(result.status,0,result.stderr);
   else rejected(result,/Forbidden production dependencies/);
+ }
+});
+
+test('checks bare dot CommonJS directory entry points without executing them',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('sim/hidden.cjs','throw Error("must not execute");');
+ f.source('core/helper.cjs','throw Error("must not execute");');
+ for(const [spec,manifest,blockedMain,allowedMain] of [
+  ['.','core/package.json','../sim/hidden.cjs','helper.cjs'],
+  ['..','package.json','sim/hidden.cjs','core/helper.cjs']
+ ])for(const method of ['require','require.resolve'])for(const [main,blocked] of [[blockedMain,true],[allowedMain,false]]){
+  f.source(manifest,JSON.stringify({main}));
+  f.source('core/entry.cjs',`${method}(${JSON.stringify(spec)});`);
+  const resolution=spawnSync(process.execPath,['-e',`console.log(require.resolve(${JSON.stringify(spec)}))`],{cwd:join(f.root,'core'),encoding:'utf8',timeout:10000});
+  assert.ifError(resolution.error);assert.equal(resolution.status,0,resolution.stderr);
+  assert.equal(realpathSync.native(resolution.stdout.trim()),realpathSync.native(join(f.root,blocked?'sim/hidden.cjs':'core/helper.cjs')));
+  const result=f.run();
+  if(blocked)rejected(result,/Forbidden production dependencies/);
+  else assert.equal(result.status,0,result.stderr);
  }
 });
