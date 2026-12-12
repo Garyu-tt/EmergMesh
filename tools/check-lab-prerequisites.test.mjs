@@ -307,3 +307,26 @@ test('Git object-stage timeouts reject even correct output and clean scratch on 
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git scratch creation failures preserve other readiness checks and allow recovery on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-failure-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),missing=join(root,'missing'),file=join(root,'file'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);writeFileSync(file,'caller data');
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(log)},JSON.stringify(process.argv.slice(2))+'\\n');\nconsole.log('synthetic git version');\n`,{mode:0o700});
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ const run=fixture(t,process.versions.node);
+ for(const [path,reason] of [[missing,'ENOENT'],[file,'ENOTDIR']]){
+  writeFileSync(log,'');
+  const checks=report(run([],{...process.env,PATH:bin,TMPDIR:path}),1);
+  assert.deepEqual(checks.git,{ok:false,version:'synthetic git version',reason:'object-format-probe-'+reason});
+  assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line)),[['--version']]);
+  assert.equal(existsSync(missing),false);
+  assert.equal(readFileSync(file,'utf8'),'caller data');
+ }
+ const recovered=report(run([],{...process.env,TMPDIR:scratch}),0);
+ assert.equal(recovered.git.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
