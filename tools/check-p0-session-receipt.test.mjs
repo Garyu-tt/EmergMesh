@@ -527,3 +527,26 @@ test('first observation remains authoritative across three different gates in ca
   }
  }
 });
+
+
+test('mixed PASS and FAIL gates preserve canonical observation conflict order',()=>{
+ for(let a=0;a<rowNames.length-2;a++)for(let b=a+1;b<rowNames.length-1;b++)for(let c=b+1;c<rowNames.length;c++){
+  for(const reverse of [false,true])for(let mask=1;mask<7;mask++){
+   const [r]=receiptWithRow('SIP');
+   const names=[rowNames[a],rowNames[b],rowNames[c]];
+   const rows=names.map(name=>name==='SIP'?r.sip:r.rows[name]);
+   const first=reverse?r.end:r.start,other=reverse?r.start:r.end;
+   for(const [i,row] of rows.entries()){
+    row.status=mask&(1<<i)?'FAIL':'PASS';
+    row.evidence=[{...row.evidence[0],ref:'mixed-three-gates',observedAt:i===0?first:other}];
+   }
+   r.rows=Object.fromEntries(Object.entries(r.rows).reverse());
+   const diagnostic=name=>name+': conflicting observation time for evidence ref';
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic(names[1]),diagnostic(names[2])]});
+   rows[2].evidence[0].observedAt=first;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic(names[1])]});
+   rows[1].evidence[0].observedAt=first;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:false,errors:[]});
+  }
+ }
+});
