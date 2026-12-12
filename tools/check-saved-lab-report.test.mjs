@@ -175,3 +175,38 @@ test('CLI compares decoded JSON keys exactly without Unicode normalization',t=>{
   assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+
+test('CLI keeps escaped quote and backslash runs inside their JSON string tokens',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-escape-runs-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record());
+ for(let n=0;n<=8;n++){
+  const key='key'+'\\'.repeat(n)+'"}:[';
+  const encoded=JSON.stringify(key);
+  const alias='"'+Array.from(key,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')).join('')+'"';
+  assert.equal(JSON.parse(alias),key);
+  const message=JSON.stringify('fake {"key":1,"key":2} '+'\\'.repeat(n));
+  const cases=[
+   ['{'+encoded+':'+message+','+alias+':2}',false],
+   ['{'+encoded+':1,"nested":{'+alias+':2},'+alias+':3}',false],
+   ['{'+encoded+':'+message+',"nested":{'+alias+':2}}',true],
+   ['{'+encoded+':'+message+','+JSON.stringify(key+'x')+':2}',true],
+  ];
+  for(const [diagnostics,pass] of cases){
+   const source=base.slice(0,-1)+',"diagnostics":'+diagnostics+'}\n';
+   assert.doesNotThrow(()=>JSON.parse(source));
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);
+   assert.equal(result.signal,null);
+   assert.equal(result.status,pass?0:1,'escape run '+n+': '+result.stderr);
+   if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+   assert.deepEqual(readFileSync(file),Buffer.from(source));
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
