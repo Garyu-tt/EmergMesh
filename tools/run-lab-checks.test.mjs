@@ -223,17 +223,32 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
 
-test('CLI report fails when either R19 receipt suite fails',t=>{
- for(const failPath of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
-  const result=cliFixture(t,{fail:true,failPath})('--report');
-  assert.equal(result.status,1);
-  const report=parseSingleReport(result);
+test('both CLI modes fail closed for each candidate evidence suite and recover',t=>{
+ const paths=['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs'];
+ for(const failPath of paths){
+  const run=cliFixture(t,{fail:true,failPath});
+  const ordinary=run();
+  assert.equal(ordinary.status,1,failPath);
+  assert.match(ordinary.stdout,/Checking candidate evidence/);
+  assert.match(ordinary.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(ordinary.stdout+ordinary.stderr,/PASS: all/);
+  const structured=run('--report');
+  assert.equal(structured.status,1,failPath);
+  const report=parseSingleReport(structured);
   assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
   assert.equal(report.stages[6].name,'candidate evidence');
   assert.equal(report.stages[6].failureKind,'exit');
-  assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
-  assert.doesNotMatch(result.stderr,/PASS: all/);
+  assert.match(structured.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(structured.stderr,/PASS: all/);
  }
+ const retry=cliFixture(t);
+ const ordinary=retry();
+ assert.equal(ordinary.status,0);
+ assert.match(ordinary.stdout,/PASS: all 7 offline gates/);
+ const structured=retry('--report');
+ assert.equal(structured.status,0);
+ assert.deepEqual(parseSingleReport(structured).stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.match(structured.stderr,/PASS: all 7 offline gates/);
 });
 
 test('CLI report fails once when both R19 receipt suites fail',t=>{
