@@ -67,10 +67,10 @@ if(process.argv[2]==='race-child'){
    let result;
    if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
    else if(mode==='finish-owner')result=s.finishDelivery(event,identity,receipt);
-   else if(mode==='finish-event'){
+   else if(mode==='finish-event'||mode==='reserve-event'){
     const variants={valid:event,id:{...event,id:'other'},tenant:{...event,tenant:'t2'},kind:{...event,kind:'freeze'},revision:{...event,revision:2}};
     assert.ok(Object.hasOwn(variants,identity));
-    result=s.finishDelivery(variants[identity],'worker',receipt);
+    result=mode==='reserve-event'?s.reserveDelivery(variants[identity],'worker'):s.finishDelivery(variants[identity],'worker',receipt);
    }
    else if(mode==='claim')result=s.reserveDelivery(event,identity);
    else result=s.execute(actor,req(identity));
@@ -1275,6 +1275,25 @@ if(process.argv[2]==='race-child'){
    const restored=use(t,path);
    assert.equal(restored.pending().length,committed?0:1);
    assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
+   assert.deepEqual(restored.pending(),[]);
+  });
+ }
+ for(const field of ['id','tenant','kind','revision'])for(const identities of [['valid',field],[field,'valid'],[field,field]]){
+  test('independent reservation rejects stale event identity: '+identities.join('/'),async t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).ok,true);
+   const db=inspect(t,path),before=db.prepare('SELECT * FROM outbox').all();
+   const results=await race(path,'reserve-event',identities);
+   assert.deepEqual(results,identities.map(identity=>identity==='valid'
+    ?{ok:true,state:'reserved'}:{ok:false,reason:'rejected'}));
+   const claimed=identities.includes('valid');
+   assert.deepEqual(db.prepare('SELECT * FROM outbox').all(),before);
+   const claims=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all();
+   assert.deepEqual(claims.map(r=>[r.consumer,r.receipt_digest]),claimed?[['worker',null]]:[]);
+   const restored=use(t,path);
+   assert.equal(restored.pending().length,1);
+   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:claimed?'reconcile':'reserved'});
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
    assert.deepEqual(restored.pending(),[]);
   });
  }
