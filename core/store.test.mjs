@@ -539,6 +539,31 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('SELECT id FROM probe').get().id,1);
   }finally{db.close()}
  });
+ test('WAL timeout configuration failures cannot report acceptance',()=>{
+ for(const failAt of ['setup','restore']){
+  const dir=mkdtempSync(join(tmpdir(),'wal-config-'));
+  const db=new DatabaseSync(join(dir,'test.sqlite'));
+  try{
+   db.exec('PRAGMA busy_timeout=5000; CREATE TABLE probe(value); INSERT INTO probe VALUES (42)');
+   const error=Object.assign(Error('injected timeout configuration failure'),{code:'ERR_SQLITE_ERROR',errcode:10});
+   const calls=[];let handshakes=0;
+   const wrapped={exec(sql){
+    calls.push(sql);
+    if((failAt==='setup'&&calls.length===1)||(failAt==='restore'&&calls.length===2))throw error;
+    db.exec(sql);
+   },prepare(sql){handshakes++;return db.prepare(sql)}};
+   assert.throws(()=>requireWal(wrapped),e=>e===error);
+   assert.deepEqual(calls,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+   assert.equal(handshakes,failAt==='setup'?0:1);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,failAt==='setup'?'delete':'wal');
+   assert.equal(db.prepare('SELECT value FROM probe').get().value,42);
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+ }
+});
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
