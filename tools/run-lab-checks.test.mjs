@@ -306,3 +306,40 @@ test('every gate fails closed for each failure category and a subsequent run sta
   assert.deepEqual(reports[0].stages,expected);
  }
 });
+
+test('CLI classifies real POSIX child termination as signal and stops subsequent gates',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh signal '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,path==='tools/check-architecture.mjs'
+   ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.kill(process.pid,"SIGTERM");\n'
+   : 'console.log("UNEXPECTED_GATE");\n');
+ }
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ for(const args of [['--report'],[]]){
+  const result=spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/FAILED: architecture \(SIGTERM\)/);
+  assert.doesNotMatch(result.stdout+result.stderr,/UNEXPECTED_GATE|Checking architecture regressions|PASS: all/);
+  if(args.length){
+   assert.equal(result.stdout.trim().split(/\r?\n/).length,1);
+   const report=JSON.parse(result.stdout);
+   assert.equal(report.exitCode,1);
+   assert.equal(report.stages[0].failureKind,'signal');
+   assert.deepEqual(report.stages.map(s=>s.status),['fail',...Array(6).fill('not_run')]);
+   assert.ok(report.stages.slice(1).every(s=>!Object.hasOwn(s,'durationMs')));
+   assert.match(result.stderr,/fixture stdout/);
+  }else assert.match(result.stdout,/fixture stdout/);
+  assert.match(result.stderr,/fixture stderr/);
+ }
+});
