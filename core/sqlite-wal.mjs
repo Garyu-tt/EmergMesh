@@ -19,7 +19,7 @@ export function requireWal(db){
    try{
     const mode=db.prepare('PRAGMA journal_mode=WAL').get().journal_mode;
     if(mode!=='wal')throw Error('wal_required');
-    return;
+    break;
    }catch(e){
     if(e?.code!=='ERR_SQLITE_ERROR'||e.errcode!==5)throw e;
     lastBusy=e;
@@ -30,5 +30,10 @@ export function requireWal(db){
     if(performance.now()>=deadline)throw e;
    }
   }
- }finally{db.exec('PRAGMA busy_timeout='+busyTimeoutMs)}
+ }catch(error){
+  try{db.exec('PRAGMA busy_timeout='+busyTimeoutMs)}
+  catch(restoreError){throw new AggregateError([error,restoreError],'wal_negotiation_and_timeout_restore_failed',{cause:error})}
+  throw error;
+ }
+ db.exec('PRAGMA busy_timeout='+busyTimeoutMs);
 }
