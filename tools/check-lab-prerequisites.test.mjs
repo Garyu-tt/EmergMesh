@@ -334,3 +334,42 @@ test('dual-format preflight isolates Git version from caller configuration and c
  assert.deepEqual(unavailable.git,{ok:false,reason:'ENOENT'});
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('isolated Git version probe enforces combined output budget and timeout before object commands',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-version-budget-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls'),term=join(root,'term');
+ mkdirSync(bin);mkdirSync(scratch);
+ const realGit=spawnSync('which',['git'],{encoding:'utf8'}).stdout.trim();
+ assert.ok(realGit);
+ const run=fixture(t,process.versions.node);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ for(const [total,reason] of [[65536,null],[65537,'ENOBUFS'],[null,'ETIMEDOUT']]){
+  writeFileSync(log,'');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const args=process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)},args[0]+'\\n');
+if(args[0]==='--version'){
+ assert.equal(path.dirname(process.cwd()),${JSON.stringify(scratch)});
+ fs.writeFileSync(path.join(process.cwd(),'marker'),'temporary');
+ const version='git version synthetic\\n';
+ fs.writeSync(1,version);
+ if(${JSON.stringify(total)}===null){
+  process.on('SIGTERM',()=>fs.writeFileSync(${JSON.stringify(term)},''));
+  setTimeout(()=>{},8000);
+ }else fs.writeSync(2,'x'.repeat(${JSON.stringify(total)}-Buffer.byteLength(version)));
+}else{
+ const result=require('node:child_process').spawnSync(${JSON.stringify(realGit)},args,{stdio:'inherit'});
+ if(result.error)throw result.error;
+ process.exitCode=result.status??1;
+}
+`,{mode:0o700});
+  const checks=report(run([],{...process.env,PATH:bin,TMPDIR:scratch}),reason?1:0);
+  assert.deepEqual(checks.git,reason?{ok:false,reason}:{ok:true,version:'git version synthetic'});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),reason?['--version']:['--version','init','rev-parse','hash-object','cat-file','init','rev-parse','hash-object','cat-file']);
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(existsSync(term),false);
+ }
+});
