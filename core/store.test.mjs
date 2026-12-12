@@ -538,6 +538,31 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore()}
   }
  });
+ test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+   assert.throws(()=>requireWal(db),/wal_required/);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+  }finally{db.close()}
+ });
+ test('WAL negotiation propagates non-BUSY SQLite errors without retry',t=>{
+  const path=fixture(t),writer=new DatabaseSync(path);
+  try{
+   assert.equal(writer.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   writer.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(1)');
+  }finally{writer.close()}
+  const db=new DatabaseSync(path,{readOnly:true});
+  let attempts=0;
+  const observed={exec:sql=>db.exec(sql),prepare:sql=>{attempts++;return db.prepare(sql)}};
+  try{
+   assert.throws(()=>requireWal(observed),{code:'ERR_SQLITE_ERROR',errcode:8});
+   assert.equal(attempts,1);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(db.prepare('SELECT id FROM probe').get().id,1);
+  }finally{db.close()}
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
