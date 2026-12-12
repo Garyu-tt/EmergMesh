@@ -586,6 +586,30 @@ if(process.argv[2]==='race-child'){
    }finally{clock.mock.restore();db.close()}
   }
  });
+ test('WAL allows its first handshake strictly before the deadline',t=>{
+  for(const phase of ['before-setup','after-setup'])for(const elapsed of [4999,4999.75]){
+   const path=fixture(t),db=new DatabaseSync(path);
+   let now=0,reads=0,attempts=0;const timeouts=[];
+   const clock=t.mock.method(performance,'now',()=>{
+    if(++reads===2&&phase==='before-setup')now=elapsed;
+    return now;
+   });
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){timeouts.push(sql);db.exec(sql);
+     if(phase==='after-setup'&&sql!=='PRAGMA busy_timeout=5000')now=elapsed;
+    },prepare(sql){attempts++;return db.prepare(sql)}};
+    requireWal(wrapped);
+    assert.equal(attempts,1);
+    const expected=phase==='before-setup'?Math.floor(5000-elapsed):20;
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout='+expected,'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
