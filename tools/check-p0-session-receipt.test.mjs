@@ -649,3 +649,24 @@ test('observation tracking is fresh even when the session identifier is reused',
   assert.deepEqual(check(second),pass,name+': '+context);
  }
 });
+
+test('partial and rejected receipt outcomes cannot affect later checks of the same session',()=>{
+ const pass={consistent:true,allRowsReportedPass:true,errors:[]};
+ const partial={consistent:true,allRowsReportedPass:false,errors:[]};
+ for(const name of rowNames)for(const status of ['FAIL','NOT RUN']){
+  const [first,row]=receiptWithRow(name);
+  const [second,secondRow]=receiptWithRow(name);
+  row.evidence[0].observedAt=first.end;
+  row.status=status;
+  if(status==='NOT RUN')row.evidence=[];
+  secondRow.evidence[0].observedAt=second.start;
+  const bad=structuredClone(second);
+  const badRow=name==='SIP'?bad.sip:bad.rows[name];
+  badRow.evidence.push({...badRow.evidence[0],observedAt:bad.end});
+  assert.deepEqual(check(first),partial,name+': '+status);
+  assert.deepEqual(check(second),pass,name+': '+status);
+  assert.deepEqual(check(bad),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']});
+  assert.deepEqual(check(first),partial,name+': '+status);
+  assert.deepEqual(check(second),pass,name+': '+status);
+ }
+});
