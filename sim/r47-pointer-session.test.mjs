@@ -171,3 +171,39 @@ test('reacquisition after a snapshot fences delayed release and press events', (
     }
   }
 });
+
+test('mixed owner snapshot recovery and reacquisition preserves each independent capture', () => {
+  const values = [null, 'bar', 'guest'], bits = [1, 4, 2, 8, 16];
+  const e = (sequence, kind, fields) => ({token: 'active', pointerId: 7, sequence, kind, ...fields});
+  for (let code = 0; code < 243; code++) for (let mask = 0; mask < 32; mask++) {
+    const original = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let state = createPointerSession('active', 7);
+    for (const [button, owner] of original.entries()) if (owner !== null) {
+      state = advancePointerSession(state, e(button, 'down', {button, overBar: owner === 'bar'})).state;
+    }
+    const recovered = advancePointerSession(state, e(10, 'snapshot', {mask}));
+    const expected = original.map((owner, i) => mask & bits[i] ? owner : null);
+    assert.deepEqual(recovered.actions, original.flatMap((target, button) =>
+      target !== null && !(mask & bits[button]) ? [{button, target, event: 'up'}] : []));
+    assert.deepEqual(recovered.state.owners, expected);
+    let current = recovered.state;
+    for (const [button, owner] of original.entries()) if (owner !== null && expected[button] === null) {
+      const target = owner === 'bar' ? 'guest' : 'bar';
+      const next = advancePointerSession(current, e(11 + button, 'down', {button, overBar: target === 'bar'}));
+      assert.deepEqual(next.actions, [{button, target, event: 'down'}]);
+      expected[button] = target;
+      current = next.state;
+    }
+    assert.deepEqual(current.owners, expected);
+    for (const stale of [e(10, 'snapshot', {mask: 0}), ...bits.map((_, button) => e(button, 'up', {button, overBar: false}))]) {
+      const ignored = advancePointerSession(current, stale);
+      assert.equal(ignored.state, current);
+      assert.deepEqual(ignored.actions, []);
+    }
+    const closed = closePointerSession(current, 'active', 7);
+    assert.deepEqual(closed.actions, expected.flatMap((target, button) => target === null ? [] : [{button, target, event: 'up'}]));
+    assert.deepEqual(closed.state.owners, Array(5).fill(null));
+    assert.deepEqual(state.owners, original);
+    assert.deepEqual(current.owners, expected);
+  }
+});
