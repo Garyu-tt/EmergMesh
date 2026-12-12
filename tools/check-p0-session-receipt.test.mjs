@@ -718,3 +718,21 @@ test('structurally invalid rows do not seed or conflict with valid observation r
   }
  }
 });
+
+test('malformed evidence cannot establish a timestamp for a later valid reference',()=>{
+ for(const [i,first] of rowNames.entries())for(const second of rowNames.slice(i+1)){
+  for(const reverse of [false,true]){
+   const [r]=receiptWithRow('SIP');
+   const a=first==='SIP'?r.sip:r.rows[first],b=second==='SIP'?r.sip:r.rows[second];
+   const early=reverse?r.end:r.start,late=reverse?r.start:r.end;
+   a.evidence[0].observedAt=early;
+   b.evidence=[{...a.evidence[0],observedAt:late}];
+   a.evidence[0].extra=true;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[first+': invalid evidence fields']});
+   delete a.evidence[0].extra;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[second+': conflicting observation time for evidence ref']});
+   a.evidence[0].observedAt=late;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+});
