@@ -88,3 +88,6 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+// Include the real process-death recovery cases in the existing offline gate.
+import './delivery-crash-cases.mjs';
