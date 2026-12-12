@@ -459,3 +459,62 @@ fs.readSync=function(fd,buffer,offset,length,position){
   }
  }
 });
+
+
+test('exact-cap live receipts reject a late overflow byte without producer EOF',async()=>{
+ const {spawn}=await import('node:child_process');
+ for(const receiptStatus of [0,2]){
+  const receipt=make();
+  receipt.environment='e'.repeat(40);receipt.workspace='w'.repeat(40);receipt.session='s'.repeat(40);
+  receipt.sip={required:true,status:'PASS',evidence:[]};
+  if(receiptStatus===2)receipt.rows.G.status='FAIL';
+  const rows=[...Object.values(receipt.rows),receipt.sip];
+  for(const [g,row] of rows.entries())row.evidence=Array.from({length:32},(_,i)=>({
+   ref:`r${g}-${i}`,candidate:receipt.candidate,environment:receipt.environment,
+   workspace:receipt.workspace,session:receipt.session,observedAt:receipt.start
+  }));
+  let remaining=65536-Buffer.byteLength(JSON.stringify(receipt));
+  assert.ok(remaining>=0);
+  for(const row of rows.flatMap(row=>row.evidence)){
+   const extra=Math.min(remaining,128-row.ref.length);
+   row.ref+='_'.repeat(extra);remaining-=extra;
+  }
+  assert.equal(remaining,0);
+  const input=Buffer.from(JSON.stringify(receipt));
+  assert.equal(input.length,65536);
+  for(const overflow of [false,true]){
+   const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;let total=0,notified=false;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ if(total===65536&&!notified){notified=true;process.send('eof-probe');}
+ const n=read.call(this,fd,buffer,offset,length,position);total+=n;return n;
+};syncBuiltinESMExports();`;
+   const child=spawn(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{stdio:['pipe','pipe','pipe','ipc']});
+   let stdout='',stderr='',probe=false,timer;
+   child.stdout.setEncoding('utf8').on('data',chunk=>stdout+=chunk);
+   child.stderr.setEncoding('utf8').on('data',chunk=>stderr+=chunk);
+   try{
+    const closed=new Promise((resolve,reject)=>{
+     child.once('error',reject);child.stdin.once('error',reject);
+     child.once('message',message=>{
+      if(message!=='eof-probe'||stdout){reject(Error('unexpected output before EOF'));return;}
+      probe=true;
+      // Keep the pipe open after the overflow byte; the reader must not wait for EOF.
+      if(overflow)child.stdin.write(' ');else child.stdin.end();
+     });
+     child.once('close',(code,signal)=>resolve({code,signal}));
+     timer=setTimeout(()=>reject(Error('exact-cap reader did not complete EOF handshake')),5000);
+    });
+    child.stdin.write(input);
+    assert.deepEqual(await closed,{code:overflow?1:receiptStatus,signal:null});
+    assert.equal(probe,true);assert.equal(stderr,'');
+    assert.equal(stdout,JSON.stringify({consistent:!overflow,allRowsReportedPass:!overflow&&receiptStatus===0,
+     errors:overflow?['unreadable, invalid UTF-8 or oversized receipt']:[]})+'\n');
+   }finally{
+    clearTimeout(timer);child.stdin.destroy();
+    if(child.exitCode===null&&child.signalCode===null)child.kill();
+   }
+  }
+ }
+});
