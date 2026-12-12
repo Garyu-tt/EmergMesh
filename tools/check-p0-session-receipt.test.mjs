@@ -694,3 +694,27 @@ test('interleaved observation conflicts retain an independent first time for eac
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('structurally invalid rows do not seed or conflict with valid observation refs',()=>{
+ for(const invalidName of rowNames)for(const validName of rowNames){
+  if(invalidName===validName)continue;
+  for(const malformed of ['too many evidence items','extra row field'])for(const status of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const row=name=>name==='SIP'?r.sip:r.rows[name];
+   const invalid=row(invalidName),valid=row(validName);
+   const item={...valid.evidence[0],ref:'shared-with-invalid-row'};
+   valid.status=status;
+   valid.evidence=[{...item,observedAt:r.start}];
+   invalid.evidence=[{...item,observedAt:r.end}];
+   if(malformed==='too many evidence items')
+    invalid.evidence=Array.from({length:33},()=>({...invalid.evidence[0]}));
+   else invalid.unexpected=true;
+   const diagnostic=invalidName==='SIP'&&malformed==='extra row field'
+    ?'SIP: missing explicit scope decision':invalidName+': invalid row';
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic]});
+   delete invalid.unexpected;
+   invalid.evidence=[{...item,observedAt:r.start}];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
