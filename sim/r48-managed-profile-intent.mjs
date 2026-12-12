@@ -14,7 +14,14 @@ export function evaluateProfileChange(policyJson, snapshotJson, requestJson) {
   const denied = reason => Object.freeze({status:'denied',reason});
   if (![policyJson,snapshotJson,requestJson].every(v => typeof v === 'string')) return denied('invalid');
   let p,s,r;
-  try { p=JSON.parse(policyJson); s=JSON.parse(snapshotJson); r=JSON.parse(requestJson); }
+  // All numeric fields in this v1 contract are canonical unsigned integers.
+  // Node 22 exposes the original token, before IEEE-754 rounding.
+  const parse = json => JSON.parse(json, (_key,v,context) => {
+    if (typeof v === 'number' && !/^(?:0|[1-9][0-9]*)$/.test(context?.source ?? ''))
+      throw Error('noncanonical numeric token');
+    return v;
+  });
+  try { p=parse(policyJson); s=parse(snapshotJson); r=parse(requestJson); }
   catch { return denied('invalid'); }
   if (!record(p,['version',...keys,'revision','grants','locked','languages','voiceProfiles']) ||
       !record(s,['version',...keys,'revision','settings']) ||
