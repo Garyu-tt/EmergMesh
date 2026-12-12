@@ -125,6 +125,10 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   ['sha1','hash-mismatch','sha1-hash-mismatch'],['sha256','hash-mismatch','sha256-hash-mismatch'],
   ['sha1','read','sha1-read-exit-8'],['sha256','read','sha256-read-exit-8'],
   ['sha1','read-mismatch','sha1-read-mismatch'],['sha256','read-mismatch','sha256-read-mismatch'],
+  ['sha1','hash-exit-with-output','sha1-hash-exit-7'],
+  ['sha1','read-exit-with-output','sha1-read-exit-8'],
+  ['sha256','hash-exit-with-output','sha256-hash-exit-7'],
+  ['sha256','read-exit-with-output','sha256-read-exit-8'],
   [null,null,null]
  ]){
   const log=join(root,'calls');writeFileSync(log,'');
@@ -154,12 +158,18 @@ test('preflight requires both Git object formats and cleans isolated probes on L
       assert.equal(fs.readFileSync(0,'utf8'),'emergmesh-offline-preflight\\n');
       fs.appendFileSync(${JSON.stringify(log)},format+'-hash\\n');
       if(format===failed&&mode==='hash')process.exitCode=7;
-      else console.log(format===failed&&mode==='hash-mismatch'?'0'.repeat(expected.length):expected);
+      else {
+       console.log(format===failed&&mode==='hash-mismatch'?'0'.repeat(expected.length):expected);
+       if(format===failed&&mode==='hash-exit-with-output')process.exitCode=7;
+      }
      }else if(args[0]==='cat-file'){
       assert.deepEqual(args,['cat-file','blob',expected]);
       fs.appendFileSync(${JSON.stringify(log)},format+'-read\\n');
       if(format===failed&&mode==='read')process.exitCode=8;
-      else console.log(format===failed&&mode==='read-mismatch'?'wrong':'emergmesh-offline-preflight');
+      else {
+       console.log(format===failed&&mode==='read-mismatch'?'wrong':'emergmesh-offline-preflight');
+       if(format===failed&&mode==='read-exit-with-output')process.exitCode=8;
+      }
      }else{
      assert.deepEqual(args,['rev-parse','--show-object-format']);
      fs.appendFileSync(${JSON.stringify(log)},format+'-format\\n');
