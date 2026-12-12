@@ -207,3 +207,42 @@ test('mixed owner snapshot recovery and reacquisition preserves each independent
     assert.deepEqual(current.owners, expected);
   }
 });
+
+test('accepted no-op pointer events still fence earlier captured transitions', () => {
+  const values = [null, 'bar', 'guest'];
+  const e = (sequence, kind, fields) => ({token: 'active', pointerId: 7, sequence, kind, ...fields});
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let initial = createPointerSession('active', 7);
+    for (const [button, owner] of owners.entries()) if (owner !== null) {
+      initial = advancePointerSession(initial, e(button, 'down', {button, overBar: owner === 'bar'})).state;
+    }
+    const noops = [e(10, 'snapshot', {mask: 31}), ...owners.map((owner, button) =>
+      e(10, owner === null ? 'up' : 'down', {button, overBar: owner !== 'bar'}))];
+    for (const noop of noops) {
+      const accepted = advancePointerSession(initial, noop);
+      assert.deepEqual(accepted.actions, []);
+      assert.deepEqual(accepted.state.owners, owners);
+      assert.equal(accepted.state.lastSequence, 10);
+      assert.equal(accepted.state.closed, false);
+      for (const [button, owner] of owners.entries()) {
+        const fields = {button, overBar: owner !== 'bar'};
+        const kind = owner === null ? 'down' : 'up';
+        for (const sequence of [9, 10]) {
+          const ignored = advancePointerSession(accepted.state, e(sequence, kind, fields));
+          assert.equal(ignored.state, accepted.state);
+          assert.deepEqual(ignored.actions, []);
+        }
+        const fresh = advancePointerSession(accepted.state, e(11, kind, fields));
+        const target = owner === null ? 'bar' : owner;
+        assert.deepEqual(fresh.actions, [{button, target, event: kind}]);
+        const expected = owners.slice();
+        expected[button] = owner === null ? target : null;
+        assert.deepEqual(fresh.state.owners, expected);
+        assert.equal(fresh.state.lastSequence, 11);
+      }
+      assert.deepEqual(accepted.state.owners, owners);
+    }
+    assert.deepEqual(initial.owners, owners);
+  }
+});
