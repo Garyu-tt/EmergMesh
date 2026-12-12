@@ -488,3 +488,24 @@ test('late conflicting observation at full receipt capacity is not hidden by the
   assert.deepEqual(check(),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('Gregorian century leap-day evidence is checked independently in every gate',()=>{
+ for(const [year,leap] of [[1900,false],[2000,true],[2100,false],[2400,true]]){
+  for(const name of rowNames)for(const status of ['PASS','FAIL']){
+   const r=make();
+   r.start=`${year}-02-28T23:59:59.999Z`;
+   r.end=`${year}-03-01T00:00:00.001Z`;
+   r.sip={required:true,status:'PASS',evidence:[{...r.rows.M.evidence[0],ref:'synthetic-SIP'}]};
+   for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=r.start;
+   const row=name==='SIP'?r.sip:r.rows[name];
+   row.status=status;
+   const expected={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+   assert.deepEqual(check(r),expected);
+   // February 29 normalizes to March 1 in non-leap centuries; it is still invalid.
+   row.evidence[0].observedAt=`${year}-02-29T00:00:00.000Z`;
+   assert.deepEqual(check(r),leap?expected:{consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']},`${year} ${name} ${status}`);
+   row.evidence[0].observedAt=r.end;
+   assert.deepEqual(check(r),expected);
+  }
+ }
+});
