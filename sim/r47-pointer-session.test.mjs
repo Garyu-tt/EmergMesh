@@ -537,3 +537,34 @@ test('pointer events require own primitive fields, not inherited values or coerc
   assert.equal(retry.state.closed,true);
   assert.equal(retry.state.lastSequence,2);
 });
+
+test('pointer dispatch ignores fields outside the selected transition schema', () => {
+  const stamp = {token:'active', pointerId:7, sequence:10};
+  let reads = 0;
+  const poison = () => { reads++; throw Error('unneeded field read'); };
+  const proto = new Proxy(Object.create(null), {get:poison, has:poison, ownKeys:poison,
+    getOwnPropertyDescriptor:poison, getPrototypeOf:poison});
+  for (let code=0; code<243; code++) {
+    let state = createPointerSession('active',7);
+    for (let button=0; button<5; button++) {
+      const owner = Math.floor(code/3**button)%3;
+      if (owner) state = advancePointerSession(state,{...stamp,sequence:button,kind:'down',button,overBar:owner===1}).state;
+    }
+    const events = [
+      [{...stamp,kind:'snapshot',mask:0}, ['button','overBar']],
+      [{...stamp,kind:'down',button:2,overBar:true}, ['mask']],
+      [{...stamp,kind:'up',button:1,overBar:false}, ['mask']],
+      [{...stamp,kind:'cancel-all',button:null,overBar:false}, ['mask']],
+    ];
+    for (const [record,unused] of events) {
+      const event = Object.assign(Object.create(proto),record);
+      for (const key of [...unused,'metadata',Symbol('metadata')])
+        Object.defineProperty(event,key,{enumerable:true,get:poison});
+      const expected = advancePointerSession(state,record);
+      const actual = advancePointerSession(state,event);
+      assert.deepEqual(actual,expected);
+      assert.equal(actual.state.lastSequence,10);
+    }
+  }
+  assert.equal(reads,0);
+});
