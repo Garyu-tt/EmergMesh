@@ -420,6 +420,9 @@ test('live receipt status includes bytes arriving after the first complete JSON 
  for(const [receiptStatus,tail,status,errors] of [
   [0,'',0,[]],[2,'',2,[]],[0,'{}',1,malformed],[2,'{}',1,malformed],
   [0,'\n',1,noncompact],[2,'\n',1,noncompact],
+  [0,65535,1,noncompact],[2,65535,1,noncompact],
+  [0,65536,1,noncompact],[2,65536,1,noncompact],
+  [0,65537,1,transport],[2,65537,1,transport],
   [0,Buffer.from([0xc0,0xaf]),1,transport],[2,Buffer.from([0xc0,0xaf]),1,transport],
   [0,Buffer.from([0xe2,0x82]),1,transport],[2,Buffer.from([0xe2,0x82]),1,transport],
  ]){
@@ -444,7 +447,13 @@ fs.readSync=function(fd,buffer,offset,length,position){
     child.once('error',reject);child.stdin.once('error',reject);
     child.once('message',message=>{
      if(message!=='eof-probe'||stdout){reject(Error('unexpected output before EOF'));return;}
-     probe=true;child.stdin.end(tail);
+     probe=true;
+     if(typeof tail==='number'){
+      const padding=Buffer.alloc(tail-input.length,0x20);
+      // The overflow byte must terminate the reader even without EOF.
+      if(tail===65537)child.stdin.write(padding);
+      else child.stdin.end(padding);
+     }else child.stdin.end(tail);
     });
     child.once('close',(code,signal)=>resolve({code,signal}));
     timer=setTimeout(()=>reject(Error('reader did not complete EOF handshake')),5000);
