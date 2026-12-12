@@ -504,3 +504,26 @@ test('conflicting observations never replace the first timestamp for the same re
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('first observation remains authoritative across three different gates in canonical gate order',()=>{
+ for(let a=0;a<rowNames.length-2;a++)for(let b=a+1;b<rowNames.length-1;b++)for(let c=b+1;c<rowNames.length;c++){
+  for(const reverse of [false,true])for(const status of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const names=[rowNames[a],rowNames[b],rowNames[c]];
+   const rows=names.map(name=>name==='SIP'?r.sip:r.rows[name]);
+   const first=reverse?r.end:r.start,other=reverse?r.start:r.end;
+   for(const [i,row] of rows.entries()){
+    row.status=status;
+    row.evidence=[{...row.evidence[0],ref:'shared-across-three',observedAt:i===0?first:other}];
+   }
+   // JSON key insertion order must not change the canonical gate traversal.
+   r.rows=Object.fromEntries(Object.entries(r.rows).reverse());
+   const diagnostic=name=>name+': conflicting observation time for evidence ref';
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic(names[1]),diagnostic(names[2])]});
+   rows[2].evidence[0].observedAt=first;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic(names[1])]});
+   rows[1].evidence[0].observedAt=first;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
