@@ -402,7 +402,13 @@ test('oversized live stdin is refused without waiting for producer EOF',async()=
 
 test('live receipt status includes bytes arriving after the first complete JSON value',async()=>{
  const {spawn}=await import('node:child_process');
- for(const [receiptStatus,tail,status] of [[0,'',0],[2,'',2],[0,'{}',1],[2,'{}',1]]){
+ for(const receiptStatus of [0,2])for(const [tail,status,errors] of [
+  ['',receiptStatus,[]],
+  ['{}',1,['invalid or excessively nested JSON']],
+  ['\n',1,['receipt must be compact JSON.stringify output']],
+  [Buffer.from([0xc0,0xaf]),1,['unreadable, invalid UTF-8 or oversized receipt']],
+  [Buffer.from([0xe2,0x82]),1,['unreadable, invalid UTF-8 or oversized receipt']]
+ ]){
   const receipt=make();
   if(receiptStatus===2)receipt.rows.G={status:'FAIL',evidence:[]};
   const input=Buffer.from(JSON.stringify(receipt));
@@ -432,13 +438,7 @@ fs.readSync=function(fd,buffer,offset,length,position){
    child.stdin.write(input);
    assert.deepEqual(await closed,{code:status,signal:null});
    assert.equal(probe,true);assert.equal(stderr,'');
-   if(tail){
-    const report=JSON.parse(stdout);
-    assert.equal(report.consistent,false);assert.equal(report.allRowsReportedPass,false);
-    assert.ok(report.errors.length>0);
-   }else{
-    assert.equal(stdout,JSON.stringify({consistent:true,allRowsReportedPass:status===0,errors:[]})+'\n');
-   }
+   assert.equal(stdout,JSON.stringify({consistent:status!==1,allRowsReportedPass:status===0,errors})+'\n');
   }finally{
    clearTimeout(timer);child.stdin.destroy();
    if(child.exitCode===null&&child.signalCode===null)child.kill();
