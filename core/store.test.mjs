@@ -1255,6 +1255,25 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(restored.pending(),[]);
   });
  }
+ for(const consumers of [['other','worker','worker'],['worker','other','worker'],['worker','worker','other']]){
+  test('three independent receipt completions commit once and fence outsiders: '+consumers.join('/'),async t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const results=await race(path,'finish-owner',consumers);
+   assert.deepEqual(results[consumers.indexOf('other')],{ok:false,reason:'rejected'});
+   const ownerResults=results.filter((_,i)=>consumers[i]==='worker');
+   assert.equal(ownerResults.filter(r=>r.ok===true&&r.replayed===false).length,1);
+   assert.equal(ownerResults.filter(r=>r.ok===true&&r.replayed===true).length,1);
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+   assert.deepEqual(db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all().map(r=>[r.consumer,r.receipt_digest]),[['worker',receipt]]);
+   const restored=use(t,path);
+   assert.deepEqual(restored.pending(),[]);
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(restored.finishDelivery(event,'other',receipt),{ok:false,reason:'rejected'});
+  });
+ }
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
   assert.equal(s.execute(actor,req()).ok,true);
