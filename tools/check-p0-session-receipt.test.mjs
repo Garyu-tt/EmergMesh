@@ -738,3 +738,25 @@ test('invalid status values cannot seed shared observation timestamps',()=>{
   }
  }
 });
+
+test('malformed evidence fields never seed or conflict with valid observation refs',()=>{
+ for(const invalidName of rowNames)for(const validName of rowNames){
+  if(invalidName===validName)continue;
+  for(const malformed of ['extra','missing','proto'])for(const status of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const row=name=>name==='SIP'?r.sip:r.rows[name];
+   const invalid=row(invalidName),valid=row(validName);
+   const item={...valid.evidence[0],ref:'invalid-evidence-shared'};
+   const bad={...item,observedAt:r.end};
+   if(malformed==='extra')bad.extra=true;
+   else if(malformed==='missing')delete bad.candidate;
+   else Object.defineProperty(bad,'__proto__',{value:'unexpected',enumerable:true});
+   invalid.evidence=[bad];
+   valid.status=status;
+   valid.evidence=[{...item,observedAt:r.start}];
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[invalidName+': invalid evidence fields']});
+   invalid.evidence=[{...item,observedAt:r.start}];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
