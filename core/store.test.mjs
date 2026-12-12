@@ -121,6 +121,46 @@ if(process.argv[2]==='race-child'){
    }finally{close.mock.restore();setup.mock.restore()}
   }
  });
+ test('foreign file refusal rolls back before close and preserves the original database',t=>{
+  const path=fixture(t);
+  const seed=new DatabaseSync(path);
+  try{
+   seed.exec("PRAGMA application_id=1234; PRAGMA user_version=7; CREATE TABLE sentinel(value TEXT); INSERT INTO sentinel VALUES('untouched')");
+  }finally{seed.close()}
+  const originalClose=DatabaseSync.prototype.close;
+  for(const closeFails of [false,true]){
+   let closes=0,rolledBack=false;
+   const closeError=Error('injected close failure after rollback');
+   const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+    closes++;
+    try{
+     // A second BEGIN on the same handle fails if openSchema left a transaction active.
+     this.exec('BEGIN IMMEDIATE');this.exec('ROLLBACK');rolledBack=true;
+    }finally{originalClose.call(this)}
+    if(closeFails)throw closeError;
+   });
+   try{
+    assert.throws(()=>new ControlStore(path,handlers),error=>{
+     if(!closeFails)return error.message==='foreign_database';
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.cause.message,'foreign_database');
+     assert.equal(error.errors[0],error.cause);
+     assert.equal(error.errors[1],closeError);
+     assert.equal(error.errors.length,2);
+     return true;
+    });
+    assert.equal(closes,1);assert.equal(rolledBack,true);
+   }finally{close.mock.restore()}
+   const reopened=new DatabaseSync(path);
+   try{
+    reopened.exec('BEGIN IMMEDIATE');
+    assert.deepEqual(meta(reopened),[1234,7]);
+    assert.equal(reopened.prepare('SELECT value FROM sentinel').get().value,'untouched');
+    assert.deepEqual(reopened.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(row=>row.name),['sentinel']);
+    reopened.exec('ROLLBACK');
+   }finally{reopened.close()}
+  }
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
