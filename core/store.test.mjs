@@ -996,6 +996,37 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL preserves falsy thrown negotiation values with or without restoration failure',()=>{
+  for(const primary of [undefined,null,false,0,-0,NaN,''])for(const restoreFails of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const restore=Error('injected restoration failure');
+   let restored=0,attempts=0,caught=false;
+   try{
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){
+      restored++;
+      if(restoreFails)throw restore;
+     }
+     db.exec(sql);
+    },prepare(){attempts++;throw primary}};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     if(restoreFails){
+      assert.ok(error instanceof AggregateError);
+      assert.ok(Object.hasOwn(error,'cause'));
+      assert.ok(Object.is(error.cause,primary));
+      assert.equal(error.errors.length,2);
+      assert.ok(Object.is(error.errors[0],primary));
+      assert.equal(error.errors[1],restore);
+     }else assert.ok(Object.is(error,primary));
+    }
+    assert.ok(caught);
+    assert.equal(restored,1);
+    assert.equal(attempts,1);
+    if(!restoreFails)assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
