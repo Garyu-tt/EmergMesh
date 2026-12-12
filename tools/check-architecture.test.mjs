@@ -325,3 +325,35 @@ test('literal dependencies check existing canonical targets outside scanned root
  const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
  assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
 });
+
+test('canonical and lexical dependency restrictions remain independent',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-alias-policy-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const dir of ['core','tools','aliases'])mkdirSync(join(root,dir));
+ const checker=join(root,'tools','check-architecture.mjs'),entry=join(root,'core','entry.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ const helper=join(root,'core','helper.mjs');
+ writeFileSync(helper,'export const ok=true;');
+ symlinkSync(join(root,'core'),join(root,'TeStS'),process.platform==='win32'?'junction':'dir');
+ const check=(spec,allowed)=>{
+  writeFileSync(entry,`import {ok} from '${spec}'; if(!ok)throw Error('fixture');`);
+  const actual=spawnSync(process.execPath,[entry],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);assert.equal(result.status,allowed?0:1,spec+'\n'+result.stdout+result.stderr);
+  if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+ };
+ check('./helper.mjs',true);
+ check('../TeStS/helper.mjs',false);
+ check(pathToFileURL(join(root,'TeStS','helper.mjs')).href+'#fixture',false);
+ // Windows file symlinks can require extra privileges; the junction checks above run there.
+ if(process.platform!=='win32'){
+  for(const [name,allowed] of [['helper.mjs',true],['hidden.TeSt.mjs',false],['hidden.spec.mjs',false]]){
+   const target=join(root,'core',name),alias=join(root,'aliases',name.replaceAll('.','-')+'.mjs');
+   writeFileSync(target,'export const ok=true;');
+   symlinkSync(target,alias,'file');
+   check('../aliases/'+name.replaceAll('.','-')+'.mjs',allowed);
+   check(pathToFileURL(alias).href+'?v=1',allowed);
+  }
+ }
+});
