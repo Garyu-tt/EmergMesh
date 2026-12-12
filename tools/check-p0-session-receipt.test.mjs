@@ -603,3 +603,23 @@ test('repeated observation conflicts within one gate retain the first time and d
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('full gate evidence arrays retain first observation through interleaved conflicts',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const [r,row]=receiptWithRow(name);
+  const first=reverse?r.end:r.start,other=reverse?r.start:r.end;
+  row.status=status;
+  const original={...row.evidence[0],observedAt:first};
+  row.evidence=Array.from({length:32},(_,i)=>({...original,ref:'interleaved-'+i}));
+  row.evidence[0]={...original};
+  row.evidence[1]={...original,observedAt:other};
+  row.evidence[30]={...original};
+  row.evidence[31]={...original,observedAt:other};
+  const conflict=name+': conflicting observation time for evidence ref';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[conflict,conflict]});
+  row.evidence[31].observedAt=first;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[conflict]});
+  row.evidence[1].observedAt=first;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
