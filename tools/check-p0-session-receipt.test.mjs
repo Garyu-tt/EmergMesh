@@ -432,3 +432,29 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('semantically equivalent escaped receipt tokens must still use canonical JSON text',()=>{
+ for(const required of [false,true]){
+  const r=make();
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0]}]};
+  const json=JSON.stringify(r);
+  const good={consistent:true,allRowsReportedPass:true,errors:[]};
+  assert.deepEqual(checkSessionReceipt(json),good);
+  // All fixture strings are ASCII, nonempty and need no JSON escaping.
+  // Change one character at a time, including keys at each nesting level.
+  for(const token of json.matchAll(/"([A-Za-z0-9._: -]+)"/g)){
+   for(const offset of new Set([0,token[1].length-1])){
+    const at=token.index+1+offset;
+    const escape='\\u'+json.charCodeAt(at).toString(16).padStart(4,'0');
+    const alternative=json.slice(0,at)+escape+json.slice(at+1);
+    assert.notEqual(alternative,json);
+    assert.deepEqual(JSON.parse(alternative),r);
+    assert.deepEqual(checkSessionReceipt(alternative),{
+     consistent:false,allRowsReportedPass:false,
+     errors:['receipt must be compact JSON.stringify output']
+    },`${required}: ${token[1]} at ${offset}`);
+   }
+  }
+  assert.deepEqual(checkSessionReceipt(json),good);
+ }
+});
