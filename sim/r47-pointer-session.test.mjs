@@ -374,3 +374,25 @@ test('pointer identifier validation precedes stale and closed filtering', () => 
   assert.deepEqual(advancePointerSession(held, stamp(7, 3)).actions,
     [{button: 0, target: 'bar', event: 'up'}]);
 });
+
+test('invalid sequence stamps cannot be hidden by foreign or closed state', () => {
+  const bad = [undefined, null, true, '3', 3n, {}, -1, 0.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1];
+  const initial = createPointerSession('active', 7);
+  const held = advancePointerSession(initial, {token: 'active', pointerId: 7, sequence: 2,
+    kind: 'down', button: 0, overBar: true}).state;
+  const closed = closePointerSession(held, 'active', 7).state;
+  for (const state of [initial, held, closed]) {
+    for (const token of ['active', 'foreign']) for (const pointerId of [7, 8]) {
+      for (const sequence of bad) {
+        assert.throws(() => advancePointerSession(state, {token, pointerId, sequence,
+          kind: 'snapshot', mask: 0}), /invalid pointer event stamp/);
+      }
+    }
+  }
+  assert.equal(held.lastSequence, 2);
+  assert.deepEqual(held.owners, ['bar', null, null, null, null]);
+  const end = advancePointerSession(held, {token: 'active', pointerId: 7,
+    sequence: Number.MAX_SAFE_INTEGER, kind: 'snapshot', mask: 0});
+  assert.deepEqual(end.actions, [{button: 0, target: 'bar', event: 'up'}]);
+  assert.equal(end.state.lastSequence, Number.MAX_SAFE_INTEGER);
+});
