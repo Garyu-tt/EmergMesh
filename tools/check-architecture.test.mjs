@@ -285,3 +285,27 @@ test('module resolution retains literal gap, parentheses and template policy',t=
   }
  }
 });
+
+
+test('checks literal absolute CommonJS paths as well as ESM URLs',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-absolute-cjs-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ mkdirSync(join(root,'tools'));mkdirSync(join(root,'core'));
+ const script=join(root,'tools/check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),script);
+ const entry=join(root,'core/store.cjs');
+ for(const marker of ['#','?']){
+  const dir=join(root,'core','literal'+marker+'suffix');
+  mkdirSync(join(dir,'tests'),{recursive:true});
+  const blocked=join(dir,'tests/model.cjs'),allowed=join(dir,'model.cjs');
+  for(const file of [blocked,allowed])writeFileSync(file,'module.exports=42;');
+  for(const method of ['require','require.resolve'])for(const target of [blocked,allowed]){
+   writeFileSync(entry,`if (!${method}(${JSON.stringify(target)})) process.exit(7);`);
+   const actual=spawnSync(process.execPath,[entry],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   const result=spawnSync(process.execPath,[script],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);assert.equal(result.status,target===blocked?1:0,result.stderr+result.stdout);
+   if(target===blocked)assert.match(result.stderr,/Forbidden production dependencies/);
+  }
+ }
+});
