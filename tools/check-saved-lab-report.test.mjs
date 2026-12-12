@@ -117,3 +117,36 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+
+test('CLI scopes duplicate keys to objects even inside additive diagnostic arrays',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-nested-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record());
+ const diagnosticCases=[
+  ['[{"key":1},{"key":2}]',true],
+  ['{"key":1,"child":{"key":2}}',true],
+  [JSON.stringify({message:'{"key":1,"key":2}',key:'a\\"}:['}),true],
+  ['[{"key":1,"key":1}]',false],
+  ['[{"key":1,"k\\u0065y":2}]',false],
+  ['{"key":1,"child":[{"key":2,"key":3}]}',false],
+  ['[{"child":{"key":1,"key":2}},{"key":3}]',false],
+  ['[{"key":1},{"key":2,"key":3}]',false],
+ ];
+ for(const [diagnostics,pass] of diagnosticCases){
+  const source=base.slice(0,-1)+',"diagnostics":'+diagnostics+'}\n';
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/duplicate report key/);
+  }
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
