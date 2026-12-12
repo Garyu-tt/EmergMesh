@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {checkReport} from './check-saved-lab-report.mjs';
 import {runAcceptance} from './run-lab-checks.mjs';
+import './check-saved-lab-report-unicode.test.mjs';
 
 const pin='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
 const cli=fileURLToPath(new URL('./check-saved-lab-report.mjs',import.meta.url));
