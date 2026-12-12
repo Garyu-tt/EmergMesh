@@ -241,22 +241,26 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
 
-test('CLI report refuses a failing candidate evidence test after six successful gates',t=>{
- const run=cliFixture(t,{failAt:'tools/check-saved-lab-report.test.mjs'});
- const result=run('--report');
- assert.equal(result.status,1);
- const report=parseSingleReport(result);
- assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
- assert.equal(report.stages[6].timeoutMs,120_000);
- assert.equal(report.stages[6].failureKind,'exit');
- assert.match(result.stderr,/check-saved-lab-report\.test\.mjs/);
- assert.match(result.stderr,/fixture stdout/);
- assert.match(result.stderr,/fixture stderr/);
- assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
- assert.doesNotMatch(result.stderr,/PASS: all/);
- const ordinary=run();
- assert.equal(ordinary.status,1);
- assert.match(ordinary.stdout,/Checking candidate evidence/);
- assert.match(ordinary.stderr,/FAILED: candidate evidence \(exit 1\)/);
- assert.doesNotMatch(ordinary.stdout,/PASS: all/);
-});
+for(const failAt of ['tools/export-offline-candidate.test.mjs',
+ 'tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs',
+ 'tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs']){
+ test(`CLI refuses failure of ${failAt} after six successful gates`,t=>{
+  const run=cliFixture(t,{failAt});
+  const result=run('--report');
+  assert.equal(result.status,1);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].timeoutMs,120_000);
+  assert.equal(report.stages[6].failureKind,'exit');
+  assert.ok(result.stderr.includes(failAt));
+  assert.match(result.stderr,/fixture stdout/);
+  assert.match(result.stderr,/fixture stderr/);
+  assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  const ordinary=run();
+  assert.equal(ordinary.status,1);
+  assert.match(ordinary.stdout,/Checking candidate evidence/);
+  assert.match(ordinary.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(ordinary.stdout,/PASS: all/);
+ });
+}
