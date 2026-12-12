@@ -396,3 +396,53 @@ test('closing a gateway during identity verification prevents a late write even 
  assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('gateway rejects foreign-realm, null-prototype and class records without durable effects',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ const {runInNewContext}=await import('node:vm');
+ class RecordShape {}
+ const variants=record=>[
+  Object.assign(Object.create(null),record),
+  Object.assign(new RecordShape(),record),
+  runInNewContext('JSON.parse(text)',{text:JSON.stringify(record)})
+ ];
+ const T='workspace.thaw';
+ const principal=who('red','a',[G,F,T]);
+ const thaw={...freeze('a','thaw-prototype',8),kind:T};
+ const list={version:1,kind:'workspace.list'};
+ const requests=[get(),list,freeze(),thaw];
+ grants.set(ctxA,principal);
+ for(const request of requests){
+  for(const bad of variants(request))
+   assert.deepEqual(await api.handle(ctxA,bad),invalid);
+ }
+ // Reject the whole principal, or any foreign-shaped grant, rather than
+ // silently ignoring it and authorizing via another valid grant.
+ const badPrincipals=variants(principal);
+ for(let i=0;i<principal.grants.length;i++){
+  for(const bad of variants(principal.grants[i])){
+   const copy=[...principal.grants];copy[i]=bad;
+   badPrincipals.push({...principal,grants:copy});
+  }
+ }
+ for(const bad of badPrincipals){
+  grants.set(ctxA,bad);
+  for(const request of requests)
+   assert.deepEqual(await api.handle(ctxA,request),denial);
+ }
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(outboxKinds(),[]);
+ grants.set(ctxA,principal);
+ const active={workspaceId:'a',epoch:7,active:true};
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[active]});
+ assert.deepEqual(await api.handle(ctxA,freeze()),
+  {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ const restoredState={workspaceId:'a',epoch:9,active:true};
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:restoredState});
+ close(api);const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,thaw),{ok:true,replayed:true,workspace:restoredState});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:restoredState});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+});
