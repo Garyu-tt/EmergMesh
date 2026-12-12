@@ -3,6 +3,7 @@ import {resolve,relative,dirname,sep,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
+const canonicalRoot=realpathSync.native(root);
 const production=['core','domain','adapters','api','ui'];
 // Reserve these names regardless of case for portable Windows/Linux checks.
 const forbidden=new Set(['sim','lab','fixtures','tests','legacy']);
@@ -46,7 +47,7 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   // Existing literal targets can traverse aliases outside the scanned roots.
   // Check canonical paths too; missing targets retain the lexical policy.
   for(const target of [...targets]){
-   try{targets.push(relative(root,realpathSync.native(resolve(root,target))))}catch(error){
+   try{targets.push(relative(canonicalRoot,realpathSync.native(resolve(root,target))))}catch(error){
     if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')throw error;
    }
   }
