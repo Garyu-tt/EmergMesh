@@ -107,9 +107,8 @@ if(process.argv[2]==='race-child'){
   const originalExec=DatabaseSync.prototype.exec,originalPrepare=DatabaseSync.prototype.prepare,originalClose=DatabaseSync.prototype.close;
   const events=[];
   const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
-   const result=originalExec.call(this,sql);
    if(sql==='COMMIT'||sql==='ROLLBACK')events.push(sql);
-   return result;
+   return originalExec.call(this,sql);
   });
   const prepare=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
    if(sql==='PRAGMA journal_mode=WAL'){events.push('wal');throw primary}
@@ -127,7 +126,9 @@ if(process.argv[2]==='race-child'){
     if(!closeFails)return error===primary;
     assert.ok(error instanceof AggregateError);
     assert.equal(error.cause,primary);
-    assert.deepEqual(error.errors,[primary,closeError]);
+    assert.equal(error.errors.length,2);
+    assert.equal(error.errors[0],primary);
+    assert.equal(error.errors[1],closeError);
     return true;
    });
    assert.deepEqual(events,['COMMIT','wal','close']);
