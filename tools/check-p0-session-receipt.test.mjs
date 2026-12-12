@@ -603,3 +603,21 @@ test('repeated observation conflicts within one gate retain the first time and d
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
  }
 });
+
+test('observation references are scoped to a single receipt, including after refusal',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const [a,ar]=receiptWithRow(name),[b,br]=receiptWithRow(name);
+  const first=reverse?a.end:a.start,second=reverse?a.start:a.end;
+  ar.status=br.status=status;
+  ar.evidence=[{...ar.evidence[0],ref:'receipt-local',observedAt:first}];
+  br.evidence=[{...br.evidence[0],ref:'receipt-local',observedAt:second}];
+  const ok={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+  assert.deepEqual(check(a),ok);
+  assert.deepEqual(check(b),ok);
+  br.evidence.push({...br.evidence[0],observedAt:first});
+  assert.deepEqual(check(b),{consistent:false,allRowsReportedPass:false,errors:[name+': conflicting observation time for evidence ref']});
+  assert.deepEqual(check(a),ok);
+  br.evidence.pop();
+  assert.deepEqual(check(b),ok);
+ }
+});
