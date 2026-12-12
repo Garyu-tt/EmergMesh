@@ -260,3 +260,27 @@ test('CLI report refuses a failing candidate evidence test after six successful 
  assert.match(ordinary.stderr,/FAILED: candidate evidence \(exit 1\)/);
  assert.doesNotMatch(ordinary.stdout,/PASS: all/);
 });
+
+test('each remaining candidate evidence suite can veto both CLI modes',t=>{
+ for(const failAt of ['tools/export-offline-candidate.test.mjs',
+  'tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs',
+  'tools/check-lab-prerequisites.test.mjs']){
+  const run=cliFixture(t,{failAt});
+  const result=run('--report');
+  assert.equal(result.status,1,failAt);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].timeoutMs,120_000);
+  assert.equal(report.stages[6].failureKind,'exit');
+  assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  const ordinary=run();
+  assert.equal(ordinary.status,1,failAt);
+  assert.match(ordinary.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(ordinary.stdout,/PASS: all/);
+ }
+ const clean=cliFixture(t)('--report');
+ assert.equal(clean.status,0);
+ assert.deepEqual(parseSingleReport(clean).stages.map(s=>s.status),Array(7).fill('pass'));
+});
