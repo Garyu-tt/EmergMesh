@@ -96,6 +96,52 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ for(const walFails of [false,true])for(const closeFails of [false,true])test('WAL timeout restoration failure closes store (WAL failure '+walFails+', close failure '+closeFails+')',t=>{
+  const path=fixture(t);
+  const primary=Object.assign(Error('injected WAL IOERR'),{code:'ERR_SQLITE_ERROR',errcode:10});
+  const restoreError=Error('injected timeout restoration failure'),closeError=Error('injected close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalPrepare=DatabaseSync.prototype.prepare,originalClose=DatabaseSync.prototype.close;
+  const events=[];
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='COMMIT'||sql==='ROLLBACK')events.push(sql);
+   if(sql==='PRAGMA busy_timeout=5000'){events.push('restore');throw restoreError}
+   return originalExec.call(this,sql);
+  });
+  const prepare=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+   if(sql==='PRAGMA journal_mode=WAL'){events.push('wal');if(walFails)throw primary}
+   return originalPrepare.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   events.push('close');originalClose.call(this);if(closeFails)throw closeError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),error=>{
+    let walError=error;
+    if(closeFails){
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.errors.length,2);
+     assert.equal(error.errors[1],closeError);
+     walError=error.errors[0];assert.equal(error.cause,walError);
+    }
+    if(walFails){
+     assert.ok(walError instanceof AggregateError);
+     assert.equal(walError.cause,primary);
+     assert.deepEqual(walError.errors,[primary,restoreError]);
+    }else assert.equal(walError,restoreError);
+    return true;
+   });
+   assert.deepEqual(events,['COMMIT','wal','restore','close']);
+  }finally{close.mock.restore();prepare.mock.restore();exec.mock.restore()}
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(db),[0x454d4347,2]);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,walFails?'delete':'wal');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   assert.deepEqual(JSON.parse(db.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+  }finally{db.close()}
+  const recovered=new ControlStore(path,{...handlers,initial:undefined});
+  try{assert.deepEqual(recovered.snapshot(),{revision:0,state:handlers.initial})}finally{recovered.close()}
+ });
  for(const preexisting of [false,true])for(const closeFails of [false,true])test('WAL refusal preserves committed schema (legacy '+preexisting+', close failure '+closeFails+')',t=>{
   const path=fixture(t);
   if(preexisting){
