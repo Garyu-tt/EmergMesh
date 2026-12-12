@@ -140,3 +140,34 @@ test('queued cancellation rejects malformed fresh payloads without consuming the
     assert.deepEqual(local.actions, []);
   }
 });
+
+test('reacquisition after a snapshot fences delayed release and press events', () => {
+  const bits = [1, 4, 2, 8, 16];
+  for (let i = 0; i < 5; i++) for (const firstBar of [false, true]) {
+    for (let mask = 0; mask < 32; mask++) {
+      if (mask & bits[i]) continue;
+      const first = firstBar ? 'bar' : 'guest';
+      const second = firstBar ? 'guest' : 'bar';
+      const e = (sequence, kind, fields) => ({token: 'active', pointerId: 7, sequence, kind, ...fields});
+      let state = createPointerSession('active', 7);
+      state = advancePointerSession(state, e(1, 'down', {button: i, overBar: firstBar})).state;
+      const recovered = advancePointerSession(state, e(3, 'snapshot', {mask}));
+      assert.deepEqual(recovered.actions, [{button: i, target: first, event: 'up'}]);
+      assert.deepEqual(recovered.state.owners, Array(5).fill(null));
+      const reacquired = advancePointerSession(recovered.state, e(4, 'down', {button: i, overBar: !firstBar}));
+      assert.deepEqual(reacquired.actions, [{button: i, target: second, event: 'down'}]);
+      for (const delayed of [e(2, 'up', {button: i, overBar: firstBar}), e(3, 'snapshot', {mask}), e(1, 'down', {button: (i+1)%5, overBar: firstBar})]) {
+        const ignored = advancePointerSession(reacquired.state, delayed);
+        assert.equal(ignored.state, reacquired.state);
+        assert.deepEqual(ignored.actions, []);
+      }
+      assert.equal(reacquired.state.lastSequence, 4);
+      const released = advancePointerSession(reacquired.state, e(5, 'up', {button: i, overBar: firstBar}));
+      assert.deepEqual(released.actions, [{button: i, target: second, event: 'up'}]);
+      assert.deepEqual(released.state.owners, Array(5).fill(null));
+      assert.deepEqual(closePointerSession(released.state, 'active', 7).actions, []);
+      assert.equal(state.owners[i], first);
+      assert.equal(reacquired.state.owners[i], second);
+    }
+  }
+});
