@@ -405,3 +405,31 @@ test('malformed sequence stamps are refused before lifecycle and ownership filte
   assert.deepEqual(closePointerSession(exhausted, 'active', 7).actions,
     [{button: 1, target: 'guest', event: 'up'}]);
 });
+
+test('returned delivery actions cannot mutate the pointer session or earlier results', () => {
+  const values = [null, 'bar', 'guest'];
+  for (let code = 0; code < 243; code++) {
+    const owners = Array.from({length: 5}, (_, i) => values[Math.floor(code / 3**i) % 3]);
+    let current = createPointerSession('active', 7);
+    for (const [button, owner] of owners.entries()) if (owner !== null) {
+      current = advancePointerSession(current, event('active', 7, button, 'down',
+        {button, overBar: owner === 'bar'})).state;
+    }
+    const expected = owners.flatMap((target, button) =>
+      target === null ? [] : [{button, target, event: 'up'}]);
+    const snapshotResult = advancePointerSession(current, snapshot('active', 7, 5, 0));
+    const closeResult = closePointerSession(current, 'active', 7);
+    assert.deepEqual(snapshotResult.actions, expected);
+    assert.deepEqual(closeResult.actions, expected);
+    assert.ok(Object.isFrozen(snapshotResult.state) && Object.isFrozen(snapshotResult.state.owners));
+    assert.ok(Object.isFrozen(closeResult.state) && Object.isFrozen(closeResult.state.owners));
+    assert.notEqual(snapshotResult.actions, closeResult.actions);
+    for (const action of snapshotResult.actions) action.target = 'changed-by-consumer';
+    snapshotResult.actions.length = 0;
+    assert.deepEqual(closeResult.actions, expected);
+    assert.deepEqual(current.owners, owners);
+    assert.deepEqual(snapshotResult.state.owners, Array(5).fill(null));
+    assert.deepEqual(closeResult.state.owners, Array(5).fill(null));
+    assert.deepEqual(closePointerSession(current, 'active', 7).actions, expected);
+  }
+});
