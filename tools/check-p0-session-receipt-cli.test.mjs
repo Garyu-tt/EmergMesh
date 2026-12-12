@@ -459,3 +459,30 @@ fs.readSync=function(fd,buffer,offset,length,position){
   }
  }
 });
+
+test('CLI distinguishes mixed gate observation conflicts from consistent incomplete receipts',()=>{
+ const labels=['F','T','M','G','Recovery','SIP'];
+ const secret='PRIVATE-SYNTHETIC-SHARED-REF';
+ for(let a=0;a<labels.length-1;a++)for(let b=a+1;b<labels.length;b++)for(const reverse of [false,true]){
+  const r=make();
+  r.sip={required:true,status:'PASS',evidence:[{...r.rows.F.evidence[0],ref:'synthetic-SIP'}]};
+  const rows=[...Object.values(r.rows),r.sip];
+  rows[b].status='FAIL';
+  const first=reverse?r.end:r.start,other=reverse?r.start:r.end;
+  rows[a].evidence[0].ref=rows[b].evidence[0].ref=secret;
+  rows[a].evidence[0].observedAt=first;
+  rows[b].evidence[0].observedAt=other;
+  r.rows=Object.fromEntries(Object.entries(r.rows).reverse());
+  const check=(status,errors)=>{
+   const p=run(JSON.stringify(r));
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);
+   assert.equal(p.stderr,'');assert.ok(!p.stdout.includes(secret));
+   assert.equal(p.stdout,JSON.stringify({consistent:status!==1,allRowsReportedPass:status===0,errors})+'\n');
+  };
+  check(1,[labels[b]+': conflicting observation time for evidence ref']);
+  rows[b].evidence[0].observedAt=first;
+  check(2,[]);
+  rows[b].status='PASS';
+  check(0,[]);
+ }
+});
