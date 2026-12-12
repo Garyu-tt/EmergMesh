@@ -536,6 +536,35 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL retries only errors with both exact SQLite BUSY fields',t=>{
+  for(const fields of [{code:'OTHER',errcode:5},{errcode:5},
+   {code:'ERR_SQLITE_ERROR',errcode:'5'},{code:'ERR_SQLITE_ERROR'},
+   {code:'ERR_SQLITE_ERROR',errcode:6}])for(const afterBusy of [false,true])for(const phase of ['prepare','get']){
+   const db=new DatabaseSync(':memory:');
+   const failure=Object.assign(Error('not an exact SQLite BUSY'),fields);
+   const busy=Object.assign(Error('real BUSY shape'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0,gets=0,waits=0;const timeouts=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    waits++;assert.ok(waits<=Number(afterBusy),'unexpected retry');now+=ms;return 'timed-out';
+   });
+   try{
+    const wrapped={exec(sql){timeouts.push(sql);db.exec(sql)},prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     const error=++attempts===1&&afterBusy?busy:failure;
+     if(phase==='prepare')throw error;
+     return {get(){gets++;throw error}};
+    }};
+    assert.throws(()=>requireWal(wrapped),e=>e===failure);
+    assert.equal(attempts,1+Number(afterBusy));
+    assert.equal(gets,phase==='get'?attempts:0);
+    assert.equal(waits,Number(afterBusy));
+    assert.deepEqual(timeouts,[...Array(attempts).fill('PRAGMA busy_timeout=20'),'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
