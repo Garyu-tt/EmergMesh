@@ -195,6 +195,45 @@ if(process.argv[2]==='race-child'){
   }finally{db.close()}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ for(const closeFails of [false,true])test('failed schema BEGIN does not roll back an unowned transaction (close failure '+closeFails+')',t=>{
+  const path=fixture(t);
+  const holder=new DatabaseSync(path);
+  holder.exec('BEGIN IMMEDIATE');
+  const closeError=Error('injected close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let primary;
+  const events=[];
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){
+    events.push('begin');
+    try{return originalExec.call(this,sql)}catch(error){primary=error;throw error}
+   }
+   if(sql==='ROLLBACK')events.push('rollback');
+   const result=originalExec.call(this,sql);
+   // Real competing writer, but no five-second busy wait in this test.
+   if(sql.startsWith('PRAGMA busy_timeout='))originalExec.call(this,'PRAGMA busy_timeout=0');
+   return result;
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   events.push('close');originalClose.call(this);if(closeFails)throw closeError;
+  });
+  try{
+   try{
+    assert.throws(()=>new ControlStore(path,handlers),error=>{
+     assert.equal(primary?.errcode,5);
+     if(!closeFails)return error===primary;
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.cause,primary);
+     assert.deepEqual(error.errors,[primary,closeError]);
+     return true;
+    });
+    assert.deepEqual(events,['begin','close']);
+   }finally{close.mock.restore();exec.mock.restore()}
+   assert.deepEqual(meta(holder),[0,0]);
+   assert.equal(holder.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{try{holder.exec('ROLLBACK')}finally{holder.close()}}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
