@@ -119,3 +119,17 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('rejects CommonJS extensionless test and spec dependencies',t=>{
+ const f=fixture(t);f.dir('core');
+ for(const name of ['helper.test','helper.spec','helper.TEST','helper.SpEc','helper.testing','helper.spectator']){
+  f.source('core/'+name+'.js','module.exports=42;');
+  f.source('core/store.cjs',`require('./${name}');`);
+  // Node's CommonJS resolver really adds .js for these paths.
+  const actual=spawnSync(process.execPath,[join(f.root,'core','store.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  const result=f.run();
+  if(/\.(test|spec)$/i.test(name))rejected(result,/Forbidden production dependencies/);
+  else assert.equal(result.status,0,result.stderr);
+ }
+});
