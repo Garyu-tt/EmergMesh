@@ -129,6 +129,14 @@ test('preflight requires both Git object formats and cleans isolated probes on L
   ['sha1','read-exit-with-output','sha1-read-exit-8'],
   ['sha256','hash-exit-with-output','sha256-hash-exit-7'],
   ['sha256','read-exit-with-output','sha256-read-exit-8'],
+  ['sha1','hash-signal','sha1-hash-signal-SIGTERM'],
+  ['sha1','hash-overflow','sha1-hash-ENOBUFS'],
+  ['sha1','read-signal','sha1-read-signal-SIGTERM'],
+  ['sha1','read-overflow','sha1-read-ENOBUFS'],
+  ['sha256','hash-signal','sha256-hash-signal-SIGTERM'],
+  ['sha256','hash-overflow','sha256-hash-ENOBUFS'],
+  ['sha256','read-signal','sha256-read-signal-SIGTERM'],
+  ['sha256','read-overflow','sha256-read-ENOBUFS'],
   [null,null,null]
  ]){
   const log=join(root,'calls');writeFileSync(log,'');
@@ -161,6 +169,8 @@ test('preflight requires both Git object formats and cleans isolated probes on L
       else {
        console.log(format===failed&&mode==='hash-mismatch'?'0'.repeat(expected.length):expected);
        if(format===failed&&mode==='hash-exit-with-output')process.exitCode=7;
+       if(format===failed&&mode==='hash-signal')process.kill(process.pid,'SIGTERM');
+       if(format===failed&&mode==='hash-overflow')process.stderr.write('x'.repeat(131072));
       }
      }else if(args[0]==='cat-file'){
       assert.deepEqual(args,['cat-file','blob',expected]);
@@ -169,6 +179,8 @@ test('preflight requires both Git object formats and cleans isolated probes on L
       else {
        console.log(format===failed&&mode==='read-mismatch'?'wrong':'emergmesh-offline-preflight');
        if(format===failed&&mode==='read-exit-with-output')process.exitCode=8;
+       if(format===failed&&mode==='read-signal')process.kill(process.pid,'SIGTERM');
+       if(format===failed&&mode==='read-overflow')process.stderr.write('x'.repeat(131072));
       }
      }else{
      assert.deepEqual(args,['rev-parse','--show-object-format']);
