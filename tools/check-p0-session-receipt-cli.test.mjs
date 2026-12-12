@@ -389,3 +389,27 @@ test('oversized live stdin is refused without waiting for producer EOF',async()=
   }
  }
 });
+
+test('unexpected arguments are refused without reading an open stdin',async()=>{
+ const {spawn}=await import('node:child_process');
+ for(const args of [['unexpected.json'],['--help'],['one','two']]){
+  const child=spawn(process.execPath,[cli,...args],{stdio:['pipe','pipe','pipe']});
+  let stdout='',stderr='',timer;
+  child.stdout.setEncoding('utf8').on('data',chunk=>stdout+=chunk);
+  child.stderr.setEncoding('utf8').on('data',chunk=>stderr+=chunk);
+  try{
+   const closed=new Promise((resolve,reject)=>{
+    child.once('error',reject);
+    child.once('close',(status,signal)=>resolve({status,signal}));
+    timer=setTimeout(()=>reject(new Error('usage error waited for stdin')),5000);
+   });
+   // Keep the producer open and empty: usage rejection must not depend on EOF.
+   assert.deepEqual(await closed,{status:64,signal:null});
+   assert.equal(stdout,'');
+   assert.equal(stderr,'Usage: node tools/check-p0-session-receipt-cli.mjs < receipt.json\n');
+  }finally{
+   clearTimeout(timer);child.stdin.destroy();
+   if(child.exitCode===null&&child.signalCode===null)child.kill();
+  }
+ }
+});
