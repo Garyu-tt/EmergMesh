@@ -126,6 +126,16 @@ test('CLI scopes duplicate keys to objects even inside additive diagnostic array
  writeFileSync(side,'0\n');
  const base=JSON.stringify(record());
  const diagnosticCases=[
+  [String.raw`{"😀":1,"\ud83d\ude00":2}`,false],
+  [String.raw`{"a\\b":1,"a\u005cb":2}`,false],
+  [String.raw`{"a\"b":1,"a\u0022b":2}`,false],
+  [String.raw`{"é":1,"e\u0301":2}`,true],
+  [String.raw`{"text":"} { \"note\": 2", "note":1}`,true],
+  [String.raw`{"\u0000":1,"\u0000":2}`,false],
+  [String.raw`{"\ud800":1,"\uD800":2}`,false],
+  [String.raw`{"__proto__":1,"\u005f_proto__":2}`,false],
+  [String.raw`{"":1,"":2}`,false],
+  [String.raw`{"\u0000":1,"":2,"\ud800":3,"\udc00":4,"__proto__":5,"constructor":6}`,true],
   ['[{"key":1},{"key":2}]',true],
   ['{"key":1,"child":{"key":2}}',true],
   [JSON.stringify({message:'{"key":1,"key":2}',key:'a\\"}:['}),true],
