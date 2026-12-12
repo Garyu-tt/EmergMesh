@@ -240,7 +240,13 @@ test('all dual-format Git object stages bound both output streams on Linux',{ski
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch};
  const stages=['sha1','sha256'].flatMap(format=>['init','format','hash','read'].map(stage=>format+'-'+stage));
- for(const [target,stream] of [...stages.flatMap(stage=>['stdout','stderr'].map(stream=>[stage,stream])),[null,null]]){
+ // spawnSync on pinned Node counts stdout and stderr together.
+ const outputBytes=stage=>{
+  const [format,command]=stage.split('-');
+  return ({init:0,format:format.length+1,hash:format==='sha1'?41:65,read:Buffer.byteLength('emergmesh-offline-preflight\n')})[command];
+ };
+ for(const [target,stream,size] of [...stages.flatMap(stage=>[['stdout',131072],['stderr',131072],['stderr',65536-outputBytes(stage)],['stderr',65537-outputBytes(stage)]].map(([stream,size])=>[stage,stream,size])),[null,null,0]]){
+  const overflow=target!==null&&size+outputBytes(target)>65536;
   writeFileSync(log,'');
   put('git',`
    const fs=require('node:fs'),path=require('node:path');
@@ -256,13 +262,13 @@ test('all dual-format Git object stages bound both output streams on Linux',{ski
      fs.readFileSync(0);
      console.log(({sha1:'3916f684e86f74f3afae1cb356db6fa61a6f31a6',sha256:'79a4a6a127e49fcd831b26fa62a1b8d6239ad766753fc2869b7c2cc39f8731a7'})[format]);
     }else if(args[0]==='cat-file')console.log('emergmesh-offline-preflight');
-    if(stage===${JSON.stringify(target)})fs.writeSync(${stream==='stderr'?2:1},'x'.repeat(131072));
+    if(stage===${JSON.stringify(target)})fs.writeSync(${stream==='stderr'?2:1},'x'.repeat(${size}));
    }
   `);
-  const checks=report(run([],env),target?1:0);
-  assert.deepEqual(checks.git,target?{ok:false,version:'synthetic git version',reason:target+'-ENOBUFS'}:{ok:true,version:'synthetic git version'});
+  const checks=report(run([],env),overflow?1:0);
+  assert.deepEqual(checks.git,overflow?{ok:false,version:'synthetic git version',reason:target+'-ENOBUFS'}:{ok:true,version:'synthetic git version'});
   assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);assert.equal(checks.node.ok,true);
-  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),target?stages.slice(0,stages.indexOf(target)+1):stages);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),overflow?stages.slice(0,stages.indexOf(target)+1):stages);
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
