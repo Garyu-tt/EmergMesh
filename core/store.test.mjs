@@ -462,12 +462,17 @@ if(process.argv[2]==='race-child'){
   const reopened=use(t,path);
   assert.deepEqual(reopened.snapshot(),snapshot);
   assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.snapshot(),snapshot);
   assert.deepEqual(reopened.pending(),[event]);
   assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(reopened.snapshot(),snapshot);
   const db=inspect(t,path);
+  assert.deepEqual(db.prepare('SELECT id,tenant,actor,kind,revision FROM operations').all().map(row=>({...row})),[{...event,actor:'admin'}]);
+  assert.deepEqual(db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox').all().map(row=>({...row})),[{...event,delivered:1}]);
+  assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
