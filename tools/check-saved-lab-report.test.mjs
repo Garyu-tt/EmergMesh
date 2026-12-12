@@ -150,3 +150,35 @@ test('CLI scopes duplicate keys to objects even inside additive diagnostic array
   assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+test('CLI refuses ill-formed UTF-8 embedded in otherwise valid diagnostic strings',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ const prefix=Buffer.from(JSON.stringify(record()).slice(0,-1)+',"diagnostics":{"note":"');
+ const suffix=Buffer.from('"}}\n');
+ const cases=[
+  [[0xef,0xbf,0xbd],true], // actual replacement character is valid UTF-8
+  [[0xf0,0x9f,0x98,0x80],true],
+  [[0x80],false], // isolated continuation
+  [[0xc0,0xaf],false], // overlong encoding
+  [[0xed,0xa0,0x80],false], // surrogate
+  [[0xf4,0x90,0x80,0x80],false], // beyond U+10FFFF
+  [[0xe2,0x82],false], // incomplete sequence
+ ];
+ for(const [bytes,pass] of cases){
+  const source=Buffer.concat([prefix,Buffer.from(bytes),suffix]);
+  assert.doesNotThrow(()=>JSON.parse(source.toString('utf8')),'lossy decode would hide the defect');
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/not accepted:.*utf-8/i);
+  }
+  assert.deepEqual(readFileSync(file),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
