@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -353,6 +353,32 @@ test('real dual-format Git preflight resolves relative scratch before changing c
   assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
   assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
   assert.equal(readFileSync(caller,'utf8'),'[unterminated\n');
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
+
+test('Git preflight retains caller-relative PATH lookup after changing cwd',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-relative-path-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin space'),scratch=join(root,'scratch'),tools=join(root,'tools');
+ mkdirSync(bin);mkdirSync(scratch);mkdirSync(tools);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ for(const command of ['git','tar']){
+  const found=spawnSync('sh',['-c','command -v '+command],{encoding:'utf8'});
+  assert.equal(found.status,0);const executable=found.stdout.trim();assert.ok(executable.startsWith('/'));
+  symlinkSync(executable,join(bin,command));
+ }
+ const nested=join(root,'nested');mkdirSync(nested);mkdirSync(join(nested,'child'));symlinkSync(join(nested,'child'),join(root,'link'));symlinkSync(bin,join(nested,'other bin'));
+ for(const path of ['bin space','./bin space',bin,'link/../other bin','']){
+  const cwd=path===''?bin:root;
+  const result=spawnSync(process.execPath,[script],{cwd,env:{...process.env,PATH:path,TMPDIR:scratch},encoding:'utf8',timeout:30_000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  const checks=JSON.parse(result.stdout).checks;
+  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+  assert.equal(checks.tar.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
