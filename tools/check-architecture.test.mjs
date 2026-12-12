@@ -158,3 +158,17 @@ test('literal absolute CommonJS paths survive failed URL decoding',t=>{
   }
  }
 });
+
+test('rejects special filesystem entries without opening them',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);f.dir('core/nested');f.source('core/store.mjs');
+ f.source('core/nested/ordinary.txt','not source');
+ const ordinary=f.run();assert.equal(ordinary.status,0,ordinary.stderr);
+ for(const name of ['module.mjs','module.test.mjs','notes.txt']){
+  const path=join(f.root,'core','nested',name);
+  const fifo=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:5000});
+  assert.ifError(fifo.error);assert.equal(fifo.status,0,fifo.stderr);
+  rejected(f.run(),/non-regular entry in production tree/);
+  rmSync(path);
+  assert.equal(f.run().status,0);
+ }
+});
