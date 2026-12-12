@@ -1334,9 +1334,24 @@ if(process.argv[2]==='race-child'){
  }
  const receiptRows=db=>['control_state','operations','outbox','delivery_receipts']
   .map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
- const completedRows=(before,digest)=>[before[0],before[1],
-  before[2].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{delivered:1}):r),
-  before[3].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{receipt_digest:digest}):r)];
+ const completedRows=(before,digest,target=event)=>[before[0],before[1],
+  before[2].map(r=>r.id===target.id?Object.assign(Object.create(null),r,{delivered:1}):r),
+  before[3].map(r=>r.id===target.id?Object.assign(Object.create(null),r,{receipt_digest:digest}):r)];
+ // The unrelated reservation must remain usable by its actual owner after
+ // the competing completion, not merely remain present in the database.
+ function finishOtherAndReopen(t,path,store,db,before,firstDigest){
+  const secondDigest=firstDigest===receipt?'b'.repeat(64):receipt;
+  assert.deepEqual(store.finishDelivery(otherEvent,'worker',secondDigest),{ok:false,reason:'rejected'});
+  assert.deepEqual(receiptRows(db),before);
+  assert.deepEqual(store.finishDelivery(otherEvent,'other-worker',secondDigest),{ok:true,replayed:false});
+  const expected=completedRows(before,secondDigest,otherEvent);
+  assert.deepEqual(receiptRows(db),expected);
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',firstDigest),{ok:true,replayed:true});
+  assert.deepEqual(reopened.finishDelivery(otherEvent,'other-worker',secondDigest),{ok:true,replayed:true});
+  assert.deepEqual(receiptRows(db),expected);
+ }
  for(const secondDigest of [receipt,'b'.repeat(64)]){
   const identical=secondDigest===receipt;
   test('independent receipt completions '+(identical?'replay the same digest':'reject a conflicting digest'),async t=>{
@@ -1357,6 +1372,7 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(restored.pending().map(r=>r.id),[otherEvent.id]);
    assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
    assert.deepEqual(receiptRows(db),expected);
+   finishOtherAndReopen(t,path,restored,db,expected,digests[winner]);
   });
  }
  for(const digests of [[receipt,'c'.repeat(64)],['c'.repeat(64),receipt],['c'.repeat(64),'c'.repeat(64)]]){
@@ -1378,6 +1394,7 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
    assert.deepEqual(restored.pending().map(r=>r.id),[otherEvent.id]);
    assert.deepEqual(receiptRows(db),completed);
+   finishOtherAndReopen(t,path,restored,db,completed,receipt);
   });
  }
  test('independent processes acquire only one durable delivery claim',async t=>{
