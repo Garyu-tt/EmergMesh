@@ -718,3 +718,24 @@ test('structurally invalid rows do not seed or conflict with valid observation r
   }
  }
 });
+
+test('structurally invalid evidence records cannot seed or conflict with valid observations',()=>{
+ for(const invalidName of rowNames)for(const validName of rowNames){
+  if(invalidName===validName)continue;
+  for(const malformed of ['extra field','missing candidate'])for(const status of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const row=name=>name==='SIP'?r.sip:r.rows[name];
+   const invalid=row(invalidName),valid=row(validName);
+   const item={...valid.evidence[0],ref:'shared-with-invalid-evidence'};
+   valid.status=status;
+   valid.evidence=[{...item,observedAt:r.start}];
+   const bad={...item,observedAt:r.end};
+   if(malformed==='extra field')bad.unexpected=true;
+   else delete bad.candidate;
+   invalid.evidence=[bad];
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[invalidName+': invalid evidence fields']});
+   invalid.evidence=[{...item,observedAt:r.start}];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
