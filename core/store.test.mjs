@@ -64,7 +64,10 @@ if(process.argv[2]==='race-child'){
  process.once('message',message=>{
   try{
    assert.equal(message,'go');
-   const result=mode==='claim'?s.reserveDelivery(event,identity):s.execute(actor,req(identity));
+   let result;
+   if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
+   else if(mode==='claim')result=s.reserveDelivery(event,identity);
+   else result=s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
   }finally{s.close();process.disconnect()}
  });
@@ -1214,6 +1217,24 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending().length,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
+ for(const secondDigest of [receipt,'b'.repeat(64)]){
+  const identical=secondDigest===receipt;
+  test('independent receipt completions '+(identical?'replay the same digest':'reject a conflicting digest'),async t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const digests=[receipt,secondDigest];
+   const results=await race(path,'finish',digests);
+   const winner=results.findIndex(r=>r.ok&&r.replayed===false);
+   assert.notEqual(winner,-1);
+   assert.deepEqual(results[1-winner],identical?{ok:true,replayed:true}:{ok:false,reason:'receipt_conflict'});
+   const restored=use(t,path);
+   assert.deepEqual(restored.pending(),[]);
+   assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
+   const rows=inspect(t,path).prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all();
+   assert.deepEqual(rows.map(r=>[r.consumer,r.receipt_digest]),[['worker',digests[winner]]]);
+  });
+ }
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
   assert.equal(s.execute(actor,req()).ok,true);
