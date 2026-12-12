@@ -949,6 +949,49 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ for(const phase of ['prepare','get'])for(const errcode of [5,10])test('WAL aggregate retains latest failure after retry ('+phase+', '+errcode+')',t=>{
+  const path=fixture(t),db=new DatabaseSync(path);
+  const first=Object.assign(Error('first BUSY'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const last=Object.assign(Error('final handshake failure'),{code:'ERR_SQLITE_ERROR',errcode});
+  const restore=Error('timeout restoration failure');
+  let now=0,attempts=0;const waits=[],calls=[];
+  const clock=t.mock.method(performance,'now',()=>now);
+  const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now+=ms;return 'timed-out'});
+  try{
+   db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+   const wrapped={exec(sql){
+    calls.push(sql);
+    if(sql==='PRAGMA busy_timeout=5000')throw restore;
+    db.exec(sql);
+   },prepare(sql){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    const attempt=++attempts;
+    const fail=()=>{now=attempt===1?4979:5000;throw attempt===1?first:last};
+    if(phase==='prepare')return fail();
+    return {get:fail};
+   }};
+   assert.throws(()=>requireWal(wrapped),error=>{
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause,last);
+    assert.deepEqual(error.errors,[last,restore]);
+    return true;
+   });
+   assert.equal(attempts,2);
+   assert.deepEqual(waits,[20]);
+   assert.deepEqual(calls,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=1','PRAGMA busy_timeout=5000']);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,1);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  const recovered=new DatabaseSync(path);
+  try{
+   requireWal(recovered);
+   assert.equal(recovered.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(recovered.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(recovered.prepare('SELECT id FROM probe').get().id,7);
+  }finally{recovered.close()}
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
