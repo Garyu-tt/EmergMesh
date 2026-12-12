@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
-import {requireWal} from './sqlite-wal.mjs';
+import {requireWal,busyTimeoutMs} from './sqlite-wal.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -712,6 +712,44 @@ if(process.argv[2]==='race-child'){
     assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=1','PRAGMA busy_timeout=5000']);
    }finally{wait.mock.restore();clock.mock.restore()}
   }
+ });
+ for(const restoreFails of [false,true])test('WAL wait failure after native BUSY (restore failure '+restoreFails+')',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'em-wal-wait-'));
+  const path=join(dir,'state.db');
+  const db=new DatabaseSync(path),reader=new DatabaseSync(path);
+  try{
+   db.exec('CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES(7)');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT value FROM sample').get().value,7);
+   const waitFailure=Error('injected wait failure'),restoreFailure=Error('injected restoration failure');
+   const timeouts=[];let attempts=0,nativeBusy=0;
+   const wrapped={exec(sql){
+    timeouts.push(sql);
+    if(restoreFails&&sql==='PRAGMA busy_timeout='+busyTimeoutMs)throw restoreFailure;
+    db.exec(sql);
+   },prepare(sql){return {get(){
+    attempts++;
+    try{return db.prepare(sql).get()}catch(e){if(e.errcode===5)nativeBusy++;throw e}
+   }}}};
+   const wait=t.mock.method(Atomics,'wait',()=>{throw waitFailure});
+   try{
+    assert.throws(()=>requireWal(wrapped),e=>restoreFails
+     ? e instanceof AggregateError&&e.cause===waitFailure&&e.errors.length===2&&e.errors[0]===waitFailure&&e.errors[1]===restoreFailure
+     : e===waitFailure);
+    assert.equal(wait.mock.callCount(),1);
+   }finally{wait.mock.restore()}
+   assert.equal(attempts,1);
+   assert.equal(nativeBusy,1);
+   assert.equal(timeouts.at(-1),'PRAGMA busy_timeout='+busyTimeoutMs);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   if(!restoreFails)assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   reader.exec('ROLLBACK');
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   assert.equal(db.prepare('SELECT value FROM sample').get().value,7);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{reader.close();db.close();rmSync(dir,{recursive:true,force:true})}
  });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
