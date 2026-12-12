@@ -418,3 +418,17 @@ test('all combinations of recorded and unrun gates preserve receipt outcome and 
   }
  }
 });
+
+test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
+ for(const glyph of ['é','€','😀'])for(const size of [65535,65536,65537]){
+  const width=Buffer.byteLength(glyph);
+  const count=Math.floor((size-2)/width);
+  const json=JSON.stringify(glyph.repeat(count)+'a'.repeat(size-2-count*width));
+  assert.equal(Buffer.byteLength(json),size);
+  assert.ok(json.length<65536);
+  assert.deepEqual(checkSessionReceipt(json),{
+   consistent:false,allRowsReportedPass:false,
+   errors:[size>65536?'invalid receipt input':'invalid receipt fields']
+  },`${width} bytes per glyph, ${size} bytes total`);
+ }
+});
