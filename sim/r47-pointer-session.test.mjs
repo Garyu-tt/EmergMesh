@@ -466,3 +466,41 @@ test('pointer events use inert own fields without invoking getters or proxies', 
   assert.deepEqual(released.actions,[{button:0,target:'guest',event:'up'}]);
   assert.deepEqual(closePointerSession(state,'active',7).actions,released.actions);
 });
+
+test('inert payload refusal and fencing preserve every ownership state', () => {
+  const stamp = {token:'active', pointerId:7, sequence:10};
+  for (let code = 0; code < 243; code++) {
+    let state = createPointerSession('active', 7);
+    for (let button = 0; button < 5; button++) {
+      const owner = Math.floor(code / 3**button) % 3;
+      if (owner) state = advancePointerSession(state, {...stamp, sequence:button, kind:'down', button, overBar:owner===1}).state;
+    }
+    state = advancePointerSession(state, {...stamp, sequence:9, kind:'snapshot', mask:31}).state;
+    const owners = [...state.owners];
+    const closed = closePointerSession(state, 'active', 7).state;
+    let calls = 0;
+    const poisoned = (fields, key) => Object.defineProperty({...fields}, key, {get(){calls++; throw Error('payload getter');}});
+    const activeEvents = [
+      [{...stamp, kind:'snapshot', mask:0}, 'kind'],
+      [{...stamp, kind:'snapshot', mask:0}, 'mask'],
+      [{...stamp, kind:'down', button:0, overBar:false}, 'button'],
+      [{...stamp, kind:'up', button:0, overBar:false}, 'overBar'],
+      [{...stamp, kind:'cancel-all', button:null, overBar:false}, 'button'],
+    ];
+    for (const [fields, key] of activeEvents) {
+      for (const override of [{sequence:8}, {sequence:9}, {token:'old'}, {pointerId:8}]) {
+        const result = advancePointerSession(state, poisoned({...fields,...override},key));
+        assert.equal(result.state,state); assert.deepEqual(result.actions,[]);
+      }
+      const result = advancePointerSession(closed, poisoned(fields,key));
+      assert.equal(result.state,closed); assert.deepEqual(result.actions,[]);
+      assert.throws(() => advancePointerSession(state, poisoned(fields,key)), TypeError);
+      assert.deepEqual(state.owners,owners); assert.equal(state.lastSequence,9);
+    }
+    assert.equal(calls,0);
+    const retry = advancePointerSession(state,{...stamp,kind:'snapshot',mask:0});
+    assert.deepEqual(retry.actions,owners.flatMap((target,button)=>target===null?[]:[{button,target,event:'up'}]));
+    assert.deepEqual(retry.state.owners,Array(5).fill(null));
+    assert.equal(retry.state.lastSequence,10);
+  }
+});
