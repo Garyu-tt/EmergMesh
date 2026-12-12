@@ -358,3 +358,31 @@ test('rebind every evidence item even within one gate',()=>{
   }
  }
 });
+
+test('stdin byte boundary preserves incomplete outcomes and rejects overflow before semantics',()=>{
+ for(const gate of ['F','T','M','G','Recovery','SIP'])for(const status of ['FAIL','NOT RUN'])for(const bytes of [65535,65536,65537]){
+  const r=make();
+  r.environment='e'.repeat(128);r.workspace='w'.repeat(128);r.session='s'.repeat(128);
+  r.sip={required:true,status:'PASS',evidence:[]};
+  const rows=[...Object.entries(r.rows),['SIP',r.sip]];
+  for(const [name,row] of rows){
+   row.status=name===gate?status:'PASS';
+   // Allocate evidence only to rows that ran. Use independent opaque references.
+   row.evidence=Array.from({length:row.status==='NOT RUN'?0:status==='NOT RUN'?22:18},(_,i)=>({
+    ref:`r-${name}-${i}`,candidate:r.candidate,environment:r.environment,
+    workspace:r.workspace,session:r.session,observedAt:r.start
+   }));
+  }
+  let remaining=bytes-Buffer.byteLength(JSON.stringify(r));
+  assert.ok(remaining>=0);
+  for(const item of rows.flatMap(([,row])=>row.evidence)){
+   const extra=Math.min(remaining,128-item.ref.length);
+   item.ref+='_'.repeat(extra);remaining-=extra;
+  }
+  assert.equal(remaining,0);
+  const json=JSON.stringify(r);assert.equal(Buffer.byteLength(json),bytes);
+  const oversized=bytes>65536;
+  assert.deepEqual(expect(json,oversized?1:2,!oversized,false).errors,
+   oversized?['unreadable, invalid UTF-8 or oversized receipt']:[],`${gate} ${status} ${bytes}`);
+ }
+});
