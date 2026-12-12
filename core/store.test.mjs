@@ -1217,17 +1217,26 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending().length,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
+ const otherEvent={...event,id:'move-second',revision:2};
+ function reserveOtherDelivery(store){
+  const next=req(otherEvent.id,1);
+  next.args.epoch=2;
+  next.args.target='n3';
+  assert.equal(store.execute(actor,next).ok,true);
+  assert.deepEqual(store.reserveDelivery(otherEvent,'other-worker'),{ok:true,state:'reserved'});
+ }
  const receiptRows=db=>['control_state','operations','outbox','delivery_receipts']
   .map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
  const completedRows=(before,digest)=>[before[0],before[1],
-  before[2].map(r=>Object.assign(Object.create(null),r,{delivered:1})),
-  before[3].map(r=>Object.assign(Object.create(null),r,{receipt_digest:digest}))];
+  before[2].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{delivered:1}):r),
+  before[3].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{receipt_digest:digest}):r)];
  for(const secondDigest of [receipt,'b'.repeat(64)]){
   const identical=secondDigest===receipt;
   test('independent receipt completions '+(identical?'replay the same digest':'reject a conflicting digest'),async t=>{
    const path=fixture(t),s=use(t,path);
    assert.equal(s.execute(actor,req()).ok,true);
    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   reserveOtherDelivery(s);
    const db=inspect(t,path);
    const before=receiptRows(db);
    const digests=[receipt,secondDigest];
@@ -1238,7 +1247,7 @@ if(process.argv[2]==='race-child'){
    const expected=completedRows(before,digests[winner]);
    assert.deepEqual(receiptRows(db),expected);
    const restored=use(t,path);
-   assert.deepEqual(restored.pending(),[]);
+   assert.deepEqual(restored.pending().map(r=>r.id),[otherEvent.id]);
    assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
    assert.deepEqual(receiptRows(db),expected);
   });
@@ -1249,6 +1258,7 @@ if(process.argv[2]==='race-child'){
    try{
     assert.equal(s.execute(actor,req()).ok,true);
     assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+    reserveOtherDelivery(s);
    }finally{s.close()}
    const db=inspect(t,path),before=receiptRows(db);
    const results=await race(path,'finish',digests);
@@ -1257,9 +1267,9 @@ if(process.argv[2]==='race-child'){
    const completed=completedRows(before,receipt);
    assert.deepEqual(receiptRows(db),committed?completed:before);
    const restored=use(t,path);
-   assert.equal(restored.pending().length,committed?0:1);
+   assert.deepEqual(restored.pending().map(r=>r.id),committed?[otherEvent.id]:[event.id,otherEvent.id]);
    assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
-   assert.deepEqual(restored.pending(),[]);
+   assert.deepEqual(restored.pending().map(r=>r.id),[otherEvent.id]);
    assert.deepEqual(receiptRows(db),completed);
   });
  }
