@@ -380,3 +380,30 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('canonical dependency policy follows chained aliases through encoded path components',t=>{
+ const outer=mkdtempSync(join(tmpdir(),'emergmesh-chained-alias-'));
+ t.after(()=>rmSync(outer,{recursive:true,force:true}));
+ const root=join(outer,'repo'),outside=join(outer,'outside'),aliasRoot=join(outer,'checkout');
+ for(const dir of [root,outside,join(root,'core'),join(root,'tools'),join(root,'SiM'),join(root,'aliases')])mkdirSync(dir);
+ const checker=join(root,'tools','check-architecture.mjs'),entry=join(root,'core','entry.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ const kind=process.platform==='win32'?'junction':'dir';
+ symlinkSync(root,aliasRoot,kind);
+ for(const [name,target,allowed] of [['safe',join(root,'core'),true],['blocked',join(root,'SiM'),false],['external',outside,false]]){
+  const filename='helper #1.mjs';
+  writeFileSync(join(target,filename),'export const ok=true;');
+  const first=join(root,'aliases',name+' inner'),second=join(root,'aliases',name+' #outer');
+  symlinkSync(target,first,kind);symlinkSync(first,second,kind);
+  const relativeSpec='../aliases/'+encodeURIComponent(name+' #outer')+'/'+encodeURIComponent(filename)+'?v=1#fixture';
+  const absoluteSpec=pathToFileURL(join(aliasRoot,'aliases',name+' #outer',filename)).href+'?v=1#fixture';
+  for(const spec of [relativeSpec,absoluteSpec]){
+   writeFileSync(entry,`import {ok} from '${spec}'; if(!ok)throw Error('fixture');`);
+   const actual=spawnSync(process.execPath,[join(aliasRoot,'core','entry.mjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   const result=spawnSync(process.execPath,['--preserve-symlinks-main',join(aliasRoot,'tools','check-architecture.mjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);assert.equal(result.status,allowed?0:1,spec+'\n'+result.stdout+result.stderr);
+   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+  }
+ }
+});
