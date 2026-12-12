@@ -266,3 +266,37 @@ test('all dual-format Git object stages bound both output streams on Linux',{ski
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+
+test('real dual-format Git probe isolates caller object stores on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-object-env-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const isolated={...clean,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(root,'no-global-config')};
+ const git=(args,input)=>{
+  const result=spawnSync('git',args,{env:isolated,input,encoding:'utf8',timeout:5000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.status,0,result.stderr);return result.stdout.trim();
+ };
+ const callers=['sha1','sha256'].map(format=>{
+  const dir=join(root,format+'.git');git(['init','--bare','--object-format='+format,'--template=',dir]);
+  const payload='caller-owned '+format+' sentinel\n';
+  const digest=git(['--git-dir='+dir,'hash-object','-w','--stdin'],payload);
+  return {dir,payload,digest};
+ });
+ const external=join(root,'external-objects');mkdirSync(external);
+ const snapshot=()=>[external,...callers.map(c=>c.dir)].map(dir=>{
+  const entries=readdirSync(dir,{recursive:true,withFileTypes:true});
+  return {paths:readdirSync(dir,{recursive:true}).sort(),files:entries.filter(e=>e.isFile()).map(e=>join(e.parentPath,e.name)).sort().map(path=>[path,readFileSync(path)])};
+ });
+ const before=snapshot(),run=fixture(t,process.versions.node);
+ for(const caller of callers)for(const objectDir of [external,join(caller.dir,'objects')]){
+  const checks=report(run([],{...clean,TMPDIR:scratch,GIT_DIR:caller.dir,
+   GIT_OBJECT_DIRECTORY:objectDir,GIT_ALTERNATE_OBJECT_DIRECTORIES:join(caller.dir,'objects'),
+   GIT_COMMON_DIR:caller.dir,GIT_INDEX_FILE:join(caller.dir,'unexpected-index')}),0);
+  assert.equal(checks.git.ok,true);
+  assert.deepEqual(snapshot(),before);
+  for(const c of callers)assert.equal(git(['--git-dir='+c.dir,'cat-file','blob',c.digest]),c.payload.trim());
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
