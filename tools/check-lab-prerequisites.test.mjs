@@ -334,3 +334,42 @@ test('dual-format preflight isolates Git version from caller configuration and c
  assert.deepEqual(unavailable.git,{ok:false,reason:'ENOENT'});
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+
+test('isolated Git version failures stop before object commands and clean scratch on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-version-failures-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const config=join(root,'caller-config');writeFileSync(config,'[unterminated\n');
+ const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_CONFIG_GLOBAL:config,GIT_DIR:join(root,'caller.git')};
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ for(const [body,reason] of [
+  ['console.log("git version 9.9");process.exitCode=7','exit-7'],
+  ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+  ['console.log("   ")','missing-version-output'],
+  ['process.stderr.write("x".repeat(131072))','ENOBUFS'],
+  ['process.stdout.write("x".repeat(131072))','ENOBUFS']
+ ]){
+  writeFileSync(log,'');
+  put('git',`
+   const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+   fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(process.argv.slice(2))+'\\n');
+   assert.equal(path.dirname(process.cwd()),${JSON.stringify(scratch)});
+   assert.deepEqual(Object.keys(process.env).filter(key=>/^GIT_/i.test(key)).sort(),['GIT_CONFIG_GLOBAL','GIT_CONFIG_NOSYSTEM']);
+   assert.equal(process.env.GIT_CONFIG_GLOBAL,path.join(process.cwd(),'no-global-config'));
+   assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
+   ${body}
+  `);
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.git,{ok:false,reason});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+  assert.equal(readFileSync(log,'utf8'),JSON.stringify(['--version'])+'\n');
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(readFileSync(config,'utf8'),'[unterminated\n');
+  assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
