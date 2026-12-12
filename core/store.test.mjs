@@ -1243,7 +1243,8 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(receiptRows(db),expected);
   });
  }
- for(const digests of [[receipt,'c'.repeat(64)],['c'.repeat(64),receipt],['c'.repeat(64),'c'.repeat(64)]]){
+ const secondVerified='b'.repeat(64),unverified='c'.repeat(64);
+ for(const digests of [[receipt,unverified],[unverified,receipt],[secondVerified,unverified],[unverified,secondVerified],[unverified,unverified]]){
   test('independent receipt completions refuse unverified digests '+digests.map(d=>d[0]).join(''),async t=>{
    const path=fixture(t),s=new ControlStore(path,handlers);
    try{
@@ -1252,14 +1253,19 @@ if(process.argv[2]==='race-child'){
    }finally{s.close()}
    const db=inspect(t,path),before=receiptRows(db);
    const results=await race(path,'finish',digests);
-   assert.deepEqual(results,digests.map(d=>d===receipt?{ok:true,replayed:false}:{ok:false,reason:'unverified'}));
-   const committed=digests.includes(receipt);
-   const completed=completedRows(before,receipt);
+   assert.deepEqual(results,digests.map(d=>d===unverified?{ok:false,reason:'unverified'}:{ok:true,replayed:false}));
+   const winningDigest=digests.find(d=>d!==unverified);
+   const committed=winningDigest!==undefined;
+   const recoveryDigest=winningDigest??receipt;
+   const completed=completedRows(before,recoveryDigest);
    assert.deepEqual(receiptRows(db),committed?completed:before);
    const restored=use(t,path);
    assert.equal(restored.pending().length,committed?0:1);
-   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
+   assert.deepEqual(restored.finishDelivery(event,'worker',recoveryDigest),{ok:true,replayed:committed});
    assert.deepEqual(restored.pending(),[]);
+   assert.deepEqual(receiptRows(db),completed);
+   const conflictingDigest=recoveryDigest===receipt?secondVerified:receipt;
+   assert.deepEqual(restored.finishDelivery(event,'worker',conflictingDigest),{ok:false,reason:'receipt_conflict'});
    assert.deepEqual(receiptRows(db),completed);
   });
  }
