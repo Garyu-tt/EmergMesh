@@ -432,3 +432,18 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('direct receipt API rejects non-string inputs without executing user hooks',()=>{
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected user hook');};
+ const object={get length(){return trap();},toString:trap,valueOf:trap,toJSON:trap,[Symbol.toPrimitive]:trap};
+ const handler={get:trap,has:trap,ownKeys:trap,getOwnPropertyDescriptor:trap,getPrototypeOf:trap,apply:trap};
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const values=[object,new Proxy(object,handler),new Proxy(()=>{},handler),revoked.proxy,
+  new String('{}'),Buffer.from('{}'),new Uint8Array([123,125]),Symbol('receipt'),1n,undefined];
+ for(const value of values)assert.deepEqual(checkSessionReceipt(value),{
+  consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']
+ });
+ assert.equal(calls,0);
+ assert.deepEqual(checkSessionReceipt('{}'),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt fields']});
+});
