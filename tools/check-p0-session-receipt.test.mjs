@@ -432,3 +432,29 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('duplicate member aliases at every receipt nesting level fail closed before semantics',()=>{
+ for(const required of [false,true]){
+  const [r]=receiptWithRow(required?'SIP':'F');
+  const json=JSON.stringify(r);
+  const cases=[
+   ['"schemaVersion":1','"schemaVersion":2,"schemaVersion":1'],
+   ['"F":'+JSON.stringify(r.rows.F),'"F":null,"F":'+JSON.stringify(r.rows.F)],
+   ['"status":"PASS"','"status":"FAIL","status":"PASS"'],
+   ['"ref":"synthetic-F"','"ref":"other","ref":"synthetic-F"'],
+   ['"observedAt":"'+r.start+'"','"observedAt":null,"observedAt":"'+r.start+'"'],
+   ['"required":'+required,'"required":'+!required+',"required":'+required],
+   required
+    ? ['"ref":"synthetic-SIP"','"ref":"different","ref":"synthetic-SIP"']
+    : ['"scopeApprovalRef":"synthetic-scope"','"scopeApprovalRef":null,"scopeApprovalRef":"synthetic-scope"']
+  ];
+  for(const [from,to] of cases)for(const escaped of [false,true]){
+   const replacement=escaped?to.replace(/,"([A-Za-z])/,(_,letter)=>',"'+String.fromCharCode(92)+'u00'+letter.charCodeAt(0).toString(16)):to;
+   const alias=json.replace(from,replacement);
+   assert.notEqual(alias,json);
+   assert.equal(JSON.stringify(JSON.parse(alias)),json);
+   assert.deepEqual(checkSessionReceipt(alias),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']});
+   assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+});
