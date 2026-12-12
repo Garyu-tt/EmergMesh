@@ -405,3 +405,32 @@ test('malformed sequence stamps are refused before lifecycle and ownership filte
   assert.deepEqual(closePointerSession(exhausted, 'active', 7).actions,
     [{button: 1, target: 'guest', event: 'up'}]);
 });
+
+test('malformed payloads cannot cross the session fence or consume a fresh sequence', () => {
+  const payloads = [{kind: 'snapshot', mask: 32}, {kind: 'snapshot', mask: '0'},
+    {kind: 'down', button: 5, overBar: true}, {kind: 'up', button: 1, overBar: null},
+    {kind: 'cancel-all', button: 0, overBar: false}, {kind: 'unknown'}];
+  const held = advancePointerSession(createPointerSession('live', 7),
+    {token: 'live', pointerId: 7, sequence: 2, kind: 'down', button: 1, overBar: false}).state;
+  const closed = closePointerSession(held, 'live', 7).state;
+  const exhausted = advancePointerSession(held, {token: 'live', pointerId: 7,
+    sequence: Number.MAX_SAFE_INTEGER, kind: 'snapshot', mask: 31}).state;
+  for (const payload of payloads) {
+    for (const [state, token, pointerId, sequence] of [
+      [held, 'old', 7, 3], [held, 'live', 8, 3], [held, 'live', 7, 1],
+      [held, 'live', 7, 2], [closed, 'live', 7, 3],
+      [exhausted, 'live', 7, Number.MAX_SAFE_INTEGER]]) {
+      const ignored = advancePointerSession(state, {token, pointerId, sequence, ...payload});
+      assert.equal(ignored.state, state);
+      assert.deepEqual(ignored.actions, []);
+    }
+    assert.throws(() => advancePointerSession(held,
+      {token: 'live', pointerId: 7, sequence: 3, ...payload}), TypeError);
+    const retry = advancePointerSession(held,
+      {token: 'live', pointerId: 7, sequence: 3, kind: 'snapshot', mask: 0});
+    assert.deepEqual(retry.actions, [{button: 1, target: 'guest', event: 'up'}]);
+    assert.equal(retry.state.lastSequence, 3);
+    assert.equal(held.lastSequence, 2);
+    assert.deepEqual(held.owners, [null, 'guest', null, null, null]);
+  }
+});
