@@ -526,13 +526,28 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   // Source delivery is complete; the earlier image still needs reconciliation.
   const restored=use(t,recoveryPath);
+  const restoredJournal=inspect(t,recoveryPath);
+  const journalRows=db.prepare('SELECT * FROM operations ORDER BY revision').all();
   assert.deepEqual(restored.snapshot(),snapshot);
   assert.deepEqual(restored.pending(),[event]);
+  // A recovered reservation must also preserve command replay semantics.
+  // Replays and refused commands must not advance the journal or outbox.
+  const replay={ok:true,replayed:true,result:{ok:true,epoch:2},revision:1};
+  assert.deepEqual(restored.execute(actor,req()),replay);
+  const conflicting=req();conflicting.args.target='n3';
+  assert.deepEqual(restored.execute(actor,conflicting),{ok:false,reason:'id_conflict'});
+  assert.deepEqual(restored.execute(actor,req('stale-image-command')),{ok:false,reason:'revision_conflict'});
+  assert.deepEqual(restored.snapshot(),snapshot);
+  assert.deepEqual(restored.pending(),[event]);
+  assert.deepEqual(restoredJournal.prepare('SELECT * FROM operations ORDER BY revision').all(),journalRows);
   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(restored.execute(actor,req()),replay);
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
+  assert.deepEqual(restoredJournal.prepare('SELECT * FROM operations ORDER BY revision').all(),journalRows);
+  assert.deepEqual(db.prepare('SELECT * FROM operations ORDER BY revision').all(),journalRows);
  });
  test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
   const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
