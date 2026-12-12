@@ -440,6 +440,28 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   }finally{db.close()}
  });
+ test('WAL retry preparation respects the deadline and latest BUSY identity',t=>{
+  for(const phase of ['timeout','prepare'])for(const boundary of [4999,5000,5001]){
+   let now=0,prepares=0,gets=0,pauses=0,setups=0;
+   const timeouts=[];
+   const first=Object.assign(Error('first busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const latest=Object.assign(Error('latest busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const db={exec(sql){timeouts.push(sql);if(++setups===3&&phase==='timeout')now=boundary},
+    prepare(sql){assert.equal(sql,'PRAGMA journal_mode=WAL');prepares++;
+     if(prepares===3&&phase==='prepare')now=boundary;
+     return {get(){gets++;if(gets===1){now=100;throw first}if(gets===2){now=4970;throw latest}return {journal_mode:'wal'}}};
+    }};
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{pauses++;now+=ms;return 'timed-out'});
+   try{
+    if(boundary<5000){requireWal(db);assert.equal(gets,3)}
+    else{assert.throws(()=>requireWal(db),e=>e===latest);assert.equal(gets,2)}
+    assert.equal(prepares,phase==='timeout'&&boundary>=5000?2:3);
+    assert.equal(pauses,2);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=20','PRAGMA busy_timeout=10','PRAGMA busy_timeout='+busyTimeoutMs]);
+   }finally{wait.mock.restore();clock.mock.restore()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
