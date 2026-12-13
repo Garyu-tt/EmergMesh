@@ -619,3 +619,28 @@ test('CLI refuses unprintable initial metadata and open failures before obtainin
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('CLI refuses primitive pre-open failures with their original printable diagnostic',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-preopen-primitive-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const phase of ['lstat','open'])for(const [expression,diagnostic] of [['null','null'],['undefined','undefined'],['0','0'],['false','false'],['0n','0'],['Symbol("fault")','Symbol(fault)']]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),lstat=fs.lstatSync,open=fs.openSync;",
+   "const target="+JSON.stringify(target)+",phase="+JSON.stringify(phase)+";",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&phase==='lstat'){process.stderr.write('initial metadata fault\\n');throw "+expression+";}return lstat(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(path===target){process.stderr.write('open attempted\\n');if(phase==='open')throw "+expression+";const fd=open(path,...args);process.stderr.write('unexpected descriptor\\n');return fd;}return open(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),(phase==='lstat'?'initial metadata fault':'open attempted')+'\nSaved lab report not accepted: '+diagnostic+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
