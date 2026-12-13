@@ -900,3 +900,26 @@ test('direct validation rejects negative zero but accepts canonical positive zer
   assert.equal(checkReport({...record(),exitCode},pin).passedStages,7);
  }
 });
+
+test('direct stage evidence remains inert at every index with frozen controls',()=>{
+ let calls=0;
+ const getter=value=>({get(){calls++;return value;},configurable:true});
+ for(let index=0;index<record().stages.length;index++){
+  const r=record(),entry=r.stages[index];
+  Object.defineProperty(r.stages,String(index),getter(entry));
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  for(const key of ['name','status']){
+   const candidate=record(),stage=candidate.stages[index];
+   Object.defineProperty(stage,key,getter(stage[key]));
+   assert.throws(()=>checkReport(candidate,pin),/expected passed stage/);
+  }
+  const candidate=record();
+  candidate.stages[index]=new Proxy(candidate.stages[index],{get(){calls++;throw Error('trap');},getOwnPropertyDescriptor(){calls++;throw Error('trap');}});
+  assert.throws(()=>checkReport(candidate,pin),/expected passed stage/);
+  const valid=record();
+  valid.stages[index]=Object.freeze(Object.assign(Object.create(null),valid.stages[index]));
+  Object.freeze(valid.stages);Object.freeze(valid);
+  assert.equal(checkReport(valid,pin).passedStages,7);
+ }
+ assert.equal(calls,0);
+});
