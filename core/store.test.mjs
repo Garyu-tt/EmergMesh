@@ -909,6 +909,33 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).replayed,true);
   assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
  });
+ for(const completed of [false,true])test('current durable policy state revokes '+(completed?'completed':'pending')+' replay after reopen',t=>{
+  const path=fixture(t),seen=[];let transitions=0;
+  const policy={...handlers,authorize:(subject,command,state)=>{
+   const active=state.workspaces.w.active;
+   seen.push([command.id,active]);
+   return active===true&&handlers.authorize(subject,command,state);
+  },transition:(...args)=>{transitions++;return handlers.transition(...args)}};
+  let s=new ControlStore(path,policy);cleanup.get(t).push(s);
+  assert.equal(s.execute(actor,req()).revision,1);
+  if(completed){
+   assert.deepEqual(s.reserveDelivery(event,'consumer'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'consumer',receipt),{ok:true,replayed:false});
+  }
+  assert.equal(s.execute(actor,req()).replayed,true);
+  assert.equal(s.execute(actor,{...req('freeze',1),kind:'freeze',args:{workspace:'w',epoch:2}}).revision,2);
+  s.close();assert.equal(cleanup.get(t).pop(),s);
+  s=new ControlStore(path,policy);cleanup.get(t).push(s);
+  const db=inspect(t,path),rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows(),snapshot=s.snapshot(),pending=s.pending();
+  assert.equal(snapshot.revision,2);assert.equal(snapshot.state.workspaces.w.active,false);
+  for(const revision of [0,2]){
+   assert.deepEqual(s.execute(actor,req('move',revision)),{ok:false,reason:'authorization'});
+   assert.deepEqual(rows(),before);assert.deepEqual(s.snapshot(),snapshot);assert.deepEqual(s.pending(),pending);
+  }
+  assert.equal(transitions,2);
+  assert.deepEqual(seen,[['move',true],['move',true],['freeze',true],['move',false],['move',false]]);
+ });
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
