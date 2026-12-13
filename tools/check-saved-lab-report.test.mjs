@@ -1467,34 +1467,45 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
  const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'trace.json');
  const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
  writeFileSync(file,report);writeFileSync(side,status);
- const invoke=(inject,...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EMERGMESH_TEST_CLOSE_FAILURE:inject?'1':'0'}});
- const expected=paths=>paths.flatMap(path=>[['stat',path],['open',path],['fstat',path],['stat',path],['fstat',path],['close',path]]);
- for(const target of [file,side]){
-  writeFileSync(preload,[
-   "const fs=require('node:fs'),stat=fs.lstatSync,fstat=fs.fstatSync,open=fs.openSync,close=fs.closeSync;const descriptors=new Map();",
-   "const target="+JSON.stringify(target)+",paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const events=[];const inject=process.env.EMERGMESH_TEST_CLOSE_FAILURE==='1';",
-   "fs.lstatSync=(path,...args)=>{if(paths.includes(path))events.push(['stat',path]);return stat(path,...args);};",
-   "fs.openSync=(path,...args)=>{if(paths.includes(path))events.push(['open',path]);const fd=open(path,...args);if(paths.includes(path))descriptors.set(fd,path);return fd;};",
-   "fs.fstatSync=(fd,...args)=>{const path=descriptors.get(fd);if(path!==undefined)events.push(['fstat',path]);return fstat(fd,...args);};",
-   "fs.closeSync=(fd)=>{const result=close(fd);const path=descriptors.get(fd);if(path!==undefined){descriptors.delete(fd);events.push(['close',path]);if(inject&&path===target)throw Error('synthetic evidence close failure');}return result;};",
-   "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(events)));",
-   "require('node:module').syncBuiltinESMExports();",
-  ].join('\n'));
-  rmSync(trace,{force:true});
-  const control=invoke(false,'--require',preload);assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
-  assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
-  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected([file,side]));
-  rmSync(trace,{force:true});
-  const refused=invoke(true,'--require',preload);
-  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
-  assert.equal(refused.stdout,'');assert.match(refused.stderr,/Saved lab report not accepted: synthetic evidence close failure/);
-  const accessed=target===file?[file]:[file,side];
-  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected(accessed));
-  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
-  rmSync(trace,{force:true});
-  const recovered=invoke(false,'--require',preload);assert.ifError(recovered.error);assert.equal(recovered.signal,null);assert.equal(recovered.status,0,recovered.stderr);
-  assert.deepEqual(JSON.parse(recovered.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
-  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected([file,side]));
-  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ for(const short of [false,true]){
+  const invoke=(inject,...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EMERGMESH_TEST_CLOSE_FAILURE:inject===true?'1':inject||'0',EMERGMESH_TEST_SHORT_READ:short?'1':'0'}});
+  const expected=paths=>paths.flatMap(path=>{const size=path===file?report.length:status.length;return [['stat',path],['open',path],['fstat',path],...(short?Array.from({length:size},()=>['read',path,1]):[['read',path,size]]),['eof',path],['stat',path],['fstat',path],['close',path]];});
+  for(const target of [file,side]){
+   writeFileSync(preload,[
+    "const fs=require('node:fs'),stat=fs.lstatSync,fstat=fs.fstatSync,open=fs.openSync,read=fs.readSync,close=fs.closeSync;const descriptors=new Map();",
+    "const target="+JSON.stringify(target)+",paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const events=[];const mode=process.env.EMERGMESH_TEST_CLOSE_FAILURE,inject=mode!=='0',short=process.env.EMERGMESH_TEST_SHORT_READ==='1';",
+    "fs.lstatSync=(path,...args)=>{if(paths.includes(path))events.push(['stat',path]);return stat(path,...args);};",
+    "fs.openSync=(path,...args)=>{if(paths.includes(path))events.push(['open',path]);const fd=open(path,...args);if(paths.includes(path))descriptors.set(fd,path);return fd;};",
+    "fs.fstatSync=(fd,...args)=>{const path=descriptors.get(fd);if(path!==undefined)events.push(['fstat',path]);return fstat(fd,...args);};",
+    // Coalesce ordinary reads, but explicitly observe every forced one-byte read.
+    "fs.readSync=(fd,...args)=>{const path=descriptors.get(fd);if(short&&path!==undefined)args[2]=Math.min(args[2],1);const count=mode==='eof'&&path===target?0:read(fd,...args);if(path!==undefined){const last=events.at(-1);if(count===0)events.push(['eof',path]);else if(!short&&last?.[0]==='read'&&last[1]===path)last[2]+=count;else events.push(['read',path,count]);}return count;};",
+    "fs.closeSync=(fd)=>{const result=close(fd);const path=descriptors.get(fd);if(path!==undefined){descriptors.delete(fd);events.push(['close',path]);if(inject&&path===target)throw Error('synthetic evidence close failure');}return result;};",
+    "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(events)));",
+    "require('node:module').syncBuiltinESMExports();",
+   ].join('\n'));
+   rmSync(trace,{force:true});
+   const control=invoke(false,'--require',preload);assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
+   assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected([file,side]));
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+   rmSync(trace,{force:true});
+   const refused=invoke(true,'--require',preload);
+   assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+   assert.equal(refused.stdout,'');assert.match(refused.stderr,/Saved lab report not accepted: synthetic evidence close failure/);
+   const accessed=target===file?[file]:[file,side];
+   assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected(accessed));
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+   rmSync(trace,{force:true});
+   const incomplete=invoke('eof','--require',preload);
+   assert.ifError(incomplete.error);assert.equal(incomplete.signal,null);assert.equal(incomplete.status,1,incomplete.stderr);
+   assert.equal(incomplete.stdout,'');assert.match(incomplete.stderr,/Saved lab report not accepted: evidence file changed or was incompletely read; evidence descriptor cleanup failed: synthetic evidence close failure/);
+   assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...expected(target===file?[]:[file]),['stat',target],['open',target],['fstat',target],['eof',target],['stat',target],['close',target]]);
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+   rmSync(trace,{force:true});
+   const recovered=invoke(false,'--require',preload);assert.ifError(recovered.error);assert.equal(recovered.signal,null);assert.equal(recovered.status,0,recovered.stderr);
+   assert.deepEqual(JSON.parse(recovered.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected([file,side]));
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  }
  }
 });
