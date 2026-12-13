@@ -65,6 +65,10 @@ function recommendPlacement(work,candidates,policy){
  const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
+ const sessionFields=["running","current"].map(key=>Object.getOwnPropertyDescriptor(work,key));
+ if(sessionFields.some(d=>d&&!Object.hasOwn(d,"value")))return {ok:false,reason:"invalid"};
+ const [running,current]=sessionFields.map(d=>d?.value);
+ if((running!==undefined&&typeof running!=="boolean")||(running===true&&(typeof current!=="string"||!current)))return {ok:false,reason:"invalid"};
  const keys=["ram","cpu","disk","gpu"];
  const minimum=resourceEvidence(work,"minimum",keys);
  if(!minimum)return {ok:false,reason:"invalid_floor"};
@@ -90,7 +94,7 @@ function recommendPlacement(work,candidates,policy){
    if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
   }
  }
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ if(running===true&&eligible.some(n=>n.id===current))return {ok:true,node:current,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
@@ -381,6 +385,29 @@ function runEconomyTests(){
   }
  }
  check("frozen resource records accepted",recommendPlacement({...w,minimum:Object.freeze({...w.minimum})},[{...b,free:Object.freeze({...b.free})}],p).node==="b");
+
+ // Optional session evidence is snapshotted from own data; never invoke accessors.
+ for(const field of ["running","current"]){
+  for(const throwing of [false,true]){
+   let calls=0;const bad={...w,running:true,current:"a"};
+   Object.defineProperty(bad,field,{get(){calls++;if(throwing)throw Error("session getter invoked");return field==="running"?true:"a";}});
+   check("session accessor refused "+field,recommendPlacement(bad,[n,b],p).reason==="invalid");
+   check("session accessor not invoked "+field,calls===0);
+  }
+ }
+ const inheritedSession=Object.assign(Object.create({running:true,current:"a"}),w);
+ check("inherited optional session ignored",recommendPlacement(inheritedSession,[n,b],p).node==="b");
+ for(const running of [null,0,1,"true","false",{},[],NaN]){
+  for(const order of [[n,b],[b,n]])check("malformed running flag refused",recommendPlacement({...w,running,current:"a"},order,p).reason==="invalid");
+ }
+ for(const current of [undefined,null,"",0,1,true,{},[]]){
+  for(const order of [[n,b],[b,n]])check("running session without exact current identity refused",recommendPlacement({...w,running:true,current},order,p).reason==="invalid");
+ }
+ check("missing current while running refused",recommendPlacement({...w,running:true},[n,b],p).reason==="invalid");
+ check("inherited current while running refused",recommendPlacement(Object.assign(Object.create({current:"a"}),w,{running:true}),[n,b],p).reason==="invalid");
+ check("known running session preserved",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).node==="a");
+ check("known unhealthy current can be replanned",recommendPlacement({...w,running:true,current:"a"},[{...n,ready:false},b],p).node==="b");
+ check("explicit inactive workload can be placed",recommendPlacement({...w,running:false,current:null},[n,b],p).node==="b");
  return tests;
 }
 
