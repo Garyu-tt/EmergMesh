@@ -483,6 +483,28 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+ // Independent category aggregation across invoice permutations, including literal object keys.
+ const categories=["__proto__","constructor","toString","compute","unknown-only"];
+ const amounts=[Number.MAX_SAFE_INTEGER-6,2,4,0,null,null];
+ const invoices=amounts.map((cents,i)=>Object.freeze({id:"perm-"+i,currency:"USD",category:categories[[0,1,0,2,4,3][i]],cents}));
+ const permute=(items)=>items.length===0?[[]]:items.flatMap((item,i)=>permute(items.filter((_,j)=>j!==i)).map(rest=>[item,...rest]));
+ for(const order of permute(invoices)){
+  const expectedTotals=new Map(),expectedUnknown=[];
+  let exact=0n;
+  for(const invoice of order){
+   if(invoice.cents===null){expectedUnknown.push(invoice.id);continue}
+   const cents=BigInt(invoice.cents);exact+=cents;
+   expectedTotals.set(invoice.category,(expectedTotals.get(invoice.category)??0n)+cents);
+  }
+  const actual=ledger(Object.freeze(order),"USD");
+  check("permuted ledger preserves exact known cost",actual.ok&&actual.currency==="USD"&&actual.knownCents===Number(exact)&&actual.complete===false);
+  check("permuted ledger preserves literal category sums",Object.getPrototypeOf(actual.totals)===null&&Object.keys(actual.totals).length===expectedTotals.size&&[...expectedTotals].every(([category,cents])=>Object.hasOwn(actual.totals,category)&&actual.totals[category]===Number(cents)));
+  check("permuted ledger reports only unknown invoice identities",JSON.stringify(actual.unknown)===JSON.stringify(expectedUnknown));
+  const duplicate={...order[0],cents:order[0].cents===null?0:null};
+  check("permuted ledger rejects duplicate across known and unknown",ledger([...order,duplicate],"USD").reason==="invalid_or_duplicate");
+  check("permuted ledger rejects overflow",ledger([...order,{id:"overflow",currency:"USD",category:"constructor",cents:1}],"USD").reason==="invalid_cost");
+ }
+
  return tests;
 }
 
