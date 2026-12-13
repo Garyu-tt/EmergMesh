@@ -954,3 +954,17 @@ test('CLI scopes canonical timing literals to direct root stage records',t=>{
  check(stageNested,null);
  check(valid.slice(0,-1)+',"deep":'+'['.repeat(7000)+'{"durationMs":1.0}'+']'.repeat(7000)+'}',null);
 });
+
+test('direct stage duration refuses signed zero in every stage',()=>{
+ for(let i=0;i<7;i++){
+  for(const durationMs of [-0,JSON.parse('-0'),-1e-999,JSON.parse('-1e-999')]){
+   const r=record();r.stages[i].durationMs=durationMs;
+   assert.ok(Object.is(durationMs,-0));
+   assert.throws(()=>checkReport(r,pin),/invalid stage duration/);
+  }
+  for(const durationMs of [0,1,Number.MAX_SAFE_INTEGER]){
+   const r=record();r.stages[i].durationMs=durationMs;
+   assert.equal(checkReport(r,pin).passedStages,7);
+  }
+ }
+});
