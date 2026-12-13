@@ -1310,7 +1310,7 @@ test('saved report CLI refuses contradictory diagnostics even with canonical pro
  }
 });
 
-test('saved report CLI enforces safe integer timing boundaries in every stage',t=>{
+test('saved report CLI enforces minimum and safe integer timing boundaries in every stage',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-timing-safe-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
@@ -1318,7 +1318,7 @@ test('saved report CLI enforces safe integer timing boundaries in every stage',t
  for(let i=0;i<7;i++)for(const [key,label] of [['durationMs','duration'],['timeoutMs','timeout']]){
   const r=record();r.stages[i][key]=123456789;
   const template=JSON.stringify(r);
-  for(const [raw,ok] of [['9007199254740991',true],['9007199254740992',false],['9007199254740993',false],['99999999999999999999999999999999999999',false]]){
+  for(const [raw,ok] of [['0',key==='durationMs'],['1',true],['9007199254740991',true],['9007199254740992',false],['9007199254740993',false],['99999999999999999999999999999999999999',false]]){
    const source=template.replace('"'+key+'":123456789','"'+key+'":'+raw);
    assert.notEqual(source,template);writeFileSync(file,source);
    const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
