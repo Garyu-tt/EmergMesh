@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {mkdtempSync,realpathSync,rmSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
-import {performance} from 'node:perf_hooks';
+import {withTimedReopen} from './with-timed-reopen.mjs';
 import {ControlStore} from '../core/store.mjs';
 
 const counts = [0,128,1024];
@@ -50,13 +50,9 @@ function measure(directory,profile,count){
  const databaseBytes=statSync(path).size;
  const times=[];
  for(let sample=0;sample<sampleCount;sample++){
-  const start=performance.now();
-  const store=new ControlStore(path,fixtureHandlers);
-  const milliseconds=performance.now()-start;
-  try {
+  withTimedReopen(()=>new ControlStore(path,fixtureHandlers),(store,milliseconds)=>{
    assert.deepEqual(store.snapshot(),{revision:count,state:{count}});
    assert.deepEqual(store.pending().map(e=>({...e})),expectedPending);
-   assert.ok(Number.isFinite(milliseconds)&&milliseconds>=0);
    times.push(milliseconds);
    // Verify retained reservations and completed receipts after the final timed
    // constructor. These public API checks must not create a new delivery.
@@ -70,9 +66,7 @@ function measure(directory,profile,count){
     assert.deepEqual(store.pending().map(e=>({...e})),expectedPending);
     assert.deepEqual(store.snapshot(),{revision:count,state:{count}});
    }
-  } finally {
-   store.close();
-  }
+  });
  }
  const sorted=[...times].sort((a,b)=>a-b);
  return {profile,operations:count,unreserved:count-reserved.length-delivered.length,
