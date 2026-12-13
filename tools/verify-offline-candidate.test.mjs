@@ -196,3 +196,22 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
 });
+
+test('counts a single UTF-8 BOM against the raw candidate manifest byte limit',t=>{
+ for(const format of ['sha1','sha256']){
+  const f=fixture(t,format),original=readFileSync(f.manifest);
+  const bom=Buffer.from([0xef,0xbb,0xbf]);
+  const expected={version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length};
+  for(const prefix of [Buffer.alloc(0),bom]){
+   for(const size of [4095,4096,4097]){
+    const candidate=Buffer.concat([prefix,original,Buffer.alloc(size-prefix.length-original.length,32)]);
+    writeFileSync(f.manifest,candidate);
+    const r=f.run();
+    if(size>4096)f.refuse(r,/manifest too large/);
+    else{assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),expected);}
+    assert.deepEqual(readFileSync(f.manifest),candidate);
+    assert.deepEqual(readFileSync(f.archive),f.bytes);
+   }
+  }
+ }
+});
