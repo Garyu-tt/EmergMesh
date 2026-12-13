@@ -54,14 +54,23 @@ function recommendPlacement(work,candidates,policy){
   const id=identity.value;
   ids.add(id);inventory.push({id,n});
  }
- const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=[];
+ for(const candidate of inventory){
+  const {n}=candidate;
+  if(!(n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true))continue;
+  const evidence=Object.getOwnPropertyDescriptor(n,"latencyMs");
+  if(!evidence||!Object.hasOwn(evidence,"value"))continue;
+  const latency=evidence.value;
+  if(!Number.isFinite(latency)||latency<0||latency>policy.maxLatencyMs||!keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]))continue;
+  eligible.push({...candidate,latency});
+ }
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
   if(cost&&Object.hasOwn(cost,"value")&&money(cost.value))known.push({...candidate,cost:cost.value});
  }
- known.sort((a,b)=>a.cost-b.cost||a.n.latencyMs-b.n.latencyMs||a.id.localeCompare(b.id));
+ known.sort((a,b)=>a.cost-b.cost||a.latency-b.latency||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -208,6 +217,30 @@ function runEconomyTests(){
  const ownCost=Object.assign(Object.create({marginalCents:999}),b);
  check("own marginal cost takes precedence",recommendPlacement(w,[n,ownCost],p).node==="b");
  check("zero marginal cost is known",recommendPlacement(w,[n,{...b,marginalCents:0}],p).node==="b");
+ let latencyReads=0;
+ const inheritedLatency=Object.assign(Object.create({latencyMs:1}),b);
+ delete inheritedLatency.latencyMs;
+ const accessorLatency={...b};
+ Object.defineProperty(accessorLatency,"latencyMs",{get(){latencyReads++;return 1;}});
+ const throwingLatency={...b};
+ Object.defineProperty(throwingLatency,"latencyMs",{get(){throw Error("latency getter invoked");}});
+ for(const candidate of [inheritedLatency,accessorLatency,throwingLatency]){
+  check("non-own-data latency cannot admit",recommendPlacement(w,[n,candidate],p).node==="a");
+  check("non-own-data latency cannot preserve",recommendPlacement({...w,running:true,current:"b"},[candidate],p).reason==="no_safe_capacity");
+ }
+ check("latency getter never invoked",latencyReads===0);
+ for(const latencyMs of [-1,NaN,Infinity,"1",null,61]){
+  check("invalid latency cannot admit",recommendPlacement(w,[n,{...b,latencyMs}],p).node==="a");
+ }
+ check("zero latency accepted",recommendPlacement(w,[n,{...b,latencyMs:0}],p).node==="b");
+ check("maximum latency accepted",recommendPlacement(w,[n,{...b,latencyMs:60}],p).node==="b");
+ const equalCost={...b,marginalCents:n.marginalCents,latencyMs:1};
+ check("latency breaks equal cost tie",recommendPlacement(w,[n,equalCost],p).node==="b");
+ const changedLatency={...equalCost};
+ const mutatingCapacity={...changedLatency.free};
+ Object.defineProperty(mutatingCapacity,"ram",{get(){changedLatency.latencyMs=100;return 8;}});
+ changedLatency.free=mutatingCapacity;
+ check("ranking uses admitted latency snapshot",recommendPlacement(w,[n,changedLatency],p).node==="b");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
