@@ -35,6 +35,16 @@ function tenantAllowed(candidate,tenant){
  return matched;
 }
 
+// Capacity evidence must be own numeric data; never evaluate accessors.
+function capacityAllowed(candidate,minimum,keys){
+ const free=Object.getOwnPropertyDescriptor(candidate,"free");
+ if(!free||!Object.hasOwn(free,"value")||free.value===null||typeof free.value!=="object")return false;
+ return keys.every(k=>{
+  const slot=Object.getOwnPropertyDescriptor(free.value,k);
+  return slot&&Object.hasOwn(slot,"value")&&Number.isFinite(slot.value)&&slot.value>=minimum[k];
+ });
+}
+
 function recommendPlacement(work,candidates,policy){
  if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0)return {ok:false,reason:"invalid"};
  const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
@@ -54,7 +64,7 @@ function recommendPlacement(work,candidates,policy){
   const id=identity.value;
   ids.add(id);inventory.push({id,n});
  }
- const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&capacityAllowed(n,work.minimum,keys));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
@@ -208,6 +218,23 @@ function runEconomyTests(){
  const ownCost=Object.assign(Object.create({marginalCents:999}),b);
  check("own marginal cost takes precedence",recommendPlacement(w,[n,ownCost],p).node==="b");
  check("zero marginal cost is known",recommendPlacement(w,[n,{...b,marginalCents:0}],p).node==="b");
+ let capacityReads=0;
+ const inheritedFree=Object.assign(Object.create({free:b.free}),b);
+ delete inheritedFree.free;
+ const accessorFree={...b};
+ Object.defineProperty(accessorFree,"free",{get(){capacityReads++;return b.free;}});
+ const inheritedRam={...b,free:Object.assign(Object.create({ram:8}),b.free)};
+ delete inheritedRam.free.ram;
+ const accessorRam={...b,free:{...b.free}};
+ Object.defineProperty(accessorRam.free,"ram",{get(){capacityReads++;return 8;}});
+ const throwingRam={...b,free:{...b.free}};
+ Object.defineProperty(throwingRam.free,"ram",{get(){throw Error("capacity getter invoked");}});
+ for(const bad of [inheritedFree,accessorFree,inheritedRam,accessorRam,throwingRam,{...b,free:null},{...b,free:{...b.free,ram:Infinity}},{...b,free:{...b.free,gpu:-1}}]){
+  check("invalid capacity evidence cannot admit candidate",recommendPlacement(w,[n,bad],p).node==="a");
+  check("invalid capacity evidence cannot preserve session",recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
+ }
+ check("capacity getters never invoked",capacityReads===0);
+ check("exact frozen capacity floor is eligible",recommendPlacement(w,[n,{...b,free:Object.freeze({...w.minimum})}],p).node==="b");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
