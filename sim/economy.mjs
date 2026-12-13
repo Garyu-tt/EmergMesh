@@ -196,6 +196,23 @@ function runEconomyTests(){
    check("incomplete costs retain known cents but hide estimates",partial.ok&&partial.knownCostCents===cents&&partial.averageCostCents===null&&partial.marginCents===null&&partial.marginPct===null);
   }
  }
+
+ // Revenue and active-desk counts are explicit integer domains; no coercion.
+ const invalidEconomics=[undefined,false,true,"0",0n,-1,0.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,{},[],Symbol("invalid"),{valueOf(){throw Error("economic coercion")}}];
+ for(const value of invalidEconomics){
+  for(const complete of [true,false]){
+   const summary={...l,complete};
+   check("invalid revenue refused even when costs incomplete",economics(summary,value,1).ok===false);
+   check("invalid desk count refused even when costs incomplete",economics(summary,0,value).ok===false);
+  }
+ }
+ check("null desk count refused",economics(l,0,null).ok===false);
+ for(const desks of [0,1,Number.MAX_SAFE_INTEGER]){
+  for(const revenue of [null,0,Number.MAX_SAFE_INTEGER]){
+   const result=economics(l,revenue,desks);
+   check("valid economic domain boundary accepted",result.ok===true&&result.averageCostCents===(desks===0?null:Number((BigInt(l.knownCents)+BigInt(desks)-1n)/BigInt(desks)))&&result.marginCents===(revenue===null?null:revenue-l.knownCents));
+  }
+ }
  // Summary accepts only explicit own data from the ledger; never read ordinary getters.
  let summaryReads=0;
  for(const key of ["ok","knownCents","complete"]){
