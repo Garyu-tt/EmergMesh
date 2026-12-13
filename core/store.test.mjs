@@ -491,6 +491,35 @@ if(process.argv[2]==='race-child'){
   }finally{reader.close();db.close()}
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ test('WAL retry preserves committed and rolled-back writer changes',()=>{
+  for(const finish of ['COMMIT','ROLLBACK']){
+   const dir=mkdtempSync(join(tmpdir(),'wal-writer-'));
+   const path=join(dir,'writer.db');
+   let writer,db;
+   try{
+    writer=new DatabaseSync(path);
+    assert.equal(writer.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+    writer.exec('CREATE TABLE sentinel(value INTEGER); INSERT INTO sentinel VALUES(7)');
+    db=new DatabaseSync(path);
+    writer.exec('BEGIN IMMEDIATE; UPDATE sentinel SET value=9');
+    let attempts=0,busy=0;
+    requireWal({exec:sql=>db.exec(sql),prepare:sql=>({get(){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     if(++attempts===3)writer.exec(finish);
+     try{return db.prepare(sql).get()}catch(error){if(error.errcode===5)busy++;throw error}
+    }})});
+    assert.equal(attempts,3);
+    assert.equal(busy,2);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    assert.equal(db.prepare('SELECT value FROM sentinel').get().value,finish==='COMMIT'?9:7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+    db.close();db=undefined;writer.close();writer=undefined;
+    db=new DatabaseSync(path);
+    assert.equal(db.prepare('SELECT value FROM sentinel').get().value,finish==='COMMIT'?9:7);
+   }finally{db?.close();writer?.close();rmSync(dir,{recursive:true,force:true})}
+  }
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
