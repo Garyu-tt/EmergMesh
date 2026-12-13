@@ -1392,3 +1392,21 @@ test('required direct report fields must survive JSON serialization',()=>{
   assert.equal(checkReport(JSON.parse(JSON.stringify(valid)),pin).passedStages,7);
  }
 });
+
+test('shared saved-report API refuses invalid trusted pins before evidence access',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-shared-pin-first-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ for(const source of [undefined,'{',JSON.stringify(record())]){
+  if(source!==undefined)writeFileSync(file,source);
+  for(const invalid of [undefined,null,0,{},'','22.16.0','v22.016.0','v22.16.0-rc.1']){
+   assert.throws(()=>checkSavedReport(file,side,invalid),{message:'invalid trusted Node version'});
+   assert.equal(existsSync(side),false);
+   if(source===undefined)assert.equal(existsSync(file),false);
+   else assert.equal(readFileSync(file,'utf8'),source);
+  }
+ }
+ writeFileSync(side,'0\r\n');
+ assert.deepEqual(checkSavedReport(file,side,pin),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.throws(()=>checkSavedReport(file,side,pin==='v0.0.0'?'v1.0.0':'v0.0.0'),/does not match/);
+});
