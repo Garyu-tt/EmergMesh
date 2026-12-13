@@ -222,3 +222,22 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('elapsed diagnostics round and clamp each gate independently, including failures',()=>{
+ const deltas=[-3,-0.75,0,0.49,0.5,1.49,1.5];
+ const expected=[0,0,0,0,1,1,2];
+ for(let failed=0;failed<=deltas.length;failed++){
+  let calls=0,reads=0,report;
+  const status=runAcceptance({
+   runStage:()=>({status:++calls===failed?7:0}),
+   now:()=>{const i=Math.floor(reads/2);return 100*(i+1)+(reads++%2?deltas[i]:0)},
+   log:()=>{},error:()=>{},report:r=>{report=r}
+  });
+  const executed=failed||deltas.length;
+  assert.equal(status,failed?7:0);
+  assert.equal(calls,executed);
+  assert.equal(reads,executed*2);
+  assert.deepEqual(report.stages.slice(0,executed).map(s=>s.durationMs),expected.slice(0,executed));
+  assert.ok(report.stages.slice(executed).every(s=>s.status==='not_run'&&!Object.hasOwn(s,'durationMs')));
+ }
+});
