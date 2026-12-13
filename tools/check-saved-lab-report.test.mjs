@@ -1410,3 +1410,23 @@ test('shared saved-report API refuses invalid trusted pins before evidence acces
  assert.deepEqual(checkSavedReport(file,side,pin),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.throws(()=>checkSavedReport(file,side,pin==='v0.0.0'?'v1.0.0':'v0.0.0'),/does not match/);
 });
+
+test('shared saved-report API refuses nonprimitive and noncanonical pins without coercion',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-types-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),missing=join(dir,'missing.json');
+ const source=JSON.stringify(record());writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ let calls=0;
+ const hostile={ [Symbol.toPrimitive](){calls++;throw Error('unexpected coercion');},toString(){calls++;throw Error('unexpected toString');} };
+ const proxy=new Proxy({}, {get(){calls++;throw Error('unexpected proxy get');}});
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const invalid=[Symbol(pin),22n,true,new String(pin),[pin],hostile,proxy,revoked.proxy,pin+'\n',pin+'\r',pin+'\u2028',pin+'\0'];
+ for(const value of invalid)for(const path of [file,missing,null]){
+  assert.throws(()=>checkSavedReport(path,side,value),{message:'invalid trusted Node version'});
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  assert.equal(existsSync(missing),false);
+ }
+ assert.equal(calls,0);
+ assert.deepEqual(checkSavedReport(file,side,pin),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
