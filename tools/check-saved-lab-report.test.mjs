@@ -234,3 +234,30 @@ test('CLI rejects invalid UTF-8 embedded in otherwise acceptable JSON',t=>{
   assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+
+test('CLI permits only the initial transport BOM, preserving embedded JSON characters',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-bom-position-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const report={...record(),diagnostics:{note:'\ufeff', '\ufeff':1, '':2}};
+ const source=JSON.stringify(report);
+ writeFileSync(side,'0\n');
+ const cases=[
+  [source,true],['\ufeff'+source,true],['\ufeff\ufeff'+source,false],
+  [' \ufeff'+source,false],[source+'\ufeff',false],
+  [source.slice(0,1)+'\ufeff'+source.slice(1),false],
+ ];
+ for(const [input,pass] of cases){
+  const bytes=Buffer.from(input);
+  writeFileSync(file,bytes);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/Saved lab report not accepted:/);}
+  assert.deepEqual(readFileSync(file),bytes);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
