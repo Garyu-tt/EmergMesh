@@ -1024,3 +1024,21 @@ test('direct report and stage records distinguish foreign prototypes from null p
  }
  assert.equal(checkReport(JSON.parse(JSON.stringify(Object.assign(foreign.plain(),record()))),pin).passedStages,7);
 });
+
+test('all seven stage slots require own data without invoking inherited or own getters',()=>{
+ let calls=0;
+ for(let i=0;i<7;i++){
+  const r=record(),entry=r.stages[i];
+  delete r.stages[i];
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  const proto=Object.create(Array.prototype);
+  Object.defineProperty(proto,String(i),{get(){calls++;return entry}});
+  Object.setPrototypeOf(r.stages,proto);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  Object.defineProperty(r.stages,String(i),{get(){calls++;return entry},configurable:true});
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  Object.defineProperty(r.stages,String(i),{value:entry});
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(calls,0);
+});
