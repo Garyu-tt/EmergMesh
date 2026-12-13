@@ -425,3 +425,18 @@ test('checks bare dot CommonJS directory entry points',t=>{
   }
  }
 });
+
+test('checks unresolved absolute CommonJS paths literally on POSIX', {skip:process.platform==='win32'},t=>{
+ const f=fixture(t);f.dir('core');
+ for(const segment of ['literal#name','literal?name','literal%ZZname']){
+  for(const [tail,allowed] of [['sim/absent.cjs',false],['ordinary/absent.test.cjs',false],['ordinary/absent.cjs',true]]){
+   const spec=join(f.root,'core',segment,tail);
+   for(const expr of [`require('${spec}')`,`require.resolve('${spec}')`,`require(\`${spec}\`)`]){
+    f.source('core/entry.cjs',expr+';');
+    const result=f.run();
+    if(allowed)assert.equal(result.status,0,result.stderr);
+    else rejected(result,/Forbidden production dependencies/);
+   }
+  }
+ }
+});
