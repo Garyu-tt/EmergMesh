@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -950,6 +951,40 @@ if(process.argv[2]==='race-child'){
  });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
+ });
+ test('delivery identity treats SQL wildcard punctuation as literal data',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+   db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+   db.exec(deliverySql);
+   const plain={id:'axb',tenant:'axb',kind:'axb',revision:1};
+   const literal={id:'a%b',tenant:'a_b',kind:"a[x]*?'b",revision:2};
+   for(const e of [plain,literal])db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(e.id,e.tenant,e.kind,e.revision);
+   const seen=[];
+   const verify=e=>{seen.push({...e});return true};
+   const owner='worker%';
+   const rows=()=>[db.prepare('SELECT * FROM outbox ORDER BY revision').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+   const rejected={ok:false,reason:'rejected'};
+   const patterns=['a%b','a_b','a*b','a?b','a[x]b',"ax'b"];
+   const refuse=(operation)=>{
+    const before=rows(),count=seen.length;
+    for(const field of ['id','tenant','kind'])for(const pattern of patterns)
+     assert.deepEqual(operation({...plain,[field]:pattern}),rejected);
+    assert.deepEqual(rows(),before);
+    assert.equal(seen.length,count);
+   };
+   refuse(e=>reserveDelivery(db,verify,e,owner));
+   for(const e of [plain,literal])assert.deepEqual(reserveDelivery(db,verify,e,owner),{ok:true,state:'reserved'});
+   refuse(e=>finishDelivery(db,verify,e,owner,receipt));
+   assert.deepEqual(finishDelivery(db,verify,plain,'workerX',receipt),rejected);
+   assert.deepEqual(seen,[]);
+   for(const e of [literal,plain])assert.deepEqual(finishDelivery(db,verify,e,owner,receipt),{ok:true,replayed:false});
+   refuse(e=>finishDelivery(db,verify,e,owner,receipt));
+   for(const e of [plain,literal])assert.deepEqual(finishDelivery(db,verify,e,owner,receipt),{ok:true,replayed:true});
+   assert.deepEqual(seen,[literal,plain,plain,literal].map(e=>({...e,consumer:owner,digest:receipt})));
+   assert.deepEqual(db.prepare('SELECT delivered FROM outbox ORDER BY revision').all().map(x=>x.delivered),[1,1]);
+   assert.deepEqual(db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts ORDER BY id').all().map(x=>[x.consumer,x.receipt_digest]),[[owner,receipt],[owner,receipt]]);
+  }finally{db.close()}
  });
  test('reservation and verified receipt persist; retry does not dispatch twice',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());
