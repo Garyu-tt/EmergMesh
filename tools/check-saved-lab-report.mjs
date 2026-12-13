@@ -31,6 +31,7 @@ function readText(path,limit,ignoreBOM=false) {
  if(posix&&(!constants.O_NOFOLLOW||!constants.O_NONBLOCK))throw Error('safe evidence open flags unavailable');
  const flags=posix?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
  const fd=openSync(path,flags);
+ let failed=false,primary;
  try {
   const opened=fstatSync(fd);
   const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
@@ -48,7 +49,16 @@ function readText(path,limit,ignoreBOM=false) {
   const pathAfter=lstatSync(path);
   if(size!==opened.size||!same(opened,fstatSync(fd))||!pathAfter.isFile()||!same(stat,pathAfter))throw Error('evidence file changed or was incompletely read');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
- } finally {closeSync(fd)}
+ } catch(error) {
+  failed=true;primary=error;
+  throw error;
+ } finally {
+  try {closeSync(fd)} catch(cleanup) {
+   if(failed)throw new AggregateError([primary,cleanup],
+    `evidence read and close failed: ${primary instanceof Error?primary.message:String(primary)}; ${cleanup instanceof Error?cleanup.message:String(cleanup)}`,{cause:primary});
+   throw cleanup;
+  }
+ }
 }
 
 function parseReport(source){
