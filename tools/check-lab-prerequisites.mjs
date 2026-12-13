@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,mkdirSync,writeFileSync,lstatSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 
 function runCommand(command,args,options={}){
  return spawnSync(command,args,{
@@ -11,8 +11,8 @@ function runCommand(command,args,options={}){
 function failureReason(result){
  return result.error?.code??(result.signal?'signal-'+result.signal:'exit-'+result.status);
 }
-function checkCommand(command){
- const result=runCommand(command,['--version']);
+function checkCommand(command,options={}){
+ const result=runCommand(command,['--version'],options);
  if(result.error||result.status!==0)return {ok:false,reason:failureReason(result)};
  const version=result.stdout.trim().split(/\r?\n/)[0];
  return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
@@ -39,6 +39,31 @@ function checkGit(){
  }catch(error){
   return {...version,ok:false,reason:'sha256-probe-'+(error.code??'failed')};
  }
+}
+
+// A version banner does not prove that the archive gate can round-trip bytes.
+function checkTar(){
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^TAR_OPTIONS$/i.test(key)));
+ const options={env};
+ const version=checkCommand('tar',options);
+ if(!version.ok)return version;
+ const fail=reason=>({...version,ok:false,reason});
+ try{
+  const dir=resolve(mkdtempSync(join(tmpdir(),'emergmesh-tar-probe-')));
+  try{
+   const src=join(dir,'source'),dst=join(dir,'output'),archive=join(dir,'fixture.tar');
+   mkdirSync(src);mkdirSync(dst);
+   const payload=Buffer.from([0,1,10,13,127,128,255]);
+   writeFileSync(join(src,'fixture.bin'),payload);
+   const create=runCommand('tar',['-cf',archive,'-C',src,'fixture.bin'],options);
+   if(create.error||create.status!==0)return fail('archive-create-'+failureReason(create));
+   const extract=runCommand('tar',['-xf',archive,'-C',dst],options);
+   if(extract.error||extract.status!==0)return fail('archive-extract-'+failureReason(extract));
+   const file=join(dst,'fixture.bin'),stat=lstatSync(file);
+   if(!stat.isFile()||stat.size!==payload.length||!readFileSync(file).equals(payload))return fail('archive-content-mismatch');
+   return version;
+  }finally{rmSync(dir,{recursive:true,force:true})}
+ }catch(error){return fail('archive-probe-'+(error.code??'failed'))}
 }
 
 async function checkSQLite(){
@@ -71,7 +96,7 @@ if(process.argv.length!==2){
  process.exitCode=2;
 }else{
  const node=checkNodeVersion();
- const checks={node,sqlite:await checkSQLite(),git:checkGit(),tar:checkCommand('tar')};
+ const checks={node,sqlite:await checkSQLite(),git:checkGit(),tar:checkTar()};
  const ok=Object.values(checks).every(check=>check.ok);
  console.log(JSON.stringify({schemaVersion:1,mode:'synthetic-offline-preflight',ok,checks},null,2));
  if(!ok)process.exitCode=1;
