@@ -22,13 +22,17 @@ Where supported, `node tools/run-lab-checks.mjs --report` emits one versioned JS
 
 Before the run, create a new evidence directory outside the extracted source, in an approved location. For example, from the extracted `EmergMesh` directory, the commands below create a sibling named `evidence`. An existing directory is not reused. In a failed run, keep all three files and the first error. A missing or unreadable report is not a pass, even if other output looks successful.
 
-PowerShell 7:
+PowerShell 7: preserve the native result even when the caller promotes nonzero exits to terminating errors. The script block changes that preference only for the gate command.
 
 ```powershell
 $evidence = New-Item -ItemType Directory -Path ../evidence -ErrorAction Stop
-node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
-$gateExit = $LASTEXITCODE
-Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit
+$node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$gateExit = & {
+  $PSNativeCommandUseErrorActionPreference = $false
+  & $node tools/run-lab-checks.mjs --report > (Join-Path $evidence.FullName 'gates.json') 2> (Join-Path $evidence.FullName 'gates.stderr')
+  $LASTEXITCODE
+}
+Set-Content -LiteralPath (Join-Path $evidence.FullName 'exit-code.txt') -Value $gateExit -ErrorAction Stop
 ```
 
 POSIX shell:
