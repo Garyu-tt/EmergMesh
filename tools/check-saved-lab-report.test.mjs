@@ -1318,7 +1318,7 @@ test('saved report CLI enforces safe integer timing boundaries in every stage',t
  for(let i=0;i<7;i++)for(const [key,label] of [['durationMs','duration'],['timeoutMs','timeout']]){
   const r=record();r.stages[i][key]=123456789;
   const template=JSON.stringify(r);
-  for(const [raw,ok] of [['9007199254740991',true],['9007199254740992',false],['9007199254740993',false],['99999999999999999999999999999999999999',false]]){
+  for(const [raw,ok] of [['0',key==='durationMs'],['1',true],['-0',false],['-1',false],['9007199254740991',true],['9007199254740992',false],['9007199254740993',false],['99999999999999999999999999999999999999',false]]){
    const source=template.replace('"'+key+'":123456789','"'+key+'":'+raw);
    assert.notEqual(source,template);writeFileSync(file,source);
    const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
@@ -1328,7 +1328,8 @@ test('saved report CLI enforces safe integer timing boundaries in every stage',t
     assert.equal(result.stderr,'');
    }else{
     assert.equal(result.stdout,'');
-    assert.ok(result.stderr.includes('invalid stage '+label+': '+r.stages[i].name),result.stderr);
+    if(raw.startsWith('-'))assert.match(result.stderr,/invalid stage timing literal/);
+    else assert.ok(result.stderr.includes('invalid stage '+label+': '+r.stages[i].name),result.stderr);
    }
    assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
   }
