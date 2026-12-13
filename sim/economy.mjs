@@ -174,7 +174,12 @@ function runEconomyTests(){
     const result=economics(summary,revenue,desks);
     check("exact rounded average cents",result.ok&&result.averageCostCents===expected);
     check("exact signed margin cents",result.marginCents===(revenue===null?null:Number(BigInt(revenue)-BigInt(cents))));
-    check("percentage only for positive revenue",revenue===null||revenue===0?result.marginPct===null:Number.isFinite(result.marginPct));
+    // Integrate the independent signed rational oracle from #663.
+    const pct=revenue===null||revenue===0?null:Number(BigInt(revenue)-BigInt(cents))/revenue*100;
+    const pctMatches=pct===null?result.marginPct===null:
+     Number.isFinite(result.marginPct)&&(pct===0?result.marginPct===0:
+     Math.abs(result.marginPct-pct)<=2*Number.EPSILON*Math.abs(pct));
+    check("exact signed margin percentage",pctMatches);
    }
    const partial=economics({...summary,complete:false},maxCents,desks);
    check("incomplete costs retain known cents but hide estimates",partial.ok&&partial.knownCostCents===cents&&partial.averageCostCents===null&&partial.marginCents===null&&partial.marginPct===null);
