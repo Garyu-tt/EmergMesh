@@ -85,29 +85,36 @@ function readText(path,limit,ignoreBOM=false) {
 
 function parseReport(source){
   const report=JSON.parse(source);
-  // JSON.parse retains the last duplicate property. Reject ambiguity per object,
-  // while allowing identical names in different stage or diagnostic objects.
-  const objects=[];
-  let invalidHeader=false;
-  for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)){
-   if(token[0]==='{')objects.push(new Set());
-   else if(token[0]==='}')objects.pop();
+  // Track object and array scopes iteratively, without a recursive reviver.
+  const stack=[];
+  let stagesStart=-1,invalidHeader=false,invalidTiming=false;
+  for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]/g)){
+   const value=token[0],parent=stack.at(-1);
+   if(value==='{')stack.push({seen:new Set(),stage:parent?.stages===true});
+   else if(value==='[')stack.push({stages:token.index===stagesStart});
+   else if(value==='}'||value===']')stack.pop();
    else {
-    const after=source.slice(token.index+token[0].length);
+    const after=source.slice(token.index+value.length);
     const colon=/^[\x20\t\r\n]*:[\x20\t\r\n]*/.exec(after);
     if(!colon)continue;
-    const key=JSON.parse(token[0]),seen=objects.at(-1);
+    const key=JSON.parse(value),seen=parent.seen;
     if(seen.has(key))throw Error('duplicate report key');
     seen.add(key);
-    // Only root numeric headers are canonical; avoid a recursive JSON reviver.
-    if(objects.length===1&&(key==='schemaVersion'||key==='exitCode')){
-     const number=/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(after.slice(colon[0].length));
-     if(number&&number[0]!== (key==='schemaVersion'?'1':'0'))invalidHeader=true;
+    const root=stack.length===1;
+    const raw=after.slice(colon[0].length);
+    if(root&&key==='stages'&&raw[0]==='[')stagesStart=token.index+value.length+colon[0].length;
+    const header=root&&(key==='schemaVersion'||key==='exitCode');
+    const timing=parent.stage&&(key==='durationMs'||key==='timeoutMs');
+    if(header||timing){
+     const number=/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(raw);
+     if(number&&header&&number[0]!== (key==='schemaVersion'?'1':'0'))invalidHeader=true;
+     if(number&&timing&&!/^(?:0|[1-9][0-9]*)$/.test(number[0]))invalidTiming=true;
     }
    }
   }
-  // Duplicate-key ambiguity takes precedence over noncanonical root numbers.
+  // Duplicate-key ambiguity takes precedence over noncanonical numbers.
   if(invalidHeader)throw Error('invalid report header literal');
+  if(invalidTiming)throw Error('invalid stage timing literal');
   return report;
 }
 
