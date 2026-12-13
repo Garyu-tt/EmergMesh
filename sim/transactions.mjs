@@ -5,20 +5,38 @@ function copy(value){return JSON.parse(JSON.stringify(value))}
 function canonical(v){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
- if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";
- if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype)return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
+ if(Array.isArray(v)){
+  const items=[];
+  if(Reflect.ownKeys(v).length!==v.length+1)throw Error("non_json_value");
+  for(let i=0;i<v.length;i++){
+   const entry=Object.getOwnPropertyDescriptor(v,String(i));
+   if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
+   items.push(canonical(entry.value));
+  }
+  return "["+items.join(",")+"]";
+ }
+ if(v&&typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype){
+  const keys=Reflect.ownKeys(v);
+  if(keys.some(k=>typeof k!=="string"))throw Error("non_json_value");
+  return "{"+keys.sort().map(k=>{
+   const entry=Object.getOwnPropertyDescriptor(v,k);
+   if(!entry||!entry.enumerable||!Object.hasOwn(entry,"value"))throw Error("non_json_value");
+   return JSON.stringify(k)+":"+canonical(entry.value);
+  }).join(",")+"}";
+ }
  throw Error("non_json_value")
 }
 
 function prepare(store,req,apply){
  if(!req||typeof req.id!=="string"||!req.id||typeof req.tenant!=="string"||!req.tenant||typeof req.actor!=="string"||!req.actor||typeof req.kind!=="string"||!req.kind||!Number.isSafeInteger(req.expectedRevision))return {ok:false,reason:"invalid"};
- let fingerprint;try{fingerprint=canonical({tenant:req.tenant,actor:req.actor,kind:req.kind,args:req.args})}catch{return {ok:false,reason:"invalid_payload"}}
+ let fingerprint,args;try{const encoded=canonical({tenant:req.tenant,actor:req.actor,kind:req.kind,args:req.args});fingerprint=encoded;args=JSON.parse(encoded).args}catch{return {ok:false,reason:"invalid_payload"}}
  const prior=store.operations.find(x=>x.id===req.id);
  if(prior)return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:copy(prior.result)}:{ok:false,reason:"id_conflict"};
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
+ const baseRevision=store.revision,id=req.id,tenant=req.tenant,kind=req.kind;
  const state=copy(store.state);let output;
- try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ try{output=apply(state,args);if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
+ return {ok:true,baseRevision,id,fingerprint,tenant,kind,state:copy(state),result:copy(output)}
 }
 
 function commit(store,p,fault="none"){
@@ -41,7 +59,7 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
+ if(!event||typeof event.id!=="string"||!event.id||typeof event.tenant!=="string"||!event.tenant||typeof event.kind!=="string"||!event.kind||!Number.isSafeInteger(event.revision)||event.revision<=0)return false;
  const old=inbox.find(x=>x.id===event.id);
  if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
  inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
@@ -72,6 +90,17 @@ function runFaultTests(){
  const bad=prepare(recovered,request("bad","test",{},recovered.revision),state=>{state.counter=99;throw Error("fault")});
  check("transition exception has no partial state",!bad.ok&&recovered.state.counter===0);
  check("non-json input rejected",!prepare(recovered,request("bad2","test",{x:undefined},recovered.revision),freeze).ok);
+ // Sparse arrays cannot alias dense JSON fingerprints; accessors must not run.
+ const arrayStore=createStore({counter:0});
+ const arrayReq=request("array","test",[],0);
+ const transition=(state)=>{state.counter++;return {ok:true}};
+ check("dense empty array commits",commit(arrayStore,prepare(arrayStore,arrayReq,transition)).ok);
+ let reads=0;const accessor=[1];Object.defineProperty(accessor,"0",{get(){reads++;return 1}});
+ for(const [name,args] of [["sparse",Array(1)],["interior hole",[1,,3]],["nested hole",{nested:Array(1)}],["accessor",accessor]]){
+  check(name+" rejected before replay",prepare(arrayStore,{...arrayReq,args},transition).reason==="invalid_payload");
+ }
+ check("invalid arrays do not invoke getter or mutate state",reads===0&&arrayStore.revision===1&&arrayStore.state.counter===1&&arrayStore.operations.length===1&&arrayStore.outbox.length===1);
+ check("dense empty array still replays",prepare(arrayStore,arrayReq,transition).replayed);
  const inbox=[],event=recovered.outbox[0];
  check("outbox survives restart",event.id==="move1"&&!event.delivered);
  check("consumer handles repeated delivery",consume(inbox,event)&&consume(inbox,event)&&inbox.length===1);
@@ -81,6 +110,174 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+ // Consolidated regression from #503.
+ {
+ 
+  // Canonical request identity: record key order is insignificant, array order
+  // and tenant/kind/value are not. Historical replay never calls the transition.
+  const identityStore=createStore({counter:0});
+  const original={id:"identity",tenant:"t1",actor:"operator",kind:"test",expectedRevision:0,
+   args:{outer:{b:2,a:1},array:[1,2]}};
+  let calls=0;
+  const applyIdentity=state=>{calls++;state.counter++;return {ok:true,count:state.counter}};
+  const plan=prepare(identityStore,original,applyIdentity);
+  const equivalent={...original,args:{array:[1,2],outer:{a:1,b:2}}};
+  const equivalentPlan=prepare(identityStore,equivalent,applyIdentity);
+  check("canonical record ordering gives identical prepared fingerprints",plan.ok&&equivalentPlan.ok&&plan.fingerprint===equivalentPlan.fingerprint);
+  check("canonical identity commits exactly once",commit(identityStore,plan).ok&&identityStore.revision===1);
+  const snapshot=copy(identityStore);
+  const replay=prepare(identityStore,{...equivalent,expectedRevision:1},applyIdentity);
+  check("reordered record historical replay bypasses transition",replay.ok&&replay.replayed&&replay.result.count===1&&calls===2);
+  check("equivalent competing plan replays instead of changing revision",commit(identityStore,equivalentPlan).replayed===true);
+  for(const [name,changed] of [
+   ["array order",{args:{...original.args,array:[2,1]}}],
+   ["nested value",{args:{...original.args,outer:{a:1,b:3}}}],
+   ["tenant",{tenant:"t2"}],["kind",{kind:"other"}]
+  ]){
+   check("canonical identity rejects changed "+name,prepare(identityStore,{...original,...changed},applyIdentity).reason==="id_conflict");
+  }
+  check("all canonical identity replays preserve store and transition count",JSON.stringify(identityStore)===JSON.stringify(snapshot)&&calls===2);
+ }
+
+ // Consolidated regression from #504.
+ {
+ 
+  // Multiple pending entries: an acknowledgement is bound to both ID and revision.
+  const delivery=createStore({counter:0});
+  const bump=state=>({ok:true,count:++state.counter});
+  const d1=request("delivery-1","test",{},0),d2=request("delivery-2","test",{},1);
+  check("two commits create distinct pending entries",commit(delivery,prepare(delivery,d1,bump)).ok&&commit(delivery,prepare(delivery,d2,bump)).ok&&delivery.outbox.length===2&&delivery.outbox.every(e=>!e.delivered));
+  const pending=copy(delivery);
+  check("crossed ID and revision acknowledgements refuse",!acknowledge(delivery,d1.id,2)&&!acknowledge(delivery,d2.id,1)&&JSON.stringify(delivery)===JSON.stringify(pending));
+  check("later acknowledgement does not acknowledge earlier entry",acknowledge(delivery,d2.id,2)&&!delivery.outbox[0].delivered&&delivery.outbox[1].delivered);
+  const reopened=copy(delivery), beforeReplay=copy(reopened);
+  check("historical replay preserves independently acknowledged entries",prepare(reopened,d1,()=>{throw Error("unexpected transition")}).replayed===true&&prepare(reopened,d2,()=>{throw Error("unexpected transition")}).replayed===true&&JSON.stringify(reopened)===JSON.stringify(beforeReplay));
+  check("repeated later acknowledgement changes nothing",acknowledge(reopened,d2.id,2)&&JSON.stringify(reopened)===JSON.stringify(beforeReplay));
+  check("earlier acknowledgement finishes without reordering",acknowledge(reopened,d1.id,1)&&reopened.outbox.every(e=>e.delivered)&&reopened.outbox.map(e=>e.id).join(",")==="delivery-1,delivery-2"&&reopened.revision===2&&reopened.state.counter===2&&JSON.stringify(reopened.operations)===JSON.stringify(beforeReplay.operations));
+ }
+
+ // Consolidated regression from #505.
+ {
+ 
+  // Prepared contenders can share an ID before either commits. The winning
+  // operation identity takes precedence over stale-revision checks on retry.
+  const race=createStore({counter:0});
+  const increment=(state,args)=>({ok:true,count:state.counter+=args.delta});
+  const a=request("shared","increment",{delta:1},0);
+  const b=request("shared","increment",{delta:2},0);
+  const pa=prepare(race,a,increment), pb=prepare(race,b,increment);
+  const same=prepare(race,{...a},increment);
+  check("same-ID contenders prepared against identical revision",pa.ok&&pb.ok&&same.ok&&race.revision===0);
+  check("winning commit loses response",commit(race,pa,"after_commit").reason==="response_lost");
+  const restored=copy(race), snapshot=copy(restored);
+  check("competing prepared payload conflicts after lost response",commit(restored,pb).reason==="id_conflict"&&JSON.stringify(restored)===JSON.stringify(snapshot));
+  const retry=commit(restored,same);
+  check("identical prepared contender replays original result",retry.ok&&retry.replayed===true&&retry.result.count===1&&JSON.stringify(restored)===JSON.stringify(snapshot));
+  retry.result.count=99;
+  check("replayed result is detached from durable record",prepare(restored,a,()=>{throw Error("unexpected transition")}).result.count===1&&JSON.stringify(restored)===JSON.stringify(snapshot));
+  check("conflicting request remains rejected after recovery",prepare(restored,b,increment).reason==="id_conflict"&&restored.operations.length===1&&restored.outbox.length===1);
+ }
+
+ // Consolidated regression from #506.
+ {
+ 
+  // A consumer must match the entire identity of a duplicate, not merely its ID.
+  const receipts=[], first={id:"a",tenant:"t1",kind:"move",revision:1},
+        second={id:"b",tenant:"t1",kind:"freeze",revision:2};
+  check("consumer accepts distinct events out of order",consume(receipts,second)&&consume(receipts,first)&&receipts.length===2);
+  const receiptSnapshot=JSON.stringify(receipts);
+  for(const [field,value] of [["revision",2],["tenant","t2"],["kind","freeze"]]){
+   check("consumer rejects duplicate changed "+field,!consume(receipts,{...first,[field]:value})&&JSON.stringify(receipts)===receiptSnapshot);
+  }
+  for(const revision of [NaN,Infinity,1.5,Number.MAX_SAFE_INTEGER+1]){
+   check("consumer refuses invalid revision "+revision,!consume(receipts,{...first,id:"invalid",revision})&&JSON.stringify(receipts)===receiptSnapshot);
+  }
+  first.kind="changed";
+  check("consumer keeps detached receipt identity",consume(receipts,{id:"a",tenant:"t1",kind:"move",revision:1})&&JSON.stringify(receipts)===receiptSnapshot);
+  check("consumer accepts repeat of later event",consume(receipts,second)&&JSON.stringify(receipts)===receiptSnapshot);
+  // Malformed first deliveries must not reserve a receipt or poison a later valid delivery.
+  const invalidReceipt={id:"fresh",tenant:"t1",kind:"move",revision:3};
+  for(const field of ["id","tenant","kind"]){
+   for(const value of [undefined,null,"",0,1,true,{},[]]){
+    check("consumer refuses "+field+" type "+String(value),!consume(receipts,{...invalidReceipt,[field]:value})&&JSON.stringify(receipts)===receiptSnapshot);
+   }
+  }
+  for(const revision of [0,-1,Number.MIN_SAFE_INTEGER,"3"]){
+   check("consumer refuses nonpositive or nonnumeric revision "+revision,!consume(receipts,{...invalidReceipt,revision})&&JSON.stringify(receipts)===receiptSnapshot);
+  }
+  check("valid first delivery still succeeds",consume(receipts,invalidReceipt)&&receipts.length===3&&Object.keys(invalidReceipt).every(k=>receipts[2][k]===invalidReceipt[k])&&consume(receipts,invalidReceipt)&&receipts.length===3);
+ }
+
+ // The transition consumes the same canonical JSON data that was fingerprinted.
+ {
+  const store=createStore({counter:0}), req=request("strict-record","test",{value:1},0);
+  let getters=0,calls=0;
+  const apply=(state,args)=>{calls++;state.counter+=args.value;return {ok:true,count:state.counter}};
+  const accessor={};Object.defineProperty(accessor,"value",{enumerable:true,get(){getters++;return 1}});
+  const hidden={value:1};Object.defineProperty(hidden,"toJSON",{value(){getters++;return {value:9}}});
+  const symbol={value:1,[Symbol("extra")]:2};
+  const array=[1];array.toJSON=()=>{getters++;return [9]};
+  const extra=[1];extra.other=2;
+  const malformed=[["record accessor",accessor],["nested accessor",{value:1,nested:accessor}],["hidden toJSON",hidden],["symbol field",symbol],["array toJSON",array],["array extra field",extra]];
+  const empty=JSON.stringify(store);
+  for(const [name,args] of malformed)check("fresh refuses "+name,prepare(store,{...req,args},apply).reason==="invalid_payload");
+  check("fresh refusals do not execute getters or transition",getters===0&&calls===0&&JSON.stringify(store)===empty);
+  check("valid canonical request commits",commit(store,prepare(store,req,apply)).ok&&store.state.counter===1);
+  const snapshot=JSON.stringify(store);
+  for(const [name,args] of malformed)check("replay refuses "+name,prepare(store,{...req,args},apply).reason==="invalid_payload");
+  check("valid replay and refusal leave exact snapshot",prepare(store,req,apply).replayed&&getters===0&&calls===1&&JSON.stringify(store)===snapshot);
+ }
+
+ {
+ // A transition may retain its working state; later mutation must not rewrite a prepared plan.
+ const detached=createStore({nested:{count:0}});
+ const detachReq=request("detach-state","test",{},0);
+ let retained;
+ const detachedPlan=prepare(detached,detachReq,state=>{retained=state;state.nested.count=1;return {ok:true,count:1}});
+ check("prepared state initially valid",detachedPlan.ok&&detachedPlan.state.nested.count===1&&detached.state.nested.count===0);
+ retained.nested.count=99;
+ retained.extra=true;
+ check("prepared state detached from transition working copy",detachedPlan.state.nested.count===1&&!Object.hasOwn(detachedPlan.state,"extra"));
+ check("commit preserves prepared state and matching result",commit(detached,detachedPlan).ok&&detached.state.nested.count===1&&detached.operations[0].result.count===1);
+ retained.nested.count=100;
+ check("historical replay preserves detached state",prepare(detached,detachReq,()=>{throw Error("unexpected transition")}).result.count===1&&detached.state.nested.count===1);
+
+ }
+ {
+ // A competing commit during a transition must not relabel a stale snapshot.
+ const race=createStore({counter:0});
+ const req=(id,revision)=>({id,tenant:"t1",actor:"operator",kind:"increment",args:{},expectedRevision:revision});
+ const increment=(state)=>{state.counter++;return {ok:true,count:state.counter}};
+ const stale=prepare(race,req("outer",0),state=>{
+  const inner=prepare(race,req("inner",0),increment);
+  if(!commit(race,inner).ok)throw Error("inner commit failed");
+  return increment(state);
+ });
+ const committedRace=copy(race);
+ check("nested competing commit advances exactly once",race.revision===1&&race.state.counter===1&&race.operations.length===1&&race.outbox.length===1);
+ check("stale outer plan is refused",commit(race,stale).reason==="revision_conflict");
+ check("stale outer plan does not overwrite competing commit",JSON.stringify(race)===JSON.stringify(committedRace));
+ const retry=prepare(race,req("outer",1),increment);
+ check("fresh retry applies once",commit(race,retry).ok&&race.revision===2&&race.state.counter===2&&race.operations.length===2&&race.outbox.length===2);
+ check("fresh retry is historically replayable",prepare(race,req("outer",0),()=>{throw Error("unexpected transition")}).replayed===true);
+ }
+
+ {
+  // A transition retaining the caller's request cannot relabel a prepared command.
+  const store=createStore({counter:0});
+  const req=request("identity-before-transition","increment",{delta:1},0);
+  const original=copy(req);
+  const plan=prepare(store,req,(state,args)=>{
+   req.id="other-id";req.tenant="other-tenant";req.kind="other-kind";req.actor="other-actor";
+   req.args.delta=99;req.expectedRevision=99;
+   state.counter+=args.delta;return {ok:true,count:state.counter};
+  });
+  check("prepared identity is fixed before callback",plan.ok&&plan.id===original.id&&plan.tenant===original.tenant&&plan.kind===original.kind&&plan.baseRevision===0&&plan.fingerprint===canonical({tenant:original.tenant,actor:original.actor,kind:original.kind,args:original.args}));
+  check("commit retains original operation and event identities",commit(store,plan).ok&&store.operations[0].id===original.id&&store.outbox[0].id===original.id&&store.outbox[0].tenant===original.tenant&&store.outbox[0].kind===original.kind&&store.state.counter===1);
+  const snapshot=copy(store);
+  check("original request replays without transition",prepare(store,original,()=>{throw Error("unexpected transition")}).replayed===true);
+  check("mutated request does not alias original operation",prepare(store,req,()=>{throw Error("unexpected transition")}).reason==="revision_conflict"&&JSON.stringify(store)===JSON.stringify(snapshot));
+ }
  return tests;
 }
 
