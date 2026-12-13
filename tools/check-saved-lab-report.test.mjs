@@ -1183,6 +1183,12 @@ test('CLI refuses already oversized regular evidence before opening it',t=>{
    assert.deepEqual(readFileSync(target),oversized);
    assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
   }
+  rmSync(target);mkdirSync(target);writeFileSync(trace,'');
+  const directory=invoke();assert.ifError(directory.error);assert.equal(directory.signal,null);assert.equal(directory.status,1,directory.stderr);
+  assert.equal(directory.stdout,'');assert.equal(directory.stderr,'Saved lab report not accepted: expected a regular evidence file within '+limit+' bytes\n');
+  assert.equal(readFileSync(trace,'utf8'),'');
+  assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
+  rmSync(target,{recursive:true});
   writeFileSync(target,target===file?report:status);writeFileSync(trace,'');
   const retry=invoke();assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
