@@ -520,6 +520,28 @@ function runEconomyTests(){
  }
  check("healthy frozen session stays",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
  check("absent current candidate allows a new authorized recommendation",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
+ // Exercise all three ranking keys together at representable boundaries.
+ for(const cost of [0,Number.MAX_SAFE_INTEGER-1]){
+  for(const [fast,slow] of [[0,Number.MIN_VALUE],[0.5,0.5+Number.EPSILON/2],[60,60+2**-47]]){
+   const four=[
+    {...n,id:"B",marginalCents:cost,latencyMs:fast},
+    {...n,id:"b",marginalCents:cost,latencyMs:fast},
+    {...n,id:"A",marginalCents:cost,latencyMs:slow},
+    {...n,id:"0",marginalCents:cost+1,latencyMs:0}
+   ].map(Object.freeze);
+   for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++){
+    if(i===j||i===k||j===k)continue;
+    const inventory=Object.freeze([four[i],four[j],four[k],four[6-i-j-k]]);
+    const limit={maxLatencyMs:slow};
+    const result=recommendPlacement(w,inventory,limit);
+    check("cost then exact latency then ordinal identity for all permutations",result.ok&&result.node==="B"&&result.reason==="lowest_known_marginal_cost"&&result.requiresExecutionAuthorization===true);
+    for(const current of four){
+     const stay=recommendPlacement({...w,running:true,current:current.id},inventory,limit);
+     check("every admitted current session outranks ranking keys",stay.ok&&stay.node===current.id&&stay.reason==="preserve_healthy_session"&&stay.requiresExecutionAuthorization===undefined);
+    }
+   }
+  }
+ }
  // Unknown cost is a refusal, not a recommendation; report every eligible ID in ordinal order.
  const unknownNodes=[{...n,id:"é",marginalCents:null},{...n,id:"e\u0301"},{...n,id:"A"}];
  const expectedUnknown={ok:false,reason:"cost_unknown",eligible:["A","e\u0301","é"]};
