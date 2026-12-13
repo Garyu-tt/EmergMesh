@@ -7,6 +7,7 @@ function ledger(entries,currency){
  const slot=Object.getOwnPropertyDescriptor(entries,String(i));
  if(!slot||!Object.hasOwn(slot,"value")||!slot.value)return {ok:false,reason:"invalid_or_duplicate"};
  const e=slot.value;
+ if(typeof e!=="object"||Array.isArray(e))return {ok:false,reason:"invalid_or_duplicate"};
  const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category"),entryCurrency=Object.getOwnPropertyDescriptor(e,"currency"),cost=Object.getOwnPropertyDescriptor(e,"cents");
  if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
@@ -19,7 +20,7 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs||typeof costs!=="object"||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ if(!costs||typeof costs!=="object"||Array.isArray(costs)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
  const fields=["ok","knownCents","complete"].map(k=>Object.getOwnPropertyDescriptor(costs,k));
  if(fields.some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false};
  const [ok,knownCents,complete]=fields.map(d=>d.value);
@@ -235,6 +236,26 @@ function runEconomyTests(){
  const frozen=Object.freeze(Object.assign(Object.create(null),l));
  check("frozen null-prototype summary accepted",economics(frozen,20000,4).marginCents===8000);
  check("explicit incomplete summary hides economics",economics({...l,complete:false},20000,4).marginCents===null);
+
+ // Unknown invoices occupy their identities even when their cents are absent.
+ for(const first of [0,1,null])for(const second of [0,1,null]){
+  const entries=[{...e[0],cents:first},{...e[1],id:e[0].id,cents:second}];
+  check("duplicate identity refused across cost states and categories",ledger(entries,"USD").reason==="invalid_or_duplicate");
+ }
+ const mixed=ledger([Object.freeze({...e[0],id:"unknown-a",cents:null}),Object.freeze({...e[0],id:"zero",cents:0}),Object.freeze({...e[1],id:"unknown-b",cents:null}),Object.freeze({...e[1],id:"known",cents:2})],"USD");
+ check("unknown IDs retain encounter order",mixed.ok&&mixed.unknown.join(",")==="unknown-a,unknown-b");
+ check("unknown costs do not contribute to totals",mixed.knownCents===2&&!mixed.complete&&mixed.totals.compute===0&&mixed.totals.sip===2);
+ check("incomplete ledger hides all derived economics",(()=>{const x=economics(mixed,10,1);return x.ok&&x.knownCostCents===2&&x.averageCostCents===null&&x.marginCents===null&&x.marginPct===null})());
+
+ // Invoice and summary evidence must be records, not arrays or callables.
+ for(const make of [()=>[],()=>function(){ }]){
+  const record=Object.assign(make(),e[0]);
+  check("non-record invoice refused",ledger([record],"USD").reason==="invalid_or_duplicate");
+  const summary=Object.assign(make(),l);
+  check("non-record summary refused",economics(summary,20000,4).ok===false);
+ }
+ const nullRecord=Object.freeze(Object.assign(Object.create(null),e[0]));
+ check("null-prototype frozen invoice accepted",ledger([nullRecord],"USD").knownCents===10000);
 
  const w={tenant:"t1",minimum:{ram:4,cpu:2,disk:10,gpu:0}};
  const n={id:"a",ready:true,fresh:true,policyVerified:true,tenants:["t1"],reserveVerified:true,recoveryVerified:true,compatible:true,latencyMs:20,free:{ram:8,cpu:4,disk:20,gpu:0},marginalCents:200},b={...n,id:"b",marginalCents:100},p={maxLatencyMs:60};
