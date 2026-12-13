@@ -21,8 +21,11 @@ function isRecord(value){
  const proto=Object.getPrototypeOf(value);
  return proto===Object.prototype||proto===null;
 }
-export function checkReport(report,expectedNode) {
+function requireTrustedNode(expectedNode){
  if(typeof expectedNode!=='string' || !/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(expectedNode)) throw Error('invalid trusted Node version');
+}
+export function checkReport(report,expectedNode) {
+ requireTrustedNode(expectedNode);
  if (!isRecord(report) || ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline')
   throw Error('expected a version-1 synthetic offline report');
  if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
@@ -126,6 +129,7 @@ function parseReport(source){
 
 // Both the CLI and in-process file regressions use the identical validation path.
 export function checkSavedReport(path,statusPath,expectedNode){
+ requireTrustedNode(expectedNode);
  const result=checkReport(parseReport(readText(path,maxBytes)),expectedNode);
  if(statusPath!==undefined){
   if(!['0','0\n','0\r\n'].includes(readText(statusPath,32,true)))throw Error('saved process exit code is not canonical zero');
