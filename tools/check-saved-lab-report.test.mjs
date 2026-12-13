@@ -1,4 +1,6 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -1409,4 +1411,34 @@ test('shared saved-report API refuses invalid trusted pins before evidence acces
  writeFileSync(side,'0\r\n');
  assert.deepEqual(checkSavedReport(file,side,pin),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.throws(()=>checkSavedReport(file,side,pin==='v0.0.0'?'v1.0.0':'v0.0.0'),/does not match/);
+});
+
+
+test('invalid trusted pins never stat or open either existing evidence path',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-shared-pin-trace-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const source=JSON.stringify(record());
+ writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ const trace=[];
+ const originals={lstatSync:fs.lstatSync,openSync:fs.openSync};
+ // Hook only the two fixture paths, synchronously, and restore before assertions.
+ const observe=fn=>{
+  trace.length=0;
+  for(const [name,original] of Object.entries(originals))fs[name]=function(path,...args){
+   if(path===file||path===side)trace.push([name,path]);
+   return Reflect.apply(original,this,[path,...args]);
+  };
+  syncBuiltinESMExports();
+  try{return fn()}finally{Object.assign(fs,originals);syncBuiltinESMExports()}
+ };
+ for(const invalid of [undefined,null,0,{},'','22.16.0','v22.016.0','v22.16.0-rc.1','v22.16.0\n']){
+  assert.throws(()=>observe(()=>checkSavedReport(file,side,invalid)),{message:'invalid trusted Node version'});
+  assert.deepEqual(trace,[]);
+ }
+ assert.deepEqual(observe(()=>checkSavedReport(file,side,pin)),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ // A real positive control proves that the ESM hooks observe both input paths.
+ for(const path of [file,side])for(const name of ['lstatSync','openSync'])
+  assert.ok(trace.some(call=>call[0]===name&&call[1]===path));
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
 });
