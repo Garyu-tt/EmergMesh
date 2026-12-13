@@ -346,6 +346,23 @@ function runEconomyTests(){
  const ownCost=Object.assign(Object.create({marginalCents:999}),b);
  check("own marginal cost takes precedence",recommendPlacement(w,[n,ownCost],p).node==="b");
  check("zero marginal cost is known",recommendPlacement(w,[n,{...b,marginalCents:0}],p).node==="b");
+
+ // Compare integer-cent prices without admitting fractional, non-finite or unsafe values.
+ const maxPrice=Number.MAX_SAFE_INTEGER;
+ for(const price of [undefined,null,false,true,"0",0.5,-1,NaN,Infinity,-Infinity,maxPrice+1,0n,{},Symbol("price")]){
+  const badPrice={...b,marginalCents:price};
+  for(const order of [[n,badPrice],[badPrice,n]]){
+   const refused=recommendPlacement(w,order,p);
+   check("malformed price prevents a new recommendation",!refused.ok&&refused.reason==="cost_unknown"&&refused.eligible.join(",")==="a,b");
+   const kept=recommendPlacement({...w,running:true,current:"b"},order,p);
+   check("healthy session is not displaced by malformed price",kept.ok&&kept.node==="b"&&kept.reason==="preserve_healthy_session"&&!Object.hasOwn(kept,"requiresExecutionAuthorization"));
+  }
+  check("ineligible malformed price does not block known placement",recommendPlacement(w,[n,{...badPrice,ready:false}],p).node==="a");
+ }
+ for(const order of [[{...n,marginalCents:maxPrice},{...b,marginalCents:maxPrice-1}],[{...b,marginalCents:maxPrice-1},{...n,marginalCents:maxPrice}]]){
+  const chosen=recommendPlacement(w,order,p);
+  check("adjacent maximum safe prices remain distinct",chosen.ok&&chosen.node==="b"&&chosen.requiresExecutionAuthorization===true);
+ }
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  // Exact safe-integer boundary: split the largest accepted total at every
  // power of two, then distinguish arithmetic overflow from unknown evidence.
