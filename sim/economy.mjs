@@ -43,12 +43,15 @@ function recommendPlacement(work,candidates,policy){
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
- const ids=new Set();
- for(const n of candidates){
+ const ids=new Set(), inventory=[];
+ for(let i=0;i<candidates.length;i++){
+  const slot=Object.getOwnPropertyDescriptor(candidates,String(i));
+  if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_candidate_identity"};
+  const n=slot.value;
   if(!n||typeof n.id!=="string"||!n.id||ids.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
-  ids.add(n.id);
+  ids.add(n.id);inventory.push(n);
  }
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=inventory.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
@@ -141,6 +144,26 @@ function runEconomyTests(){
  }
  check("distinct candidates remain eligible",recommendPlacement(w,[n,b],p).node==="b");
  check("distinct running candidate preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
+ // Candidate admission and selection must use the same dense own-slot inventory.
+ const sparseInventory=[n,,b];
+ const inheritedInventory=[n,,b];
+ Object.setPrototypeOf(inheritedInventory,Object.assign(Object.create(Array.prototype),{1:{...b,id:"c"}}));
+ let inventoryReads=0;
+ const accessorInventory=[n,b];
+ Object.defineProperty(accessorInventory,1,{get(){inventoryReads++;return b;}});
+ for(const invalid of [sparseInventory,inheritedInventory,accessorInventory]){
+  for(const work of [w,{...w,running:true,current:"a"}]){
+   check("malformed candidate inventory refused",recommendPlacement(work,invalid,p).reason==="invalid_candidate_identity");
+  }
+ }
+ check("candidate array getter not invoked",inventoryReads===0);
+ const overriddenInventory=[n,b];
+ let inventoryHooks=0;
+ overriddenInventory[Symbol.iterator]=function*(){inventoryHooks++;yield n;};
+ overriddenInventory.filter=()=>{inventoryHooks++;return [n];};
+ check("selection uses actual inventory slots",recommendPlacement(w,overriddenInventory,p).node==="b");
+ check("inventory hooks not invoked",inventoryHooks===0);
+ check("frozen candidate inventory works",recommendPlacement(w,Object.freeze([n,b]),p).node==="b");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
