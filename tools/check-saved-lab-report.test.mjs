@@ -1240,3 +1240,36 @@ test('Linux CLI refuses existing symlink evidence without any target open',{skip
   assert.equal(readFileSync(trace,'utf8'),target+'\n');
  }
 });
+
+test('Linux CLI refuses an existing FIFO before open',{skip:process.platform!=='linux'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-preexisting-fifo-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'open.log');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ for(const [target,other,targetBytes,otherBytes,limit] of [[file,side,report,status,16384],[side,file,status,report,32]]){
+  writeFileSync(other,otherBytes);writeFileSync(target,targetBytes);
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync;const target="+JSON.stringify(target)+",trace="+JSON.stringify(trace)+";",
+   "fs.openSync=(path,...args)=>{if(path===target){fs.appendFileSync(trace,'attempt\\n');if(fs.lstatSync(path).isFIFO())throw Error('unexpected FIFO open');}return open(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:15000,killSignal:'SIGKILL'});
+  const accepted=()=>{
+   writeFileSync(trace,'');
+   const result=invoke();assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(trace,'utf8'),'attempt\n');
+   assert.deepEqual(readFileSync(target),targetBytes);assert.deepEqual(readFileSync(other),otherBytes);
+  };
+  accepted();
+  rmSync(target);writeFileSync(trace,'');
+  const created=spawnSync('mkfifo',[target],{encoding:'utf8',timeout:5000});
+  assert.ifError(created.error);assert.equal(created.signal,null);assert.equal(created.status,0,created.stderr);
+  const refused=invoke();
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.equal(refused.stderr,'Saved lab report not accepted: expected a regular evidence file within '+limit+' bytes\n');
+  assert.equal(readFileSync(trace,'utf8'),'','FIFO open attempted');
+  assert.equal(lstatSync(target).isFIFO(),true);assert.deepEqual(readFileSync(other),otherBytes);
+  rmSync(target);writeFileSync(target,targetBytes);accepted();
+ }
+});
