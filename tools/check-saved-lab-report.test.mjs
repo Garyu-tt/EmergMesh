@@ -175,3 +175,32 @@ test('CLI compares decoded JSON keys exactly without Unicode normalization',t=>{
   assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+
+test('CLI restores the enclosing key scope after deeply mixed arrays and objects',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-mixed-depth-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ const base=JSON.stringify(record()).slice(0,-1)+',"diagnostics":{"key":0,"nested":';
+ const open='[{"next":'.repeat(1000),close='}]'.repeat(1000);
+ const cases=[
+  ['{"key":1}',',"tail":{"key":2}}',true],
+  ['{"key":1,"k\\u0065y":2}',',"tail":2}',false],
+  ['{"key":1}',',"k\\u0065y":2}',false],
+  ['{"key":1}',',"tail":[{"key":2},{"key":3}]}',true],
+  ['{"key":1}',',"tail":{"key":2,"key":3}}',false],
+ ];
+ for(const [leaf,tail,pass] of cases){
+  const source=base+open+leaf+close+tail+'}\n';
+  assert.ok(Buffer.byteLength(source)<=16_384);
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+  assert.deepEqual(readFileSync(file),Buffer.from(source));
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
