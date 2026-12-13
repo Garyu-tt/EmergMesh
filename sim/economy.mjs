@@ -134,6 +134,16 @@ function runEconomyTests(){
  check("frozen dense array accepted",ledger(Object.freeze([...e]),"USD").knownCents===12000);
  check("empty ledger remains complete",ledger([],"USD").complete===true);
 
+ // Invoice identities are global across categories and known/unknown costs.
+ for(const first of [null,0,10000])for(const second of [null,0,2000]){
+  const pair=[{...e[0],id:"same",cents:first},{...e[1],id:"same",cents:second}];
+  for(const order of [pair,[...pair].reverse()]){
+   const result=ledger(order,"USD");
+   check("duplicate invoice rejected regardless of cost state or category",!result.ok&&result.reason==="invalid_or_duplicate");
+  }
+  const distinct=ledger([pair[0],{...pair[1],id:"different"}],"USD");
+  check("distinct invoices retain cost completeness",distinct.ok&&distinct.complete===(first!==null&&second!==null)&&distinct.knownCents===(first??0)+(second??0)&&distinct.unknown.length===Number(first===null)+Number(second===null));
+ }
  check("mixed currency blocked",!ledger(e,"EUR").ok);
  for(const key of ["id","category"]){
   for(const value of [1,true,{},["compute"],Symbol("value"),""]){
