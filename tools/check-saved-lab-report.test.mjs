@@ -1392,3 +1392,39 @@ test('required direct report fields must survive JSON serialization',()=>{
   assert.equal(checkReport(JSON.parse(JSON.stringify(valid)),pin).passedStages,7);
  }
 });
+
+test('shared saved-report API preserves sidecar optionality, refusal and recovery',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-shared-evidence-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const valid=JSON.stringify(record())+'\n';
+ const base={ok:true,node:pin,passedStages:7};
+ const complete={...base,processExitVerified:true};
+ writeFileSync(file,valid);
+ assert.deepEqual(checkSavedReport(file,undefined,pin),base);
+ assert.throws(()=>checkSavedReport(file,side,pin),{code:'ENOENT'});
+ assert.equal(existsSync(side),false);
+ for(const value of ['','00','0\n\n','\ufeff0','7\n',Buffer.from([255])]){
+  writeFileSync(side,value);
+  assert.throws(()=>checkSavedReport(file,side,pin));
+  assert.deepEqual(readFileSync(side),Buffer.from(value));
+  assert.equal(readFileSync(file,'utf8'),valid);
+  assert.deepEqual(checkSavedReport(file,undefined,pin),base);
+  writeFileSync(side,'0\r\n');
+  assert.deepEqual(checkSavedReport(file,side,pin),complete);
+ }
+ // A valid sidecar cannot turn invalid report bytes into success.
+ const malformed=valid.replace('"exitCode":0','"exitCode":0,"exitCode":0');
+ assert.notEqual(malformed,valid);
+ writeFileSync(file,malformed);
+ assert.throws(()=>checkSavedReport(file,side,pin),/duplicate report key/);
+ assert.equal(readFileSync(file,'utf8'),malformed);
+ assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ writeFileSync(file,valid);
+ for(const value of ['0','0\n','0\r\n']){
+  writeFileSync(side,value);
+  assert.deepEqual(checkSavedReport(file,side,pin),complete);
+  assert.equal(readFileSync(side,'utf8'),value);
+ }
+ assert.equal(readFileSync(file,'utf8'),valid);
+});
