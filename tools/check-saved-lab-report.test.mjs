@@ -1334,3 +1334,31 @@ test('saved report CLI enforces safe integer timing boundaries in every stage',t
   }
  }
 });
+
+test('local Object.prototype accessors cannot supply report evidence or contradict success',()=>{
+ const exercise=(r,target,key,inherited,expected)=>{
+  const saved=Object.getOwnPropertyDescriptor(Object.prototype,key);
+  assert.equal(saved,undefined,'test must not overwrite an existing prototype property');
+  delete target[key];
+  let calls=0,result,error;
+  // Install only around the synchronous verifier call; restore before assertions.
+  Object.defineProperty(Object.prototype,key,{configurable:true,get(){calls++;return inherited;}});
+  try{result=checkReport(r,pin)}catch(caught){error=caught}
+  finally{delete Object.prototype[key]}
+  assert.equal(calls,0,'inherited getter invoked: '+key);
+  if(expected){assert.ok(error instanceof Error,key);assert.match(error.message,expected);}
+  else{assert.equal(error,undefined);assert.deepEqual(result,{ok:true,node:pin,passedStages:7});}
+ };
+ for(const [key,reason] of [['schemaVersion',/expected a version-1/],['mode',/expected a version-1/],['node',/does not match/],['exitCode',/exit code is not zero/],['stages',/exactly seven stages/]]){
+  const r=record();exercise(r,r,key,r[key],reason);
+ }
+ for(let i=0;i<7;i++){
+  for(const key of ['name','status']){
+   const r=record(),entry=r.stages[i];exercise(r,entry,key,entry[key],/expected passed stage/);
+  }
+  for(const [key,value] of [['failureKind','timeout'],['durationMs',-1],['timeoutMs',0]]){
+   const r=record();exercise(r,r.stages[i],key,value,null);
+  }
+ }
+ assert.equal(checkReport(record(),pin).passedStages,7);
+});
