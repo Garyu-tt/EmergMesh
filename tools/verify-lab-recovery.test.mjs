@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync,readdirSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readdirSync,readFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -13,16 +13,20 @@ test('recovery emits success only after cleanup',t=>{
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const preload=join(root,'cleanup-fault.mjs');
  // Inject a fault only on recursive removal of the drill-owned fixture.
- // Actually remove it before throwing, so the test leaves no synthetic database.
+ // Exercise errors both before and after removal; the test owns final cleanup.
  writeFileSync(preload,`
 import fs from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
 import {basename} from 'node:path';
 const remove=fs.rmSync;
 fs.rmSync=function(path,options){
+ const owned=options?.recursive&&basename(String(path)).startsWith('emergmesh-recovery-');
+ if(owned&&process.env.EMERGMESH_TEST_CLEANUP_PHASE==='before'){
+  throw Error('synthetic recovery cleanup failure before removal');
+ }
  const result=remove(path,options);
- if(options?.recursive&&basename(String(path)).startsWith('emergmesh-recovery-')){
-  throw Error('synthetic recovery cleanup failure');
+ if(owned){
+  throw Error('synthetic recovery cleanup failure after removal');
  }
  return result;
 };
@@ -30,9 +34,10 @@ syncBuiltinESMExports();
 `);
  const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
  delete env.NODE_TEST_CONTEXT;
- const run=(args=[])=>{
+ delete env.EMERGMESH_TEST_CLEANUP_PHASE;
+ const run=(args=[],phase='after')=>{
   const result=spawnSync(process.execPath,[...args,drill],{
-   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+   env:{...env,EMERGMESH_TEST_CLEANUP_PHASE:phase},encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
   });
   assert.ifError(result.error);
   assert.equal(result.signal,null);
@@ -44,9 +49,17 @@ syncBuiltinESMExports();
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
  const fault=run(['--import',pathToFileURL(preload).href]);
  assert.notEqual(fault.status,0);
- assert.match(fault.stderr,/synthetic recovery cleanup failure/);
+ assert.match(fault.stderr,/synthetic recovery cleanup failure after removal/);
  assert.equal(fault.stdout,'','cleanup failure must not emit a success report');
  assert.deepEqual(readdirSync(root),['cleanup-fault.mjs']);
+ const retained=run(['--import',pathToFileURL(preload).href],'before');
+ assert.notEqual(retained.status,0);
+ assert.match(retained.stderr,/synthetic recovery cleanup failure before removal/);
+ assert.equal(retained.stdout,'','failed removal must not emit a success report');
+ const entries=readdirSync(root).filter(name=>name!=='cleanup-fault.mjs');
+ assert.equal(entries.length,1);
+ assert.match(entries[0],/^emergmesh-recovery-/);
+ assert.ok(existsSync(join(root,entries[0],'snapshot.sqlite')),'failed removal must leave the synthetic snapshot');
 });
 
 test('synthetic operator entry points refuse caller-supplied paths before allocating fixtures',t=>{
