@@ -954,3 +954,19 @@ test('CLI scopes canonical timing literals to direct root stage records',t=>{
  check(stageNested,null);
  check(valid.slice(0,-1)+',"deep":'+'['.repeat(7000)+'{"durationMs":1.0}'+']'.repeat(7000)+'}',null);
 });
+
+test('direct stage duration rejects signed zero while preserving canonical boundary values',()=>{
+ for(let i=0;i<7;i++){
+  const r=record();
+  r.stages[i].durationMs=-0;
+  assert.throws(()=>checkReport(r,pin),/invalid stage duration/);
+  for(const durationMs of [0,1,Number.MAX_SAFE_INTEGER]){
+   r.stages[i].durationMs=durationMs;
+   assert.equal(checkReport(r,pin).passedStages,7);
+  }
+  r.stages[i].timeoutMs=-0;
+  assert.throws(()=>checkReport(r,pin),/invalid stage timeout/);
+  r.stages[i].timeoutMs=1;
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+});
