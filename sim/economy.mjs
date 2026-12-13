@@ -753,6 +753,27 @@ function runEconomyTests(){
   check("mixed category uncertainty hides all estimates",report.ok&&report.knownCostCents===234&&report.averageCostCents===null&&report.marginCents===null&&report.marginPct===null);
  }
 
+ // Failed ledgers expose no partial accounting and do not poison subsequent evaluations.
+ const goodRows=Object.freeze([
+  Object.freeze({id:"atomic-known",category:"compute",currency:"USD",cents:7}),
+  Object.freeze({id:"atomic-unknown",category:"sip",currency:"USD",cents:null})
+ ]);
+ const badRows=[
+  [{id:"atomic-known",category:"other",currency:"USD",cents:null},"invalid_or_duplicate"],
+  [{id:"bad-currency",category:"compute",currency:"EUR",cents:0},"invalid_or_duplicate"],
+  [{id:"bad-cost",category:"compute",currency:"USD",cents:-1},"invalid_cost"],
+  [{id:"overflow",category:"compute",currency:"USD",cents:Number.MAX_SAFE_INTEGER},"invalid_cost"],
+  [null,"invalid_or_duplicate"]
+ ];
+ for(const [bad,reason] of badRows){
+  const rows=Object.freeze([...goodRows,bad]);
+  const result=ledger(rows,"USD");
+  check("failed ledger returns only failure metadata",!result.ok&&result.reason===reason&&Object.keys(result).sort().join(",")==="ok,reason");
+  check("failed ledger cannot yield economics",economics(result,20,1).ok===false);
+  const recovered=ledger(goodRows,"USD");
+  check("subsequent ledger unaffected by failed batch",recovered.ok&&recovered.knownCents===7&&!recovered.complete&&recovered.unknown.join(",")==="atomic-unknown"&&recovered.totals.compute===7);
+ }
+
  return tests;
 }
 
