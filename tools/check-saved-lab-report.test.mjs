@@ -1503,3 +1503,40 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   }
  }
 });
+
+test('CLI traces partial read and cleanup failure without touching later evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-partial-close-trace-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'trace.json');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const complete=path=>[['stat',path],['open',path],['fstat',path],['bytes',path,path===file?report.length:status.length],['eof',path],['stat',path],['fstat',path],['close',path]];
+ for(const target of [file,side]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),stat=fs.lstatSync,fstat=fs.fstatSync,open=fs.openSync,read=fs.readSync,close=fs.closeSync;const descriptors=new Map();",
+   "const target="+JSON.stringify(target)+",paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const events=[];const mode=process.env.EMERGMESH_TEST_PARTIAL_CLOSE;let partial=false;",
+   "fs.lstatSync=(path,...args)=>{if(paths.includes(path))events.push(['stat',path]);return stat(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(paths.includes(path))events.push(['open',path]);const fd=open(path,...args);if(paths.includes(path))descriptors.set(fd,path);return fd;};",
+   "fs.fstatSync=(fd,...args)=>{const path=descriptors.get(fd);if(path!==undefined)events.push(['fstat',path]);return fstat(fd,...args);};",
+   "fs.readSync=(fd,...args)=>{const path=descriptors.get(fd);if(mode!=='control'&&path===target){if(partial){events.push(['read fault',path]);throw Error('synthetic partial read failure');}partial=true;args[2]=Math.min(args[2],1);}const count=read(fd,...args);if(path!==undefined){const last=events.at(-1);if(count===0)events.push(['eof',path]);else if(last?.[0]==='bytes'&&last[1]===path)last[2]+=count;else events.push(['bytes',path,count]);}return count;};",
+   "fs.closeSync=(fd)=>{const result=close(fd);const path=descriptors.get(fd);if(path!==undefined){descriptors.delete(fd);events.push(['close',path]);if(mode==='both'&&path===target)throw Error('synthetic cleanup failure');}return result;};",
+   "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(events)));require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  for(const mode of ['control','read','both','control']){
+   rmSync(trace,{force:true});
+   const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EMERGMESH_TEST_PARTIAL_CLOSE:mode}});
+   assert.ifError(result.error);assert.equal(result.signal,null);
+   if(mode==='control'){
+    assert.equal(result.status,0,result.stderr);assert.equal(result.stderr,'');
+    assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+    assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...complete(file),...complete(side)]);
+   }else{
+    assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+    assert.equal(result.stderr.replace(/\r\n/g,'\n'),'Saved lab report not accepted: synthetic partial read failure'+(mode==='both'?'; evidence descriptor cleanup failed: synthetic cleanup failure':'')+'\n');
+    const expected=[...(target===side?complete(file):[]),['stat',target],['open',target],['fstat',target],['bytes',target,1],['read fault',target],['close',target]];
+    assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected);
+   }
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  }
+ }
+});
