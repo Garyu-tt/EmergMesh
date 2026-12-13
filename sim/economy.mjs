@@ -454,6 +454,26 @@ function runEconomyTests(){
   const below=recommendPlacement(exactFloor,[{...exactFree,free:{...exactFree.free,[key]:0.5-Number.EPSILON}}],p);
   check("fractional capacity just below floor queues "+key,!below.ok&&below.reason==="no_safe_capacity");
  }
+ // Exercise representable finite extremes without rounding or coercion of resource evidence.
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const [floor,below,above] of [[Number.MIN_VALUE,0,2*Number.MIN_VALUE],[Number.MAX_VALUE,Number.MAX_VALUE-2**971,null]]){
+   const request={...w,minimum:{...w.minimum,[key]:floor}};
+   for(const running of [false,true]){
+    const workload={...request,running,current:"b"};
+    for(const [capacity,eligible] of [[below,false],[floor,true],...(above===null?[]:[[above,true]])]){
+     const candidate={...b,free:{...b.free,[key]:capacity}};
+     const result=recommendPlacement(workload,[candidate],p);
+     check("finite extreme resource admission "+key,result.ok===eligible&&
+      (eligible?result.node==="b"&&result.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"):result.reason==="no_safe_capacity"));
+     if(eligible)check("finite extreme authorization contract "+key,running?result.requiresExecutionAuthorization===undefined:result.requiresExecutionAuthorization===true);
+    }
+   }
+  }
+  for(const zero of [0,-0]){
+   const result=recommendPlacement({...w,minimum:{...w.minimum,[key]:zero}},[{...b,free:{...b.free,[key]:-zero}}],p);
+   check("signed zero resource evidence is nonnegative "+key,result.ok&&result.node==="b");
+  }
+ }
  // Tie-break by exact UTF-16 code units, independent of input order and locale.
  const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
  for(const a of tied)for(const b of tied)if(a!==b){
