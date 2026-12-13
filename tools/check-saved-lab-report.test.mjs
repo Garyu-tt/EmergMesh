@@ -1099,3 +1099,33 @@ test('CLI refuses metadata-only changes after either evidence read and closes th
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+
+test('POSIX CLI rejects evidence pathname replacement after descriptor validation',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-final-path-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),replacement=join(dir,'replacement'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',timeout:5000});
+ for(const target of [file,side]){
+  const good=target===file?valid:'0\n';
+  const bad=target===file?valid.replace('"exitCode":0','"exitCode":7'):'7\n';
+  assert.notEqual(good,bad);assert.equal(Buffer.byteLength(good),Buffer.byteLength(bad));
+  writeFileSync(file,valid);writeFileSync(side,'0\n');
+  const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+  writeFileSync(replacement,bad);
+  // Swap only on the final pathname check, after the descriptor read.
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const lstat=fs.lstatSync;let checks=0;",
+   "const target="+JSON.stringify(target)+",replacement="+JSON.stringify(replacement)+";",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&++checks===2){fs.renameSync(path,path+'.old');fs.renameSync(replacement,path);}return lstat(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
+  assert.equal(readFileSync(target,'utf8'),bad);assert.equal(readFileSync(target+'.old','utf8'),good);
+  writeFileSync(target,good);const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
