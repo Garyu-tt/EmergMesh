@@ -80,6 +80,7 @@ function parseReport(source){
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
   // while allowing identical names in different stage or diagnostic objects.
   const objects=[];
+  let invalidHeader=false;
   for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)){
    if(token[0]==='{')objects.push(new Set());
    else if(token[0]==='}')objects.pop();
@@ -93,10 +94,12 @@ function parseReport(source){
     // Only root numeric headers are canonical; avoid a recursive JSON reviver.
     if(objects.length===1&&(key==='schemaVersion'||key==='exitCode')){
      const number=/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(after.slice(colon[0].length));
-     if(number&&number[0]!== (key==='schemaVersion'?'1':'0'))throw Error('invalid report header literal');
+     if(number&&number[0]!== (key==='schemaVersion'?'1':'0'))invalidHeader=true;
     }
    }
   }
+  // Duplicate-key ambiguity takes precedence over noncanonical root numbers.
+  if(invalidHeader)throw Error('invalid report header literal');
   return report;
 }
 
