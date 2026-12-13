@@ -807,6 +807,50 @@ function runEconomyTests(){
   for(const order of [[a,second],[second,a]])
    check("combined safety price and session decision",JSON.stringify(recommendPlacement(request,order,p))===JSON.stringify(expected));
  }
+ // Failed ledgers expose no partial accounting and do not poison subsequent evaluations.
+ const goodRows=Object.freeze([
+  Object.freeze({id:"atomic-known",category:"compute",currency:"USD",cents:7}),
+  Object.freeze({id:"atomic-unknown",category:"sip",currency:"USD",cents:null})
+ ]);
+ const badRows=[
+  [{id:"atomic-known",category:"other",currency:"USD",cents:null},"invalid_or_duplicate"],
+  [{id:"bad-currency",category:"compute",currency:"EUR",cents:0},"invalid_or_duplicate"],
+  [{id:"bad-cost",category:"compute",currency:"USD",cents:-1},"invalid_cost"],
+  [{id:"overflow",category:"compute",currency:"USD",cents:Number.MAX_SAFE_INTEGER},"invalid_cost"],
+  [null,"invalid_or_duplicate"]
+ ];
+ for(const [bad,reason] of badRows){
+  const rows=Object.freeze([...goodRows,bad]);
+  const result=ledger(rows,"USD");
+  check("failed ledger returns only failure metadata",!result.ok&&result.reason===reason&&Object.keys(result).sort().join(",")==="ok,reason");
+  check("failed ledger cannot yield economics",economics(result,20,1).ok===false);
+  const recovered=ledger(goodRows,"USD");
+  check("subsequent ledger unaffected by failed batch",recovered.ok&&recovered.knownCents===7&&!recovered.complete&&recovered.unknown.join(",")==="atomic-unknown"&&recovered.totals.compute===7);
+ }
+
+ // Own data descriptors need not be enumerable; do not copy evidence with spread.
+ const hiddenRecord=value=>Object.freeze(Object.defineProperties(Object.create(null),
+  Object.fromEntries(Object.entries(value).map(([key,v])=>[key,{value:v}]))));
+ const hiddenInvoice=hiddenRecord(e[0]);
+ const hiddenLedger=ledger([hiddenInvoice,hiddenRecord(e[1])],"USD");
+ check("nonenumerable invoice evidence stays valid",hiddenLedger.ok&&hiddenLedger.complete&&hiddenLedger.knownCents===12000);
+ check("nonenumerable malformed cents refused",ledger([hiddenRecord({...e[0],cents:"10000"})],"USD").reason==="invalid_cost");
+ const hiddenSummary=economics(hiddenRecord(l),20000,4);
+ check("nonenumerable ledger summary stays valid",hiddenSummary.ok&&hiddenSummary.averageCostCents===3000&&hiddenSummary.marginCents===8000);
+ check("nonenumerable malformed summary refused",!economics(hiddenRecord({...l,complete:1}),20000,4).ok);
+ const hiddenCandidate=candidate=>hiddenRecord({...candidate,free:hiddenRecord(candidate.free)});
+ const hiddenPolicy=hiddenRecord(p);
+ for(const running of [false,true]){
+  const hiddenWork=hiddenRecord({...w,minimum:hiddenRecord(w.minimum),running,current:"a"});
+  const chosen=recommendPlacement(hiddenWork,[hiddenCandidate(n),hiddenCandidate(b)],hiddenPolicy);
+  check("nonenumerable placement evidence stays valid",chosen.ok&&chosen.node===(running?"a":"b")&&
+   chosen.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost")&&
+   (running?!Object.hasOwn(chosen,"requiresExecutionAuthorization"):chosen.requiresExecutionAuthorization===true));
+  const refused=recommendPlacement(hiddenWork,[hiddenCandidate({...n,ready:false}),hiddenCandidate({...b,ready:false})],hiddenPolicy);
+  check("nonenumerable false readiness fails closed",!refused.ok&&refused.reason==="no_safe_capacity");
+  const badFloor=hiddenRecord({...w,minimum:hiddenRecord({...w.minimum,ram:"4"}),running,current:"a"});
+  check("nonenumerable malformed floor fails closed",recommendPlacement(badFloor,[hiddenCandidate(n)],hiddenPolicy).reason==="invalid_floor");
+ }
  return tests;
 }
 
