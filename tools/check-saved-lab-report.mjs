@@ -15,9 +15,15 @@ function ownData(object,key){
  const descriptor=Object.getOwnPropertyDescriptor(object,key);
  return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
 }
+// Direct callers must provide local plain records or null-prototype records.
+function isRecord(value){
+ if(!value||typeof value!=='object'||types.isProxy(value)||Array.isArray(value))return false;
+ const proto=Object.getPrototypeOf(value);
+ return proto===Object.prototype||proto===null;
+}
 export function checkReport(report,expectedNode) {
  if(typeof expectedNode!=='string' || !/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(expectedNode)) throw Error('invalid trusted Node version');
- if (ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline' || Array.isArray(report))
+ if (!isRecord(report) || ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline')
   throw Error('expected a version-1 synthetic offline report');
  if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
  if (!Object.is(ownData(report,'exitCode'),0)) throw Error('report exit code is not zero');
@@ -26,7 +32,7 @@ export function checkReport(report,expectedNode) {
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
   const entry=ownData(entries,String(index));
-  if (ownData(entry,'name')!==name || ownData(entry,'status')!=='pass' || Array.isArray(entry))
+  if (!isRecord(entry) || ownData(entry,'name')!==name || ownData(entry,'status')!=='pass')
    throw Error('expected passed stage: '+name);
   // Optional known diagnostics must be own data properties if present.
   // Do not execute getters or inspect inherited/unknown diagnostics.
