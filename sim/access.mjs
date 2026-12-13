@@ -67,6 +67,30 @@ const w={id:"w1",tenant:"t1",owner:"u1",ownerKind:"human",os:"windows",baseDiges
 check("human workspace standard",validateWorkspace(w));
 check("agent workspace same standard",validateWorkspace({...w,id:"a-vm",owner:"a1",ownerKind:"agent",os:"linux",profile:"agent"}));
 check("resource limits validated",!validateWorkspace({...w,maximum:{...w.maximum,ram:2}}));
+// A denied grant must not reserve its identifier or disturb an active session.
+const retryCases=[
+ ["issuer invalid",{valid:false},{},10],
+ ["tenant mismatch",{tenant:"t2"},{},10],
+ ["no delegation",{canDelegate:false},{},10],
+ ["target outside scope",{targets:["laptop-1"]},{},10],
+ ["action outside scope",{actions:["screen"]},{},10],
+ ["unknown target",{},{target:"missing"},10],
+ ["empty actions",{},{actions:[]},10],
+ ["unsupported action",{},{actions:["not-a-capability"]},10],
+ ["expired at issuance",{},{expires:10},10],
+ ["lifetime over cap",{},{expires:911},10],
+ ["nonfinite expiry",{},{expires:Infinity},10],
+ ["nonfinite clock",{},{},NaN],
+];
+for(const [label,issuerPatch,grantPatch,clock] of retryCases){
+ const state=createAccessState(),candidate={...g,id:"retry-grant"};
+ if(!issueGrant(state,issuer,g,10)||!openSession(state,agent,r,env).ok)throw Error("grant retry fixture");
+ const before=JSON.stringify(state);
+ check("grant rejection is atomic: "+label,!issueGrant(state,{...issuer,...issuerPatch},{...candidate,...grantPatch},clock)&&JSON.stringify(state)===before);
+ check("corrected grant reuses identifier: "+label,issueGrant(state,issuer,candidate,10)&&state.grants.length===2&&state.grants[1].id===candidate.id&&JSON.stringify({...state,grants:state.grants.slice(0,1)})===before);
+ const after=JSON.stringify(state);
+ check("duplicate grant preserves state: "+label,!issueGrant(state,issuer,candidate,10)&&JSON.stringify(state)===after);
+}
 return tests}
 
 export {createAccessState,issueGrant,authorize,openSession,execute,revoke,validateWorkspace,runAccessTests};
