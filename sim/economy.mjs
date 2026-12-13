@@ -438,6 +438,21 @@ function runEconomyTests(){
  check("running workload needs a current identity",recommendPlacement({...w,running:true},[n,b],p).reason==="invalid_session");
  check("new workload still uses cost",recommendPlacement(w,[n,b],p).node==="b");
  check("explicit non-running workload still uses cost",recommendPlacement({...w,running:false,current:"a"},[n,b],p).node==="b");
+ // A non-running workload must not interpret stale current identity as session authority.
+ for(const running of [undefined,false]){
+  for(const kind of ["missing","inherited","getter","throwing","wrong","empty","healthy"]){
+   let reads=0;const request={...w};
+   if(running!==undefined)request.running=running;
+   if(kind==="inherited")Object.setPrototypeOf(request,{current:"a"});
+   if(kind==="getter"||kind==="throwing")Object.defineProperty(request,"current",{get(){reads++;if(kind==="throwing")throw Error("irrelevant current getter");return "a";}});
+   if(kind==="wrong")request.current=42;
+   if(kind==="empty")request.current="";
+   if(kind==="healthy")request.current="a";
+   const result=recommendPlacement(request,[n,b],p);
+   check("non-running ignores stale current "+running+"/"+kind,result.ok&&result.node==="b"&&result.reason==="lowest_known_marginal_cost"&&result.requiresExecutionAuthorization===true);
+   check("non-running never reads current accessor "+running+"/"+kind,reads===0);
+  }
+ }
  check("healthy frozen session stays",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
  check("absent current candidate allows a new authorized recommendation",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
  return tests;
