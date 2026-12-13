@@ -354,3 +354,30 @@ test('reopen reports both primary and cleanup failures without returning evidenc
   assert.deepEqual([reads,inspections,closes],[2,phase==='clock'?0:1,1]);
  }
 });
+
+test('reopen preserves primitive cleanup failures and invalid end-clock diagnostics',()=>{
+ const cleanupValues=[undefined,null,false,0,'cleanup',Symbol('cleanup')];
+ for(const cleanup of cleanupValues)for(const phase of ['invalid-clock','inspection','success']){
+  const calls=[],primary=Error('inspection failed');
+  const run=()=>withTimedReopen(()=>{
+   calls.push('open');return {close(){calls.push('close');throw cleanup;}};
+  },()=>{
+   calls.push('inspect');if(phase==='inspection')throw primary;return 17;
+  },()=>{calls.push('clock');return calls.length===1?2:phase==='invalid-clock'?1:3;});
+  let caught=false;
+  try {run();} catch(error){
+   caught=true;
+   if(phase==='success')assert.equal(error,cleanup);
+   else {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length,2);
+    assert.equal(error.errors[1],cleanup);
+    assert.equal(error.cause,error.errors[0]);
+    if(phase==='inspection')assert.equal(error.errors[0],primary);
+    else assert.match(error.errors[0].message,/invalid monotonic reopen clock/);
+   }
+  }
+  assert.equal(caught,true,'cleanup failure must prevent returning evidence');
+  assert.deepEqual(calls,phase==='invalid-clock'?['clock','open','clock','close']:['clock','open','clock','inspect','close']);
+ }
+});
