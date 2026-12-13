@@ -196,3 +196,33 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
 });
+
+test('refuses stable named pipes in either evidence slot without blocking or consuming them',{skip:process.platform!=='linux'},t=>{
+ for(const format of ['sha1','sha256']){
+  const f=fixture(t,format);
+  const originalManifest=readFileSync(f.manifest);
+  for(const path of [f.manifest,f.archive]){
+   const saved=path+'.saved';
+   const before=readFileSync(path);
+   renameSync(path,saved);
+   execFileSync('mkfifo',[path],{timeout:10000});
+   // No writer is attached. An accidental blocking open must time out,
+   // not count as a successful rejection by the verifier.
+   const pipe=lstatSync(path);
+   assert.ok(pipe.isFIFO());
+   f.refuse(f.run(),/expected regular file/);
+   const after=lstatSync(path);
+   assert.ok(after.isFIFO());
+   assert.equal(after.ino,pipe.ino);
+   assert.equal(after.dev,pipe.dev);
+   assert.deepEqual(readFileSync(saved),before);
+   if(path===f.manifest)assert.deepEqual(readFileSync(f.archive),f.bytes);
+   else assert.deepEqual(readFileSync(f.manifest),originalManifest);
+   rmSync(path);renameSync(saved,path);
+   const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+   assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+   assert.deepEqual(readFileSync(f.manifest),originalManifest);
+   assert.deepEqual(readFileSync(f.archive),f.bytes);
+  }
+ }
+});
