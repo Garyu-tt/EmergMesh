@@ -354,3 +354,28 @@ test('reopen reports both primary and cleanup failures without returning evidenc
   assert.deepEqual([reads,inspections,closes],[2,phase==='clock'?0:1,1]);
  }
 });
+
+test('reopen preserves even falsy cleanup failures and never publishes evidence',()=>{
+ for(const cleanup of [undefined,null,false,0,'',Error('close')])for(const phase of ['clock','inspection','success']){
+  const primary=Error(phase), calls=[];
+  const store={close(){calls.push('close');throw cleanup;}};
+  let caught=false;
+  try {
+   withTimedReopen(()=>{calls.push('open');return store;},()=>{
+    calls.push('inspect');if(phase==='inspection')throw primary;return 17;
+   },()=>{calls.push('clock');if(calls.length===1)return 2;if(phase==='clock')throw primary;return 3;});
+  } catch(error){
+   caught=true;
+   if(phase==='success')assert.strictEqual(error,cleanup);
+   else {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length,2);
+    assert.strictEqual(error.errors[0],primary);
+    assert.strictEqual(error.errors[1],cleanup);
+    assert.strictEqual(error.cause,primary);
+   }
+  }
+  assert.ok(caught,'cleanup failure must propagate even if falsy');
+  assert.deepEqual(calls,phase==='clock'?['clock','open','clock','close']:['clock','open','clock','inspect','close']);
+ }
+});
