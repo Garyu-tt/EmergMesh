@@ -162,6 +162,24 @@ function runEconomyTests(){
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
  check("zero desks no division",economics(l,20000,0).averageCostCents===null);
+ // Compare integer-cent results against exact BigInt arithmetic, including near multiples.
+ const maxCents=Number.MAX_SAFE_INTEGER;
+ for(const desks of [1,2,3,7,31,1024,65537,2**32,2**52,maxCents]){
+  const multiple=Number((BigInt(maxCents)/BigInt(desks))*BigInt(desks));
+  const costs=new Set([0,1,maxCents,multiple-1,multiple,multiple+1].filter(money));
+  for(const cents of costs){
+   const summary={ok:true,knownCents:cents,complete:true};
+   const expected=Number((BigInt(cents)+BigInt(desks)-1n)/BigInt(desks));
+   for(const revenue of [null,0,1,maxCents]){
+    const result=economics(summary,revenue,desks);
+    check("exact rounded average cents",result.ok&&result.averageCostCents===expected);
+    check("exact signed margin cents",result.marginCents===(revenue===null?null:Number(BigInt(revenue)-BigInt(cents))));
+    check("percentage only for positive revenue",revenue===null||revenue===0?result.marginPct===null:Number.isFinite(result.marginPct));
+   }
+   const partial=economics({...summary,complete:false},maxCents,desks);
+   check("incomplete costs retain known cents but hide estimates",partial.ok&&partial.knownCostCents===cents&&partial.averageCostCents===null&&partial.marginCents===null&&partial.marginPct===null);
+  }
+ }
  // Summary accepts only explicit own data from the ledger; never read ordinary getters.
  let summaryReads=0;
  for(const key of ["ok","knownCents","complete"]){
