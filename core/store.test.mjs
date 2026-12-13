@@ -89,6 +89,132 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('JSON value types remain distinct across cold replay',t=>{
+  const path=fixture(t);let transitions=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   transitions++;state.last=args.value;return {ok:true,value:args.value};
+  }};
+  const values=[null,false,true,0,1,'0','1','false','true','null','',[],{},[0],{v:0}];
+  const command=(i,value)=>({id:'json-type-'+i,kind:'save',expectedRevision:i,args:{value}});
+  const expected=(i)=>({ok:true,result:{ok:true,value:values[i]},revision:i+1});
+  const s=new ControlStore(path,opts);
+  try{
+   for(let i=0;i<values.length;i++)assert.deepEqual(s.execute(actor,command(i,values[i])),expected(i));
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();let conflicts=0;
+  for(let i=0;i<values.length;i++){
+   assert.deepEqual(reopened.execute(actor,command(i,values[i])),{...expected(i),replayed:true});
+   for(let j=0;j<values.length;j++)if(j!==i){
+    assert.deepEqual(reopened.execute(actor,command(i,values[j])),{ok:false,reason:'id_conflict'});
+    conflicts++;
+   }
+  }
+  // JSON normalizes negative zero, rather than inventing a separate identity.
+  assert.deepEqual(reopened.execute(actor,command(3,-0)),{...expected(3),replayed:true});
+  assert.equal(conflicts,210);assert.equal(transitions,values.length);
+  assert.deepEqual(rows(),before);
+  assert.deepEqual(reopened.snapshot(),{revision:values.length,state:{last:values.at(-1)}});
+ });
+ test('nested array order remains part of replay identity after cold reopen',t=>{
+  const path=fixture(t);let transitions=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   transitions++;state.values=args.values;return {ok:true,values:args.values};
+  }};
+  const items=[{b:2,a:1},[null,false],0,'0'];
+  const permutations=a=>a.length===0?[[]]:a.flatMap((x,i)=>permutations(a.filter((_,j)=>i!==j)).map(p=>[x,...p]));
+  const command={id:'array-order',kind:'save',expectedRevision:0,args:{values:items}};
+  const s=new ControlStore(path,opts);
+  try{assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values:items},revision:1})}
+  finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows();let conflicts=0;
+  for(const values of permutations(items)){
+   if(values.every((x,i)=>x===items[i]))continue;
+   assert.deepEqual(reopened.execute(actor,{...command,args:{values}}),{ok:false,reason:'id_conflict'});
+   conflicts++;
+  }
+  assert.equal(conflicts,23);
+  assert.deepEqual(reopened.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],0,'0']}}),
+   {ok:true,replayed:true,result:{ok:true,values:items},revision:1});
+  assert.deepEqual(reopened.execute(actor,{...command,args:{values:[items[0],[false,null],0,'0']}}),
+   {ok:false,reason:'id_conflict'});
+  assert.equal(transitions,1);assert.deepEqual(rows(),before);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:items}});
+ });
+ test('canonical Unicode and numeric key order survives cold replay without normalizing distinct keys',t=>{
+  const path=fixture(t);let transitions=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   transitions++;state.saved=args;return {ok:true,saved:args};
+  }};
+  const keys=['10','2','A','a','\u00e9','e\u0301','\u0000','\u{1f600}'];
+  const payload=order=>({nested:[Object.fromEntries(order.map(key=>[key,key]))]});
+  const command={id:'unicode-key-order',kind:'save',expectedRevision:0,args:payload(keys)};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,saved:command.args},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+  const before=rows();
+  for(let shift=0;shift<keys.length;shift++){
+   const order=keys.slice(shift).concat(keys.slice(0,shift)).reverse();
+   assert.deepEqual(reopened.execute(actor,{...command,args:payload(order)}),
+    {ok:true,replayed:true,result:{ok:true,saved:command.args},revision:1});
+  }
+  const changed=payload(keys);delete changed.nested[0]['e\u0301'];
+  assert.deepEqual(reopened.execute(actor,{...command,args:changed}),{ok:false,reason:'id_conflict'});
+  const changedValue=payload(keys);changedValue.nested[0]['\u00e9']='e\u0301';
+  assert.deepEqual(reopened.execute(actor,{...command,args:changedValue}),{ok:false,reason:'id_conflict'});
+  assert.equal(transitions,1);assert.deepEqual(rows(),before);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{saved:command.args}});
+ });
+ test('nested accessor values never run during initialization or transition serialization',t=>{
+  const path=fixture(t);let reads=0;
+  const getter=()=>{reads++;throw Error('unexpected_getter')};
+  const record=Object.defineProperty({},'value',{enumerable:true,get:getter});
+  const array=Object.defineProperty([0],'0',{enumerable:true,get:getter});
+  let malformed=null,target='state';
+  const initial={nested:[{value:0}]};
+  const opts={authorize:()=>true,transition:state=>{
+   state.nested=[{value:target==='state'&&malformed?malformed:1}];
+   return {ok:true,nested:[{value:target==='result'&&malformed?malformed:1}]};
+  }};
+  for(const value of [record,array]){
+   assert.throws(()=>new ControlStore(path,{...opts,initial:{nested:[{value}]}}),/invalid_json/);
+   const db=new DatabaseSync(path);try{
+    assert.deepEqual(meta(db),[0,0]);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   }finally{db.close()}
+  }
+  const command={id:'nested-accessor',kind:'check',expectedRevision:0,args:{}};
+  const s=new ControlStore(path,{...opts,initial});
+  try{
+   const db=new DatabaseSync(path,{readOnly:true});try{
+    const tables=['control_state','operations','outbox','delivery_receipts'];
+    const rows=()=>tables.map(table=>db.prepare('SELECT * FROM '+table).all());
+    const before=rows();
+    for(target of ['state','result'])for(malformed of [record,array]){
+     assert.throws(()=>s.execute(actor,command),/invalid_json/);
+     assert.deepEqual(rows(),before);
+     assert.deepEqual(s.snapshot(),{revision:0,state:initial});
+     assert.deepEqual(s.pending(),[]);
+    }
+   }finally{db.close()}
+   assert.equal(reads,0);malformed=null;
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,nested:[{value:1}]},revision:1});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{nested:[{value:1}]}});
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,nested:[{value:1}]},revision:1});
+  assert.equal(reopened.pending().length,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
