@@ -43,17 +43,18 @@ function recommendPlacement(work,candidates,policy){
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
- const ids=new Set();
+ const ids=new Set(), identity=new Map();
  for(const n of candidates){
-  if(!n||typeof n.id!=="string"||!n.id||ids.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
-  ids.add(n.id);
+  const evidence=n&&Object.getOwnPropertyDescriptor(n,"id");
+  if(!evidence||!Object.hasOwn(evidence,"value")||typeof evidence.value!=="string"||!evidence.value||ids.has(evidence.value))return {ok:false,reason:"invalid_candidate_identity"};
+  ids.add(evidence.value);identity.set(n,evidence.value);
  }
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
+ const eligible=candidates.filter(n=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ if(work.running===true&&eligible.some(n=>identity.get(n)===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||identity.get(a).localeCompare(identity.get(b)));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
- if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
- return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+ if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>identity.get(n))};
+ return {ok:true,node:identity.get(known[0]),reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
 }
 
 function runEconomyTests(){
@@ -139,6 +140,23 @@ function runEconomyTests(){
    check("ambiguous or malformed placement identity refused",!result.ok&&result.reason==="invalid_candidate_identity");
   }
  }
+ let identityGetterCalls=0;
+ const inheritedId=Object.assign(Object.create({id:"b"}),b);
+ delete inheritedId.id;
+ const accessorId={...b};
+ Object.defineProperty(accessorId,"id",{get(){identityGetterCalls++;return "b";}});
+ const throwingId={...b};
+ Object.defineProperty(throwingId,"id",{get(){throw Error("candidate identity getter invoked");}});
+ for(const bad of [inheritedId,accessorId,throwingId]){
+  for(const candidates of [[n,bad],[bad,n]])for(const work of [w,{...w,running:true,current:"b"}]){
+   const result=recommendPlacement(work,candidates,p);
+   check("non-own-data placement identity refused",!result.ok&&result.reason==="invalid_candidate_identity");
+  }
+ }
+ check("candidate identity getter never invoked",identityGetterCalls===0);
+ const ownId=Object.assign(Object.create({id:"a"}),b);
+ check("own candidate identity overrides inherited data",recommendPlacement(w,[n,ownId],p).node==="b");
+ check("own running candidate identity preserved",recommendPlacement({...w,running:true,current:"b"},[n,ownId],p).node==="b");
  check("distinct candidates remain eligible",recommendPlacement(w,[n,b],p).node==="b");
  check("distinct running candidate preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
