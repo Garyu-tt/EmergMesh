@@ -73,6 +73,21 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // Failed or ambiguous rollback must keep the target fenced, even after escalation.
+ for(const restored of [false,undefined,"true"]){
+  const q=createIncidentState(),first=ingest(q,e);
+  check("rollback setup "+restored,propose(q,first,p)&&admit(q,p.id,env).ok);
+  check("repair failed "+restored,outcome(q,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false}));
+  const snapshot=JSON.stringify(q);
+  for(const evidence of [{now:22,authoritative:false,epoch:1,restored:true},{now:22,authoritative:true,epoch:2,restored:true},{now:NaN,authoritative:true,epoch:1,restored:true}])
+   check("invalid rollback evidence "+restored,!rollbackResult(q,p.id,evidence)&&JSON.stringify(q)===snapshot);
+  check("unrestored escalates "+restored,rollbackResult(q,p.id,{now:22,authoritative:true,epoch:1,restored})&&q.plans[0].state==="unknown"&&q.incidents[0].state==="escalated");
+  const next=ingest(q,{...e,id:"new-event",kind:"network"});
+  check("new incident proposed "+restored,propose(q,next,{...p,id:"second-plan"}));
+  const before=JSON.stringify(q);
+  check("unknown rollback fences target "+restored,admit(q,"second-plan",env).reason==="target_busy"&&JSON.stringify(q)===before);
+  check("late success cannot rewrite unknown rollback "+restored,!rollbackResult(q,p.id,{now:23,authoritative:true,epoch:1,restored:true})&&JSON.stringify(q)===before);
+ }
  return tests;
 }
 
