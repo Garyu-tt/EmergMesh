@@ -466,6 +466,27 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+ // Numeric resource evidence: no coercion, no nonfinite or negative capacities.
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const value of [-1,-Number.MIN_VALUE,NaN,Infinity,-Infinity,"0",true,null,undefined,{},0n,Symbol("capacity")]){
+   for(const running of [false,true]){
+    const work={...w,running,current:"b"};
+    const badFloor=recommendPlacement({...work,minimum:{...w.minimum,[key]:value}},[b],p);
+    check("invalid numeric floor refused "+key,!badFloor.ok&&badFloor.reason==="invalid_floor");
+    const badFree=recommendPlacement(work,[{...b,free:{...b.free,[key]:value}}],p);
+    check("invalid numeric capacity refused "+key,!badFree.ok&&badFree.reason==="no_safe_capacity");
+   }
+  }
+  for(const running of [false,true]){
+   const work={...w,running,current:"b",minimum:{...w.minimum,[key]:1.5}};
+   const exact=recommendPlacement(work,[{...b,free:{...b.free,[key]:1.5}}],p);
+   check("fractional capacity meets inclusive floor "+key,exact.ok&&exact.node==="b"&&exact.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
+   const below=recommendPlacement(work,[{...b,free:{...b.free,[key]:1.499}}],p);
+   check("capacity below fractional floor refused "+key,!below.ok&&below.reason==="no_safe_capacity");
+   const zero=recommendPlacement({...work,minimum:{...work.minimum,[key]:0}},[{...b,free:{...b.free,[key]:0}}],p);
+   check("zero floor and capacity accepted "+key,zero.ok&&zero.node==="b");
+  }
+ }
  return tests;
 }
 
