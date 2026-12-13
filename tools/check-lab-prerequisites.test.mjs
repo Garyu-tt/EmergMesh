@@ -145,3 +145,29 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight exercises disk WAL and snapshot support and cleans up on refusal',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-preflight-test-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const ok=report(run([],env),0);
+ assert.equal(ok.sqlite.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ const preload=join(root,'refuse.mjs');
+ writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ const prepare=DatabaseSync.prototype.prepare;
+ DatabaseSync.prototype.prepare=function(sql){
+  if(sql==='PRAGMA journal_mode=WAL')return {get:()=>({journal_mode:'delete'})};
+  return prepare.call(this,sql);
+ };`);
+ const refused=report(run([],{...env,NODE_OPTIONS:'--import='+preload}),1);
+ assert.deepEqual(refused.sqlite,{ok:false,reason:'sqlite-wal-unavailable'});
+ assert.equal(refused.git.ok,true);
+ assert.equal(refused.tar.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ const absent=report(run([],{...env,TMPDIR:join(root,'absent')}),1);
+ assert.deepEqual(absent.sqlite,{ok:false,reason:'ENOENT'});
+ assert.equal(existsSync(join(root,'absent')),false);
+});

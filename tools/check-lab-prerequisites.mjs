@@ -44,11 +44,27 @@ function checkGit(){
 async function checkSQLite(){
  try{
   const {DatabaseSync}=await import('node:sqlite');
-  const db=new DatabaseSync(':memory:');
+  const dir=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-probe-'));
   try{
-   const row=db.prepare('SELECT sqlite_version() AS version').get();
-   return row?.version?{ok:true,version:row.version}:{ok:false,reason:'missing-version-output'};
-  }finally{db.close()}
+   const source=join(dir,'source.sqlite'),snapshot=join(dir,'snapshot.sqlite');
+   const db=new DatabaseSync(source);
+   let version;
+   try{
+    version=db.prepare('SELECT sqlite_version() AS version').get()?.version;
+    if(!version)return {ok:false,reason:'missing-version-output'};
+    if(db.prepare('PRAGMA journal_mode=WAL').get()?.journal_mode!=='wal')
+     return {ok:false,reason:'sqlite-wal-unavailable'};
+    db.exec('CREATE TABLE probe(value INTEGER); INSERT INTO probe VALUES (1)');
+    const reader=new DatabaseSync(source,{readOnly:true});
+    try{reader.prepare('VACUUM INTO ?').run(snapshot)}finally{reader.close()}
+   }finally{db.close()}
+   const restored=new DatabaseSync(snapshot,{readOnly:true});
+   try{
+    if(restored.prepare('SELECT value FROM probe').get()?.value!==1)
+     return {ok:false,reason:'sqlite-snapshot-mismatch'};
+   }finally{restored.close()}
+   return {ok:true,version};
+  }finally{rmSync(dir,{recursive:true,force:true})}
  }catch(error){
   return {ok:false,reason:error.code??'sqlite-unavailable'};
  }
