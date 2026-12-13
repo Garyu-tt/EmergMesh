@@ -459,3 +459,24 @@ test('reopen preserves dual errors after real SQLite cleanup and releases the lo
   }
  }
 });
+
+test('reopen retains invalid end-clock diagnostics when cleanup also throws',()=>{
+ const invalid=[NaN,Infinity,-Infinity,-1,1.5,'2',undefined,null,1n,Symbol('clock')];
+ const failures=[Error('cleanup failed'),undefined,null,-0,NaN];
+ for(const end of invalid)for(const cleanup of failures){
+  let reads=0,opens=0,closes=0,inspections=0;
+  assert.throws(()=>withTimedReopen(()=>{
+   opens++;return {close(){closes++;throw cleanup;}};
+  },()=>{inspections++;},()=>++reads===1?2:end),error=>{
+   assert.ok(error instanceof AggregateError);
+   assert.equal(error.errors.length,2);
+   const [primary,secondary]=error.errors;
+   assert.equal(primary.code,'ERR_ASSERTION');
+   assert.match(primary.message,/invalid monotonic reopen clock/);
+   assert.equal(error.cause,primary);
+   assert.ok(Object.is(secondary,cleanup));
+   return true;
+  });
+  assert.deepEqual([reads,opens,closes,inspections],[2,1,1,0]);
+ }
+});
