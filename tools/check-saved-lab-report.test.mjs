@@ -795,3 +795,31 @@ test('direct report validation refuses inherited and accessor evidence without e
  assert.equal(checkReport(valid,pin).passedStages,7);
  assert.equal(calls,0);
 });
+
+test('direct validation binds each report to the supplied canonical pin',()=>{
+ const versions=['v0.0.0','v1.2.3','v22.16.0','v22.16.1','v123.456.789'];
+ for(const expected of versions){
+  for(const actual of versions){
+   const r={...record(),node:actual};
+   if(actual===expected){
+    assert.deepEqual(checkReport(r,expected),{ok:true,node:expected,passedStages:7});
+   }else{
+    assert.throws(()=>checkReport(r,expected),/does not match the trusted pin/);
+   }
+  }
+ }
+});
+
+test('direct validation rejects revoked nested evidence and never coerces required values',()=>{
+ let calls=0;
+ const revoked=value=>{const {proxy,revoke}=Proxy.revocable(value,{});revoke();return proxy;};
+ const refuse=(r,expected=pin)=>{assert.throws(()=>checkReport(r,expected),error=>error instanceof Error&&!(error instanceof TypeError));assert.equal(checkReport(record(),pin).passedStages,7);};
+ const array=record();array.stages=revoked(array.stages);refuse(array);
+ for(let i=0;i<7;i++){const r=record();r.stages[i]=revoked(r.stages[i]);refuse(r);}
+ const hostile=()=>({[Symbol.toPrimitive](){calls++;throw Error('unexpected coercion');},toString(){calls++;throw Error('unexpected conversion');}});
+ for(const key of ['schemaVersion','mode','node','exitCode','stages']){const r=record();r[key]=hostile();refuse(r);}
+ for(let i=0;i<7;i++)for(const key of ['name','status']){const r=record();r.stages[i][key]=hostile();refuse(r);}
+ refuse(record(),hostile());
+ const valid=record();valid.diagnostics=revoked({});assert.equal(checkReport(valid,pin).passedStages,7);
+ assert.equal(calls,0);
+});
