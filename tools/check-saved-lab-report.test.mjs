@@ -714,8 +714,7 @@ test('CLI decodes multibyte UTF-8 only after assembling one-byte evidence reads'
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'read.cjs'),trace=join(dir,'reads.jsonl');
  const report=Buffer.from(JSON.stringify({...record(),diagnostics:{note:'é😀'}})+'\n');
- const status=Buffer.from('0\r\n');
- writeFileSync(file,report);writeFileSync(side,status);
+ writeFileSync(file,report);
  writeFileSync(preload,[
   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync,tracked=new Map();",
   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(process.argv.slice(2,4).includes(path))tracked.set(fd,{path,counts:[]});return fd;};",
@@ -723,12 +722,25 @@ test('CLI decodes multibyte UTF-8 only after assembling one-byte evidence reads'
   "fs.closeSync=fd=>{const entry=tracked.get(fd);close(fd);tracked.delete(fd);if(entry)fs.appendFileSync(process.env.EVIDENCE_READ_TRACE,JSON.stringify(entry)+'\\n');};",
   "require('node:module').syncBuiltinESMExports();",
  ].join('\n'));
- const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EVIDENCE_READ_TRACE:trace}});
- assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,0,result.stderr);
- assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
- assert.deepEqual(readFileSync(trace,'utf8').trimEnd().split('\n').map(line=>JSON.parse(line)),[
-  {path:file,counts:[...Array(report.length).fill(1),0]},
-  {path:side,counts:[...Array(status.length).fill(1),0]},
- ]);
- assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ const canonical=Buffer.from('0\r\n');
+ const cases=[
+  [canonical,null],
+  [Buffer.from([0xef,0xbb,0xbf,0x30]),'saved process exit code is not canonical zero'],
+  [Buffer.from([0x30,0xc0,0xaf]),'The encoded data was not valid for encoding utf-8'],
+  [Buffer.from([0x30,0xe2,0x82]),'The encoded data was not valid for encoding utf-8'],
+  [Buffer.from([0x30,0xed,0xa0,0x80]),'The encoded data was not valid for encoding utf-8'],
+  [canonical,null],
+ ];
+ for(const [status,error] of cases){
+  writeFileSync(side,status);writeFileSync(trace,'');
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EVIDENCE_READ_TRACE:trace}});
+  assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,error?1:0,result.stderr);
+  if(error){assert.equal(result.stdout,'');assert.equal(result.stderr,'Saved lab report not accepted: '+error+'\n');}
+  else{assert.equal(result.stderr,'');assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});}
+  assert.deepEqual(readFileSync(trace,'utf8').trimEnd().split('\n').map(line=>JSON.parse(line)),[
+   {path:file,counts:[...Array(report.length).fill(1),0]},
+   {path:side,counts:[...Array(status.length).fill(1),0]},
+  ]);
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
 });
