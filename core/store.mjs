@@ -244,6 +244,9 @@ export class ControlStore {
    if(updated.changes!==1)throw Error('revision_conflict');
    this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
    this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,identity.tenant,command.kind,revision);
+   // Verify the two newly persisted records, not just successful SQL execution.
+   const persisted=this.#db.prepare('SELECT 1 AS ok FROM operations AS o JOIN outbox AS q ON q.id=o.id WHERE o.id=? AND o.tenant=? AND o.actor=? AND o.kind=? AND o.fingerprint=? AND o.result=? AND o.revision=? AND q.tenant=o.tenant AND q.kind=o.kind AND q.revision=o.revision AND q.delivered=0').get(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
+   if(!persisted)throw Error('command_journal_inconsistent');
    faultHook?.('before_commit');
    this.#db.exec('COMMIT');committed=true;
    faultHook?.('after_commit');
