@@ -90,7 +90,9 @@ function recommendPlacement(work,candidates,policy){
    if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
   }
  }
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ const running=Object.getOwnPropertyDescriptor(work,"running");
+ const current=Object.getOwnPropertyDescriptor(work,"current");
+ if(running&&Object.hasOwn(running,"value")&&running.value===true&&current&&Object.hasOwn(current,"value")&&typeof current.value==="string"&&eligible.some(n=>n.id===current.value))return {ok:true,node:current.value,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
@@ -381,6 +383,21 @@ function runEconomyTests(){
   }
  }
  check("frozen resource records accepted",recommendPlacement({...w,minimum:Object.freeze({...w.minimum})},[{...b,free:Object.freeze({...b.free})}],p).node==="b");
+ // Only explicit own session evidence can bypass fresh-placement ranking.
+ for(const field of ["running","current"]){
+  for(const kind of ["missing","inherited","getter","throwing"]){
+   const work={...w,running:true,current:"a"},value=work[field];
+   let calls=0;
+   delete work[field];
+   if(kind==="inherited")Object.setPrototypeOf(work,{[field]:value});
+   if(kind==="getter"||kind==="throwing")Object.defineProperty(work,field,{get(){calls++;if(kind==="throwing")throw Error("session getter invoked");return value;}});
+   const result=recommendPlacement(work,[n,b],p);
+   check("malformed session evidence requires new placement "+field+"/"+kind,result.node==="b"&&result.requiresExecutionAuthorization===true);
+   check("session accessor not invoked "+field+"/"+kind,calls===0);
+  }
+ }
+ check("frozen explicit session preserved",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
+ check("unknown current session requires new placement",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
  return tests;
 }
 
