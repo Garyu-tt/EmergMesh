@@ -529,6 +529,22 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+
+ // Prototype-like identities are opaque strings, not object property lookups.
+ const specialIds=["__proto__","constructor","toString","hasOwnProperty"];
+ const specialNodes=specialIds.map(id=>({...n,id}));
+ for(const first of specialNodes)for(const second of specialNodes)if(first!==second){
+  const pair=[first,second];
+  const expected=[first.id,second.id].sort();
+  const chosen=recommendPlacement(w,pair,p);
+  check("opaque identities rank ordinally",chosen.ok&&chosen.node===expected[0]&&chosen.requiresExecutionAuthorization===true);
+  const unknown=recommendPlacement(w,[{...first,marginalCents:null},second],p);
+  check("opaque identity unknown cost report",!unknown.ok&&unknown.reason==="cost_unknown"&&JSON.stringify(unknown.eligible)===JSON.stringify(expected));
+  const preserved=recommendPlacement({...w,running:true,current:second.id},pair,p);
+  check("opaque running identity preserved exactly",preserved.ok&&preserved.node===second.id&&preserved.reason==="preserve_healthy_session"&&!Object.hasOwn(preserved,"requiresExecutionAuthorization"));
+  const duplicate=recommendPlacement({...w,running:true,current:first.id},[...pair,{...first,ready:false}],p);
+  check("opaque duplicate identity refused even when ineligible",!duplicate.ok&&duplicate.reason==="invalid_candidate_identity");
+ }
  return tests;
 }
 
