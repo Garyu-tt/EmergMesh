@@ -900,3 +900,25 @@ test('direct validation rejects negative zero but accepts canonical positive zer
   assert.equal(checkReport({...record(),exitCode},pin).passedStages,7);
  }
 });
+
+test('known optional stage diagnostics must not contradict success or execute accessors',()=>{
+ let calls=0;
+ for(let i=0;i<7;i++){
+  for(const [key,values] of [
+   ['failureKind',['timeout','exit','launch','signal',null,undefined]],
+   ['durationMs',[-1,0.5,'1',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+   ['timeoutMs',[0,-1,0.5,'60000',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+  ]){
+   for(const value of values){const r=record();r.stages[i][key]=value;assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);}
+   const r=record();Object.defineProperty(r.stages[i],key,{get(){calls++;return 1;}});
+   assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+  }
+  const r=record(),entry=r.stages[i];delete entry.durationMs;delete entry.timeoutMs;
+  Object.setPrototypeOf(entry,{get failureKind(){calls++;return 'timeout';},get durationMs(){calls++;return -1;}});
+  Object.defineProperty(entry,'futureDiagnostic',{get(){calls++;return 'ignored';}});
+  assert.equal(checkReport(r,pin).passedStages,7);
+  Object.defineProperty(entry,'durationMs',{value:0});entry.timeoutMs=Number.MAX_SAFE_INTEGER;
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(calls,0);
+});
