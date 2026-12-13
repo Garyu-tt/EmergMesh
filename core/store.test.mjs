@@ -137,6 +137,30 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.equal(reopened.execute(actor,command).replayed,true);assert.equal(reopened.pending().length,1);
  });
+ test('canonical numeric boundaries preserve durable replay identity',t=>{
+  const path=fixture(t);let calls=0;
+  const opts={initial:{zero:-0},authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;assert.equal(args.value,0);
+   state.zero=-0;state.extremes=[Number.MIN_VALUE,-Number.MIN_VALUE,Number.MAX_VALUE,-Number.MAX_VALUE];
+   return {ok:true,zero:-0,extremes:state.extremes};
+  }};
+  const open=()=>{const s=new ControlStore(path,opts);cleanup.get(t).push(s);return s};
+  const s=open(),command={id:'number',kind:'number',expectedRevision:0,args:{value:-0}};
+  assert.deepEqual(s.snapshot(),{revision:0,state:{zero:0}});
+  const extremes=[Number.MIN_VALUE,-Number.MIN_VALUE,Number.MAX_VALUE,-Number.MAX_VALUE];
+  const result={ok:true,zero:0,extremes};
+  assert.deepEqual(s.execute(actor,command),{ok:true,result,revision:1});
+  const db=inspect(t,path),rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+  const committed=rows();
+  for(const store of [s,open()]){
+   for(const value of [-0,0])assert.deepEqual(store.execute(actor,{...command,args:{value}}),{ok:true,replayed:true,result,revision:1});
+   for(const value of extremes)assert.deepEqual(store.execute(actor,{...command,args:{value}}),{ok:false,reason:'id_conflict'});
+   for(const value of [NaN,Infinity,-Infinity])assert.deepEqual(store.execute(actor,{...command,args:{value}}),{ok:false,reason:'invalid_payload'});
+   assert.deepEqual(store.snapshot(),{revision:1,state:{zero:0,extremes}});
+   assert.equal(store.pending().length,1);assert.deepEqual(rows(),committed);
+  }
+  assert.equal(calls,1);
+ });
  test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
   const s=use(t,fixture(t));
   assert.equal(s.execute(actor,req()).ok,true);
