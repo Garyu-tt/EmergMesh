@@ -432,6 +432,28 @@ function runEconomyTests(){
   }
  }
  check("frozen resource records accepted",recommendPlacement({...w,minimum:Object.freeze({...w.minimum})},[{...b,free:Object.freeze({...b.free})}],p).node==="b");
+ // Numeric resource evidence must be finite, nonnegative and non-coercing.
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const value of [undefined,null,false,true,"0",-1,NaN,Infinity,-Infinity,0n,{},Symbol("resource")]){
+   const badFloor={...w,minimum:{...w.minimum,[key]:value}};
+   const badFree={...b,free:{...b.free,[key]:value}};
+   for(const running of [false,true]){
+    const request={...w,running,current:"b"};
+    const refused=recommendPlacement({...badFloor,running,current:"b"},[n,b],p);
+    check("invalid numeric floor refused "+key,!refused.ok&&refused.reason==="invalid_floor");
+    const alternative=recommendPlacement(request,[n,badFree],p);
+    check("invalid numeric capacity cannot admit or preserve "+key,alternative.ok&&alternative.node==="a"&&alternative.requiresExecutionAuthorization===true);
+    const alone=recommendPlacement(request,[badFree],p);
+    check("invalid numeric capacity alone queues "+key,!alone.ok&&alone.reason==="no_safe_capacity");
+   }
+  }
+  const exactFloor={...w,minimum:{...w.minimum,[key]:0.5}};
+  const exactFree={...b,free:{...b.free,[key]:0.5}};
+  const exact=recommendPlacement(exactFloor,[exactFree],p);
+  check("finite fractional capacity at floor is eligible "+key,exact.ok&&exact.node==="b");
+  const below=recommendPlacement(exactFloor,[{...exactFree,free:{...exactFree.free,[key]:0.5-Number.EPSILON}}],p);
+  check("fractional capacity just below floor queues "+key,!below.ok&&below.reason==="no_safe_capacity");
+ }
  // Tie-break by exact UTF-16 code units, independent of input order and locale.
  const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
  for(const a of tied)for(const b of tied)if(a!==b){
