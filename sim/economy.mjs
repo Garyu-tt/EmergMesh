@@ -95,6 +95,27 @@ function runEconomyTests(){
  check("zero cost remains known",ledger([{...e[0],cents:0}],"USD").knownCents===0);
  check("null cost remains unknown",ledger([{...e[0],cents:null}],"USD").complete===false);
  check("unsafe total refused",ledger([{...e[0],cents:Number.MAX_SAFE_INTEGER},e[1]],"USD").reason==="invalid_cost");
+
+ // The exact safe-integer boundary must hold for totals and category sums.
+ const max=Number.MAX_SAFE_INTEGER;
+ for(const sameCategory of [false,true]){
+  for(const reverse of [false,true]){
+   const exact=[{...e[0],cents:max-1},{...e[1],category:sameCategory?e[0].category:e[1].category,cents:1}];
+   if(reverse)exact.reverse();
+   const boundary=ledger(exact,"USD");
+   check("exact safe total accepted",boundary.ok&&boundary.complete&&boundary.knownCents===max);
+   check("category sums remain exact",sameCategory?boundary.totals.compute===max:boundary.totals.compute===max-1&&boundary.totals.sip===1);
+   check("one cent above safe total refused",ledger([...exact,{...e[0],id:"overflow",cents:1}],"USD").reason==="invalid_cost");
+   const zero=ledger([...exact,{...e[0],id:"zero",cents:0}],"USD");
+   check("zero added to safe total accepted",zero.ok&&zero.knownCents===max&&zero.complete);
+   const missing=ledger([...exact,{...e[0],id:"unknown",cents:null}],"USD");
+   check("unknown at safe total does not overflow",missing.ok&&missing.knownCents===max&&!missing.complete&&missing.unknown[0]==="unknown");
+   check("unknown at safe total hides margin",economics(missing,max,2).marginCents===null);
+   const exactEconomics=economics(boundary,max,2);
+   check("safe total economics exact",exactEconomics.ok&&exactEconomics.marginCents===0&&exactEconomics.averageCostCents===4503599627370496);
+  }
+ }
+
  check("missing costs not zero",!ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD").complete);
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
