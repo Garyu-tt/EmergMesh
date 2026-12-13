@@ -274,6 +274,21 @@ function runEconomyTests(){
  const nullRecord=Object.freeze(Object.assign(Object.create(null),e[0]));
  check("null-prototype frozen invoice accepted",ledger([nullRecord],"USD").knownCents===10000);
 
+
+ // Independent summaries must not share mutable output state or mutate frozen evidence.
+ const pureRows=Object.freeze([
+  Object.freeze({id:"u",category:"compute",currency:"USD",cents:null}),
+  Object.freeze({id:"z",category:"compute",currency:"USD",cents:0}),
+  Object.freeze({id:"v",category:"sip",currency:"USD",cents:42})
+ ]);
+ const beforeRows=JSON.stringify(pureRows);
+ const firstSummary=ledger(pureRows,"USD"),secondSummary=ledger(pureRows,"USD");
+ check("independent ledgers do not alias output",firstSummary!==secondSummary&&firstSummary.unknown!==secondSummary.unknown&&firstSummary.totals!==secondSummary.totals);
+ firstSummary.unknown.push("external");firstSummary.totals.sip=999;
+ check("ledger output mutation cannot corrupt another result",secondSummary.knownCents===42&&secondSummary.unknown.join(",")==="u"&&secondSummary.totals.sip===42);
+ const thirdSummary=ledger(pureRows,"USD");
+ check("repeated ledger uses original evidence",thirdSummary.knownCents===42&&thirdSummary.unknown.join(",")==="u"&&thirdSummary.totals.sip===42&&JSON.stringify(pureRows)===beforeRows);
+
  const w={tenant:"t1",minimum:{ram:4,cpu:2,disk:10,gpu:0}};
  const n={id:"a",ready:true,fresh:true,policyVerified:true,tenants:["t1"],reserveVerified:true,recoveryVerified:true,compatible:true,latencyMs:20,free:{ram:8,cpu:4,disk:20,gpu:0},marginalCents:200},b={...n,id:"b",marginalCents:100},p={maxLatencyMs:60};
  check("lower cost safe node",recommendPlacement(w,[n,b],p).node==="b");
@@ -338,6 +353,19 @@ function runEconomyTests(){
  check("non-string workload tenant refused",recommendPlacement({...w,tenant:1},[{...n,tenants:[1]}],p).reason==="invalid");
  check("exact tenant list remains eligible",recommendPlacement(w,[{...b,tenants:["t10","t1"]}],p).node==="b");
  check("guaranteed floor before cost",recommendPlacement(w,[n,{...b,free:{...b.free,ram:1}}],p).node==="a");
+
+ // Ranking may not reorder or modify caller-owned evidence, even when frozen.
+ const frozenWork=Object.freeze({...w,minimum:Object.freeze({...w.minimum})});
+ const frozenPolicy=Object.freeze({...p});
+ const frozenNode=x=>Object.freeze({...x,free:Object.freeze({...x.free}),tenants:Object.freeze([...x.tenants])});
+ const frozenInventory=Object.freeze([frozenNode(n),frozenNode(b)]);
+ const beforeInventory=JSON.stringify(frozenInventory);
+ const frozenResult=recommendPlacement(frozenWork,frozenInventory,frozenPolicy);
+ check("frozen placement evidence admits cheapest candidate",frozenResult.ok&&frozenResult.node==="b"&&frozenResult.requiresExecutionAuthorization===true);
+ frozenResult.node="external";
+ check("placement repeat cannot reuse mutated result",recommendPlacement(frozenWork,frozenInventory,frozenPolicy).node==="b");
+ check("placement never reorders or changes input evidence",JSON.stringify(frozenInventory)===beforeInventory&&frozenInventory[0].id==="a"&&frozenInventory[1].id==="b");
+
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
