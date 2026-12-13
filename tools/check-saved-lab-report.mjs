@@ -68,7 +68,13 @@ function readText(path,limit,ignoreBOM=false) {
 }
 
 function parseReport(source){
-  const report=JSON.parse(source);
+  const invalidHeader=new WeakSet();
+  const report=JSON.parse(source,function(key,value,context){
+   if(typeof value==='number'&&((key==='schemaVersion'&&context.source!=='1')||
+      (key==='exitCode'&&context.source!=='0')))invalidHeader.add(this);
+   return value;
+  });
+  if(invalidHeader.has(report))throw Error('invalid report header literal');
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
   // while allowing identical names in different stage or diagnostic objects.
   const objects=[];
