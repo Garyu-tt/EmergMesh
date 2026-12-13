@@ -880,6 +880,31 @@ function runEconomyTests(){
   }
  }
  check("numeric conversion hooks never invoked",conversions===0);
+ // Dense own array slots remain evidence independently of prototype, enumerability or iteration.
+ let denseIteratorReads=0;
+ const hiddenDense=values=>{
+  const array=new Array(values.length);
+  Object.setPrototypeOf(array,null);
+  values.forEach((value,i)=>Object.defineProperty(array,String(i),{value}));
+  Object.defineProperty(array,Symbol.iterator,{get(){denseIteratorReads++;throw Error("unexpected iterator")}});
+  return Object.freeze(array);
+ };
+ const denseLedger=ledger(hiddenDense(e),"USD");
+ check("hidden dense invoices accepted",denseLedger.ok&&denseLedger.complete&&denseLedger.knownCents===12000);
+ check("hidden dense duplicate invoices refused",ledger(hiddenDense([e[0],e[0]]),"USD").reason==="invalid_or_duplicate");
+ for(const running of [false,true]){
+  const request={...w,running,current:"b"};
+  const eligibleB={...b,tenants:hiddenDense(["other",w.tenant])};
+  const admitted=recommendPlacement(request,hiddenDense([n,eligibleB]),p);
+  check("hidden dense inventory and tenant slots admitted",admitted.ok&&admitted.node==="b"&&
+   (running?admitted.reason==="preserve_healthy_session":admitted.requiresExecutionAuthorization===true));
+  const badTenant={...b,tenants:hiddenDense([w.tenant,null])};
+  const fallback=recommendPlacement(request,hiddenDense([n,badTenant]),p);
+  check("matching hidden tenant does not excuse malformed trailing slot",fallback.ok&&fallback.node==="a"&&fallback.requiresExecutionAuthorization===true);
+  check("hidden duplicate inventory identities refused",recommendPlacement(request,hiddenDense([n,n]),p).reason==="invalid_candidate_identity");
+ }
+ check("dense evidence never reads iterator",denseIteratorReads===0);
+
  return tests;
 }
 
