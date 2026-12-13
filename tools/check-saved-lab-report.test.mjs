@@ -334,3 +334,32 @@ test('CLI closes either evidence descriptor when a final metadata check throws',
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+test('CLI retains both read and close failures for either evidence input',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-dual-evidence-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),marker=join(dir,'closed.txt');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ for(const target of [file,side])for(const failRead of [true,false])for(const failClose of [true,false]){
+  writeFileSync(marker,'');
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const {openSync,readSync,closeSync,fstatSync}=fs;",
+   "const target="+JSON.stringify(target)+",marker="+JSON.stringify(marker)+";let watched;",
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===target)watched=fd;return fd};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&"+failRead+")throw Error('synthetic evidence read failure');return readSync(fd,...args)};",
+   "fs.closeSync=fd=>{closeSync(fd);if(fd===watched){watched=undefined;try{fstatSync(fd);throw Error('descriptor still open')}catch(e){if(e.code!=='EBADF')throw e}fs.appendFileSync(marker,'closed\\n');if("+failClose+")throw Error('synthetic evidence close failure')}};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,failRead||failClose?1:0,result.stderr);
+  assert.equal(readFileSync(marker,'utf8'),'closed\n');
+  if(failRead||failClose)assert.equal(result.stdout,'');
+  else assert.equal(JSON.parse(result.stdout).processExitVerified,true);
+  if(failRead)assert.match(result.stderr,/synthetic evidence read failure/);
+  if(failClose)assert.match(result.stderr,/synthetic evidence close failure/);
+  if(failRead&&failClose)assert.match(result.stderr,/synthetic evidence read failure.*synthetic evidence close failure/);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
