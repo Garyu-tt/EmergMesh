@@ -418,3 +418,35 @@ test('reopen propagates pre-acquisition primitive failures without inspecting or
   assert.deepEqual(calls,phase==='clock'?['clock']:['clock','open']);
  }
 });
+
+test('reopen dual failures preserve diagnostics after a real SQLite rollback',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-reopen-dual-rollback-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const mode of ['DELETE','WAL'])for(const phase of ['clock','inspection']){
+  const path=join(root,`${mode}-${phase}.sqlite`),observer=new DatabaseSync(path);
+  let db,reads=0,inspections=0,closes=0;
+  const primary=Error(phase),cleanup=Error('post-close diagnostic');
+  try {
+   assert.equal(observer.prepare(`PRAGMA journal_mode=${mode}`).get().journal_mode,mode.toLowerCase());
+   observer.exec('CREATE TABLE evidence(value INTEGER); INSERT INTO evidence VALUES(1)');
+   const run=()=>withTimedReopen(()=>{
+    db=new DatabaseSync(path);
+    db.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(2)');
+    return {close(){closes++;db.close();throw cleanup;}};
+   },()=>{inspections++;throw primary;},()=>{
+    if(++reads===1)return 5;
+    if(phase==='clock')throw primary;return 6;
+   });
+   assert.throws(run,error=>error instanceof AggregateError&&error.cause===primary&&error.errors.length===2&&error.errors[0]===primary&&error.errors[1]===cleanup);
+   assert.deepEqual([reads,inspections,closes],[2,phase==='clock'?0:1,1]);
+   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1]);
+   observer.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(3); COMMIT');
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1,3]);
+  } finally {
+   if(db?.isOpen)db.close();
+   observer.close();
+  }
+ }
+});
