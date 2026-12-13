@@ -1071,3 +1071,20 @@ test('all seven stage slots require own data without invoking inherited or own g
  }
  assert.equal(calls,0);
 });
+
+test('required stage fields refuse missing or accessor data on otherwise valid records',()=>{
+ let calls=0;
+ for(const proto of [Object.prototype,null])for(let i=0;i<7;i++)for(const key of ['name','status']){
+  const r=record(),entry=r.stages[i],value=entry[key];
+  Object.setPrototypeOf(entry,proto);
+  delete entry[key];
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  Object.defineProperty(entry,key,{get(){calls++;return value;},configurable:true});
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  Object.defineProperty(entry,key,{set(_value){calls++;},configurable:true});
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  Object.defineProperty(entry,key,{value,enumerable:false,writable:false,configurable:false});
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(calls,0);
+});
