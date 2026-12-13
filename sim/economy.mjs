@@ -40,6 +40,12 @@ function recommendPlacement(work,candidates,policy){
  const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
+ const runningEvidence=Object.getOwnPropertyDescriptor(work,"running");
+ if((runningEvidence&&(!Object.hasOwn(runningEvidence,"value")||typeof runningEvidence.value!=="boolean"))||(!runningEvidence&&"running" in work))return {ok:false,reason:"invalid"};
+ const running=runningEvidence?.value===true;
+ const currentEvidence=running?Object.getOwnPropertyDescriptor(work,"current"):undefined;
+ if(running&&(!currentEvidence||!Object.hasOwn(currentEvidence,"value")||typeof currentEvidence.value!=="string"||!currentEvidence.value))return {ok:false,reason:"invalid"};
+ const current=currentEvidence?.value;
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
@@ -55,7 +61,7 @@ function recommendPlacement(work,candidates,policy){
   ids.add(id);inventory.push({id,n});
  }
  const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ if(running&&eligible.some(n=>n.id===current))return {ok:true,node:current,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
@@ -208,6 +214,23 @@ function runEconomyTests(){
  const ownCost=Object.assign(Object.create({marginalCents:999}),b);
  check("own marginal cost takes precedence",recommendPlacement(w,[n,ownCost],p).node==="b");
  check("zero marginal cost is known",recommendPlacement(w,[n,{...b,marginalCents:0}],p).node==="b");
+ let sessionReads=0;
+ const inheritedRunning=Object.assign(Object.create({running:true}),w,{current:"a"});
+ const inheritedCurrent=Object.assign(Object.create({current:"a"}),w,{running:true});
+ const runningGetter={...w,current:"a"};
+ Object.defineProperty(runningGetter,"running",{get(){sessionReads++;return true;}});
+ const currentGetter={...w,running:true};
+ Object.defineProperty(currentGetter,"current",{get(){sessionReads++;return sessionReads===1?"a":"foreign";}});
+ for(const invalid of [inheritedRunning,inheritedCurrent,runningGetter,currentGetter,{...w,running:1},{...w,running:true},{...w,running:true,current:""},{...w,running:true,current:null}]){
+  check("invalid running evidence cannot select a node",recommendPlacement(invalid,[n,b],p).reason==="invalid");
+ }
+ check("session getters never invoked",sessionReads===0);
+ const changingCurrent={...w,running:true,current:"a"};
+ const changeDuringAdmission={...n};
+ Object.defineProperty(changeDuringAdmission,"ready",{get(){changingCurrent.current="foreign";return true;}});
+ check("preservation returns admitted current snapshot",recommendPlacement(changingCurrent,[changeDuringAdmission,b],p).node==="a");
+ check("unhealthy current can still be replanned",recommendPlacement({...w,running:true,current:"a"},[{...n,ready:false},b],p).node==="b");
+ check("explicit inactive workload can be placed",recommendPlacement({...w,running:false,current:null},[n,b],p).node==="b");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
