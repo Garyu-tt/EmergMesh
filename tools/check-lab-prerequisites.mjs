@@ -19,7 +19,7 @@ function checkCommand(command){
 }
 
 // The candidate roundtrip gate uses both Git object formats. A version string
-// alone cannot establish that a locally installed Git supports SHA-256.
+// alone cannot establish that a locally installed Git supports both formats.
 function checkGit(){
  const version=checkCommand('git');
  if(!version.ok)return version;
@@ -29,15 +29,18 @@ function checkGit(){
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
    const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
    const fail=reason=>({...version,ok:false,reason});
-   const init=runCommand('git',['init','--bare','--object-format=sha256','--template=','.'],options);
-   if(init.error||init.status!==0)return fail('sha256-init-'+failureReason(init));
-   const format=runCommand('git',['rev-parse','--show-object-format'],options);
-   if(format.error||format.status!==0)return fail('sha256-format-'+failureReason(format));
-   if(format.stdout.trim()!=='sha256')return fail('sha256-format-mismatch');
+   for(const objectFormat of ['sha1','sha256']){
+    const repo=join(dir,objectFormat);
+    const init=runCommand('git',['init','--bare',`--object-format=${objectFormat}`,'--template=',repo],options);
+    if(init.error||init.status!==0)return fail(objectFormat+'-init-'+failureReason(init));
+    const format=runCommand('git',['rev-parse','--show-object-format'],{...options,cwd:repo});
+    if(format.error||format.status!==0)return fail(objectFormat+'-format-'+failureReason(format));
+    if(format.stdout.trim()!==objectFormat)return fail(objectFormat+'-format-mismatch');
+   }
    return version;
   }finally{rmSync(dir,{recursive:true,force:true})}
  }catch(error){
-  return {...version,ok:false,reason:'sha256-probe-'+(error.code??'failed')};
+  return {...version,ok:false,reason:'object-format-probe-'+(error.code??'failed')};
  }
 }
 
