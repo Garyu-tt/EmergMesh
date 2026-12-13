@@ -701,6 +701,21 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+
+ // Tenant identifiers are opaque strings: no normalization, case folding or wildcard matching.
+ for(const [tenant,near] of [["t1","t10"],["t1","T1"],["t1"," t1"],["t1","t1 "],["é","e\u0301"],["e\u0301","é"],["tenant","*"],["tenant","tenant/*"],["t1","t1\u0000"],["__proto__","constructor"]]){
+  const request={...w,tenant};
+  const safe={...n,tenants:[tenant]};
+  const unsafe={...b,tenants:[near]};
+  for(const running of [false,true]){
+   const session={...request,running,current:"b"};
+   const fallback=recommendPlacement(session,[unsafe,safe],p);
+   check("near-match tenant cannot admit or preserve",fallback.ok&&fallback.node==="a"&&fallback.requiresExecutionAuthorization===true);
+   check("near-match tenant alone queues",recommendPlacement(session,[unsafe],p).reason==="no_safe_capacity");
+   const exact=recommendPlacement(session,[{...unsafe,tenants:[near,tenant]}],p);
+   check("exact opaque tenant match remains eligible",exact.ok&&exact.node==="b"&&exact.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
+  }
+ }
  return tests;
 }
 
