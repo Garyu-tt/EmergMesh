@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,failAt=fail?'tools/check-architecture.mjs':null}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -150,7 +150,7 @@ function cliFixture(t,{fail=false}={}){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path==='tools/check-architecture.mjs'&&fail
+   const code=path===failAt
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
    writeFileSync(target,code);
@@ -221,4 +221,32 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+
+test('CLI report fails closed at every gate after architecture',t=>{
+ const failures=[
+  ['architecture regressions','tools/check-architecture.test.mjs',1],
+  ['simulation','sim/test.mjs',7],
+  ['storage and gateway','core/store.test.mjs',1],
+  ['operator walkthrough','tools/verify-workspace-walkthrough.mjs',7],
+  ['standalone recovery','tools/verify-lab-recovery.mjs',7],
+  ['candidate evidence','tools/export-offline-candidate.test.mjs',1],
+ ];
+ const names=['architecture',...failures.map(([name])=>name)];
+ for(const [offset,[name,failAt,exitCode]] of failures.entries()){
+  const index=offset+1;
+  const result=cliFixture(t,{failAt})('--report');
+  assert.equal(result.status,exitCode,result.stderr);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.name),names);
+  assert.deepEqual(report.stages.map(s=>s.status),names.map((_,i)=>i<index?'pass':i===index?'fail':'not_run'));
+  assert.equal(report.stages[index].failureKind,'exit');
+  assert.ok(report.stages.every((s,i)=>i===index||!Object.hasOwn(s,'failureKind')));
+  assert.match(result.stderr,/fixture stdout/);
+  assert.match(result.stderr,/fixture stderr/);
+  assert.ok(result.stderr.includes(`FAILED: ${name} (exit ${exitCode})`));
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  for(const later of names.slice(index+1))assert.ok(!result.stderr.includes(`Checking ${later}`));
+ }
 });
