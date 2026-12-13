@@ -32,6 +32,7 @@ function measure(directory,profile,count){
  const delivered=events.filter(e=>deliveryState(profile,e.revision)==='delivered');
  const reserved=events.filter(e=>deliveryState(profile,e.revision)==='reserved');
  const fixture=new ControlStore(path,{...fixtureHandlers,initial:{count:0}});
+ let fixtureFailed=false,fixturePrimary;
  try {
   for(const event of events){
    const result=fixture.execute(actor,{id:event.id,kind,expectedRevision:event.revision-1,args:{}});
@@ -44,8 +45,14 @@ function measure(directory,profile,count){
   for(const event of delivered){
    assert.deepEqual(fixture.finishDelivery(event,consumer,digestFor(event.id)),{ok:true,replayed:false});
   }
+ } catch(error) {
+  fixtureFailed=true;fixturePrimary=error;
+  throw error;
  } finally {
-  fixture.close();
+  try {fixture.close();} catch(cleanup) {
+   if(fixtureFailed)throw new AggregateError([fixturePrimary,cleanup],'timing fixture population and close failed',{cause:fixturePrimary});
+   throw cleanup;
+  }
  }
  const databaseBytes=statSync(path).size;
  const times=[];
