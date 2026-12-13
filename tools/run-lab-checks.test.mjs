@@ -459,3 +459,37 @@ test('reopen preserves dual errors after real SQLite cleanup and releases the lo
   }
  }
 });
+
+test('reopen suppresses successful inspection evidence if cleanup fails after real rollback',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-reopen-success-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const mode of ['DELETE','WAL'])for(const fail of [false,true]){
+  const path=join(root,`${mode}-${fail}.sqlite`);
+  const observer=new DatabaseSync(path);
+  let db,closes=0,inspections=0,reads=0;
+  const cleanup=Error('after close'),evidence={count:2};
+  try {
+   assert.equal(observer.prepare(`PRAGMA journal_mode=${mode}`).get().journal_mode,mode.toLowerCase());
+   observer.exec('CREATE TABLE evidence(value INTEGER); INSERT INTO evidence VALUES(1)');
+   const run=()=>withTimedReopen(()=>{
+    db=new DatabaseSync(path);
+    return {close(){closes++;db.close();if(fail)throw cleanup;}};
+   },()=>{
+    inspections++;
+    db.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(2)');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM evidence').get().n,2);
+    return evidence;
+   },()=>++reads===1?2:3);
+   if(fail)assert.throws(run,error=>error===cleanup);else assert.equal(run(),evidence);
+   assert.deepEqual([reads,inspections,closes],[2,1,1]);
+   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1]);
+   observer.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(3); COMMIT');
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1,3]);
+  } finally {
+   if(db?.isOpen)db.close();
+   observer.close();
+  }
+ }
+});
