@@ -6,7 +6,7 @@ import {existsSync,mkdtempSync,mkdirSync,lstatSync,readdirSync,readlinkSync,read
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {checkReport} from './check-saved-lab-report.mjs';
+import {checkReport,checkSavedReport} from './check-saved-lab-report.mjs';
 import {runAcceptance} from './run-lab-checks.mjs';
 
 const pin='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
@@ -1321,6 +1321,13 @@ test('saved report CLI enforces safe integer timing boundaries in every stage',t
   for(const [raw,ok] of [['9007199254740991',true],['9007199254740992',false],['9007199254740993',false],['99999999999999999999999999999999999999',false]]){
    const source=template.replace('"'+key+'":123456789','"'+key+'":'+raw);
    assert.notEqual(source,template);writeFileSync(file,source);
+   // Exercise the same complete file-reading/parser/sidecar path for all cases.
+   // Run the process boundary for MAX_SAFE_INTEGER and its immediate successor
+   // in every stage and field; avoid 28 redundant subprocess startups.
+   if(ok)assert.deepEqual(checkSavedReport(file,side,pin),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else assert.throws(()=>checkSavedReport(file,side,pin),{message:'invalid stage '+label+': '+r.stages[i].name});
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+   if(!ok&&raw!=='9007199254740992')continue;
    const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
    assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,ok?0:1,result.stderr);
    if(ok){
