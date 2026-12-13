@@ -645,3 +645,32 @@ test('CLI refuses unavailable or malformed trusted pin before inspecting saved e
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('CLI compares decoded diagnostic keys without Unicode normalization or prototype lookup',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-key-equivalence-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const base=JSON.stringify(record());
+ writeFileSync(side,'0\n');
+ const cases=[
+  ['{"😀":1,"\\ud83d\\ude00":2}',false],
+  ['{"\\u0000":1,"\\u0000":2}',false],
+  ['{"__proto__":1,"\\u005f_proto__":2}',false],
+  ['{"a\\"b":1,"a\\u0022b":2}',false],
+  ['{"a\\\\b":1,"a\\u005cb":2}',false],
+  ['{"é":1,"e\\u0301":2}',true],
+  ['{"__proto__":1,"constructor":2,"toString":3}',true],
+  ['[{"😀":1},{"\\ud83d\\ude00":2}]',true],
+ ];
+ for(const [diagnostics,pass] of cases){
+  const source=base.slice(0,-1)+',"diagnostics":'+diagnostics+'}\n';
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
