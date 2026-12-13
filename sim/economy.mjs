@@ -732,6 +732,27 @@ function runEconomyTests(){
   }
  }
 
+ // Category keys are opaque and unknown-only categories never become known zeroes.
+ const labels=["A","a","a "," a","é","e\u0301","a\u0000","constructor","__proto__","toString","hasOwnProperty","0","01"];
+ const categoryRows=labels.flatMap((category,i)=>[
+  {id:"known-"+i,category,currency:"USD",cents:i},
+  {id:"unknown-"+i,category,currency:"USD",cents:null},
+  {id:"extra-"+i,category,currency:"USD",cents:2*i}
+ ]);
+ const unknownOnly={id:"only-unknown",category:"unknown-only",currency:"USD",cents:null};
+ const frozenRows=Object.freeze([...categoryRows,unknownOnly].map(Object.freeze));
+ for(const rows of [frozenRows,Object.freeze([...frozenRows].reverse())]){
+  const summary=ledger(rows,"USD");
+  check("opaque categories retain independent exact totals",summary.ok&&!summary.complete&&summary.knownCents===234&&Object.keys(summary.totals).length===labels.length);
+  check("category dictionary has no prototype",Object.getPrototypeOf(summary.totals)===null);
+  for(let i=0;i<labels.length;i++)
+   check("exact category total including known zero",Object.hasOwn(summary.totals,labels[i])&&summary.totals[labels[i]]===3*i);
+  check("unknown-only category never becomes known zero",!Object.hasOwn(summary.totals,"unknown-only"));
+  check("unknown identities follow actual input order",JSON.stringify(summary.unknown)===JSON.stringify(rows.filter(row=>row.cents===null).map(row=>row.id)));
+  const report=economics(summary,1000,2);
+  check("mixed category uncertainty hides all estimates",report.ok&&report.knownCostCents===234&&report.averageCostCents===null&&report.marginCents===null&&report.marginPct===null);
+ }
+
  return tests;
 }
 
