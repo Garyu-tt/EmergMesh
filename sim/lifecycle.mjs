@@ -23,7 +23,7 @@ function beginOffboard(s,id,req,auth){
  const r=s.records.find(x=>x.id===id);
  if(!r||!req?.id||!Number.isFinite(req.cloudDeadline)||!Number.isFinite(req.now)||req.cloudDeadline<req.now||auth?.verified!==true||auth.tenant!==r.tenant||!auth.actions?.includes("offboard"))return false;
  if(r.offboardId===req.id)return r.state==="offboarding"||r.state==="retired";
- if(!["active","provisioning"].includes(r.state))return false;
+ if(!["active","provisioning"].includes(r.state)||!Number.isSafeInteger(r.generation)||r.generation<1||r.generation>=Number.MAX_SAFE_INTEGER)return false;
  r.state="offboarding";r.accessEnabled=false;r.generation++;r.offboardId=req.id;r.cloudDeadline=req.cloudDeadline;r.legalHold=req.legalHold===true;r.offboardStep=0;s.journal.push({id,step:"access_denied_locally",ref:req.id});return true;
 }
 
@@ -66,6 +66,17 @@ function runLifecycleTests(){
  check("same lifecycle for agent",onboard(s,{...r,id:"r2",principal:"a1",workspace:"w2",kind:"agent"},{...p,kind:"agent",os:"linux"},a).ok);
  const q={id:"off1",now:100,cloudDeadline:200,legalHold:true};
  check("unauthorized offboard denied",!beginOffboard(s,"r1",q,{...a,verified:false}));
+ for(const generation of [0,-1,1.5,"1",NaN,Infinity,Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER+1]){
+  const candidate=JSON.parse(JSON.stringify(s)),record=candidate.records[0];record.generation=generation;
+  const before=JSON.stringify(candidate);
+  check("invalid offboard generation "+String(generation),!beginOffboard(candidate,"r1",q,a)&&JSON.stringify(candidate)===before&&Object.is(record.generation,generation));
+ }
+ {
+  const candidate=JSON.parse(JSON.stringify(s)),record=candidate.records[0];record.generation=Number.MAX_SAFE_INTEGER-1;
+  check("last valid offboard increments generation",beginOffboard(candidate,"r1",q,a)&&record.generation===Number.MAX_SAFE_INTEGER&&!record.accessEnabled&&record.state==="offboarding");
+  const before=JSON.stringify(candidate);
+  check("last generation replay remains read only",beginOffboard(candidate,"r1",q,a)&&JSON.stringify(candidate)===before);
+ }
  check("offboard immediately denies broker access",beginOffboard(s,"r1",q,a)&&!s.records[0].accessEnabled);
  check("stale provisioning result denied",!provision(s,"r1",ev("access_verified",8)));
  check("offboard replay",beginOffboard(s,"r1",q,a));
