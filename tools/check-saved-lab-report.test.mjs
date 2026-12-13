@@ -1489,25 +1489,34 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
    assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected([file,side]));
    assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
    rmSync(trace,{force:true});
+   const recover=()=>{
+    rmSync(trace,{force:true});
+    const recovered=invoke(false,'--require',preload);
+    assert.ifError(recovered.error);assert.equal(recovered.signal,null);assert.equal(recovered.status,0,recovered.stderr);
+    assert.deepEqual(JSON.parse(recovered.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+    assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected([file,side]));
+    assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+    rmSync(trace,{force:true});
+   };
    const refused=invoke(true,'--require',preload);
    assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
    assert.equal(refused.stdout,'');assert.match(refused.stderr,/Saved lab report not accepted: synthetic evidence close failure/);
    const accessed=target===file?[file]:[file,side];
    assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected(accessed));
    assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
-   rmSync(trace,{force:true});
+   recover();
    const incomplete=invoke('eof','--require',preload);
    assert.ifError(incomplete.error);assert.equal(incomplete.signal,null);assert.equal(incomplete.status,1,incomplete.stderr);
    assert.equal(incomplete.stdout,'');assert.match(incomplete.stderr,/Saved lab report not accepted: evidence file changed or was incompletely read; evidence descriptor cleanup failed: synthetic evidence close failure/);
    assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...expected(target===file?[]:[file]),['stat',target],['open',target],['fstat',target],['eof',target],['stat',target],['close',target]]);
    assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
-   rmSync(trace,{force:true});
+   recover();
    const partial=invoke('read','--require',preload);
    assert.ifError(partial.error);assert.equal(partial.signal,null);assert.equal(partial.status,1,partial.stderr);
    assert.equal(partial.stdout,'');assert.match(partial.stderr,/Saved lab report not accepted: synthetic evidence read failure; evidence descriptor cleanup failed: synthetic evidence close failure/);
    assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...expected(target===file?[]:[file]),['stat',target],['open',target],['fstat',target],['read',target,1],['read-error',target],['close',target]]);
    assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
-   rmSync(trace,{force:true});
+   recover();
    for(const phase of ['initial-fstat','final-lstat','final-fstat']){
     const metadata=invoke(phase,'--require',preload);
     assert.ifError(metadata.error);assert.equal(metadata.signal,null);assert.equal(metadata.status,1,metadata.stderr);
@@ -1516,12 +1525,9 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
     const prefix=phase==='initial-fstat'?full.slice(0,3):phase==='final-lstat'?full.slice(0,-2):full.slice(0,-1);
     assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...expected(target===file?[]:[file]),...prefix,['close',target]]);
     assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
-    rmSync(trace,{force:true});
+    recover();
    }
-   const recovered=invoke(false,'--require',preload);assert.ifError(recovered.error);assert.equal(recovered.signal,null);assert.equal(recovered.status,0,recovered.stderr);
-   assert.deepEqual(JSON.parse(recovered.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
-   assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected([file,side]));
-   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+
   }
  }
 });
