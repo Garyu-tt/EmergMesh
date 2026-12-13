@@ -3,8 +3,10 @@ function money(v){return Number.isSafeInteger(v)&&v>=0}
 function ledger(entries,currency){
  if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
- for(const e of entries){
- if(!e)return {ok:false,reason:"invalid_or_duplicate"};
+ for(let i=0;i<entries.length;i++){
+ const slot=Object.getOwnPropertyDescriptor(entries,String(i));
+ if(!slot||!Object.hasOwn(slot,"value")||!slot.value)return {ok:false,reason:"invalid_or_duplicate"};
+ const e=slot.value;
  const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category"),entryCurrency=Object.getOwnPropertyDescriptor(e,"currency"),cost=Object.getOwnPropertyDescriptor(e,"cents");
  if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
@@ -42,6 +44,24 @@ function runEconomyTests(){
  const e=[{id:"1",category:"compute",currency:"USD",cents:10000},{id:"2",category:"sip",currency:"USD",cents:2000}];
  const l=ledger(e,"USD");check("cost ledger includes telephony",l.knownCents===12000&&l.complete);
  check("duplicate invoice blocked",!ledger([...e,e[0]],"USD").ok);
+ // Only own data array slots constitute ledger evidence.
+ check("sparse invoice slot refused",ledger(new Array(1),"USD").reason==="invalid_or_duplicate");
+ const inheritedSlot=new Array(1);
+ Object.setPrototypeOf(inheritedSlot,Object.assign(Object.create(Array.prototype),{0:e[0]}));
+ check("inherited invoice slot refused",ledger(inheritedSlot,"USD").reason==="invalid_or_duplicate");
+ let slotReads=0;
+ const accessorSlot=[e[0]];
+ Object.defineProperty(accessorSlot,"0",{get(){slotReads++;return e[0]}});
+ check("accessor invoice slot refused",ledger(accessorSlot,"USD").reason==="invalid_or_duplicate");
+ check("invoice slot accessor not invoked",slotReads===0);
+ const iteratorOverride=[...e];
+ let iteratorCalls=0;
+ iteratorOverride[Symbol.iterator]=function*(){iteratorCalls++;yield e[0]};
+ check("ledger uses actual dense slots",ledger(iteratorOverride,"USD").knownCents===12000);
+ check("custom ledger iterator not invoked",iteratorCalls===0);
+ check("frozen dense array accepted",ledger(Object.freeze([...e]),"USD").knownCents===12000);
+ check("empty ledger remains complete",ledger([],"USD").complete===true);
+
  check("mixed currency blocked",!ledger(e,"EUR").ok);
  for(const key of ["id","category"]){
   for(const value of [1,true,{},["compute"],Symbol("value"),""]){
