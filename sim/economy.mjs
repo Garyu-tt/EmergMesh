@@ -170,7 +170,9 @@ function runEconomyTests(){
   for(const cents of costs){
    const summary={ok:true,knownCents:cents,complete:true};
    const expected=Number((BigInt(cents)+BigInt(desks)-1n)/BigInt(desks));
-   for(const revenue of [null,0,1,maxCents]){
+   // Exercise break-even and adjacent signed margins, plus interior revenue denominators.
+   const revenues=new Set([null,0,1,maxCents,cents-1,cents,cents+1,Math.floor(maxCents/2),7,31].filter(v=>v===null||money(v)));
+   for(const revenue of revenues){
     const result=economics(summary,revenue,desks);
     check("exact rounded average cents",result.ok&&result.averageCostCents===expected);
     check("exact signed margin cents",result.marginCents===(revenue===null?null:Number(BigInt(revenue)-BigInt(cents))));
