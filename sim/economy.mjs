@@ -753,6 +753,22 @@ function runEconomyTests(){
   check("mixed category uncertainty hides all estimates",report.ok&&report.knownCostCents===234&&report.averageCostCents===null&&report.marginCents===null&&report.marginPct===null);
  }
 
+ // A zero desk count suppresses only the average; revenue and completeness
+ // independently determine the margin and margin percentage.
+ for(const cents of [0,1,12000,Number.MAX_SAFE_INTEGER]){
+  for(const revenue of [null,0,1,12000,Number.MAX_SAFE_INTEGER]){
+   for(const complete of [false,true]){
+    const summary=Object.freeze({ok:true,knownCents:cents,complete});
+    const result=economics(summary,revenue,0);
+    check("zero desks retain known cost and completeness",result.ok&&result.knownCostCents===cents&&result.costComplete===complete);
+    check("zero desks suppress only average",result.averageCostCents===null);
+    check("zero desks do not suppress known signed margin",result.marginCents===(complete&&revenue!==null?revenue-cents:null));
+    const pct=complete&&revenue>0?100*(revenue-cents)/revenue:null;
+    check("zero desks do not suppress known margin percentage",result.marginPct===pct);
+   }
+  }
+ }
+
  return tests;
 }
 
