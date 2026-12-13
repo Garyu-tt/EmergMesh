@@ -109,6 +109,20 @@ function runEconomyTests(){
   check("non-own-data candidate tenant evidence cannot preserve",recommendPlacement({...w,running:true,current:"b"},[candidate],p).reason==="no_safe_capacity");
  }
  check("candidate tenant getter never invoked",propertyGetterCalls===0);
+ // Membership must be determined from indexed own data, never array methods.
+ let methodCalls=0;
+ for(const matching of [true,false]){
+  const tenants=[matching?"t1":"t2"];
+  Object.defineProperty(tenants,0,{value:tenants[0],enumerable:false});
+  for(const key of ["includes","some",Symbol.iterator]){
+   Object.defineProperty(tenants,key,{get(){methodCalls++;throw Error("tenant array method invoked");}});
+  }
+  const candidate={...b,tenants};
+  check("nonenumerable own tenant slot remains authoritative",recommendPlacement(w,[n,candidate],p).node===(matching?"b":"a"));
+  const running=recommendPlacement({...w,running:true,current:"b"},[candidate],p);
+  check("tenant array method cannot change running admission",matching?running.ok&&running.reason==="preserve_healthy_session":!running.ok&&running.reason==="no_safe_capacity");
+ }
+ check("tenant array methods never accessed",methodCalls===0);
  const ownCandidate=Object.assign(Object.create({tenants:["t2"]}),b);
  check("own tenant data takes precedence over inherited data",recommendPlacement(w,[n,ownCandidate],p).node==="b");
  let workloadGetterCalls=0;
