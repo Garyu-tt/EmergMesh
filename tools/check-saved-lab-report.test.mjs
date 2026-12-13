@@ -449,3 +449,38 @@ test('CLI retains evidence read and close diagnostics on simultaneous failure',t
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('CLI preserves metadata and UTF-8 errors alongside descriptor cleanup failures',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-dual-metadata-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const phase of ['initial','final','decode']){
+  const invalid=Buffer.from([0xff]);
+  const reportBytes=phase==='decode'&&target===file?invalid:report;
+  const statusBytes=phase==='decode'&&target===side?invalid:status;
+  writeFileSync(file,reportBytes);writeFileSync(side,statusBytes);
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,stat=fs.fstatSync,close=fs.closeSync;let watched,stats=0;",
+   "const target="+JSON.stringify(target)+",phase="+JSON.stringify(phase)+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched&&++stats===(phase==='initial'?1:phase==='final'?2:-1))throw Error('synthetic '+phase+' metadata failure');return stat(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');throw Error('synthetic evidence close failure');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  const lines=refused.stderr.trimEnd().split(/\r?\n/);
+  assert.equal(lines.length,2);assert.equal(lines[0],'descriptor closed');
+  assert.ok(lines[1].startsWith('Saved lab report not accepted: '));
+  assert.ok(lines[1].endsWith('; evidence descriptor cleanup failed: synthetic evidence close failure'));
+  if(phase==='decode')assert.match(lines[1],/encoded data was not valid/i);
+  else assert.ok(lines[1].includes('synthetic '+phase+' metadata failure'));
+  assert.deepEqual(readFileSync(file),reportBytes);assert.deepEqual(readFileSync(side),statusBytes);
+  writeFileSync(file,report);writeFileSync(side,status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
