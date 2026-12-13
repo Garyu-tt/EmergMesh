@@ -18,6 +18,19 @@ function economics(costs,revenue,activeDesks){
  return {ok:true,knownCostCents:costs.knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(costs.knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-costs.knownCents:null,marginPct:complete&&revenue>0?100*(revenue-costs.knownCents)/revenue:null};
 }
 
+// Tenant membership is dense own string evidence, not a sparse or inherited list.
+function tenantAllowed(tenants,tenant){
+ if(!Array.isArray(tenants))return false;
+ let matched=false;
+ for(let i=0;i<tenants.length;i++){
+  if(!Object.hasOwn(tenants,i))return false;
+  const value=tenants[i];
+  if(typeof value!=="string"||!value)return false;
+  if(value===tenant)matched=true;
+ }
+ return matched;
+}
+
 function recommendPlacement(work,candidates,policy){
  if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
  const keys=["ram","cpu","disk","gpu"];
@@ -28,7 +41,7 @@ function recommendPlacement(work,candidates,policy){
   if(!n||typeof n.id!=="string"||!n.id||ids.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
   ids.add(n.id);
  }
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&Array.isArray(n.tenants)&&n.tenants.every(t=>typeof t==="string"&&t.length>0)&&n.tenants.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
@@ -57,6 +70,13 @@ function runEconomyTests(){
   const bad={...b,tenants};
   check("malformed or unrelated tenant evidence cannot admit candidate",recommendPlacement(w,[n,bad],p).node==="a");
   check("malformed or unrelated tenant evidence cannot preserve session",recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
+ }
+ const inheritedTenants=[,"t1"];
+ Object.setPrototypeOf(inheritedTenants,Object.assign(Object.create(Array.prototype),{0:"t2"}));
+ for(const tenants of [[,"t1"],["t1",,],inheritedTenants]){
+  const bad={...b,tenants};
+  check("incomplete tenant evidence cannot admit candidate",recommendPlacement(w,[n,bad],p).node==="a");
+  check("incomplete tenant evidence cannot preserve session",recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
  }
  check("non-string workload tenant refused",recommendPlacement({...w,tenant:1},[{...n,tenants:[1]}],p).reason==="invalid");
  check("exact tenant list remains eligible",recommendPlacement(w,[{...b,tenants:["t10","t1"]}],p).node==="b");
