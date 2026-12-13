@@ -889,3 +889,14 @@ test('CLI scopes escaped canonical header literals and preserves duplicate prece
   }
  }
 });
+
+
+test('direct exit code rejects negative zero consistently with saved JSON',()=>{
+ const r=record();
+ for(const value of [-0,1,null,'0',undefined,NaN]){
+  r.exitCode=value;
+  assert.throws(()=>checkReport(r,pin),/report exit code is not zero/);
+ }
+ r.exitCode=0;
+ assert.equal(checkReport(r,pin).passedStages,7);
+});
