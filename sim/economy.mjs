@@ -529,8 +529,8 @@ function runEconomyTests(){
   check("permuted ledger rejects overflow",ledger([...order,{id:"overflow",currency:"USD",category:"constructor",cents:1}],"USD").reason==="invalid_cost");
  }
 
- // Placement evidence must be records rather than arrays, functions or boxed primitives
- // with convenient own properties. Ordinary and null-prototype data remain admissible.
+ // Placement evidence must be records rather than arrays or functions with convenient
+ // own properties. Ordinary and null-prototype data remain admissible.
  for(const make of [()=>[],()=>function(){ }]){
   for(const running of [false,true]){
    const request={...w,running,current:"b"};
