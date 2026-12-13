@@ -619,3 +619,29 @@ test('CLI refuses unprintable initial metadata and open failures before obtainin
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('CLI refuses unavailable or malformed trusted pin before inspecting saved evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-fault-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const pinURL=new URL('../.node-version',import.meta.url).href;
+ for(const [mode,expected] of [['missing','pin unavailable'],['getter','<unprintable thrown value>'],['invalid','invalid trusted Node pin'],['empty','invalid trusted Node pin']]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),read=fs.readFileSync,lstat=fs.lstatSync,open=fs.openSync;",
+   "const pinURL="+JSON.stringify(pinURL)+",mode="+JSON.stringify(mode)+",targets="+JSON.stringify([file,side])+";",
+   "fs.readFileSync=(path,...args)=>{if(path?.href===pinURL){process.stderr.write('trusted pin read\\n');if(mode==='missing')throw Error('pin unavailable');if(mode==='getter')throw {get message(){throw Error('getter fault')}};return mode==='empty'?'':'not-a-version';}return read(path,...args);};",
+   "for(const [name,original] of [['lstatSync',lstat],['openSync',open]])fs[name]=(path,...args)=>{if(targets.includes(path))process.stderr.write('unexpected evidence access\\n');return original(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'trusted pin read\nSaved lab report not accepted: '+expected+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
