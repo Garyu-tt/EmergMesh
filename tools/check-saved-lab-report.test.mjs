@@ -1129,3 +1129,37 @@ test('POSIX CLI rejects evidence pathname replacement after descriptor validatio
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+test('POSIX CLI rejects final pathname identity change with matching metadata',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-final-identity-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),replacement=join(dir,'replacement'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',timeout:5000});
+ for(const target of [file,side]){
+  const good=target===file?valid:'0\n';
+  const bad=target===file?valid.replace('"exitCode":0','"exitCode":7'):'7\n';
+  assert.notEqual(good,bad);assert.equal(Buffer.byteLength(good),Buffer.byteLength(bad));
+  writeFileSync(file,valid);writeFileSync(side,'0\n');
+  const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+  writeFileSync(replacement,bad);
+  // Isolate pathname identity: renaming may also change the opened inode's ctime.
+  // Mask only timestamps on both stat results; retain actual dev/ino and size.
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const lstat=fs.lstatSync,fstat=fs.fstatSync,open=fs.openSync,close=fs.closeSync;let checks=0,original,opened,watched=-1,swapped=false;",
+   "const target="+JSON.stringify(target)+",replacement="+JSON.stringify(replacement)+";",
+   "const mask=(stat,baseline)=>{if(stat.size!==baseline.size)throw Error('invalid size probe');stat.mtimeMs=baseline.mtimeMs;stat.ctimeMs=baseline.ctimeMs;return stat;};",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.closeSync=fd=>{if(fd===watched)watched=-1;return close(fd);};",
+   "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd!==watched)return stat;if(!swapped){opened=stat;return stat;}if(!opened||stat.dev!==opened.dev||stat.ino!==opened.ino)throw Error('invalid descriptor identity probe');return mask(stat,opened);};",
+   "fs.lstatSync=(path,...args)=>{if(path!==target)return lstat(path,...args);if(++checks===1){original=lstat(path,...args);return original;}if(checks===2){if(!opened)throw Error('missing opened descriptor probe');fs.renameSync(path,path+'.old');fs.renameSync(replacement,path);swapped=true;const stat=lstat(path,...args);if(stat.dev===original.dev&&stat.ino===original.ino)throw Error('invalid pathname identity probe');return mask(stat,original);}return lstat(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/evidence file changed/);
+  assert.equal(readFileSync(target,'utf8'),bad);assert.equal(readFileSync(target+'.old','utf8'),good);
+  writeFileSync(target,good);const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
