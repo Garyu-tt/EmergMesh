@@ -45,10 +45,13 @@ function tenantAllowed(candidate,tenant){
  return matched;
 }
 
+// A placement evidence record is not a list or callable.
+function placementRecord(value){return value!==null&&typeof value==="object"&&!Array.isArray(value)}
+
 // Read each resource dimension once from own data, without invoking accessors.
 function resourceEvidence(record,field,keys){
  const d=Object.getOwnPropertyDescriptor(record,field);
- if(!d||!Object.hasOwn(d,"value")||!d.value||typeof d.value!=="object")return null;
+ if(!d||!Object.hasOwn(d,"value")||!placementRecord(d.value))return null;
  const values=[];
  for(const k of keys){
   const v=Object.getOwnPropertyDescriptor(d.value,k);
@@ -59,7 +62,7 @@ function resourceEvidence(record,field,keys){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
+ if(!placementRecord(work)||!Array.isArray(candidates)||!placementRecord(policy))return {ok:false,reason:"invalid"};
  const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
  if(!latencyLimit||!Object.hasOwn(latencyLimit,"value")||!Number.isFinite(latencyLimit.value)||latencyLimit.value<0)return {ok:false,reason:"invalid"};
  const maxLatencyMs=latencyLimit.value;
@@ -75,7 +78,7 @@ function recommendPlacement(work,candidates,policy){
   const slot=Object.getOwnPropertyDescriptor(candidates,String(i));
   if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_candidate_identity"};
   const n=slot.value;
-  if(!n)return {ok:false,reason:"invalid_candidate_identity"};
+  if(!placementRecord(n))return {ok:false,reason:"invalid_candidate_identity"};
   const identity=Object.getOwnPropertyDescriptor(n,"id");
   if(!identity||!Object.hasOwn(identity,"value")||typeof identity.value!=="string"||!identity.value||ids.has(identity.value))return {ok:false,reason:"invalid_candidate_identity"};
   const id=identity.value;
@@ -525,6 +528,28 @@ function runEconomyTests(){
   check("permuted ledger rejects duplicate across known and unknown",ledger([...order,duplicate],"USD").reason==="invalid_or_duplicate");
   check("permuted ledger rejects overflow",ledger([...order,{id:"overflow",currency:"USD",category:"constructor",cents:1}],"USD").reason==="invalid_cost");
  }
+
+ // Placement evidence must be records rather than arrays, functions or boxed primitives
+ // with convenient own properties. Ordinary and null-prototype data remain admissible.
+ for(const make of [()=>[],()=>function(){ }]){
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   const badWork=Object.assign(make(),request);
+   const badPolicy=Object.assign(make(),p);
+   const badCandidate=Object.assign(make(),b);
+   check("non-record workload refused",recommendPlacement(badWork,[b],p).reason==="invalid");
+   check("non-record policy refused",recommendPlacement(request,[b],badPolicy).reason==="invalid");
+   check("non-record candidate identity refused",recommendPlacement(request,[n,badCandidate],p).reason==="invalid_candidate_identity");
+   check("non-record minimum refused",recommendPlacement({...request,minimum:Object.assign(make(),w.minimum)},[b],p).reason==="invalid_floor");
+   check("non-record free capacity refused",recommendPlacement(request,[{...b,free:Object.assign(make(),b.free)}],p).reason==="no_safe_capacity");
+  }
+ }
+ const frozenRecord=record=>Object.freeze(Object.assign(Object.create(null),record));
+ const strictWork=frozenRecord({...w,minimum:frozenRecord(w.minimum)});
+ const strictNode=frozenRecord({...b,free:frozenRecord(b.free)});
+ const strictPolicy=frozenRecord(p);
+ check("null-prototype placement records accepted",recommendPlacement(strictWork,[strictNode],strictPolicy).node==="b");
+ check("null-prototype session evidence preserved",recommendPlacement(frozenRecord({...strictWork,running:true,current:"b"}),[strictNode],strictPolicy).reason==="preserve_healthy_session");
 
  return tests;
 }
