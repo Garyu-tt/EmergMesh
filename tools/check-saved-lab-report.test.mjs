@@ -1477,14 +1477,19 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
    "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(opened)));",
    "require('node:module').syncBuiltinESMExports();",
   ].join('\n'));
+  rmSync(trace,{force:true});
   const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
   assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(existsSync(trace),false,'unhooked control must not emit a trace');
   const refused=invoke('--require',preload);
   assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
   assert.equal(refused.stdout,'');assert.match(refused.stderr,/Saved lab report not accepted: synthetic evidence close failure/);
-  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),target===file?[file]:[file,side]);
+  const traceBytes=readFileSync(trace);
+  assert.deepEqual(JSON.parse(traceBytes),target===file?[file]:[file,side]);
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
   const recovered=invoke();assert.ifError(recovered.error);assert.equal(recovered.signal,null);assert.equal(recovered.status,0,recovered.stderr);
   assert.deepEqual(JSON.parse(recovered.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(readFileSync(trace),traceBytes);
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
