@@ -117,3 +117,39 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI scopes decoded duplicate keys to each JSON object, including diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-key-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const prefix=JSON.stringify(record()).slice(0,-1)+',"diagnostics":';
+ const duplicates=[
+  "{\"nested\":{\"a\":1,\"\\u0061\":2}}",
+  "{\"rows\":[{\"x\":1},{\"x\":2,\"x\":3}]}",
+  "{\"nested\":{\"😀\":1,\"\\ud83d\\ude00\":2}}",
+  "{\"nested\":{\"a\\\"b\":1,\"a\\u0022b\":2}}",
+  "{\"nested\":{\"__proto__\":1,\"\\u005f_proto__\":2}}",
+  "{\"nested\":{\"\":1,\"\":2}}"
+];
+ const distinct=[
+  "{\"rows\":[{\"x\":1},{\"x\":2}],\"x\":{\"x\":3}}",
+  "{\"note\":\"{\\\"x\\\":1,\\\"x\\\":2}\",\"rows\":[{\"x\":1},{\"x\":2}]}",
+  "{\"nested\":{\"é\":1,\"e\\u0301\":2,\"😀\":3,\"a\\\"b\":4}}"
+];
+ for(const [inputs,accepted] of [[duplicates,false],[distinct,true]]){
+  for(const fragment of inputs){
+   const source=prefix+fragment+'}';
+   assert.doesNotThrow(()=>JSON.parse(source));
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,accepted?0:1,result.stderr);
+   if(accepted){
+    assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+   }else{
+    assert.equal(result.stdout,'');
+    assert.match(result.stderr,/duplicate report key/);
+   }
+   assert.deepEqual(readFileSync(file),Buffer.from(source));
+  }
+ }
+});
