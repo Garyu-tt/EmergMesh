@@ -116,6 +116,27 @@ function runEconomyTests(){
  const e=[{id:"1",category:"compute",currency:"USD",cents:10000},{id:"2",category:"sip",currency:"USD",cents:2000}];
  const l=ledger(e,"USD");check("cost ledger includes telephony",l.knownCents===12000&&l.complete);
  check("duplicate invoice blocked",!ledger([...e,e[0]],"USD").ok);
+ // Unknown invoices participate in identity deduplication just like priced invoices.
+ for(const first of [null,0,7])for(const second of [null,0,9]){
+  const duplicate=[{...e[0],cents:first},{...e[0],category:"license",cents:second}];
+  check("duplicate identity refused regardless of cost knowledge",ledger(duplicate,"USD").reason==="invalid_or_duplicate");
+ }
+ // Prototype-like category names are literal independent buckets, even with unknown entries.
+ const categories=["__proto__","constructor","toString","hasOwnProperty"];
+ const items=categories.flatMap((category,i)=>[
+  {id:"known-"+i,category,currency:"USD",cents:i+1},
+  {id:"unknown-"+i,category,currency:"USD",cents:null},
+  {id:"zero-"+i,category,currency:"USD",cents:0}
+ ]);
+ for(const order of [items,[...items].reverse()]){
+  const snapshot=JSON.stringify(order);
+  const result=ledger(order,"USD");
+  check("mixed known and unknown ledger preserves known total",result.ok&&result.knownCents===10&&result.complete===false);
+  check("unknown invoice order follows dense input",result.unknown.join(",")===order.filter(x=>x.cents===null).map(x=>x.id).join(","));
+  check("category buckets remain literal and independent",Object.getPrototypeOf(result.totals)===null&&Object.keys(result.totals).length===categories.length&&categories.every((category,i)=>result.totals[category]===i+1));
+  check("ledger leaves invoice evidence unchanged",JSON.stringify(order)===snapshot);
+ }
+
  // Only own data array slots constitute ledger evidence.
  check("sparse invoice slot refused",ledger(new Array(1),"USD").reason==="invalid_or_duplicate");
  const inheritedSlot=new Array(1);
