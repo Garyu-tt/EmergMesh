@@ -55,7 +55,11 @@ function recommendPlacement(work,candidates,policy){
   ids.add(id);inventory.push({id,n});
  }
  const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ const running=Object.getOwnPropertyDescriptor(work,"running");
+ const current=Object.getOwnPropertyDescriptor(work,"current");
+ if(running&&Object.hasOwn(running,"value")&&running.value===true&&
+    current&&Object.hasOwn(current,"value")&&eligible.some(n=>n.id===current.value))
+  return {ok:true,node:current.value,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
@@ -208,6 +212,23 @@ function runEconomyTests(){
  const ownCost=Object.assign(Object.create({marginalCents:999}),b);
  check("own marginal cost takes precedence",recommendPlacement(w,[n,ownCost],p).node==="b");
  check("zero marginal cost is known",recommendPlacement(w,[n,{...b,marginalCents:0}],p).node==="b");
+ let sessionReads=0;
+ const inheritedRunning=Object.assign(Object.create({running:true}),w,{current:"a"});
+ const inheritedCurrent=Object.assign(Object.create({current:"a"}),w,{running:true});
+ const accessorRunning={...w,current:"a"};
+ Object.defineProperty(accessorRunning,"running",{get(){sessionReads++;return true;}});
+ const accessorCurrent={...w,running:true};
+ Object.defineProperty(accessorCurrent,"current",{get(){sessionReads++;return "a";}});
+ const throwingCurrent={...w,running:true};
+ Object.defineProperty(throwingCurrent,"current",{get(){throw Error("session getter invoked");}});
+ for(const invalid of [inheritedRunning,inheritedCurrent,accessorRunning,accessorCurrent,throwingCurrent]){
+  const result=recommendPlacement(invalid,[n,b],p);
+  check("non-own-data session evidence cannot preserve",result.node==="b"&&result.reason==="lowest_known_marginal_cost"&&result.requiresExecutionAuthorization===true);
+ }
+ check("session getters never invoked",sessionReads===0);
+ const explicitSession=Object.assign(Object.create({running:false,current:"b"}),w,{running:true,current:"a"});
+ check("explicit own session preserved",recommendPlacement(explicitSession,[n,b],p).reason==="preserve_healthy_session"&&recommendPlacement(explicitSession,[n,b],p).node==="a");
+ check("unknown costs still block unverified session",recommendPlacement(inheritedRunning,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
