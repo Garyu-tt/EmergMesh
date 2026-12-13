@@ -81,6 +81,24 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // Prepared contenders can share an ID before either commits. The winning
+ // operation identity takes precedence over stale-revision checks on retry.
+ const race=createStore({counter:0});
+ const increment=(state,args)=>({ok:true,count:state.counter+=args.delta});
+ const a=request("shared","increment",{delta:1},0);
+ const b=request("shared","increment",{delta:2},0);
+ const pa=prepare(race,a,increment), pb=prepare(race,b,increment);
+ const same=prepare(race,{...a},increment);
+ check("same-ID contenders prepared against identical revision",pa.ok&&pb.ok&&same.ok&&race.revision===0);
+ check("winning commit loses response",commit(race,pa,"after_commit").reason==="response_lost");
+ const restored=copy(race), snapshot=copy(restored);
+ check("competing prepared payload conflicts after lost response",commit(restored,pb).reason==="id_conflict"&&JSON.stringify(restored)===JSON.stringify(snapshot));
+ const retry=commit(restored,same);
+ check("identical prepared contender replays original result",retry.ok&&retry.replayed===true&&retry.result.count===1&&JSON.stringify(restored)===JSON.stringify(snapshot));
+ retry.result.count=99;
+ check("replayed result is detached from durable record",prepare(restored,a,()=>{throw Error("unexpected transition")}).result.count===1&&JSON.stringify(restored)===JSON.stringify(snapshot));
+ check("conflicting request remains rejected after recovery",prepare(restored,b,increment).reason==="id_conflict"&&restored.operations.length===1&&restored.outbox.length===1);
  return tests;
 }
 
