@@ -41,10 +41,12 @@ function acknowledge(store,id,revision){
 }
 
 function consume(inbox,event){
- if(!event||!event.id||!event.tenant||!Number.isSafeInteger(event.revision))return false;
- const old=inbox.find(x=>x.id===event.id);
- if(old)return old.revision===event.revision&&old.tenant===event.tenant&&old.kind===event.kind;
- inbox.push({id:event.id,tenant:event.tenant,revision:event.revision,kind:event.kind});return true
+ if(!event||typeof event!=="object"||Array.isArray(event))return false;
+ const {id,tenant,kind,revision}=event;
+ if([id,tenant,kind].some(v=>typeof v!=="string"||!v)||!Number.isSafeInteger(revision)||revision<1)return false;
+ const old=inbox.find(x=>x.id===id);
+ if(old)return old.revision===revision&&old.tenant===tenant&&old.kind===kind;
+ inbox.push({id,tenant,kind,revision});return true
 }
 
 function runFaultTests(){
@@ -81,6 +83,19 @@ function runFaultTests(){
  const reversed=createStore({workspace:{active:true,owner:"n1",epoch:1}});
  const pm=prepare(reversed,request("m","move",{epoch:1,target:"n2",fenced:true},0),move),pf=prepare(reversed,request("f","freeze",{},0),freeze);
  check("freeze wins before move",commit(reversed,pf).ok&&!commit(reversed,pm).ok&&reversed.state.workspace.owner==="n1");
+
+ // A malformed primitive identity must never create or match a receipt.
+ const valid={id:"typed",tenant:"t1",kind:"move",revision:1}, typed=[];
+ const invalidEvents=[null,1,[],...["id","tenant","kind"].flatMap(key=>
+  [undefined,null,"",0,1,true,{},["x"]].map(value=>({...valid,[key]:value}))),
+  ...[0,-1,1.5,"1",NaN,Infinity,Number.MAX_SAFE_INTEGER+1].map(revision=>({...valid,revision}))];
+ for(const [i,event] of invalidEvents.entries())
+  check("malformed consumer identity before receipt "+i,!consume(typed,event)&&typed.length===0);
+ check("valid consumer receipt",consume(typed,valid)&&typed.length===1);
+ const snapshot=JSON.stringify(typed);
+ for(const [i,event] of invalidEvents.entries())
+  check("malformed consumer identity after receipt "+i,!consume(typed,event)&&JSON.stringify(typed)===snapshot);
+ check("valid consumer duplicate",consume(typed,valid)&&JSON.stringify(typed)===snapshot);
  return tests;
 }
 
