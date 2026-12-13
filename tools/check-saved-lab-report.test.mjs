@@ -732,3 +732,39 @@ test('CLI decodes multibyte UTF-8 only after assembling one-byte evidence reads'
  ]);
  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
 });
+
+test('CLI preserves exact root literals without recursive traversal of diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-root-literals-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ const valid=JSON.stringify(record());
+ const invoke=source=>{
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  return result;
+ };
+ for(const [key,raws] of [
+  ['schemaVersion',['1.0000000000000001','1.0','1e0']],
+  ['exitCode',['1e-999','-1e-999','-0','0.0','0e0']],
+ ])for(const raw of raws){
+  const source=valid.replace('"'+key+'":'+(key==='schemaVersion'?1:0),'"'+key+'":'+raw);
+  assert.notEqual(source,valid);
+  const result=invoke(source);
+  assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,/invalid report header literal/);
+ }
+ for(const source of [
+  valid,
+  valid.replace('"exitCode":0','"ex\\u0069tCode" : 0'),
+  valid.slice(0,-1)+',"futureDiagnostic":{"exitCode":1.5,"schemaVersion":2}}',
+  valid.slice(0,-1)+',"deepFutureDiagnostic":'+'['.repeat(6000)+'{"exitCode":0.0}'+']'.repeat(6000)+'}',
+ ]){
+  const result=invoke(source);
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
