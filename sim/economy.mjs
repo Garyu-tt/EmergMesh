@@ -44,6 +44,19 @@ function tenantAllowed(candidate,tenant){
  return matched;
 }
 
+// Read each resource dimension once from own data, without invoking accessors.
+function resourceEvidence(record,field,keys){
+ const d=Object.getOwnPropertyDescriptor(record,field);
+ if(!d||!Object.hasOwn(d,"value")||!d.value||typeof d.value!=="object")return null;
+ const values=[];
+ for(const k of keys){
+  const v=Object.getOwnPropertyDescriptor(d.value,k);
+  if(!v||!Object.hasOwn(v,"value")||!Number.isFinite(v.value)||v.value<0)return null;
+  values.push(v.value);
+ }
+ return values;
+}
+
 function recommendPlacement(work,candidates,policy){
  if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
  const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
@@ -53,7 +66,8 @@ function recommendPlacement(work,candidates,policy){
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
  const keys=["ram","cpu","disk","gpu"];
- if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
+ const minimum=resourceEvidence(work,"minimum",keys);
+ if(!minimum)return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
  const ids=new Set(), inventory=[];
  for(let i=0;i<candidates.length;i++){
@@ -71,7 +85,10 @@ function recommendPlacement(work,candidates,policy){
   const {n}=candidate;
   const latency=Object.getOwnPropertyDescriptor(n,"latencyMs");
   if(!latency||!Object.hasOwn(latency,"value")||!Number.isFinite(latency.value)||latency.value<0||latency.value>maxLatencyMs)continue;
-  if(["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].every(key=>{const d=Object.getOwnPropertyDescriptor(n,key);return d&&Object.hasOwn(d,"value")&&d.value===true})&&tenantAllowed(n,tenant)&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]))eligible.push({...candidate,latency:latency.value});
+  if(["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].every(key=>{const d=Object.getOwnPropertyDescriptor(n,key);return d&&Object.hasOwn(d,"value")&&d.value===true})&&tenantAllowed(n,tenant) ){
+   const free=resourceEvidence(n,"free",keys);
+   if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
+  }
  }
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=[];
@@ -278,7 +295,7 @@ function runEconomyTests(){
  check("own ID overrides inherited ID",recommendPlacement(w,[n,ownId],p).node==="b");
  const changingId={...b};
  Object.defineProperty(changingId,"free",{get(){changingId.id="a";return b.free;}});
- check("selection returns admitted ID snapshot",recommendPlacement(w,[n,changingId],p).node==="b");
+ check("resource accessor cannot mutate admitted identity",recommendPlacement(w,[n,changingId],p).node==="a"&&changingId.id==="b");
  let costReads=0;
  const inheritedCost=Object.assign(Object.create({marginalCents:100}),b);
  delete inheritedCost.marginalCents;
@@ -343,6 +360,27 @@ function runEconomyTests(){
   }
  }
  check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
+
+ // Both resource records and every dimension require own numeric data.
+ for(const field of ["minimum","free"]){
+  for(const key of [null,"ram","cpu","disk","gpu"]){
+   for(const kind of ["missing","inherited","getter","throwing"]){
+    let calls=0;
+    const owner=field==="minimum"?{...w}:{...b};
+    if(key!==null)owner[field]={...owner[field]};
+    const target=key===null?owner:owner[field],prop=key===null?field:key,value=target[prop];
+    delete target[prop];
+    if(kind==="inherited")Object.setPrototypeOf(target,{[prop]:value});
+    if(kind==="getter"||kind==="throwing")Object.defineProperty(target,prop,{get(){calls++;if(kind==="throwing")throw Error("resource getter invoked");return value;}});
+    for(const running of [false,true]){
+     const result=field==="minimum"?recommendPlacement(Object.assign(owner,{running,current:"b"}),[b],p):recommendPlacement({...w,running,current:"b"},[owner],p);
+     check("malformed resource evidence refused "+field+"/"+key+"/"+kind,result.reason===(field==="minimum"?"invalid_floor":"no_safe_capacity"));
+    }
+    check("resource getter not called "+field+"/"+key+"/"+kind,calls===0);
+   }
+  }
+ }
+ check("frozen resource records accepted",recommendPlacement({...w,minimum:Object.freeze({...w.minimum})},[{...b,free:Object.freeze({...b.free})}],p).node==="b");
  return tests;
 }
 
