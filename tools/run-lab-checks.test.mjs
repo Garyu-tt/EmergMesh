@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 test('local lab runner includes every gate and reports success only at the end',()=>{
  const calls=[], logs=[];
@@ -221,4 +222,20 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('gate subprocess uses checkout root even when invoked outside the checkout',t=>{
+ const outside=mkdtempSync(join(tmpdir(),'emergmesh unrelated cwd '));
+ t.after(()=>rmSync(outside,{recursive:true,force:true}));
+ const root=realpathSync(fileURLToPath(new URL('../',import.meta.url)));
+ const module=new URL('./run-lab-checks.mjs',import.meta.url).href;
+ const script=`import {spawnGate} from ${JSON.stringify(module)};
+ const result=spawnGate(['-e','process.stdout.write(process.cwd())'],'pipe',5000);
+ if(result.error)throw result.error;
+ if(result.status!==0)throw Error('gate failed: '+result.status);
+ process.stdout.write(result.stdout);`;
+ const env={...process.env};delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:outside,env,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+ assert.equal(realpathSync(result.stdout),root);
 });
