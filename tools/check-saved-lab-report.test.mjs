@@ -1442,3 +1442,35 @@ test('invalid trusted pins never stat or open either existing evidence path',t=>
   assert.ok(trace.some(call=>call[0]===name&&call[1]===path));
  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
 });
+
+
+test('quoted diagnostic values cannot change saved JSON token boundaries',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-quoted-diagnostics-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ const expected={ok:true,node:pin,passedStages:7,processExitVerified:true};
+ for(const diagnostic of ['"}], "exitCode":1e0, "stages":[{"durationMs":1e0}', '\\\\" : [ } { "durationMs":1.0', 'line\n\t\r\u0000"\\', '😀 \u2028 \u2029']){
+  for(const root of [true,false]){
+   const r=record();r.stages[0].durationMs=123456789;
+   if(root)r.futureDiagnostic=diagnostic;
+   else r.stages[0].futureDiagnostic=diagnostic;
+   const valid=JSON.stringify(r);
+   const field='"durationMs":123456789';
+   assert.ok(valid.includes(field));
+   for(const [source,error] of [
+    [valid,null],
+    [valid.replace(field,'"durationMs":1e0'),'invalid stage timing literal'],
+    [valid.replace(field,'"durationMs":1e0,"durationMs":1'),'duplicate report key'],
+   ]){
+    writeFileSync(file,source);
+    if(error)assert.throws(()=>checkSavedReport(file,side,pin),{message:error});
+    else assert.deepEqual(checkSavedReport(file,side,pin),expected);
+    assert.equal(readFileSync(file,'utf8'),source);
+    assert.equal(readFileSync(side,'utf8'),'0\r\n');
+   }
+   writeFileSync(file,valid);
+   assert.deepEqual(checkSavedReport(file,side,pin),expected);
+  }
+ }
+});
