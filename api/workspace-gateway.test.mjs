@@ -438,3 +438,41 @@ test('a delayed thaw does not activate a workspace after a different thaw and re
  assert.deepEqual(counts(),[4,4]);
  assert.deepEqual(outboxKinds(),[F,T,F,T]);
 });
+
+test('every command fails closed across verifier failure modes and recovers without reserved IDs',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-verifier-'));const path=join(dir,'db');
+ const T='workspace.thaw',principal=who('red','a',[G,F,T]);
+ let mode='throw',calls=0;
+ const api=openWorkspaceGateway(path,{initial:{workspaces:{a:{tenant:'red',active:true,epoch:7}}},
+  verifyPrincipal(){
+   calls++;
+   if(mode==='throw')throw Error('verifier failed');
+   if(mode==='reject')return Promise.reject(Error('verifier failed'));
+   if(mode==='then-getter')return {get then(){throw Error('verifier failed')}};
+   if(mode==='then-reject')return {then(resolve,reject){reject(Error('verifier failed'))}};
+   return principal;
+  }});
+ t.after(()=>{try{api.close()}finally{rmSync(dir,{recursive:true,force:true})}});
+ const counts=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
+  return ['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n);
+ }finally{db.close()}};
+ const write=freeze('a','verifier-failed-freeze',7);
+ const thaw={...freeze('a','verifier-failed-thaw',8),kind:T};
+ const list={version:1,kind:'workspace.list'};
+ for(mode of ['throw','reject','then-getter','then-reject']){
+  for(const request of [get(),list,write,thaw])
+   assert.deepEqual(await api.handle(ctxA,request),denial,mode+' '+request.kind);
+  assert.deepEqual(counts(),[0,0]);
+ }
+ assert.equal(calls,16);
+ mode='valid';
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ const active={workspaceId:'a',epoch:9,active:true};
+ assert.deepEqual(await api.handle(ctxA,write),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,write),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:active});
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+ assert.deepEqual(await api.handle(ctxA,list),{ok:true,workspaces:[active]});
+ assert.deepEqual(counts(),[2,2]);
+});
