@@ -27,11 +27,37 @@ function economics(costs,revenue,activeDesks){
  return {ok:true,knownCostCents:knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-knownCents:null,marginPct:complete&&revenue>0?100*(revenue-knownCents)/revenue:null};
 }
 
+// Tenant membership is dense own string evidence, not a sparse or inherited list.
+function tenantAllowed(candidate,tenant){
+ const evidence=Object.getOwnPropertyDescriptor(candidate,"tenants");
+ if(!evidence||!Object.hasOwn(evidence,"value"))return false;
+ const tenants=evidence.value;
+ if(!Array.isArray(tenants))return false;
+ let matched=false;
+ for(let i=0;i<tenants.length;i++){
+  const slot=Object.getOwnPropertyDescriptor(tenants,i);
+  if(!slot||!Object.hasOwn(slot,"value"))return false;
+  const value=slot.value;
+  if(typeof value!=="string"||!value)return false;
+  if(value===tenant)matched=true;
+ }
+ return matched;
+}
+
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||!work.tenant)return {ok:false,reason:"invalid"};
+ if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0)return {ok:false,reason:"invalid"};
+ const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
+ if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
+ const tenant=tenantEvidence.value;
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&n.tenants?.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ // A placement identity must identify exactly one candidate, including ineligible ones.
+ const ids=new Set();
+ for(const n of candidates){
+  if(!n||typeof n.id!=="string"||!n.id||ids.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
+  ids.add(n.id);
+ }
+ const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
@@ -125,10 +151,75 @@ function runEconomyTests(){
  check("latency before cost",recommendPlacement(w,[n,{...b,latencyMs:100}],p).node==="a");
  check("reserve before cost",recommendPlacement(w,[n,{...b,reserveVerified:false}],p).node==="a");
  check("tenant before cost",recommendPlacement(w,[n,{...b,tenants:["t2"]}],p).node==="a");
+ for(const tenants of ["t10",{includes:()=>true},null,["t1",null],["t10"]]){
+  const bad={...b,tenants};
+  check("malformed or unrelated tenant evidence cannot admit candidate",recommendPlacement(w,[n,bad],p).node==="a");
+  check("malformed or unrelated tenant evidence cannot preserve session",recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
+ }
+ const inheritedTenants=[,"t1"];
+ Object.setPrototypeOf(inheritedTenants,Object.assign(Object.create(Array.prototype),{0:"t2"}));
+ for(const tenants of [[,"t1"],["t1",,],inheritedTenants]){
+  const bad={...b,tenants};
+  check("incomplete tenant evidence cannot admit candidate",recommendPlacement(w,[n,bad],p).node==="a");
+  check("incomplete tenant evidence cannot preserve session",recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
+ }
+ let getterCalls=0;
+ for(const index of [0,1]){
+  const tenants=["t1","t1"];
+  Object.defineProperty(tenants,index,{get(){getterCalls++;return "t1";}});
+  const bad={...b,tenants};
+  check("accessor tenant evidence cannot admit candidate",recommendPlacement(w,[n,bad],p).node==="a");
+  check("accessor tenant evidence cannot preserve session",recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
+ }
+ check("tenant evidence getter was never invoked",getterCalls===0);
+ const throwingTenants=["t1"];
+ Object.defineProperty(throwingTenants,0,{get(){throw Error("tenant getter invoked");}});
+ check("throwing tenant accessor refused without invocation",recommendPlacement(w,[{...b,tenants:throwingTenants}],p).reason==="no_safe_capacity");
+ let propertyGetterCalls=0;
+ const inheritedCandidate=Object.assign(Object.create({tenants:["t1"]}),b);
+ delete inheritedCandidate.tenants;
+ const accessorCandidate={...b};
+ Object.defineProperty(accessorCandidate,"tenants",{get(){propertyGetterCalls++;return ["t1"];}});
+ const throwingCandidate={...b};
+ Object.defineProperty(throwingCandidate,"tenants",{get(){throw Error("candidate tenant getter invoked");}});
+ for(const candidate of [inheritedCandidate,accessorCandidate,throwingCandidate]){
+  check("non-own-data candidate tenant evidence cannot admit",recommendPlacement(w,[n,candidate],p).node==="a");
+  check("non-own-data candidate tenant evidence cannot preserve",recommendPlacement({...w,running:true,current:"b"},[candidate],p).reason==="no_safe_capacity");
+ }
+ check("candidate tenant getter never invoked",propertyGetterCalls===0);
+ const ownCandidate=Object.assign(Object.create({tenants:["t2"]}),b);
+ check("own tenant data takes precedence over inherited data",recommendPlacement(w,[n,ownCandidate],p).node==="b");
+ let workloadGetterCalls=0;
+ const inheritedWork=Object.assign(Object.create({tenant:"t1"}),w);
+ delete inheritedWork.tenant;
+ const accessorWork={...w};
+ Object.defineProperty(accessorWork,"tenant",{get(){workloadGetterCalls++;return "t1";}});
+ const throwingWork={...w};
+ Object.defineProperty(throwingWork,"tenant",{get(){throw Error("workload tenant getter invoked");}});
+ for(const invalidWork of [inheritedWork,accessorWork,throwingWork]){
+  for(const running of [false,true]){
+   invalidWork.running=running;invalidWork.current="b";
+   check("non-own-data workload tenant refused",recommendPlacement(invalidWork,[n,b],p).reason==="invalid");
+  }
+ }
+ check("workload tenant getter never invoked",workloadGetterCalls===0);
+ const ownWork=Object.assign(Object.create({tenant:"t2"}),w);
+ check("own workload tenant overrides inherited data",recommendPlacement(ownWork,[n,b],p).node==="b");
+ check("non-string workload tenant refused",recommendPlacement({...w,tenant:1},[{...n,tenants:[1]}],p).reason==="invalid");
+ check("exact tenant list remains eligible",recommendPlacement(w,[{...b,tenants:["t10","t1"]}],p).node==="b");
  check("guaranteed floor before cost",recommendPlacement(w,[n,{...b,free:{...b.free,ram:1}}],p).node==="a");
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ for(const bad of [{...b,id:"a"},{...b,id:"a",ready:false},{...b,id:"a",tenants:["t2"]},{...b,id:1},{...b,id:""},{...b,id:{}},null]){
+  for(const candidates of [[n,bad],[bad,n]])for(const work of [w,{...w,running:true,current:"a"}]){
+   const result=recommendPlacement(work,candidates,p);
+   check("ambiguous or malformed placement identity refused",!result.ok&&result.reason==="invalid_candidate_identity");
+  }
+ }
+ check("distinct candidates remain eligible",recommendPlacement(w,[n,b],p).node==="b");
+ check("distinct running candidate preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
+ check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
 
