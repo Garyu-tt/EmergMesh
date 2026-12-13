@@ -525,7 +525,7 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   // Source delivery is complete; the earlier image still needs reconciliation.
-  const restored=use(t,recoveryPath);
+  const restored=use(t,recoveryPath), imageReceipt='b'.repeat(64);
   assert.deepEqual(restored.snapshot(),snapshot);
   assert.deepEqual(restored.pending(),[event]);
   const image=inspect(t,recoveryPath);
@@ -540,12 +540,19 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(restored.finishDelivery(event,'other-worker',receipt),{ok:false,reason:'rejected'});
   checkImage(null,0);
   assert.deepEqual(restored.pending(),[event]);
-  assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
-  assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
-  assert.deepEqual(restored.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(restored.finishDelivery(event,'worker',imageReceipt),{ok:true,replayed:false});
+  assert.deepEqual(restored.finishDelivery(event,'worker',imageReceipt),{ok:true,replayed:true});
+  assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:false,reason:'receipt_conflict'});
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
-  checkImage(receipt,1);
+  checkImage(imageReceipt,1);
+  // Distinct verified digests stay local to their respective databases.
+  const secondImageConnection=use(t,recoveryPath);
+  assert.deepEqual(secondImageConnection.finishDelivery(event,'worker',imageReceipt),{ok:true,replayed:true});
+  assert.deepEqual(secondImageConnection.finishDelivery(event,'worker',receipt),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',imageReceipt),{ok:false,reason:'receipt_conflict'});
+  checkImage(imageReceipt,1);
   assert.equal(image.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
  });
