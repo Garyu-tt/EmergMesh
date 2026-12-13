@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync,mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
@@ -1008,4 +1009,18 @@ test('direct report and stage records require a plain or null prototype',()=>{
   }
  }
  assert.equal(calls,0);
+});
+
+test('direct report and stage records distinguish foreign prototypes from null prototypes',()=>{
+ const foreign=runInNewContext('({plain:()=>({}),nil:()=>Object.create(null)})');
+ assert.throws(()=>checkReport(Object.assign(foreign.plain(),record()),pin),/expected a version-1/);
+ assert.equal(checkReport(Object.assign(foreign.nil(),record()),pin).passedStages,7);
+ for(let i=0;i<7;i++){
+  const r=record();
+  r.stages[i]=Object.assign(foreign.plain(),r.stages[i]);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  r.stages[i]=Object.assign(foreign.nil(),r.stages[i]);
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(checkReport(JSON.parse(JSON.stringify(Object.assign(foreign.plain(),record()))),pin).passedStages,7);
 });
