@@ -130,6 +130,17 @@ function runEconomyTests(){
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
  check("zero desks no division",economics(l,20000,0).averageCostCents===null);
+ // Cost completeness, revenue availability and desk count are independent.
+ for(const complete of [false,true])for(const revenue of [null,0,2,5,10])for(const desks of [0,1,2,3]){
+  const summary=ledger([{...e[0],cents:5},...(!complete?[{...e[1],cents:null}]:[])],"USD");
+  const result=economics(summary,revenue,desks);
+  check("economics availability matrix retains known cost",result.ok&&result.knownCostCents===5&&result.costComplete===complete);
+  check("economics average needs complete costs and desks",result.averageCostCents===(complete&&desks>0?[null,5,3,2][desks]:null));
+  check("economics margin needs complete costs and known revenue",result.marginCents===(complete&&revenue!==null?revenue-5:null));
+  const expected=complete&&revenue>0?({2:-150,5:0,10:50})[revenue]:null;
+  check("economics percentage requires positive revenue",result.marginPct===expected);
+ }
+
  // Summary accepts only explicit own data from the ledger; never read ordinary getters.
  let summaryReads=0;
  for(const key of ["ok","knownCents","complete"]){
