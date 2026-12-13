@@ -1472,13 +1472,14 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   writeFileSync(preload,[
    "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync;let watched;",
    "const target="+JSON.stringify(target)+",paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const opened=[];",
-   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(paths.includes(path))opened.push(path);if(path===target)watched=fd;return fd;};",
+   "fs.openSync=(path,...args)=>{if(paths.includes(path))opened.push(path);const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
    "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;throw Error('synthetic evidence close failure');}return result;};",
    "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(opened)));",
    "require('node:module').syncBuiltinESMExports();",
   ].join('\n'));
   const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
   assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  rmSync(trace,{force:true});
   const refused=invoke('--require',preload);
   assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
   assert.equal(refused.stdout,'');assert.match(refused.stderr,/Saved lab report not accepted: synthetic evidence close failure/);
