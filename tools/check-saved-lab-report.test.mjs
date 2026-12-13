@@ -87,3 +87,28 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
   assert.equal(readFileSync(side,'utf8'),value);
  }
 });
+
+test('requires trusted pin and own data fields without invoking accessors or proxies',()=>{
+ const valid=record();
+ assert.equal(checkReport(valid,pin).passedStages,7);
+ for(const bad of [undefined,null,'22.16.0','v22.16','v22.16.0\n',{}]){
+  assert.throws(()=>checkReport({...valid,node:bad},bad),/invalid trusted Node version/);
+ }
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected property access')};
+ for(const key of ['schemaVersion','mode','node','exitCode','stages']){
+  const inherited=Object.create(valid);Object.assign(inherited,valid);delete inherited[key];
+  assert.throws(()=>checkReport(inherited,pin));
+  const accessor={...valid};Object.defineProperty(accessor,key,{get:trap});
+  assert.throws(()=>checkReport(accessor,pin));
+ }
+ const inheritedEntries=[...valid.stages];delete inheritedEntries[0];
+ Object.setPrototypeOf(inheritedEntries,Object.assign(Object.create(Array.prototype),{0:valid.stages[0]}));
+ for(const stages of [inheritedEntries,new Proxy(valid.stages,{get:trap}),
+  [Object.create(valid.stages[0]),...valid.stages.slice(1)],
+  [new Proxy(valid.stages[0],{getOwnPropertyDescriptor:trap}),...valid.stages.slice(1)]]){
+  assert.throws(()=>checkReport({...valid,stages},pin));
+ }
+ assert.throws(()=>checkReport(new Proxy(valid,{getOwnPropertyDescriptor:trap}),pin));
+ assert.equal(calls,0);
+});
