@@ -30,3 +30,46 @@ test('end discards all transient reasons and late inactive events',()=>{
 test('duplicate start does not reset the active session',()=>{
  const a=apply(start(),'focus-enter','pin'); assert.equal(apply(a,'session-start'),a);
 });
+
+test('every reachable bar state obeys the local event contract',()=>{
+ const hidden={active:false,pinned:false,focused:false,pointer:'outside'};
+ const events=['session-start','session-end','pointer-edge','pointer-bar','pointer-outside',
+  'focus-enter','focus-leave','pin','unpin','window-blur'];
+ const states=[initialBarVisibility()];
+ for(const pinned of [false,true])for(const focused of [false,true])for(const pointer of ['outside','edge','bar']){
+  const history=['session-start','pointer-edge'];
+  if(pinned)history.push('pin');
+  if(focused)history.push('focus-enter');
+  history.push('pointer-'+pointer);
+  const state=apply(initialBarVisibility(),...history);
+  assert.deepEqual(state,{active:true,pinned,focused,pointer});
+  states.push(state);
+ }
+ const visible=s=>s.active && [s.pinned,s.focused,s.pointer==='edge',s.pointer==='bar'].includes(true);
+ let checked=0;
+ for(const before of states)for(const event of events){
+  const snapshot={...before};
+  const expected={...before};
+  if(event==='session-end')Object.assign(expected,hidden);
+  else if(event==='session-start')expected.active=true;
+  else if(before.active){
+   switch(event){
+    case 'pointer-edge': expected.pointer='edge'; break;
+    case 'pointer-bar': if(visible(before))expected.pointer='bar'; break;
+    case 'pointer-outside': expected.pointer='outside'; break;
+    case 'focus-enter': expected.focused=true; break;
+    case 'focus-leave': expected.focused=false; break;
+    case 'pin': if(visible(before))expected.pinned=true; break;
+    case 'unpin': expected.pinned=false; break;
+    case 'window-blur': expected.pointer='outside'; expected.focused=false; break;
+   }
+  }
+  const after=reduceBarVisibility(before,event);
+  assert.deepEqual(after,expected,JSON.stringify({before,event}));
+  assert.equal(barVisible(after),visible(expected));
+  assert.deepEqual(before,snapshot);
+  assert.ok(Object.isFrozen(after));
+  checked++;
+ }
+ assert.equal(checked,130);
+});
