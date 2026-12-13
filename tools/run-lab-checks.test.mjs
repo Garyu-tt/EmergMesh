@@ -381,3 +381,22 @@ test('reopen preserves primitive cleanup failures and invalid end-clock diagnost
   assert.deepEqual(calls,phase==='invalid-clock'?['clock','open','clock','close']:['clock','open','clock','inspect','close']);
  }
 });
+
+test('reopen never acquires or inspects a handle after a primitive pre-ownership failure',()=>{
+ for(const failure of [undefined,null,false,0,'failure',Symbol('failure')])for(const phase of ['start-clock','open']){
+  const calls=[];
+  let caught=false;
+  try {
+   withTimedReopen(()=>{calls.push('open');throw failure;},()=>{calls.push('inspect');},()=>{
+    calls.push('clock');if(phase==='start-clock')throw failure;return 2;
+   });
+  } catch(error){caught=true;assert.equal(error,failure);}
+  assert.equal(caught,true);
+  assert.deepEqual(calls,phase==='start-clock'?['clock']:['clock','open']);
+ }
+ const calls=[],store={close(){calls.push('close');}},result={ok:true};
+ assert.equal(withTimedReopen(()=>{calls.push('open');return store;},(actual,elapsed)=>{
+  calls.push('inspect');assert.equal(actual,store);assert.equal(elapsed,0);return result;
+ },()=>{calls.push('clock');return 2;}),result);
+ assert.deepEqual(calls,['clock','open','clock','inspect','close']);
+});
