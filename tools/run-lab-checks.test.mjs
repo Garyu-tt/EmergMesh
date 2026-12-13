@@ -381,3 +381,40 @@ test('reopen preserves primitive cleanup failures and invalid end-clock diagnost
   assert.deepEqual(calls,phase==='invalid-clock'?['clock','open','clock','close']:['clock','open','clock','inspect','close']);
  }
 });
+
+test('reopen retains both thrown primitive identities even when the primary is falsy',()=>{
+ const values=[undefined,null,false,0,-0,NaN,'',Symbol('failure')];
+ for(const primary of values)for(const cleanup of values)for(const phase of ['clock','inspection']){
+  const calls=[];
+  const run=()=>withTimedReopen(()=>{
+   calls.push('open');return {close(){calls.push('close');throw cleanup;}};
+  },()=>{calls.push('inspect');throw primary;},()=>{
+   calls.push('clock');if(calls.length===1)return 2;
+   if(phase==='clock')throw primary;return 3;
+  });
+  assert.throws(run,error=>{
+   assert.ok(error instanceof AggregateError);
+   assert.equal(error.errors.length,2);
+   assert.ok(Object.is(error.errors[0],primary));
+   assert.ok(Object.is(error.errors[1],cleanup));
+   assert.ok(Object.hasOwn(error,'cause'));
+   assert.ok(Object.is(error.cause,primary));
+   return true;
+  });
+  assert.deepEqual(calls,phase==='clock'?['clock','open','clock','close']:['clock','open','clock','inspect','close']);
+ }
+});
+
+test('reopen propagates pre-acquisition primitive failures without inspecting or closing',()=>{
+ for(const value of [undefined,null,false,0,-0,NaN,'',Symbol('failure')])for(const phase of ['clock','open']){
+  const calls=[];
+  let caught=false;
+  try {
+   withTimedReopen(()=>{calls.push('open');throw value;},()=>assert.fail('unexpected inspect'),()=>{
+    calls.push('clock');if(phase==='clock')throw value;return 2;
+   });
+  } catch(error){caught=true;assert.ok(Object.is(error,value));}
+  assert.equal(caught,true);
+  assert.deepEqual(calls,phase==='clock'?['clock']:['clock','open']);
+ }
+});
