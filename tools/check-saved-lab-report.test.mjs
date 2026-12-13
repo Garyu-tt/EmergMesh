@@ -954,3 +954,31 @@ test('CLI scopes canonical timing literals to direct root stage records',t=>{
  check(stageNested,null);
  check(valid.slice(0,-1)+',"deep":'+'['.repeat(7000)+'{"durationMs":1.0}'+']'.repeat(7000)+'}',null);
 });
+
+
+test('CLI refuses metadata-only changes after either evidence read and closes the descriptor',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-metadata-change-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),marker=join(dir,'trace.txt');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side]){
+  writeFileSync(marker,'');
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),{openSync,readSync,closeSync,lstatSync,utimesSync}=fs;",
+   "const target="+JSON.stringify(target)+",marker="+JSON.stringify(marker)+";let watched=-1,changed=false,bytes=0;",
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===target)watched=fd;return fd};",
+   "fs.readSync=(fd,...args)=>{const count=readSync(fd,...args);if(fd===watched){bytes+=count;if(!count&&!changed){const before=lstatSync(target);if(bytes!==before.size)throw Error('incomplete metadata probe');utimesSync(target,before.atime,new Date(before.mtimeMs-60000));const after=lstatSync(target);if(after.size!==before.size||after.mtimeMs===before.mtimeMs)throw Error('metadata probe did not change mtime');changed=true;fs.appendFileSync(marker,'changed after EOF\\n')}}return count};",
+   "fs.closeSync=fd=>{closeSync(fd);if(fd===watched){watched=-1;fs.appendFileSync(marker,changed?'closed after change\\n':'closed early\\n')}};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,/evidence file changed or was incompletely read/);
+  assert.equal(readFileSync(marker,'utf8'),'changed after EOF\nclosed after change\n');
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
