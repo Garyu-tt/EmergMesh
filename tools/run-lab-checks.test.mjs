@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 
@@ -18,7 +18,7 @@ test('local lab runner includes every gate and reports success only at the end',
    'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],
   ['tools/verify-workspace-walkthrough.mjs'],
   ['tools/verify-lab-recovery.mjs'],
-  ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs']
+  ['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']
  ]);
  assert.equal(logs.at(-1),'PASS: all 7 offline gates');
 });
@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPath,directoryPath,tracePaths=false}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -148,12 +148,18 @@ function cliFixture(t,{fail=false}={}){
  runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
  for(const args of gates){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+   if(path===omitPath)continue;
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path==='tools/check-architecture.mjs'&&fail
+   if(path===directoryPath){
+    mkdirSync(target);
+    writeFileSync(join(target,'index.js'),'console.log("unexpected directory execution");\n');
+    continue;
+   }
+   const code=path===failPath&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
-   writeFileSync(target,code);
+   writeFileSync(target,code+(tracePaths?'console.log('+JSON.stringify('fixture executed '+path+' strictly once')+');\n':''));
   }
  }
  // Do not propagate the parent node:test worker protocol to the fixture CLI.
@@ -221,4 +227,417 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('CLI report fails when either R19 receipt suite fails',t=>{
+ for(const failPath of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+  const result=cliFixture(t,{fail:true,failPath})('--report');
+  assert.equal(result.status,1);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'exit');
+  assert.match(result.stderr,/FAILED: candidate evidence \(exit 1\)/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+ }
+});
+
+test('CLI refuses incomplete extraction missing either R19 receipt suite',t=>{
+ for(const omitPath of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+  const run=cliFixture(t,{omitPath});
+  const result=run('--report');
+  assert.equal(result.status,1,omitPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'launch');
+  assert.match(result.stderr,/FAILED: candidate evidence .*ENOENT/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  const ordinary=run();
+  assert.equal(ordinary.status,1,omitPath);
+  assert.match(ordinary.stderr,/FAILED: candidate evidence .*ENOENT/);
+  assert.doesNotMatch(ordinary.stdout+ordinary.stderr,/PASS: all/);
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('test gate refuses a directory in either file position before launching any suite',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh gate type '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const good=join(root,'good.test.mjs'), replaced=join(root,'replaced.test.mjs');
+ const marker=join(root,'executed');
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ mkdirSync(replaced);
+ for(const paths of [[good,replaced],[replaced,good]]){
+  const result=spawnGate(['--test',...paths],'pipe',10_000);
+  assert.equal(result.status,null);
+  assert.match(result.error?.message??'',/Not a regular test file:/);
+  assert.equal(existsSync(marker),false);
+ }
+ rmSync(replaced,{recursive:true});
+ writeFileSync(replaced,'// restored test file\n');
+ // A normal retry must really launch the valid suite, not just report success.
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,replaced],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
+
+test('CLI missing test files in earlier gates leave all later gates not run',t=>{
+ const cases=[
+  [1,'architecture regressions','tools/check-architecture.test.mjs'],
+  ...['core/store.test.mjs','api/workspace-gateway.test.mjs',
+   'core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs',
+   'tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs']
+   .map(path=>[3,'storage and gateway',path])
+ ];
+ for(const [index,name,omitPath] of cases){
+  const run=cliFixture(t,{omitPath});
+  const result=run('--report');
+  assert.equal(result.status,1,omitPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[
+   ...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')
+  ],omitPath);
+  assert.equal(report.stages[index].name,name);
+  assert.equal(report.stages[index].failureKind,'launch');
+  assert.match(result.stderr,/ENOENT/,omitPath);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  for(const stage of report.stages.slice(index+1)){
+   assert.equal(result.stderr.includes('Checking '+stage.name),false,omitPath);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('CLI refuses absent or directory-backed standalone gate scripts',t=>{
+ const cases=[[0,'architecture','tools/check-architecture.mjs'],
+  [2,'simulation','sim/test.mjs'],
+  [4,'operator walkthrough','tools/verify-workspace-walkthrough.mjs'],
+  [5,'standalone recovery','tools/verify-lab-recovery.mjs']];
+ for(const [index,name,path] of cases){
+  for(const option of ['omitPath','directoryPath']){
+   const run=cliFixture(t,{[option]:path});
+   const result=run('--report');
+   assert.equal(result.status,1,path);
+   const report=parseSingleReport(result);
+   assert.deepEqual(report.stages.map(s=>s.status),[
+    ...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(report.stages[index].name,name);
+   assert.equal(report.stages[index].failureKind,'launch');
+   const diagnostic=option==='omitPath'?/ENOENT/:/Not a regular gate file:/;
+   assert.match(result.stderr,diagnostic);
+   assert.doesNotMatch(result.stderr,/unexpected directory execution|PASS: all/);
+   const ordinary=run();
+   assert.equal(ordinary.status,1,path);
+   assert.match(ordinary.stderr,diagnostic);
+   const output=ordinary.stdout+ordinary.stderr;
+   assert.doesNotMatch(output,/unexpected directory execution|PASS: all/);
+   for(const stage of report.stages.slice(index+1)){
+    assert.equal(result.stderr.includes('Checking '+stage.name),false,path);
+    assert.equal(output.includes('Checking '+stage.name),false,path);
+   }
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('CLI reports a real standalone gate signal and stops subsequent gates',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh signal '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates){
+  for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+   const target=join(root,path);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,'');
+  }
+ }
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const run=(...args)=>{
+  const result=spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  return result;
+ };
+ const cases=[[0,'architecture','tools/check-architecture.mjs'],[2,'simulation','sim/test.mjs'],
+  [4,'operator walkthrough','tools/verify-workspace-walkthrough.mjs'],[5,'standalone recovery','tools/verify-lab-recovery.mjs']];
+ for(const [index,name,path] of cases){
+  const target=join(root,path);
+  writeFileSync(target,'process.kill(process.pid,"SIGTERM");\n');
+  try{
+   const result=run('--report');
+   assert.equal(result.status,1,path);
+   const report=JSON.parse(result.stdout);
+   assert.equal(report.exitCode,1);
+   assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(report.stages[index].failureKind,'signal');
+   assert.ok(report.stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+   assert.ok(result.stderr.includes('FAILED: '+name+' (SIGTERM)'));
+   const ordinary=run();
+   assert.equal(ordinary.status,1,path);
+   assert.ok(ordinary.stderr.includes('FAILED: '+name+' (SIGTERM)'));
+   for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
+    assert.doesNotMatch(output,/PASS: all/);
+    for(const stage of report.stages.slice(index+1))assert.equal(output.includes('Checking '+stage.name),false,path);
+   }
+  }finally{writeFileSync(target,'');}
+ }
+ const retry=run('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(JSON.parse(retry.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+
+test('CLI preserves real failure exit status at every gate in both output modes',t=>{
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const [index,args] of gates.entries()){
+  const isTest=args[0]==='--test';
+  const failPath=isTest?args[1]:args[0];
+  const expected=isTest?1:7;
+  const run=cliFixture(t,{fail:true,failPath});
+  const result=run('--report');
+  assert.equal(result.status,expected,failPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(report.stages[index].failureKind,'exit');
+  const ordinary=run();
+  assert.equal(ordinary.status,expected,failPath);
+  for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
+   assert.ok(output.includes('FAILED: '+report.stages[index].name+' (exit '+expected+')'),failPath);
+   assert.doesNotMatch(output,/PASS: all/);
+   for(const stage of report.stages.slice(index+1))assert.equal(output.includes('Checking '+stage.name),false,failPath);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('CLI refuses every omitted candidate evidence suite in both modes',t=>{
+ const paths=['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs',
+  'tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs',
+  'tools/check-saved-lab-report.test.mjs'];
+ for(const omitPath of paths){
+  const run=cliFixture(t,{omitPath});
+  const result=run('--report');
+  assert.equal(result.status,1,omitPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'launch');
+  const ordinary=run();
+  assert.equal(ordinary.status,1,omitPath);
+  for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
+   assert.match(output,/FAILED: candidate evidence .*ENOENT/);
+   assert.ok(output.replaceAll('\\','/').includes(omitPath),omitPath);
+   assert.doesNotMatch(output,/PASS: all/);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('CLI refuses directory-backed candidate evidence suites in both modes',t=>{
+ const paths=['tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs',
+  'tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs',
+  'tools/check-saved-lab-report.test.mjs','tools/check-p0-session-receipt.test.mjs',
+  'tools/check-p0-session-receipt-cli.test.mjs'];
+ for(const directoryPath of paths){
+  const run=cliFixture(t,{directoryPath});
+  const result=run('--report');
+  assert.equal(result.status,1,directoryPath);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].name,'candidate evidence');
+  assert.equal(report.stages[6].failureKind,'launch');
+  const ordinary=run();
+  assert.equal(ordinary.status,1,directoryPath);
+  for(const output of [result.stderr,ordinary.stdout+ordinary.stderr]){
+   assert.match(output,/FAILED: candidate evidence .*Not a regular test file:/);
+   assert.ok(output.includes(directoryPath),directoryPath);
+   assert.doesNotMatch(output,/unexpected directory execution|PASS: all/);
+  }
+ }
+ const retry=cliFixture(t)('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('dangling gate links fail before any child executes and allow a repaired retry',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync,unlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh dangling gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const good=join(root,'good.test.mjs'), broken=join(root,'broken.test.mjs');
+ const marker=join(root,'executed');
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ symlinkSync('absent.mjs',broken);
+ for(const args of [[broken],['--test',good,broken],['--test',broken,good]]){
+  const result=spawnGate(args,'pipe',10_000);
+  assert.equal(result.status,null);
+  assert.equal(result.error?.code,'ENOENT');
+  assert.equal(existsSync(marker),false);
+ }
+ assert.equal(existsSync(join(root,'absent.mjs')),false);
+ unlinkSync(broken);
+ writeFileSync(broken,'// repaired gate\n');
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,broken],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
+
+test('cyclic gate symlinks fail before any child executes and permit repair',{skip:process.platform==='win32'},async t=>{
+ const {symlinkSync,unlinkSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh cyclic gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const good=join(root,'good.test.mjs'), first=join(root,'first.test.mjs'), second=join(root,'second.test.mjs');
+ const marker=join(root,'executed');
+ writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+ symlinkSync('second.test.mjs',first);
+ symlinkSync('first.test.mjs',second);
+ for(const bad of [first,second]){
+  for(const args of [[bad],['--test',good,bad],['--test',bad,good]]){
+   const result=spawnGate(args,'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.equal(result.error?.code,'ELOOP');
+   assert.equal(existsSync(marker),false);
+  }
+ }
+ unlinkSync(second);
+ writeFileSync(second,'// repaired gate\n');
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,first],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
+
+
+test('CLI stops after a non-first test file fails and traces actual child execution',t=>{
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ const files=gates.map(args=>args.filter(arg=>arg.endsWith('.mjs')));
+ const checkExecuted=(output,last)=>{
+  for(const [index,paths] of files.entries())for(const path of paths){
+   const marker='fixture executed '+path+' strictly once';
+   assert.equal(output.split(marker).length-1,index<=last?1:0,path);
+  }
+ };
+ for(const [index,args] of gates.entries()){
+  if(args[0]!=='--test')continue;
+  for(const failPath of files[index].slice(1)){
+   const run=cliFixture(t,{fail:true,failPath,tracePaths:true});
+   const result=run('--report');
+   assert.equal(result.status,1,failPath);
+   const report=parseSingleReport(result);
+   assert.deepEqual(report.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(files.length-index-1).fill('not_run')]);
+   assert.equal(report.stages[index].failureKind,'exit');
+   checkExecuted(result.stderr,index);
+   const ordinary=run();
+   assert.equal(ordinary.status,1,failPath);
+   checkExecuted(ordinary.stdout+ordinary.stderr,index);
+  }
+ }
+ const retry=cliFixture(t,{tracePaths:true})('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(files.length).fill('pass'));
+ checkExecuted(retry.stderr,files.length-1);
+});
+
+test('missing test file prevents launching any sibling regardless of position',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh missing gate '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const files=[0,1,2].map(i=>join(root,`suite-${i}.test.mjs`));
+ const markers=files.map(path=>path+'.ran');
+ const restore=i=>writeFileSync(files[i],`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(markers[i])},'ran');`);
+ for(let i=0;i<files.length;i++)restore(i);
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  for(let i=0;i<files.length;i++){
+   rmSync(files[i]);
+   const result=spawnGate(['--test',...files],'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.equal(result.error?.code,'ENOENT');
+   assert.ok(markers.every(path=>!existsSync(path)));
+   restore(i);
+  }
+  const retry=spawnGate(['--test',...files],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.ok(markers.every(path=>existsSync(path)));
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
+});
+
+test('Unix socket gate paths fail before any sibling launches and permit a regular-file retry',{skip:process.platform==='win32'},async t=>{
+ const {createServer}=await import('node:net');
+ const {statSync}=await import('node:fs');
+ const root=mkdtempSync(join(tmpdir(),'emg-sock-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bad=join(root,'s.test.mjs'),good=join(root,'good.test.mjs'),marker=join(root,'ran');
+ const server=createServer();
+ try{
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(bad,resolve);});
+  assert.ok(statSync(bad).isSocket());
+  writeFileSync(good,`import {writeFileSync} from 'node:fs'; writeFileSync(${JSON.stringify(marker)},'ran');`);
+  for(const args of [[bad],['--test',good,bad],['--test',bad,good]]){
+   const result=spawnGate(args,'pipe',10_000);
+   assert.equal(result.status,null);
+   assert.match(result.error?.message??'',/Not a regular (?:test|gate) file/);
+   assert.equal(existsSync(marker),false);
+   assert.ok(statSync(bad).isSocket());
+  }
+ }finally{
+  if(server.listening)await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+ }
+ rmSync(bad,{force:true});
+ writeFileSync(bad,'// repaired gate\n');
+ const saved=process.env.NODE_TEST_CONTEXT;
+ try{
+  delete process.env.NODE_TEST_CONTEXT;
+  const retry=spawnGate(['--test',good,bad],'pipe',10_000);
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,String(retry.stderr));
+  assert.equal(existsSync(marker),true);
+ }finally{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+ }
 });
