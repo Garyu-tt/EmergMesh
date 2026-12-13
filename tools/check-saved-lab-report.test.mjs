@@ -506,3 +506,31 @@ test('CLI reads a thrown diagnostic accessor once and preserves distinct cleanup
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+
+test('CLI retains metadata and cleanup diagnostics for either evidence descriptor',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-metadata-dual-error-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const phase of ['initial fstat','final fstat','final lstat']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync,close=fs.closeSync;let watched,stats=0;",
+   "const target="+JSON.stringify(target)+",phase="+JSON.stringify(phase)+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched&&++stats===(phase==='initial fstat'?1:phase==='final fstat'?2:0))throw Error(phase+' fault');return fstat(fd,...args);};",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&watched!==undefined&&phase==='final lstat')throw Error(phase+' fault');return lstat(path,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');throw Error('close fault');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'descriptor closed\nSaved lab report not accepted: '+phase+' fault; evidence descriptor cleanup failed: close fault\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
