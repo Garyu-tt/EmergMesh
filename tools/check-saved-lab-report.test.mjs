@@ -1459,3 +1459,29 @@ test('direct validation never traverses unknown diagnostic values or serializati
   assert.ok(target.opaqueDiagnostic===revoked.proxy);
  }
 });
+
+test('direct validation leaves own and inherited stage array diagnostics inert',()=>{
+ for(const inherited of [false,true]){
+  const r=record(),entries=r.stages;
+  const target=inherited?Object.create(Array.prototype):entries;
+  let calls=0;
+  const trap=()=>{calls++;throw Error('unexpected array diagnostic traversal');};
+  const live=new Proxy({},{get:trap,ownKeys:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap});
+  const revoked=Proxy.revocable({},{});revoked.revoke();
+  const symbol=Symbol('future array diagnostic');
+  Object.defineProperties(target,{futureDiagnostic:{value:live,enumerable:true},opaqueDiagnostic:{value:revoked.proxy},toJSON:{get:trap},[symbol]:{get:trap,enumerable:true}});
+  if(inherited)Object.setPrototypeOf(entries,target);
+  const before=Object.getOwnPropertyDescriptors(target);
+  const originalEntries=Array.from(entries);
+  assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7});
+  assert.equal(calls,0);
+  for(const key of Reflect.ownKeys(before)){
+   const actual=Object.getOwnPropertyDescriptor(target,key);
+   for(const field of Object.keys(before[key]))assert.ok(Object.is(actual[field],before[key][field]));
+  }
+  assert.deepEqual(Reflect.ownKeys(target),Reflect.ownKeys(before));
+  for(let i=0;i<7;i++)assert.ok(entries[i]===originalEntries[i]);
+  assert.throws(()=>JSON.stringify(r),/unexpected array diagnostic traversal/);
+  assert.equal(calls,1);
+ }
+});
