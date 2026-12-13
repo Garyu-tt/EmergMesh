@@ -161,6 +161,14 @@ test('CLI compares decoded JSON keys exactly without Unicode normalization',t=>{
   ['{"__proto__":1,"\\u005f_proto__":2}',false],
   ['{"😀":1,"child":{"\\ud83d\\ude00":2}}',true],
   ['{"key" \t\r\n :1,"k\\u0065y":2}',false],
+  ["{\"note\":\"{\\\"key\\\":1,\\\"key\\\":2}\",\"key\":3}",true],
+  ["{\"note\":\"} { : \\\\\\\"\",\"key\":1,\"k\\u0065y\":2}",false],
+  ["{\"a\\\"b\":1,\"a\\u0022b\":2}",false],
+  ["{\"a\\\\b\":1,\"a\\u005cb\":2}",false],
+  ["{\"a\\\"b\":1,\"a\\\\b\":2}",true],
+  ["{\"notes\":[\"{\",\"}\",\"\\\"key\\\":1\"],\"key\":1}",true],
+  ["{\"notes\":[\"{\",\"}\",\"\\\"key\\\":1\"],\"key\":1,\"key\":2}",false],
+  ["{\"a\\n\":1,\"a\\u000a\":2}",false],
  ];
  for(const [diagnostics,pass] of cases){
   const source=base.slice(0,-1)+',"diagnostics":'+diagnostics+'}\n';
