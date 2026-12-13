@@ -1230,4 +1230,49 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.finishDelivery(event,ids[winner],receipt),{ok:true,replayed:false});
   assert.deepEqual(s.pending(),[]);
  });
+ test('durable principal identity must be own data, never ambient prototype fields',t=>{
+  const path=fixture(t);
+  let policyCalls=0,transitionCalls=0,reads=0;
+  const opts={...handlers,authorize:(...args)=>{policyCalls++;return handlers.authorize(...args)},
+   transition:(...args)=>{transitionCalls++;return handlers.transition(...args)}};
+  const rejectMissing=(store)=>{
+   for(const keys of [['id'],['tenant'],['id','tenant']])for(const accessor of [false,true]){
+    const subject={...actor};
+    const saved=keys.map(k=>Object.getOwnPropertyDescriptor(Object.prototype,k));
+    let result;
+    try{
+     for(const k of keys){
+      delete subject[k];
+      Object.defineProperty(Object.prototype,k,accessor?
+       {configurable:true,get(){reads++;return actor[k]}}:
+       {configurable:true,writable:true,value:actor[k]});
+     }
+     result=store.execute(subject,req());
+    }finally{
+     for(const [i,k] of keys.entries()){
+      if(saved[i])Object.defineProperty(Object.prototype,k,saved[i]);
+      else delete Object.prototype[k];
+     }
+    }
+    assert.deepEqual(result,{ok:false,reason:'invalid'});
+   }
+  };
+  const s=new ControlStore(path,opts);
+  try{
+   rejectMissing(s);
+   assert.equal(policyCalls,0);assert.equal(transitionCalls,0);assert.equal(reads,0);
+   assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+   assert.equal(s.execute(actor,req()).ok,true);
+   rejectMissing(s);
+   assert.equal(policyCalls,1);assert.equal(transitionCalls,1);assert.equal(reads,0);
+   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  rejectMissing(reopened);
+  assert.equal(policyCalls,1);assert.equal(transitionCalls,1);assert.equal(reads,0);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.snapshot().revision,1);assert.equal(reopened.pending().length,1);
+  const db=inspect(t,path);
+  assert.deepEqual(db.prepare('SELECT actor,tenant FROM operations').all().map(row=>({...row})),[{actor:'admin',tenant:'t1'}]);
+ });
 }
