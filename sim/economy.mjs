@@ -90,7 +90,15 @@ function recommendPlacement(work,candidates,policy){
    if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
   }
  }
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ // Preserve a session only from explicit own data, and return the admitted ID.
+ const running=Object.getOwnPropertyDescriptor(work,"running");
+ if(running&&Object.hasOwn(running,"value")&&running.value===true){
+  const current=Object.getOwnPropertyDescriptor(work,"current");
+  if(current&&Object.hasOwn(current,"value")&&typeof current.value==="string"&&current.value){
+   const active=eligible.find(n=>n.id===current.value);
+   if(active)return {ok:true,node:active.id,reason:"preserve_healthy_session"};
+  }
+ }
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
@@ -390,6 +398,23 @@ function runEconomyTests(){
  }
  check("latency still precedes identity",recommendPlacement(w,[{...n,id:"A",latencyMs:21},{...n,id:"z"}],p).node==="z");
  check("cost still precedes identity",recommendPlacement(w,[{...n,id:"A"},{...n,id:"z",marginalCents:199}],p).node==="z");
+ // Missing or malformed session evidence never bypasses execution authorization.
+ for(const field of ["running","current"])for(const kind of ["missing","inherited","getter","throwing"]){
+  let calls=0;
+  const work={...w,running:true,current:"a"},value=work[field];
+  delete work[field];
+  if(kind==="inherited")Object.setPrototypeOf(work,{[field]:value});
+  if(kind==="getter"||kind==="throwing")Object.defineProperty(work,field,{get(){calls++;if(kind==="throwing")throw Error("session getter invoked");return value;}});
+  const result=recommendPlacement(work,[n,b],p);
+  check("invalid session evidence cannot preserve "+field+"/"+kind,result.node==="b"&&result.requiresExecutionAuthorization===true);
+  check("session accessor not invoked "+field+"/"+kind,calls===0);
+ }
+ for(const current of [null,1,"",{}]){
+  const result=recommendPlacement({...w,running:true,current},[n,b],p);
+  check("invalid current identity does not preserve",result.node==="b"&&result.requiresExecutionAuthorization===true);
+ }
+ const frozenSession=Object.freeze({...w,running:true,current:"a"});
+ check("own session data preserved",recommendPlacement(frozenSession,[n,b],p).reason==="preserve_healthy_session");
  return tests;
 }
 
