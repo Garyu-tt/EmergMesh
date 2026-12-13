@@ -358,3 +358,22 @@ test('rebind every evidence item even within one gate',()=>{
   }
  }
 });
+
+test('bounded deeply nested JSON fails closed in both receipt entry points',async()=>{
+ const {checkSessionReceipt}=await import('./check-p0-session-receipt.mjs');
+ const valid=JSON.stringify(make());
+ for(const depth of [1,10000,30000]){
+  const nested='['.repeat(depth)+'0'+']'.repeat(depth);
+  for(const input of [nested,valid.slice(0,-1)+',"extra":'+nested+'}']){
+   assert.ok(Buffer.byteLength(input)<65536);
+   const direct=checkSessionReceipt(input);
+   assert.equal(direct.consistent,false);assert.equal(direct.allRowsReportedPass,false);
+   // A future engine may stringify deeply nested arrays without exhausting its stack.
+   assert.ok(['invalid receipt fields','invalid or excessively nested JSON'].includes(direct.errors[0]));
+   assert.equal(direct.errors.length,1);
+   assert.deepEqual(expect(input,1,false,false),direct);
+   assert.deepEqual(checkSessionReceipt(valid),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+ expect(valid,0,true,true);
+});
