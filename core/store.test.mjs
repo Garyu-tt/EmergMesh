@@ -1241,9 +1241,22 @@ if(process.argv[2]==='race-child'){
    expected[3].map(r=>r.id===otherEvent.id?Object.assign(Object.create(null),r,{receipt_digest:otherDigest}):r)];
   assert.deepEqual(receiptRows(db),both);
   assert.deepEqual(restored.pending(),[]);
-  assert.deepEqual(restored.finishDelivery(event,'worker',winningDigest),{ok:true,replayed:true});
-  assert.deepEqual(restored.finishDelivery(otherEvent,'other-worker',otherDigest),{ok:true,replayed:true});
-  assert.deepEqual(receiptRows(db),both);
+  // After both deliveries complete, neither a foreign claimant nor a
+  // swapped verified digest may replay or modify either durable receipt.
+  for(const [target,owner,foreign,ownDigest,foreignDigest] of [
+   [event,'worker','other-worker',winningDigest,otherDigest],
+   [otherEvent,'other-worker','worker',otherDigest,winningDigest],
+  ]){
+   for(const [consumer,digest,reason] of [
+    [foreign,ownDigest,'rejected'],[foreign,foreignDigest,'rejected'],
+    [owner,foreignDigest,'receipt_conflict'],
+   ]){
+    assert.deepEqual(restored.finishDelivery(target,consumer,digest),{ok:false,reason});
+    assert.deepEqual(receiptRows(db),both);
+   }
+   assert.deepEqual(restored.finishDelivery(target,owner,ownDigest),{ok:true,replayed:true});
+   assert.deepEqual(receiptRows(db),both);
+  }
  }
  for(const secondDigest of [receipt,'b'.repeat(64)]){
   const identical=secondDigest===receipt;
