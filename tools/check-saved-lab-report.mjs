@@ -33,7 +33,7 @@ export function checkReport(report,expectedNode) {
   if(Object.hasOwn(entry,'failureKind'))throw Error('passed stage contains failureKind: '+name);
   for(const [key,min,label] of [['durationMs',0,'duration'],['timeoutMs',1,'timeout']]){
    const descriptor=Object.getOwnPropertyDescriptor(entry,key);
-   if(descriptor&&(!Object.hasOwn(descriptor,'value')||!Number.isSafeInteger(descriptor.value)||descriptor.value<min))
+   if(descriptor&&(!Object.hasOwn(descriptor,'value')||!Number.isSafeInteger(descriptor.value)||descriptor.value<min||Object.is(descriptor.value,-0)))
     throw Error('invalid stage '+label+': '+name);
   }
  }
