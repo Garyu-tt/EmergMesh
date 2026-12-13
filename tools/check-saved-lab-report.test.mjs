@@ -922,3 +922,35 @@ test('known optional stage diagnostics must not contradict success or execute ac
  }
  assert.equal(calls,0);
 });
+
+test('CLI scopes canonical timing literals to direct root stage records',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-timing-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const check=(source,diagnostic)=>{
+  writeFileSync(file,source);
+  const result=invoke();
+  assert.equal(result.status,diagnostic?1:0,result.stderr);
+  if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+  assert.equal(readFileSync(file,'utf8'),source);
+ };
+ for(const [key,escaped] of [['durationMs','dur\\u0061tionMs'],['timeoutMs','time\\u006futMs']]){
+  const r=record();r.stages[0][key]=123456789;
+  const valid=JSON.stringify(r);
+  for(const name of [key,escaped])for(const gap of ['',' \t\r\n'])for(const raw of ['1.0000000000000001','1e-999','1.0','1e0','-0','0.00000000000000001']){
+   const source=valid.replace('"'+key+'":123456789','"'+name+'"'+gap+':'+gap+raw);
+   assert.notEqual(source,valid);
+   check(source,'invalid stage timing literal');
+  }
+  check(valid.replace('"'+key+'":123456789','"'+key+'":1e0,"'+escaped+'":1'),'duplicate report key');
+  check(valid,null);
+ }
+ const r=record();r.stages[0].durationMs=0;r.stages[0].timeoutMs=1;
+ const valid=JSON.stringify(r);
+ check(valid.slice(0,-1)+',"diagnostics":{"stages":[{"durationMs":1.0}],"exitCode":0e0}}',null);
+ const stageNested=valid.replace('"durationMs":0','"durationMs":0,"futureDiagnostic":[{"durationMs":1e0}]');
+ assert.notEqual(stageNested,valid);
+ check(stageNested,null);
+ check(valid.slice(0,-1)+',"deep":'+'['.repeat(7000)+'{"durationMs":1.0}'+']'.repeat(7000)+'}',null);
+});
