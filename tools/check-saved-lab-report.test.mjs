@@ -1503,3 +1503,33 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   }
  }
 });
+
+test('shared saved-report API preserves primary and cleanup error identities',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'r06-dual-identity-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const report=JSON.stringify(record())+'\n',status='0\n';
+ writeFileSync(file,report);writeFileSync(side,status);
+ const check=()=>checkSavedReport(file,side,pin);
+ for(const target of [file,side])for(const kind of ['read','close','both']){
+  const primary=Error('primary read failure'),cleanup=Error('cleanup failure');
+  const {openSync,readSync,closeSync}=fs;let watched,closed=0,caught,peerOpens=0;
+  try{
+   fs.openSync=(path,...args)=>{if(path===side)peerOpens++;const fd=openSync(path,...args);if(path===target)watched=fd;return fd;};
+   fs.readSync=(fd,...args)=>{if(fd===watched&&kind!=='close')throw primary;return readSync(fd,...args);};
+   fs.closeSync=(fd)=>{const result=closeSync(fd);if(fd===watched){watched=undefined;closed++;if(kind!=='read')throw cleanup;}return result;};
+   syncBuiltinESMExports();
+   try{check()}catch(error){caught=error;}
+  }finally{Object.assign(fs,{openSync,readSync,closeSync});syncBuiltinESMExports();}
+  if(kind==='both'){
+   assert.ok(caught instanceof AggregateError);
+   assert.strictEqual(caught.cause,primary);
+   assert.equal(caught.errors.length,2);
+   assert.strictEqual(caught.errors[0],primary);
+   assert.strictEqual(caught.errors[1],cleanup);
+  }else assert.strictEqual(caught,kind==='read'?primary:cleanup);
+  assert.equal(closed,1);assert.equal(peerOpens,target===file?0:1);
+  assert.equal(readFileSync(file,'utf8'),report);assert.equal(readFileSync(side,'utf8'),status);
+  assert.deepEqual(check(),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
