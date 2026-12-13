@@ -446,6 +446,9 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(initial.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
    snapshot=initial.snapshot();
   }finally{initial.close()}
+  const durableRows=db=>['control_state','operations','outbox','delivery_receipts']
+   .map(table=>db.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
+  let durableBefore;
   const reader=new DatabaseSync(path);
   try{
    assert.equal(reader.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
@@ -454,6 +457,7 @@ if(process.argv[2]==='race-child'){
    // the child exits. Exercise the actual post-validation helper so
    // the fixture cannot get stuck earlier at the schema transaction.
    assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,1);
+   durableBefore=durableRows(reader);
    const mark=performance.now();
    const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'wal-child',path],{
     encoding:'utf8',timeout:10000,windowsHide:true,
@@ -479,6 +483,9 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(observed.finish,{ok:false,reason:'rejected'});
   assert.equal(observed.verifyCalls,0,'non-owner must be refused before receipt verification');
   assert.deepEqual(observed.pending,[{...event}]);
+  // Check the committed state before the owner can mask any peer mutation.
+  const afterPeer=new DatabaseSync(path,{readOnly:true});
+  try{assert.deepEqual(durableRows(afterPeer),durableBefore)}finally{afterPeer.close()}
   const reopened=use(t,path);
   assert.deepEqual(reopened.snapshot(),snapshot);
   assert.equal(reopened.execute(actor,req()).replayed,true);
