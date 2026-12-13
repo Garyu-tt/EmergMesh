@@ -824,3 +824,34 @@ test('CLI requires exact root version and exit-code literals',t=>{
   const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
  }
 });
+
+
+test('CLI exact root literals retain byte-bounded deep diagnostic compatibility',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-root-deep-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const valid=JSON.stringify(record());
+ const source=valid.slice(0,-1)+',"diagnostics":'+'['.repeat(7000)+'{"schemaVersion":1.0,"exitCode":-0}'+']'.repeat(7000)+'}';
+ assert.ok(Buffer.byteLength(source)<=16384);
+ for(const [input,expected] of [
+  [source,null],
+  [source.replace('"schemaVersion":1','"schema\\u0056ersion":1'),null],
+  [source.replace('"schemaVersion":1','"schema\\u0056ersion":1e0'),/invalid report header literal/],
+  [source.replace('"exitCode":0','"exitCode":1e-999'),/invalid report header literal/],
+  [source.replace('"schemaVersion":1.0','"schemaVersion":1.0,"schemaVersion":1'),/duplicate report key/],
+  [source,null],
+ ]){
+  writeFileSync(file,input);
+  const result=invoke();
+  if(expected){
+   assert.equal(result.status,1,result.stderr);
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,expected);
+  }else{
+   assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  }
+  assert.equal(readFileSync(file,'utf8'),input);
+ }
+});
