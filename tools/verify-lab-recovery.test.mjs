@@ -253,3 +253,46 @@ syncBuiltinESMExports();
   if(!afterRemoval)assert.match(remaining[0],/^emergmesh-reopen-timing-/);
  }
 });
+
+test('reopen timing preserves fixture population failures when store close also fails',t=>{
+ const storeURL=new URL('../core/store.mjs',import.meta.url).href;
+ const script=fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url));
+ for(const method of ['execute','reserveDelivery','finishDelivery']){
+  const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-population-fault-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const temp=join(root,'temp');mkdirSync(temp);
+  const preload=join(root,'population-fault.mjs'),marker=join(root,'closed.txt');
+  writeFileSync(preload,`
+import {ControlStore} from ${JSON.stringify(storeURL)};
+import {appendFileSync} from 'node:fs';
+const close=ControlStore.prototype.close;
+let failed;
+ControlStore.prototype[${JSON.stringify(method)}]=function(){
+ failed=this;
+ throw Error('synthetic fixture population failure');
+};
+ControlStore.prototype.close=function(...args){
+ const result=close.apply(this,args);
+ if(this===failed){
+  appendFileSync(${JSON.stringify(marker)},'closed\\n');
+  throw Error('synthetic fixture close failure');
+ }
+ return result;
+};
+`);
+  const env={...process.env,TMPDIR:temp,TMP:temp,TEMP:temp};
+  delete env.NODE_TEST_CONTEXT;
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,script],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.notEqual(result.status,0);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/AggregateError: timing fixture population and close failed/);
+  assert.match(result.stderr,/synthetic fixture population failure/);
+  assert.match(result.stderr,/synthetic fixture close failure/);
+  assert.equal(readFileSync(marker,'utf8'),'closed\n');
+  assert.deepEqual(readdirSync(temp),[]);
+ }
+});
