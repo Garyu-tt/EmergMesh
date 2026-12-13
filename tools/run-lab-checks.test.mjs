@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
+import {withTimedReopen} from './with-timed-reopen.mjs';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -221,4 +222,261 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('reopen timing closes the store on clock and inspection failures',()=>{
+ const invalid=[NaN,Infinity,-Infinity,-1,'2',undefined,1n,Symbol('clock')];
+ for(const start of invalid){
+  let opens=0;
+  assert.throws(()=>withTimedReopen(()=>{opens++;},()=>assert.fail('inspection'),()=>start),/invalid monotonic reopen clock/);
+  assert.equal(opens,0);
+ }
+ for(const end of [...invalid,1.5]){
+  let closes=0,reads=0,inspections=0;
+  const store={close(){closes++;}};
+  assert.throws(()=>withTimedReopen(()=>store,()=>inspections++,()=>++reads===1?2:end),/invalid monotonic reopen clock/);
+  assert.deepEqual([reads,closes,inspections],[2,1,0]);
+ }
+ for(const phase of ['clock','inspection','success']){
+  let closes=0,reads=0,inspections=0;
+  const error=Error(phase),store={close(){closes++;}};
+  const run=()=>withTimedReopen(()=>store,(actual,elapsed)=>{
+   inspections++;assert.equal(actual,store);assert.equal(elapsed,0.25);
+   if(phase==='inspection')throw error;
+   return 17;
+  },()=>{if(++reads===1)return 2;if(phase==='clock')throw error;return 2.25;});
+  if(phase==='success')assert.equal(run(),17);else assert.throws(run,e=>e===error);
+  assert.deepEqual([reads,closes,inspections],[2,1,phase==='clock'?0:1]);
+ }
+});
+
+test('reopen clock failure closes a real SQLite handle',async()=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ for(const bad of [true,false]){
+  let db,reads=0;
+  const run=()=>withTimedReopen(()=>{db=new DatabaseSync(':memory:');return db;},
+   (store,elapsed)=>{assert.equal(elapsed,0);assert.equal(store.prepare('SELECT 1 AS n').get().n,1);},
+   ()=>++reads===1?5:bad?4:5);
+  if(bad)assert.throws(run,/invalid monotonic reopen clock/);else run();
+  assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
+ }
+});
+
+test('reopen constructor and close failures cannot return timing evidence',()=>{
+ for(const phase of ['open','close','success']){
+  const calls=[],error=Error(phase);
+  const store={close(){calls.push('close');if(phase==='close')throw error;}};
+  const run=()=>withTimedReopen(()=>{
+   calls.push('open');if(phase==='open')throw error;return store;
+  },(actual,elapsed)=>{
+   calls.push('inspect');assert.equal(actual,store);assert.equal(elapsed,0.5);return 17;
+  },()=>{calls.push('clock');return calls.length===1?2:2.5;});
+  if(phase==='success')assert.equal(run(),17);else assert.throws(run,e=>e===error);
+  assert.deepEqual(calls,phase==='open'?['clock','open']:['clock','open','clock','inspect','close']);
+ }
+});
+
+test('reopen inspection failure rolls back a real file transaction and releases its lock',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timed-reopen-rollback-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const mode of ['DELETE','WAL']){
+  const path=join(root,`${mode}.sqlite`);
+  const observer=new DatabaseSync(path);
+  let db;
+  try {
+   assert.equal(observer.prepare(`PRAGMA journal_mode=${mode}`).get().journal_mode,mode.toLowerCase());
+   observer.exec('CREATE TABLE evidence(value INTEGER); INSERT INTO evidence VALUES(1)');
+   const error=Error('inspection failed after write');
+   assert.throws(()=>withTimedReopen(()=>{db=new DatabaseSync(path);return db;},(store,elapsed)=>{
+    assert.equal(store,db);assert.ok(Number.isFinite(elapsed)&&elapsed>=0);
+    store.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(2)');
+    assert.equal(store.prepare('SELECT count(*) AS n FROM evidence').get().n,2);
+    throw error;
+   }),e=>e===error);
+   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1]);
+   observer.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(3); COMMIT');
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1,3]);
+  } finally {
+   if(db?.isOpen)db.close();
+   observer.close();
+  }
+ }
+});
+
+test('reopen end-clock failure rolls back constructor writes and releases the file lock',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-reopen-clock-rollback-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const mode of ['DELETE','WAL'])for(const throws of [false,true]){
+  const observer=new DatabaseSync(join(root,`${mode}-${throws}.sqlite`));
+  let db,reads=0,inspections=0;
+  const error=Error('end clock failed');
+  try {
+   assert.equal(observer.prepare(`PRAGMA journal_mode=${mode}`).get().journal_mode,mode.toLowerCase());
+   observer.exec('CREATE TABLE evidence(value INTEGER); INSERT INTO evidence VALUES(1)');
+   const run=()=>withTimedReopen(()=>{
+    db=new DatabaseSync(join(root,`${mode}-${throws}.sqlite`));
+    db.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(2)');
+    return db;
+   },()=>{inspections++;},()=>{
+    if(++reads===1)return 5;
+    if(throws)throw error;
+    return 4;
+   });
+   if(throws)assert.throws(run,e=>e===error);else assert.throws(run,/invalid monotonic reopen clock/);
+   assert.deepEqual([reads,inspections],[2,0]);
+   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1]);
+   observer.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(3); COMMIT');
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1,3]);
+  } finally {
+   if(db?.isOpen)db.close();
+   observer.close();
+  }
+ }
+});
+
+test('reopen reports both primary and cleanup failures without returning evidence',()=>{
+ for(const phase of ['clock','inspection'])for(const primary of [Error(phase),undefined,null]){
+  const cleanup=Error('close failed');
+  let reads=0,inspections=0,closes=0;
+  const store={close(){closes++;throw cleanup;}};
+  assert.throws(()=>withTimedReopen(()=>store,()=>{
+   inspections++;throw primary;
+  },()=>{if(++reads===1)return 2;if(phase==='clock')throw primary;return 3;}),error=>{
+   assert.ok(error instanceof AggregateError);
+   assert.deepEqual(error.errors,[primary,cleanup]);
+   assert.equal(error.cause,primary);
+   return true;
+  });
+  assert.deepEqual([reads,inspections,closes],[2,phase==='clock'?0:1,1]);
+ }
+});
+
+test('reopen preserves primitive cleanup failures and invalid end-clock diagnostics',()=>{
+ const cleanupValues=[undefined,null,false,0,'cleanup',Symbol('cleanup')];
+ for(const cleanup of cleanupValues)for(const phase of ['invalid-clock','inspection','success']){
+  const calls=[],primary=Error('inspection failed');
+  const run=()=>withTimedReopen(()=>{
+   calls.push('open');return {close(){calls.push('close');throw cleanup;}};
+  },()=>{
+   calls.push('inspect');if(phase==='inspection')throw primary;return 17;
+  },()=>{calls.push('clock');return calls.length===1?2:phase==='invalid-clock'?1:3;});
+  let caught=false;
+  try {run();} catch(error){
+   caught=true;
+   if(phase==='success')assert.equal(error,cleanup);
+   else {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length,2);
+    assert.equal(error.errors[1],cleanup);
+    assert.equal(error.cause,error.errors[0]);
+    if(phase==='inspection')assert.equal(error.errors[0],primary);
+    else assert.match(error.errors[0].message,/invalid monotonic reopen clock/);
+   }
+  }
+  assert.equal(caught,true,'cleanup failure must prevent returning evidence');
+  assert.deepEqual(calls,phase==='invalid-clock'?['clock','open','clock','close']:['clock','open','clock','inspect','close']);
+ }
+});
+
+test('reopen retains both thrown primitive identities even when the primary is falsy',()=>{
+ const values=[undefined,null,false,0,-0,NaN,'',Symbol('failure')];
+ for(const primary of values)for(const cleanup of values)for(const phase of ['clock','inspection']){
+  const calls=[];
+  const run=()=>withTimedReopen(()=>{
+   calls.push('open');return {close(){calls.push('close');throw cleanup;}};
+  },()=>{calls.push('inspect');throw primary;},()=>{
+   calls.push('clock');if(calls.length===1)return 2;
+   if(phase==='clock')throw primary;return 3;
+  });
+  assert.throws(run,error=>{
+   assert.ok(error instanceof AggregateError);
+   assert.equal(error.errors.length,2);
+   assert.ok(Object.is(error.errors[0],primary));
+   assert.ok(Object.is(error.errors[1],cleanup));
+   assert.ok(Object.hasOwn(error,'cause'));
+   assert.ok(Object.is(error.cause,primary));
+   return true;
+  });
+  assert.deepEqual(calls,phase==='clock'?['clock','open','clock','close']:['clock','open','clock','inspect','close']);
+ }
+});
+
+test('reopen propagates pre-acquisition primitive failures without inspecting or closing',()=>{
+ for(const value of [undefined,null,false,0,-0,NaN,'',Symbol('failure')])for(const phase of ['clock','open']){
+  const calls=[];
+  let caught=false;
+  try {
+   withTimedReopen(()=>{calls.push('open');throw value;},()=>assert.fail('unexpected inspect'),()=>{
+    calls.push('clock');if(phase==='clock')throw value;return 2;
+   });
+  } catch(error){caught=true;assert.ok(Object.is(error,value));}
+  assert.equal(caught,true);
+  assert.deepEqual(calls,phase==='clock'?['clock']:['clock','open']);
+ }
+});
+
+test('reopen preserves dual errors after real SQLite cleanup and releases the lock',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-reopen-dual-rollback-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const mode of ['DELETE','WAL'])for(const phase of ['clock','inspection']){
+  const path=join(root,`${mode}-${phase}.sqlite`);
+  const observer=new DatabaseSync(path);
+  let db,reads=0,inspections=0,closes=0;
+  const primary=Error(phase),cleanup=Error('after close');
+  try {
+   assert.equal(observer.prepare(`PRAGMA journal_mode=${mode}`).get().journal_mode,mode.toLowerCase());
+   observer.exec('CREATE TABLE evidence(value INTEGER); INSERT INTO evidence VALUES(1)');
+   const run=()=>withTimedReopen(()=>{
+    db=new DatabaseSync(path);
+    db.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(2)');
+    return {close(){closes++;db.close();throw cleanup;}};
+   },()=>{inspections++;throw primary;},()=>{
+    if(++reads===1)return 2;
+    if(phase==='clock')throw primary;
+    return 3;
+   });
+   assert.throws(run,error=>{
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length,2);
+    assert.equal(error.errors[0],primary);
+    assert.equal(error.errors[1],cleanup);
+    assert.equal(error.cause,primary);
+    return true;
+   });
+   assert.deepEqual([reads,inspections,closes],[2,phase==='clock'?0:1,1]);
+   assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1]);
+   observer.exec('BEGIN IMMEDIATE; INSERT INTO evidence VALUES(3); COMMIT');
+   assert.deepEqual(observer.prepare('SELECT value FROM evidence ORDER BY value').all().map(row=>row.value),[1,3]);
+  } finally {
+   if(db?.isOpen)db.close();
+   observer.close();
+  }
+ }
+});
+
+test('reopen retains invalid end-clock diagnostics when cleanup also throws',()=>{
+ const invalid=[NaN,Infinity,-Infinity,-1,1.5,'2',undefined,null,1n,Symbol('clock')];
+ const failures=[Error('cleanup failed'),undefined,null,-0,NaN];
+ for(const end of invalid)for(const cleanup of failures){
+  let reads=0,opens=0,closes=0,inspections=0;
+  assert.throws(()=>withTimedReopen(()=>{
+   opens++;return {close(){closes++;throw cleanup;}};
+  },()=>{inspections++;},()=>++reads===1?2:end),error=>{
+   assert.ok(error instanceof AggregateError);
+   assert.equal(error.errors.length,2);
+   const [primary,secondary]=error.errors;
+   assert.equal(primary.code,'ERR_ASSERTION');
+   assert.match(primary.message,/invalid monotonic reopen clock/);
+   assert.equal(error.cause,primary);
+   assert.ok(Object.is(secondary,cleanup));
+   return true;
+  });
+  assert.deepEqual([reads,opens,closes,inspections],[2,1,1,0]);
+ }
 });
