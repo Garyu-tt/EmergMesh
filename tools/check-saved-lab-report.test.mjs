@@ -889,3 +889,14 @@ test('CLI scopes escaped canonical header literals and preserves duplicate prece
   }
  }
 });
+
+
+test('direct validation rejects negative zero but accepts canonical positive zero',()=>{
+ for(const exitCode of [-0,JSON.parse('-0'),-1e-999,JSON.parse('-1e-999')]){
+  assert.ok(Object.is(exitCode,-0));
+  assert.throws(()=>checkReport({...record(),exitCode},pin),/report exit code is not zero/);
+ }
+ for(const exitCode of [0,JSON.parse('0')]){
+  assert.equal(checkReport({...record(),exitCode},pin).passedStages,7);
+ }
+});

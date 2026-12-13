@@ -20,7 +20,7 @@ export function checkReport(report,expectedNode) {
  if (ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline' || Array.isArray(report))
   throw Error('expected a version-1 synthetic offline report');
  if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
- if (ownData(report,'exitCode')!==0) throw Error('report exit code is not zero');
+ if (!Object.is(ownData(report,'exitCode'),0)) throw Error('report exit code is not zero');
  const entries=ownData(report,'stages');
  if (!entries || types.isProxy(entries) || !Array.isArray(entries) || entries.length!==stages.length)
   throw Error('report does not cover exactly seven stages');
