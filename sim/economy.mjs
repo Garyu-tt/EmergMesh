@@ -36,7 +36,10 @@ function tenantAllowed(candidate,tenant){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0)return {ok:false,reason:"invalid"};
+ if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
+ const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
+ if(!latencyLimit||!Object.hasOwn(latencyLimit,"value")||!Number.isFinite(latencyLimit.value)||latencyLimit.value<0)return {ok:false,reason:"invalid"};
+ const maxLatency=latencyLimit.value;
  const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
@@ -61,7 +64,7 @@ function recommendPlacement(work,candidates,policy){
   const evidence=Object.getOwnPropertyDescriptor(n,"latencyMs");
   if(!evidence||!Object.hasOwn(evidence,"value"))continue;
   const latency=evidence.value;
-  if(!Number.isFinite(latency)||latency<0||latency>policy.maxLatencyMs||!keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]))continue;
+  if(!Number.isFinite(latency)||latency<0||latency>maxLatency||!keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]))continue;
   eligible.push({...candidate,latency});
  }
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
@@ -241,6 +244,25 @@ function runEconomyTests(){
  Object.defineProperty(mutatingCapacity,"ram",{get(){changedLatency.latencyMs=100;return 8;}});
  changedLatency.free=mutatingCapacity;
  check("ranking uses admitted latency snapshot",recommendPlacement(w,[n,changedLatency],p).node==="b");
+ let policyReads=0;
+ const inheritedPolicy=Object.create({maxLatencyMs:60});
+ const accessorPolicy={};
+ Object.defineProperty(accessorPolicy,"maxLatencyMs",{get(){policyReads++;return 60;}});
+ const throwingPolicy={};
+ Object.defineProperty(throwingPolicy,"maxLatencyMs",{get(){throw Error("policy getter invoked");}});
+ for(const invalid of [inheritedPolicy,accessorPolicy,throwingPolicy,{maxLatencyMs:-1},{maxLatencyMs:Infinity},{maxLatencyMs:"60"}]){
+  for(const work of [w,{...w,running:true,current:"b"}])
+   check("invalid policy latency evidence refused",recommendPlacement(work,[n,b],invalid).reason==="invalid");
+ }
+ check("policy latency getter never invoked",policyReads===0);
+ const ownPolicy=Object.assign(Object.create({maxLatencyMs:0}),p);
+ check("own latency policy overrides inherited value",recommendPlacement(w,[n,b],ownPolicy).node==="b");
+ check("zero policy limit admits zero latency",recommendPlacement(w,[{...b,latencyMs:0}],{maxLatencyMs:0}).node==="b");
+ check("zero policy limit rejects positive latency",recommendPlacement(w,[b],{maxLatencyMs:0}).reason==="no_safe_capacity");
+ const changingPolicy={maxLatencyMs:0};
+ const changingCandidate={...b};
+ Object.defineProperty(changingCandidate,"ready",{get(){changingPolicy.maxLatencyMs=60;return true;}});
+ check("admission uses original policy latency limit",recommendPlacement(w,[changingCandidate],changingPolicy).reason==="no_safe_capacity");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
