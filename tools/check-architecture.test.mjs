@@ -119,3 +119,23 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('every production root rejects each reserved dependency directory independently',t=>{
+ const f=fixture(t);
+ const roots=['core','domain','adapters','api','ui'];
+ const reserved=['sim','lab','fixtures','tests','legacy'];
+ for(const root of roots){f.dir(root);f.source(root+'/entry.mjs');}
+ for(const name of reserved){f.dir(name);f.source(name+'/helper.mjs');}
+ for(const root of roots){
+  for(const name of reserved){
+   const spec='../'+name+'/helper.mjs';
+   f.source(root+'/entry.mjs',`export {ok} from '${spec}';`);
+   const result=f.run();
+   rejected(result,/Forbidden production dependencies/);
+   assert.ok(result.stderr.includes(join(root,'entry.mjs')+' -> '+spec),result.stderr);
+  }
+  f.source(root+'/entry.mjs','export const ok=true;');
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/5 production source files checked/);
+ }
+});
