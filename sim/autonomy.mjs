@@ -61,6 +61,28 @@ function runAutonomyTests(){
  const degraded=localState();degraded.policyFresh=undefined;degraded.bootGuardValid=undefined;degraded.storageAvailable=false;
  check("degraded local stop still permitted",localAction(degraded,{...r,action:"stop"}).ok&&degraded.workspaces[0].running===false);
  check("degraded stop replay is idempotent",localAction(degraded,{...r,action:"stop"}).replayed&&degraded.journal.length===1);
+
+ // A historical success is not a grant to act under a different owner/epoch.
+ for(const action of ["start","restart","stop","inspect"]){
+  const state=localState(),w=state.workspaces[0];
+  const req={operationId:"historical",vm:w.id,epoch:w.epoch,authorized:true,action};
+  check("initial local operation "+action,localAction(state,req).ok);
+  const verifyRefusal=(label,request,reason)=>{
+   const before=JSON.stringify(state),result=localAction(state,request);
+   check(label+" / "+action,result.ok===false&&result.reason===reason&&JSON.stringify(state)===before);
+  };
+  w.owner="n2";
+  verifyRefusal("former owner cannot replay",req,"ownership");
+  verifyRefusal("former owner cannot issue a fresh operation",{...req,operationId:"fresh"},"ownership");
+  w.owner=state.node;w.epoch++;
+  verifyRefusal("old epoch cannot replay",req,"ownership");
+  verifyRefusal("old epoch cannot issue a fresh operation",{...req,operationId:"fresh"},"ownership");
+  verifyRefusal("historical ID cannot be rebound",{...req,epoch:w.epoch},"operation_id_conflict");
+  const fresh={...req,operationId:"fresh",epoch:w.epoch};
+  check("new epoch permits fresh operation / "+action,localAction(state,fresh).ok&&state.journal.length===2);
+  const before=JSON.stringify(state);
+  check("new epoch exact replay / "+action,localAction(state,fresh).replayed===true&&JSON.stringify(state)===before);
+ }
  return tests;
 }
 
