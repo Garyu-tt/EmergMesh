@@ -164,6 +164,21 @@ function runEconomyTests(){
    check("cost evidence accessor not invoked",calls===0);
   }
  }
+ // Money evidence is an exact nonnegative safe integer, without coercion.
+ let coercions=0;
+ const coercible={valueOf(){coercions++;return 0},toString(){coercions++;return "0"}};
+ for(const value of [undefined,false,true,"0",0n,-1,0.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,{},[],Symbol("money"),coercible]){
+  const invalid=ledger([{...e[0],cents:value}],"USD");
+  check("invalid ledger money refused",!invalid.ok&&invalid.reason==="invalid_cost");
+  check("invalid summary money refused",economics({...l,knownCents:value},20000,4).ok===false);
+  check("invalid revenue refused",economics(l,value,4).ok===false);
+  check("invalid desk count refused",economics(l,20000,value).ok===false);
+ }
+ check("money evidence does not invoke conversion hooks",coercions===0);
+ check("null summary money refused",economics({...l,knownCents:null},20000,4).ok===false);
+ check("null desk count refused",economics(l,20000,null).ok===false);
+ check("null revenue remains unknown",economics(l,null,4).ok&&economics(l,null,4).marginCents===null);
+ check("zero revenue has no margin percentage",economics(l,0,4).marginCents===-12000&&economics(l,0,4).marginPct===null);
  check("zero cost remains known",ledger([{...e[0],cents:0}],"USD").knownCents===0);
  check("null cost remains unknown",ledger([{...e[0],cents:null}],"USD").complete===false);
  check("unsafe total refused",ledger([{...e[0],cents:Number.MAX_SAFE_INTEGER},e[1]],"USD").reason==="invalid_cost");
