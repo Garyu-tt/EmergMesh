@@ -189,6 +189,23 @@ function runEconomyTests(){
  check("zero cost remains known",ledger([{...e[0],cents:0}],"USD").knownCents===0);
  check("null cost remains unknown",ledger([{...e[0],cents:null}],"USD").complete===false);
  check("unsafe total refused",ledger([{...e[0],cents:Number.MAX_SAFE_INTEGER},e[1]],"USD").reason==="invalid_cost");
+ // Aggregate overflow must fail even when every individual invoice is valid.
+ for(const tail of [0,1,2,7,1024,Number.MAX_SAFE_INTEGER]){
+  const head=Number.MAX_SAFE_INTEGER-tail;
+  for(const same of [false,true]){
+   const first={...e[0],cents:head},second={...e[1],category:same?first.category:e[1].category,cents:tail};
+   for(const order of [[first,second],[second,first]]){
+    const exact=ledger(order,"USD");
+    check("safe aggregate boundary accepted",exact.ok&&exact.complete&&exact.knownCents===Number.MAX_SAFE_INTEGER);
+    check("category totals retain exact cents",same?exact.totals[first.category]===Number.MAX_SAFE_INTEGER:exact.totals[first.category]===head&&exact.totals[second.category]===tail);
+    const extra={id:"overflow",category:"extra",currency:"USD",cents:1};
+    check("unsafe aggregate boundary refused",ledger([...order,extra],"USD").reason==="invalid_cost");
+    const unknown={...extra,cents:null};
+    const partial=ledger([...order,unknown],"USD");
+    check("unknown invoice at safe boundary stays incomplete",partial.ok&&!partial.complete&&partial.knownCents===Number.MAX_SAFE_INTEGER&&partial.unknown.length===1&&partial.unknown[0]==="overflow");
+   }
+  }
+ }
  check("missing costs not zero",!ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD").complete);
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
@@ -562,6 +579,28 @@ function runEconomyTests(){
  }
  check("healthy frozen session stays",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
  check("absent current candidate allows a new authorized recommendation",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
+ // Exercise all three ranking keys together at representable boundaries.
+ for(const cost of [0,Number.MAX_SAFE_INTEGER-1]){
+  for(const [fast,slow] of [[0,Number.MIN_VALUE],[0.5,0.5+Number.EPSILON/2],[60,60+2**-47]]){
+   const four=[
+    {...n,id:"B",marginalCents:cost,latencyMs:fast},
+    {...n,id:"b",marginalCents:cost,latencyMs:fast},
+    {...n,id:"A",marginalCents:cost,latencyMs:slow},
+    {...n,id:"0",marginalCents:cost+1,latencyMs:0}
+   ].map(Object.freeze);
+   for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++){
+    if(i===j||i===k||j===k)continue;
+    const inventory=Object.freeze([four[i],four[j],four[k],four[6-i-j-k]]);
+    const limit={maxLatencyMs:slow};
+    const result=recommendPlacement(w,inventory,limit);
+    check("cost then exact latency then ordinal identity for all permutations",result.ok&&result.node==="B"&&result.reason==="lowest_known_marginal_cost"&&result.requiresExecutionAuthorization===true);
+    for(const current of four){
+     const stay=recommendPlacement({...w,running:true,current:current.id},inventory,limit);
+     check("every admitted current session outranks ranking keys",stay.ok&&stay.node===current.id&&stay.reason==="preserve_healthy_session"&&stay.requiresExecutionAuthorization===undefined);
+    }
+   }
+  }
+ }
  // Unknown cost is a refusal, not a recommendation; report every eligible ID in ordinal order.
  const unknownNodes=[{...n,id:"é",marginalCents:null},{...n,id:"e\u0301"},{...n,id:"A"}];
  const expectedUnknown={ok:false,reason:"cost_unknown",eligible:["A","e\u0301","é"]};
