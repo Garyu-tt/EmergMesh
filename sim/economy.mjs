@@ -399,6 +399,30 @@ function runEconomyTests(){
  check("zero latency and limit accepted",recommendPlacement(w,[{...b,latencyMs:0}],{maxLatencyMs:0}).node==="b");
  check("latency at inclusive limit accepted",recommendPlacement(w,[{...b,latencyMs:60}],p).node==="b");
 
+ // Reject non-finite, negative and coercible latency evidence in both session modes.
+ for(const value of [undefined,null,false,true,"0",-1,NaN,Infinity,-Infinity,0n,{},Symbol("latency")]){
+  const bad={...b,latencyMs:value};
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   const limit=recommendPlacement(request,[n,b],{maxLatencyMs:value});
+   check("invalid numeric latency limit refused",!limit.ok&&limit.reason==="invalid");
+   const alternate=recommendPlacement(request,[n,bad],p);
+   check("invalid numeric latency cannot admit or preserve",alternate.ok&&alternate.node==="a"&&alternate.requiresExecutionAuthorization===true);
+   const alone=recommendPlacement(request,[bad],p);
+   check("invalid numeric latency alone queues",!alone.ok&&alone.reason==="no_safe_capacity");
+  }
+ }
+ // Inclusive fractional and representable-neighbor bounds; zero and subnormal are valid.
+ for(const [limit,above] of [[0,Number.MIN_VALUE],[0.5,0.5+Number.EPSILON/2],[60,60+2**-47]]){
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   const exact=recommendPlacement(request,[{...b,latencyMs:limit}],{maxLatencyMs:limit});
+   check("exact latency boundary admitted",exact.ok&&exact.node==="b"&&exact.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
+   const tooSlow=recommendPlacement(request,[{...b,latencyMs:above}],{maxLatencyMs:limit});
+   check("next representable latency above bound refused",!tooSlow.ok&&tooSlow.reason==="no_safe_capacity");
+  }
+ }
+
  // Readiness and verification flags must be own boolean data.
  for(const key of ["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"]){
   for(const kind of ["inherited","accessor","throwing","missing"]){
