@@ -119,3 +119,29 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+for(const production of ['core','domain','adapters','api','ui']){
+ test(`architecture scans ${production} independently of other roots`,t=>{
+  const root=mkdtempSync(join(tmpdir(),'emergmesh-root-coverage-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for(const name of ['tools','sim',production])mkdirSync(join(root,name));
+  const guard=join(root,'tools','check-architecture.mjs');
+  copyFileSync(new URL('./check-architecture.mjs',import.meta.url),guard);
+  writeFileSync(join(root,'sim','model.mjs'),'export const model=1;');
+  const source=join(root,production,'entry.mjs');
+  const run=()=>{
+   const result=spawnSync(process.execPath,[guard],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);return result;
+  };
+  writeFileSync(source,"import '../sim/model.mjs';");
+  let result=run();
+  assert.equal(result.status,1,result.stdout+result.stderr);
+  assert.match(result.stderr,/Forbidden production dependencies/);
+  assert.ok(result.stderr.includes(`${join(production,'entry.mjs')} -> ../sim/model.mjs`));
+  writeFileSync(source,'export const ok=1;');
+  writeFileSync(join(root,production,'ignored.test.mjs'),"import '../sim/model.mjs';");
+  result=run();
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/1 production source files checked/);
+ });
+}
