@@ -101,6 +101,35 @@ if(process.argv[2]==='race-child'){
   const s=new ControlStore(path,{...opts,initial:{values:[null,[]]}});cleanup.get(t).push(s);
   assert.deepEqual(s.snapshot(),{revision:0,state:{values:[null,[]]}});
  });
+ test('command envelope refuses accessors and proxies without reading them or changing durable state',t=>{
+  const path=fixture(t);let policies=0,transitions=0,reads=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>{policies++;return true},transition:(state,kind,args)=>{transitions++;state.value=args.value;return {ok:true}}});cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const valid={id:'envelope',kind:'test',expectedRevision:0,args:{value:1}};
+  const refusalCases=[];
+  for(const field of Object.keys(valid)){
+   const reason=field==='args'?'invalid_payload':'invalid';
+   const getter={...valid};Object.defineProperty(getter,field,{get(){reads++;return valid[field]}});
+   const missing={...valid};delete missing[field];
+   refusalCases.push([getter,reason],[missing,reason]);
+  }
+  const trap=()=>{reads++;throw Error('unexpected_trap')};
+  const proxy=new Proxy(valid,{get:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap});
+  const revoked=Proxy.revocable(valid,{});revoked.revoke();
+  for(const bad of [proxy,revoked.proxy,Object.create(valid),null,[]])refusalCases.push([bad,'invalid']);
+  const refuse=()=>{
+   const before=rows(),counts=[policies,transitions];
+   for(const [bad,reason] of refusalCases)assert.deepEqual(s.execute(actor,bad),{ok:false,reason});
+   assert.deepEqual(rows(),before);assert.deepEqual([policies,transitions],counts);assert.equal(reads,0);
+  };
+  refuse();
+  assert.deepEqual(s.execute(actor,valid),{ok:true,result:{ok:true},revision:1});
+  refuse();
+  assert.deepEqual(s.execute(actor,valid),{ok:true,replayed:true,result:{ok:true},revision:1});
+  assert.deepEqual([policies,transitions],[2,1]);
+  assert.deepEqual(s.snapshot(),{revision:1,state:{value:1}});assert.equal(s.pending().length,1);
+ });
  test('sparse request cannot collide with existing replay',t=>{
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);

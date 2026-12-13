@@ -11,6 +11,12 @@ function asynchronous(value){
  return true;
 }
 
+// Read the command envelope without invoking caller accessors.
+function ownData(record,key){
+ const field=Object.getOwnPropertyDescriptor(record,key);
+ if(!field||!Object.hasOwn(field,'value'))throw Error('invalid_request');
+ return field.value;
+}
 function canonical(v){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
  // Reject proxies before inspecting shape, including revoked array proxies.
@@ -214,13 +220,14 @@ export class ControlStore {
   }catch{return deny('invalid')}
   let command;
   try{
-   const {id,kind,expectedRevision}=req??{};
+   if(!req||typeof req!=='object'||isProxy(req)||Object.getPrototypeOf(req)!==Object.prototype)return deny('invalid');
+   const id=ownData(req,'id'),kind=ownData(req,'kind'),expectedRevision=ownData(req,'expectedRevision');
    if(!isDeliveryId(id)||!isDeliveryId(kind)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)return deny('invalid');
    command={id,kind,expectedRevision};
   }catch{return deny('invalid')}
   let fingerprint,argsJson;
   try{
-   argsJson=canonical(req.args);
+   argsJson=canonical(ownData(req,'args'));
    fingerprint=createHash('sha256').update(canonical({actor:identity.id,tenant:identity.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
   }catch{return deny('invalid_payload')}
   this.#db.exec('BEGIN IMMEDIATE');
