@@ -1193,7 +1193,11 @@ test('CLI refuses already oversized regular evidence before opening it',t=>{
   assert.equal(lstatSync(target).isDirectory(),true);
   assert.deepEqual(readdirSync(target),['sentinel.txt']);
   assert.deepEqual(readFileSync(sentinel),marker);
-  rmSync(target,{recursive:true});
+  rmSync(target,{recursive:true});writeFileSync(trace,'');
+  const missing=invoke();assert.ifError(missing.error);assert.equal(missing.signal,null);assert.equal(missing.status,1,missing.stderr);
+  assert.equal(missing.stdout,'');assert.match(missing.stderr,/^Saved lab report not accepted: ENOENT:/);
+  assert.equal(readFileSync(trace,'utf8'),'');assert.equal(existsSync(target),false);
+  assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
   writeFileSync(target,target===file?report:status);writeFileSync(trace,'');
   const retry=invoke();assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
