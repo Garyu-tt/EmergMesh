@@ -35,6 +35,12 @@ function tenantAllowed(candidate,tenant){
  return matched;
 }
 
+// Safety gates require explicit own true data, never inherited or accessor evidence.
+function ownTrue(candidate,key){
+ const evidence=Object.getOwnPropertyDescriptor(candidate,key);
+ return !!evidence&&Object.hasOwn(evidence,"value")&&evidence.value===true;
+}
+
 function recommendPlacement(work,candidates,policy){
  if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0)return {ok:false,reason:"invalid"};
  const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
@@ -54,7 +60,7 @@ function recommendPlacement(work,candidates,policy){
   const id=identity.value;
   ids.add(id);inventory.push({id,n});
  }
- const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=inventory.filter(({n})=>ownTrue(n,"ready")&&ownTrue(n,"fresh")&&ownTrue(n,"policyVerified")&&tenantAllowed(n,tenant)&&ownTrue(n,"reserveVerified")&&ownTrue(n,"recoveryVerified")&&ownTrue(n,"compatible")&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
@@ -190,8 +196,24 @@ function runEconomyTests(){
  const ownId=Object.assign(Object.create({id:"a"}),b);
  check("own ID overrides inherited ID",recommendPlacement(w,[n,ownId],p).node==="b");
  const changingId={...b};
- Object.defineProperty(changingId,"ready",{get(){changingId.id="a";return true;}});
+ Object.defineProperty(changingId,"latencyMs",{get(){changingId.id="a";return 20;}});
  check("selection returns admitted ID snapshot",recommendPlacement(w,[n,changingId],p).node==="b");
+ let safetyReads=0;
+ for(const key of ["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"]){
+  const inherited=Object.assign(Object.create({[key]:true}),b);
+  delete inherited[key];
+  const accessor={...b};
+  Object.defineProperty(accessor,key,{get(){safetyReads++;return true;}});
+  const throwing={...b};
+  Object.defineProperty(throwing,key,{get(){throw Error("safety getter invoked");}});
+  for(const candidate of [inherited,accessor,throwing,{...b,[key]:1},{...b,[key]:false}]){
+   check("non-explicit safety evidence cannot admit",recommendPlacement(w,[n,candidate],p).node==="a");
+   check("non-explicit safety evidence cannot preserve",recommendPlacement({...w,running:true,current:"b"},[candidate],p).reason==="no_safe_capacity");
+  }
+  const own=Object.assign(Object.create({[key]:false}),b);
+  check("own true safety evidence overrides prototype",recommendPlacement(w,[n,own],p).node==="b");
+ }
+ check("safety getters never invoked",safetyReads===0);
  let costReads=0;
  const inheritedCost=Object.assign(Object.create({marginalCents:100}),b);
  delete inheritedCost.marginalCents;
