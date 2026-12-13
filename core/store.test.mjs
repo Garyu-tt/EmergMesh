@@ -616,6 +616,31 @@ if(process.argv[2]==='race-child'){
    }
   }finally{rmSync(dir,{recursive:true,force:true})}
  });
+ test('WAL preparation deadline preserves initial or latest BUSY and restoration errors',t=>{
+ for(const retry of [false,true])for(const expiry of [false,true])for(const failRestore of [false,true]){
+  let now=0,prepares=0,gets=0;const timeouts=[];
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const restore=Error('restore');
+  const clock=t.mock.method(performance,'now',()=>now);
+  const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{now+=ms;return 'timed-out'});
+  const db={exec(sql){timeouts.push(sql);if(sql==='PRAGMA busy_timeout=5000'&&failRestore)throw restore},prepare(){
+   prepares++;
+   if(retry&&prepares===1)return {get(){gets++;now=4970;throw busy}};
+   now=expiry?5000:4999;
+   return {get(){gets++;return {journal_mode:'wal'}}};
+  }};
+  try{
+   if(!expiry&&!failRestore)requireWal(db);
+   else assert.throws(()=>requireWal(db),e=>{
+    if(!expiry)return e===restore;
+    const primary=failRestore?e.errors?.[0]:e;
+    return (retry?primary===busy:primary?.message==='wal_timeout')&&(!failRestore||(e instanceof AggregateError&&e.errors[1]===restore&&e.cause===primary));
+   });
+   assert.equal(prepares,retry?2:1);assert.equal(gets,(retry?1:0)+(expiry?0:1));
+   assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
+  }finally{wait.mock.restore();clock.mock.restore()}
+ }
+ });
  test('WAL deadline exhaustion and restore failure preserve both causes',t=>{
   for(const phase of ['before-setup','after-setup'])for(const elapsed of [5000,5001]){
    const db=new DatabaseSync(':memory:');
