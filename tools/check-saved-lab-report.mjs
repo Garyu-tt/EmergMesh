@@ -28,6 +28,14 @@ export function checkReport(report,expectedNode) {
   const entry=ownData(entries,String(index));
   if (ownData(entry,'name')!==name || ownData(entry,'status')!=='pass' || Array.isArray(entry))
    throw Error('expected passed stage: '+name);
+  // Optional known diagnostics must be own data properties if present.
+  // Do not execute getters or inspect inherited/unknown diagnostics.
+  if(Object.hasOwn(entry,'failureKind'))throw Error('passed stage contains failureKind: '+name);
+  for(const [key,min,label] of [['durationMs',0,'duration'],['timeoutMs',1,'timeout']]){
+   const descriptor=Object.getOwnPropertyDescriptor(entry,key);
+   if(descriptor&&(!Object.hasOwn(descriptor,'value')||!Number.isSafeInteger(descriptor.value)||descriptor.value<min))
+    throw Error('invalid stage '+label+': '+name);
+  }
  }
  return {ok:true,node:expectedNode,passedStages:stages.length};
 }
