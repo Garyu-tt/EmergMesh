@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
+import {withTimedReopen} from './with-timed-reopen.mjs';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -221,4 +222,42 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('reopen timing closes the store on clock and inspection failures',()=>{
+ const invalid=[NaN,Infinity,-Infinity,-1,'2',undefined,1n,Symbol('clock')];
+ for(const start of invalid){
+  let opens=0;
+  assert.throws(()=>withTimedReopen(()=>{opens++;},()=>assert.fail('inspection'),()=>start),/invalid monotonic reopen clock/);
+  assert.equal(opens,0);
+ }
+ for(const end of [...invalid,1.5]){
+  let closes=0,reads=0,inspections=0;
+  const store={close(){closes++;}};
+  assert.throws(()=>withTimedReopen(()=>store,()=>inspections++,()=>++reads===1?2:end),/invalid monotonic reopen clock/);
+  assert.deepEqual([reads,closes,inspections],[2,1,0]);
+ }
+ for(const phase of ['clock','inspection','success']){
+  let closes=0,reads=0,inspections=0;
+  const error=Error(phase),store={close(){closes++;}};
+  const run=()=>withTimedReopen(()=>store,(actual,elapsed)=>{
+   inspections++;assert.equal(actual,store);assert.equal(elapsed,0.25);
+   if(phase==='inspection')throw error;
+   return 17;
+  },()=>{if(++reads===1)return 2;if(phase==='clock')throw error;return 2.25;});
+  if(phase==='success')assert.equal(run(),17);else assert.throws(run,e=>e===error);
+  assert.deepEqual([reads,closes,inspections],[2,1,phase==='clock'?0:1]);
+ }
+});
+
+test('reopen clock failure closes a real SQLite handle',async()=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ for(const bad of [true,false]){
+  let db,reads=0;
+  const run=()=>withTimedReopen(()=>{db=new DatabaseSync(':memory:');return db;},
+   (store,elapsed)=>{assert.equal(elapsed,0);assert.equal(store.prepare('SELECT 1 AS n').get().n,1);},
+   ()=>++reads===1?5:bad?4:5);
+  if(bad)assert.throws(run,/invalid monotonic reopen clock/);else run();
+  assert.throws(()=>db.prepare('SELECT 1'),/database is not open/i);
+ }
 });
