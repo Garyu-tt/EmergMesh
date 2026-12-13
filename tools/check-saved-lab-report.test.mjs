@@ -1195,3 +1195,29 @@ test('CLI refuses already oversized regular evidence before opening it',t=>{
   assert.equal(readFileSync(trace,'utf8'),'open\n');
  }
 });
+
+test('CLI refuses real evidence disappearance immediately before open and permits restored retry',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-unlink-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'open.trace');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:15000});
+ for(const target of [file,side]){
+  writeFileSync(file,report);writeFileSync(side,status);writeFileSync(trace,'');
+  const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
+  assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync;const target="+JSON.stringify(target)+",trace="+JSON.stringify(trace)+";",
+   "fs.openSync=(path,...args)=>{if(path!==target)return open(path,...args);fs.unlinkSync(path);try{const fd=open(path,...args);fs.closeSync(fd);throw Error('unexpected successful open');}catch(error){fs.appendFileSync(trace,String(error.code)+'\\n');throw error;}};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,/^Saved lab report not accepted: ENOENT:/);
+  assert.equal(readFileSync(trace,'utf8'),'ENOENT\n');assert.equal(existsSync(target),false);
+  assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
+  writeFileSync(target,target===file?report:status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+});
