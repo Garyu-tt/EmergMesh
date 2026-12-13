@@ -116,6 +116,32 @@ function runEconomyTests(){
  const e=[{id:"1",category:"compute",currency:"USD",cents:10000},{id:"2",category:"sip",currency:"USD",cents:2000}];
  const l=ledger(e,"USD");check("cost ledger includes telephony",l.knownCents===12000&&l.complete);
  check("duplicate invoice blocked",!ledger([...e,e[0]],"USD").ok);
+ // Deduplication is global across categories and known/unknown cost states.
+ for(const firstCents of [0,1,null,Number.MAX_SAFE_INTEGER]){
+  for(const secondCents of [0,1,null,Number.MAX_SAFE_INTEGER]){
+   for(const secondCategory of ["compute","sip","__proto__","constructor"]){
+    const first={id:"shared",category:"compute",currency:"USD",cents:firstCents};
+    const second={id:"shared",category:secondCategory,currency:"USD",cents:secondCents};
+    for(const order of [[first,second],[second,first]]){
+     const result=ledger(order,"USD");
+     check("duplicate identity precedes arithmetic and unknown classification",!result.ok&&result.reason==="invalid_or_duplicate");
+    }
+   }
+  }
+ }
+ // Distinct identities remain distinct even with prototype-like categories or IDs.
+ const mixedInvoices=[
+  {id:"__proto__",category:"constructor",currency:"USD",cents:null},
+  {id:"constructor",category:"__proto__",currency:"USD",cents:0},
+  {id:"toString",category:"constructor",currency:"USD",cents:7},
+  {id:"hasOwnProperty",category:"__proto__",currency:"USD",cents:null}
+ ];
+ for(const order of [mixedInvoices,[...mixedInvoices].reverse()]){
+  const result=ledger(order,"USD");
+  const expected=order.filter(x=>x.cents===null).map(x=>x.id);
+  check("literal ledger identities and categories retain exact evidence",result.ok&&!result.complete&&result.knownCents===7&&Object.getPrototypeOf(result.totals)===null&&Object.hasOwn(result.totals,"__proto__")&&result.totals["__proto__"]===0&&result.totals.constructor===7&&JSON.stringify(result.unknown)===JSON.stringify(expected));
+ }
+
  // Only own data array slots constitute ledger evidence.
  check("sparse invoice slot refused",ledger(new Array(1),"USD").reason==="invalid_or_duplicate");
  const inheritedSlot=new Array(1);
