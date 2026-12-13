@@ -1442,3 +1442,20 @@ test('invalid trusted pins never stat or open either existing evidence path',t=>
   assert.ok(trace.some(call=>call[0]===name&&call[1]===path));
  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
 });
+
+test('direct validation never traverses unknown diagnostic values or serialization hooks',()=>{
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected diagnostic traversal');};
+ for(let i=-1;i<7;i++){
+  const r=record(),target=i===-1?r:r.stages[i];
+  const live=new Proxy({},{get:trap,ownKeys:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap});
+  const revoked=Proxy.revocable({},{});revoked.revoke();
+  target.futureDiagnostic=live;target.opaqueDiagnostic=revoked.proxy;
+  Object.defineProperty(target,'toJSON',{get:trap});
+  Object.defineProperty(target,Symbol('future diagnostic'),{get:trap,enumerable:true});
+  assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7});
+  assert.equal(calls,0,'unexpected traversal at report/stage index '+i);
+  assert.ok(target.futureDiagnostic===live);
+  assert.ok(target.opaqueDiagnostic===revoked.proxy);
+ }
+});
