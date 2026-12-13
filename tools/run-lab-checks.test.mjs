@@ -222,3 +222,18 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('synchronous gate launch exceptions fail closed with structured evidence',()=>{
+ for(let stop=0;stop<7;stop++)for(const cause of [Error('launch threw'),null,'unexpected']){
+  let calls=0,tick=0;const reports=[],logs=[],errors=[];
+  const status=runAcceptance({runStage:()=>{if(calls++===stop)throw cause;return {status:0}},
+   now:()=>tick++,log:x=>logs.push(x),error:x=>errors.push(x),report:x=>reports.push(x)});
+  assert.equal(status,1);assert.equal(calls,stop+1);assert.equal(reports.length,1);
+  const report=reports[0];assert.equal(report.exitCode,1);
+  assert.deepEqual(report.stages.map(x=>x.status),[...Array(stop).fill('pass'),'fail',...Array(6-stop).fill('not_run')]);
+  assert.equal(report.stages[stop].failureKind,'launch');assert.equal(report.stages[stop].durationMs,1);
+  assert.ok(report.stages.slice(stop+1).every(x=>!Object.hasOwn(x,'durationMs')));
+  assert.equal(errors.length,1);assert.match(errors[0],/FAILED:/);
+  assert.equal(logs.some(x=>x.startsWith('PASS:')),false);
+ }
+});
