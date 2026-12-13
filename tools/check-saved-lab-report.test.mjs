@@ -506,3 +506,36 @@ test('CLI reads a thrown diagnostic accessor once and preserves distinct cleanup
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+
+test('CLI refuses unprintable thrown values without masking printable peer diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-unprintable-diagnostic-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const fallback='<unprintable thrown value>';
+ const bad=["({get message(){throw Error('getter fault')}})","({[Symbol.toPrimitive](){throw Error('coercion fault')}})"];
+ for(const target of [file,side])for(const expr of bad)for(const mode of ['read','close','both-read','both-close','both']){
+  const readBad=['read','both-read','both'].includes(mode),closeBad=['close','both-close','both'].includes(mode);
+  const readFails=mode!=='close',closeFails=mode!=='read';
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched;",
+   "const target="+JSON.stringify(target)+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&"+readFails+")throw "+(readBad?expr:"Error('read fault')")+";return read(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');if("+closeFails+")throw "+(closeBad?expr:"Error('close fault')")+";}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  const readMessage=readBad?fallback:'read fault',closeMessage=closeBad?fallback:'close fault';
+  const expected=!readFails?closeMessage:!closeFails?readMessage:readMessage+'; evidence descriptor cleanup failed: '+closeMessage;
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'descriptor closed\nSaved lab report not accepted: '+expected+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
