@@ -1,4 +1,6 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -1409,4 +1411,27 @@ test('shared saved-report API refuses invalid trusted pins before evidence acces
  writeFileSync(side,'0\r\n');
  assert.deepEqual(checkSavedReport(file,side,pin),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.throws(()=>checkSavedReport(file,side,pin==='v0.0.0'?'v1.0.0':'v0.0.0'),/does not match/);
+});
+
+test('shared API pin preflight never coerces caller values or accesses evidence',()=>{
+ let calls=0;
+ const unexpected=()=>{calls++;throw Error('unexpected caller hook');};
+ const hostile={[Symbol.toPrimitive]:unexpected,toString:unexpected,valueOf:unexpected};
+ const trapped=new Proxy({}, {get:unexpected,getPrototypeOf:unexpected,getOwnPropertyDescriptor:unexpected});
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const invalid=[hostile,trapped,revoked.proxy,new String(pin),Symbol(pin),22n,false,pin+'\n',pin+'\u0000'];
+ const original=fs.lstatSync;
+ const visits=[];
+ fs.lstatSync=path=>{visits.push(path);throw Error('observed evidence lookup');};
+ syncBuiltinESMExports();
+ try{
+  for(const value of invalid){
+   assert.throws(()=>checkReport(trapped,value),{message:'invalid trusted Node version'});
+   assert.throws(()=>checkSavedReport('report','sidecar',value),{message:'invalid trusted Node version'});
+  }
+  assert.deepEqual(visits,[]);
+  assert.equal(calls,0);
+  assert.throws(()=>checkSavedReport('report','sidecar',pin),{message:'observed evidence lookup'});
+  assert.deepEqual(visits,['report']);
+ }finally{fs.lstatSync=original;syncBuiltinESMExports();}
 });
