@@ -106,3 +106,49 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+test('independent WAL readers never observe half of a receipt completion',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-visibility-'));
+ const path=join(dir,'fixture.sqlite');
+ const connections=[];
+ const connect=(options={})=>{
+  const db=new DatabaseSync(path,options);connections.push(db);return db;
+ };
+ try{
+  const writer=connect();
+  assert.equal(writer.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  writer.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  writer.exec(deliverySql);
+  writer.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(writer,verify,event,consumer),{ok:true,state:'reserved'});
+  const pinned=connect({readOnly:true}),fresh=connect({readOnly:true});
+  const pending=[consumer,null,0],done=[consumer,digest,1];
+  pinned.exec('BEGIN');
+  assert.deepEqual(rows(pinned),pending);
+  let observations=0;
+  writer.function('observe_pending',()=>{
+   assert.deepEqual(rows(pinned),pending);
+   assert.deepEqual(rows(fresh),pending);
+   observations++;
+   return 1;
+  });
+  writer.exec(`CREATE TEMP TRIGGER observe_half BEFORE UPDATE OF delivered ON outbox
+   BEGIN
+    SELECT CASE WHEN OLD.delivered<>0 OR (SELECT receipt_digest FROM delivery_receipts WHERE id=NEW.id) IS NOT '${digest}'
+      THEN RAISE(ABORT,'missing_half_write') END;
+    SELECT observe_pending();
+   END`);
+  assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.equal(observations,1);
+  assert.deepEqual(rows(fresh),done);
+  assert.deepEqual(rows(pinned),pending);
+  pinned.exec('COMMIT');
+  assert.deepEqual(rows(pinned),done);
+  assert.deepEqual(finishDelivery(writer,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(observations,1);
+  assert.deepEqual(rows(fresh),done);
+ }finally{
+  try{for(const db of connections.reverse())db.close()}
+  finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
