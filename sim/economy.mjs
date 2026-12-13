@@ -135,6 +135,27 @@ function runEconomyTests(){
  check("empty ledger remains complete",ledger([],"USD").complete===true);
 
  check("mixed currency blocked",!ledger(e,"EUR").ok);
+
+ // Currency is an exact three-letter ASCII code, including for empty or unknown ledgers.
+ let currencyCoercions=0;
+ const hostileCurrency={toString(){currencyCoercions++;throw Error("currency coercion")},valueOf(){currencyCoercions++;throw Error("currency coercion")}};
+ for(const code of [undefined,null,0,true,Symbol("USD"),["USD"],new String("USD"),hostileCurrency,"","US","USDD","usd","Usd"," USD","USD ","USD\n","USD\r","USD\u0000","UЅD","１２３"]){
+  check("invalid currency rejected even for empty ledger",ledger([],code).reason==="invalid");
+  check("invalid currency rejected even for unknown cost",ledger([{...e[0],currency:code,cents:null}],code).reason==="invalid");
+ }
+ check("currency validation never coerces objects",currencyCoercions===0);
+ for(const code of ["USD","EUR","JPY","ZZZ"]){
+  const empty=ledger([],code);
+  check("syntactically valid currency accepted for empty ledger",empty.ok&&empty.currency===code&&empty.complete&&empty.knownCents===0);
+  const rows=[{...e[0],currency:code,cents:0},{...e[1],currency:code,cents:null}];
+  const partial=ledger(rows,code);
+  check("valid currency retains unknown cost",partial.ok&&partial.currency===code&&!partial.complete&&partial.knownCents===0&&partial.unknown.join(",")==="2");
+  for(const cost of [0,null]){
+   const mixed=ledger([rows[0],{...rows[1],currency:code==="USD"?"EUR":"USD",cents:cost}],code);
+   check("mixed currency rejected for zero and unknown cost",!mixed.ok&&mixed.reason==="invalid_or_duplicate");
+  }
+ }
+
  for(const key of ["id","category"]){
   for(const value of [1,true,{},["compute"],Symbol("value"),""]){
    check("non-string or empty accounting label refused",ledger([{...e[0],[key]:value}],"USD").reason==="invalid_or_duplicate");
