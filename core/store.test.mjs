@@ -610,6 +610,39 @@ if(process.argv[2]==='race-child'){
    assert.equal(db.prepare('PRAGMA encoding').get().encoding,encoding);
   }finally{db.close()}
  }
+ // Unlike delivery identities, actor IDs have no 128-unit limit. Two
+ // authorized actors sharing that prefix must never replay each other's command.
+ for(const encoding of ['UTF-8','UTF-16le','UTF-16be'])for(const [label,prefix] of [
+  ['ASCII','a'.repeat(128)],['astral','😀'.repeat(64)]
+ ])test('long actor replay distinguishes '+label+' suffix in '+encoding,t=>{
+  const path=fixture(t);seedEncoded(path,encoding);
+  const first={...actor,id:prefix+'A'},second={...actor,id:prefix+'B'},short={...actor,id:prefix};
+  const command=req(),tables=['control_state','operations','outbox','delivery_receipts'];
+  const rows=db=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const s=new ControlStore(path,handlers);
+  let completed;
+  try{
+   assert.equal(s.execute(first,command).revision,1);
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.equal(db.prepare('SELECT actor FROM operations').get().actor,first.id);
+    const pending=rows(db);
+    for(const other of [second,short])assert.deepEqual(s.execute(other,command),{ok:false,reason:'id_conflict'});
+    assert.deepEqual(rows(db),pending);
+    assert.equal(s.execute(first,command).replayed,true);
+    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+    assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+    completed=rows(db);
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.deepEqual(rows(db),completed);
+  for(const other of [second,short])assert.deepEqual(reopened.execute(other,command),{ok:false,reason:'id_conflict'});
+  assert.equal(reopened.execute(first,command).replayed,true);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(rows(db),completed);
+ });
  for(const encoding of ['UTF-8','UTF-16le','UTF-16be']){
   const targets=encoding==='UTF-8'?['state','result','id','tenant','kind','actor','consumer']:['state','result','consumer'];
   for(const target of targets)test('reopen refuses malformed '+encoding+' '+target+' without repair',t=>{
