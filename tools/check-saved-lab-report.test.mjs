@@ -1335,3 +1335,31 @@ test('saved report CLI enforces safe integer timing boundaries in every stage',t
   }
  }
 });
+
+test('saved report CLI rejects wrong-typed timing values but permits nested diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-timing-types-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ for(let i=0;i<7;i++)for(const [key,label] of [['durationMs','duration'],['timeoutMs','timeout']]){
+  for(const value of [null,true,false,'1',[],{},[1],{value:1}]){
+   const r=record(),entry=r.stages[i];
+   entry[key]=value;
+   for(const nested of [false,true]){
+    if(nested){delete entry[key];entry.futureDiagnostic={[key]:value};}
+    const source=JSON.stringify(r)+'\n';writeFileSync(file,source);
+    const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+    assert.ifError(result.error);assert.equal(result.signal,null);
+    assert.equal(result.status,nested?0:1,result.stderr);
+    if(nested){
+     assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+     assert.equal(result.stderr,'');
+    }else{
+     assert.equal(result.stdout,'');
+     assert.ok(result.stderr.includes('invalid stage '+label+': '+entry.name),result.stderr);
+    }
+    assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+   }
+  }
+ }
+});
