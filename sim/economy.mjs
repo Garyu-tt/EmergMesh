@@ -529,6 +529,29 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+ // Own data descriptors need not be enumerable; do not copy evidence with spread.
+ const hiddenRecord=value=>Object.freeze(Object.defineProperties(Object.create(null),
+  Object.fromEntries(Object.entries(value).map(([key,v])=>[key,{value:v}]))));
+ const hiddenInvoice=hiddenRecord(e[0]);
+ const hiddenLedger=ledger([hiddenInvoice,hiddenRecord(e[1])],"USD");
+ check("nonenumerable invoice evidence stays valid",hiddenLedger.ok&&hiddenLedger.complete&&hiddenLedger.knownCents===12000);
+ check("nonenumerable malformed cents refused",ledger([hiddenRecord({...e[0],cents:"10000"})],"USD").reason==="invalid_cost");
+ const hiddenSummary=economics(hiddenRecord(l),20000,4);
+ check("nonenumerable ledger summary stays valid",hiddenSummary.ok&&hiddenSummary.averageCostCents===3000&&hiddenSummary.marginCents===8000);
+ check("nonenumerable malformed summary refused",!economics(hiddenRecord({...l,complete:1}),20000,4).ok);
+ const hiddenCandidate=candidate=>hiddenRecord({...candidate,free:hiddenRecord(candidate.free)});
+ const hiddenPolicy=hiddenRecord(p);
+ for(const running of [false,true]){
+  const hiddenWork=hiddenRecord({...w,minimum:hiddenRecord(w.minimum),running,current:"a"});
+  const chosen=recommendPlacement(hiddenWork,[hiddenCandidate(n),hiddenCandidate(b)],hiddenPolicy);
+  check("nonenumerable placement evidence stays valid",chosen.ok&&chosen.node===(running?"a":"b")&&
+   chosen.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost")&&
+   (running?!Object.hasOwn(chosen,"requiresExecutionAuthorization"):chosen.requiresExecutionAuthorization===true));
+  const refused=recommendPlacement(hiddenWork,[hiddenCandidate({...n,ready:false}),hiddenCandidate({...b,ready:false})],hiddenPolicy);
+  check("nonenumerable false readiness fails closed",!refused.ok&&refused.reason==="no_safe_capacity");
+  const badFloor=hiddenRecord({...w,minimum:hiddenRecord({...w.minimum,ram:"4"}),running,current:"a"});
+  check("nonenumerable malformed floor fails closed",recommendPlacement(badFloor,[hiddenCandidate(n)],hiddenPolicy).reason==="invalid_floor");
+ }
  return tests;
 }
 
