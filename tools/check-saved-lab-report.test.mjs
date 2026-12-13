@@ -1009,3 +1009,19 @@ test('direct report and stage records require a plain or null prototype',()=>{
  }
  assert.equal(calls,0);
 });
+
+test('direct report records use the local realm or a null prototype, independently of the stage array realm',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const foreign=(value,proto)=>runInNewContext('Object.assign(Object.create(proto === null ? null : Object.prototype), value)',{value,proto});
+ assert.throws(()=>checkReport(foreign(record(),1),pin),/expected a version-1/);
+ assert.equal(checkReport(foreign(record(),null),pin).passedStages,7);
+ for(let i=0;i<7;i++){
+  const r=record(),entry=r.stages[i];
+  r.stages[i]=foreign(entry,1);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  r.stages[i]=foreign(entry,null);
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ const r=record();r.stages=runInNewContext('Array.from(entries)',{entries:r.stages});
+ assert.equal(checkReport(r,pin).passedStages,7);
+});
