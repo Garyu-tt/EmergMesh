@@ -1,14 +1,39 @@
 function restorePlan(spec, target, proof){
  const deny=reason=>({ok:false,reason});
- if(!spec||!target||!proof||!Number.isSafeInteger(spec.generation)||spec.generation<1||!spec.workspace||!spec.baseDigest||!Array.isArray(spec.objects)||!spec.objects.length)return deny("invalid_manifest");
+ const identity=x=>typeof x==="string"&&x.trim().length>0;
+ const inventory=x=>{
+  if(!Array.isArray(x))return null;
+  const values=[];
+  for(let i=0;i<x.length;i++){
+   const d=Object.getOwnPropertyDescriptor(x,String(i));
+   if(!d||!Object.hasOwn(d,"value")||!identity(d.value))return null;
+   values.push(d.value);
+  }
+  return values;
+ };
+ if(!spec||!target||!proof||!Number.isSafeInteger(spec.generation)||spec.generation<1||!identity(spec.workspace)||!identity(spec.tenant)||!identity(spec.baseDigest)||!Number.isSafeInteger(spec.ownerEpoch)||spec.ownerEpoch<1||!Array.isArray(spec.objects)||!spec.objects.length)return deny("invalid_manifest");
+ const bases=inventory(target.baseDigests),cached=inventory(target.verifiedObjects);
+ if(!identity(target.tenant)||!bases||!cached)return deny("invalid_target");
  if(spec.tenant!==target.tenant)return deny("tenant_mismatch");
  if(proof.manifestVerified!==true||proof.consistentCheckpoint!==true||proof.generation!==spec.generation)return deny("unverified_checkpoint");
- if(!target.baseDigests.includes(spec.baseDigest))return deny("exact_base_required");
+ if(!bases.includes(spec.baseDigest))return deny("exact_base_required");
  if(proof.keysAvailable!==true||proof.machineStateVerified!==true)return deny("identity_or_keys_unavailable");
  if(proof.ownerEpoch!==spec.ownerEpoch||proof.sourceFenced!==true||proof.destinationGrant!==true)return deny("exclusive_ownership_required");
- const missing=spec.objects.filter(o=>!target.verifiedObjects.includes(o.digest));
- if(missing.some(o=>!o.digest||!Number.isSafeInteger(o.bytes)||o.bytes<0))return deny("invalid_object");
- return {ok:true,missing:missing.map(o=>o.digest),bytes:missing.reduce((n,o)=>n+o.bytes,0),mode:"cold_restore",ramSessionPreserved:false};
+ const seen=new Set(),missing=[];let bytes=0;
+ for(let i=0;i<spec.objects.length;i++){
+  const entry=Object.getOwnPropertyDescriptor(spec.objects,String(i));
+  if(!entry||!Object.hasOwn(entry,"value")||!entry.value||typeof entry.value!=="object")return deny("invalid_object");
+  const digest=Object.getOwnPropertyDescriptor(entry.value,"digest"),size=Object.getOwnPropertyDescriptor(entry.value,"bytes");
+  if(!digest||!size||!Object.hasOwn(digest,"value")||!Object.hasOwn(size,"value"))return deny("invalid_object");
+  const o={digest:digest.value,bytes:size.value};
+  if(typeof o.digest!=="string"||!o.digest.trim()||!Number.isSafeInteger(o.bytes)||o.bytes<0||seen.has(o.digest))return deny("invalid_object");
+  seen.add(o.digest);
+  if(!cached.includes(o.digest)){
+   bytes+=o.bytes;if(!Number.isSafeInteger(bytes))return deny("invalid_object");
+   missing.push(o.digest);
+  }
+ }
+ return {ok:true,missing,bytes,mode:"cold_restore",ramSessionPreserved:false};
 }
 
 function runLayerTests(){
@@ -26,6 +51,57 @@ function runLayerTests(){
  check("stale epoch denied",!restorePlan(s,t,{...p,ownerEpoch:1}).ok);
  check("source fence required",!restorePlan(s,t,{...p,sourceFenced:false}).ok);
  check("destination grant required",!restorePlan(s,t,{...p,destinationGrant:false}).ok);
+ for(const objects of [
+  [{digest:"delta1",bytes:-1}], [{digest:"delta1",bytes:NaN}],
+  [{digest:"delta1",bytes:"100"}], [{digest:17,bytes:1}],
+  [{digest:" ",bytes:1}], [null], Array(1),
+  [{digest:"delta1",bytes:1},{digest:"delta1",bytes:2}],
+  [{digest:"x",bytes:Number.MAX_SAFE_INTEGER},{digest:"y",bytes:1}]
+ ]){
+  const bad=restorePlan({...s,objects},t,p);
+  check("invalid manifest object "+tests.length,!bad.ok&&bad.reason==="invalid_object");
+ }
+ check("valid zero-byte object",restorePlan({...s,objects:[{digest:"empty",bytes:0}]},t,p).bytes===0);
+ check("safe transfer upper bound",restorePlan({...s,objects:[{digest:"large",bytes:Number.MAX_SAFE_INTEGER}]},t,p).bytes===Number.MAX_SAFE_INTEGER);
+ check("cached large object does not count against transfer bound",restorePlan({...s,objects:[{digest:"delta1",bytes:Number.MAX_SAFE_INTEGER},{digest:"x",bytes:1}]},t,p).bytes===1);
+ for(const bad of [null,undefined,"prefix-base-A",{},Array(1),[null],[" "]]){
+  check("invalid base inventory "+tests.length,restorePlan(s,{...t,baseDigests:bad},p).reason==="invalid_target");
+  check("invalid cached inventory "+tests.length,restorePlan(s,{...t,verifiedObjects:bad},p).reason==="invalid_target");
+ }
+ for(const bad of [undefined,null,"",0,-1,1.5,NaN,Number.MAX_SAFE_INTEGER+1])
+  check("invalid owner epoch "+tests.length,restorePlan({...s,ownerEpoch:bad},t,{...p,ownerEpoch:bad}).reason==="invalid_manifest");
+ check("missing tenant cannot match",restorePlan({...s,tenant:undefined},{...t,tenant:undefined},p).reason==="invalid_manifest");
+ check("valid empty cache",restorePlan(s,{...t,verifiedObjects:[]},p).bytes===125);
+ check("base substring does not match",restorePlan(s,{...t,baseDigests:["prefix-base-A"]},p).reason==="exact_base_required");
+ const spoof=["prefix-base-A"];spoof.includes=()=>true;
+ check("caller includes override cannot claim base",restorePlan(s,{...t,baseDigests:spoof},p).reason==="exact_base_required");
+ const cachedSpoof=["delta1"];cachedSpoof.includes=()=>true;
+ check("caller includes override cannot claim cached objects",restorePlan(s,{...t,verifiedObjects:cachedSpoof},p).bytes===25);
+ const getter=[];Object.defineProperty(getter,"0",{get(){throw Error("unexpected getter")}});
+ check("inventory accessor rejected",restorePlan(s,{...t,baseDigests:getter},p).reason==="invalid_target");
+ let getterCalls=0;
+ const poison=()=>{getterCalls++;return "delta1"};
+ const indexGetter=[];Object.defineProperty(indexGetter,"0",{get:poison});
+ const digestGetter={bytes:1};Object.defineProperty(digestGetter,"digest",{get:poison});
+ const bytesGetter={digest:"delta1"};Object.defineProperty(bytesGetter,"bytes",{get:poison});
+ const inherited=Object.create({digest:"delta1",bytes:1});
+ for(const objects of [indexGetter,[digestGetter],[bytesGetter],[inherited]]){
+  check("non-data manifest entry "+tests.length,restorePlan({...s,objects},t,p).reason==="invalid_object");
+ }
+ check("manifest getters not invoked",getterCalls===0);
+ const overridden=[{digest:"uncached",bytes:7}];
+ overridden[Symbol.iterator]=function*(){yield {digest:"delta1",bytes:0}};
+ check("manifest iterator cannot hide missing object",restorePlan({...s,objects:overridden},t,p).bytes===7);
+ // Every cache subset must yield exactly the remaining manifest objects, in order.
+ const before=JSON.stringify([s,t,p]);
+ for(let mask=0;mask<8;mask++){
+  const cached=s.objects.filter((_,i)=>mask&(1<<i)).map(o=>o.digest);
+  const remaining=s.objects.filter((_,i)=>!(mask&(1<<i)));
+  const result=restorePlan(s,{...t,verifiedObjects:cached.reverse()},p);
+  check("cache subset "+mask,result.ok&&JSON.stringify(result.missing)===JSON.stringify(remaining.map(o=>o.digest))&&result.bytes===remaining.reduce((n,o)=>n+o.bytes,0)&&result.mode==="cold_restore"&&result.ramSessionPreserved===false);
+ }
+ check("restore planning leaves inputs unchanged",JSON.stringify([s,t,p])===before);
+ check("safe split transfer limit",restorePlan({...s,objects:[{digest:"x",bytes:Number.MAX_SAFE_INTEGER-1},{digest:"y",bytes:1}]},t,p).bytes===Number.MAX_SAFE_INTEGER);
  return tests;
 }
 
