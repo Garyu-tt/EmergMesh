@@ -204,3 +204,45 @@ syncBuiltinESMExports();
   assert.deepEqual(readdirSync(temp),mode==='outside'?[]:[mode==='same-prefix'?'emergmesh-reopen-timing-foreign':'foreign']);
  }
 });
+
+test('reopen timing reports both path resolution and fixture cleanup failures',t=>{
+ for(const dual of [false,true]){
+  const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-dual-failure-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const preload=join(root,'dual-fault.mjs');
+  writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const resolve=fs.realpathSync,remove=fs.rmSync;
+const owned=path=>basename(String(path)).startsWith('emergmesh-reopen-timing-');
+fs.realpathSync=Object.assign(function(path,...args){
+ const value=resolve(path,...args);
+ if(owned(path))throw Error('synthetic primary resolution failure');
+ return value;
+},resolve);
+fs.rmSync=function(path,...args){
+ const result=remove(path,...args);
+ if(owned(path)&&${dual})throw Error('synthetic post-removal cleanup failure');
+ return result;
+};
+syncBuiltinESMExports();
+`);
+  const env={...process.env,TMPDIR:root,TMP:root,TEMP:root};
+  delete env.NODE_TEST_CONTEXT;
+  const script=fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url));
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,script],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.notEqual(result.status,0);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/synthetic primary resolution failure/);
+  if(dual){
+   assert.match(result.stderr,/AggregateError: timing fixture and cleanup failed/);
+   assert.match(result.stderr,/synthetic post-removal cleanup failure/);
+  }else assert.doesNotMatch(result.stderr,/AggregateError|post-removal cleanup failure/);
+  assert.deepEqual(readdirSync(root),['dual-fault.mjs']);
+ }
+});
