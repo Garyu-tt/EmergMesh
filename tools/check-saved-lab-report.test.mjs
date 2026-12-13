@@ -1468,14 +1468,16 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
  const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
  writeFileSync(file,report);writeFileSync(side,status);
  const invoke=(inject,...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EMERGMESH_TEST_CLOSE_FAILURE:inject?'1':'0'}});
- const expected=paths=>paths.flatMap(path=>[['stat',path],['open',path],['fstat',path],['stat',path],['fstat',path],['close',path]]);
+ const expected=paths=>paths.flatMap(path=>[['stat',path],['open',path],['fstat',path],['read',path,path===file?report.length:status.length],['eof',path],['stat',path],['fstat',path],['close',path]]);
  for(const target of [file,side]){
   writeFileSync(preload,[
-   "const fs=require('node:fs'),stat=fs.lstatSync,fstat=fs.fstatSync,open=fs.openSync,close=fs.closeSync;const descriptors=new Map();",
+   "const fs=require('node:fs'),stat=fs.lstatSync,fstat=fs.fstatSync,open=fs.openSync,read=fs.readSync,close=fs.closeSync;const descriptors=new Map();",
    "const target="+JSON.stringify(target)+",paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const events=[];const inject=process.env.EMERGMESH_TEST_CLOSE_FAILURE==='1';",
    "fs.lstatSync=(path,...args)=>{if(paths.includes(path))events.push(['stat',path]);return stat(path,...args);};",
    "fs.openSync=(path,...args)=>{if(paths.includes(path))events.push(['open',path]);const fd=open(path,...args);if(paths.includes(path))descriptors.set(fd,path);return fd;};",
    "fs.fstatSync=(fd,...args)=>{const path=descriptors.get(fd);if(path!==undefined)events.push(['fstat',path]);return fstat(fd,...args);};",
+   // Coalesce adjacent successful reads so short reads do not make the trace platform-dependent.
+   "fs.readSync=(fd,...args)=>{const path=descriptors.get(fd);const count=read(fd,...args);if(path!==undefined){const last=events.at(-1);if(count===0)events.push(['eof',path]);else if(last?.[0]==='read'&&last[1]===path)last[2]+=count;else events.push(['read',path,count]);}return count;};",
    "fs.closeSync=(fd)=>{const result=close(fd);const path=descriptors.get(fd);if(path!==undefined){descriptors.delete(fd);events.push(['close',path]);if(inject&&path===target)throw Error('synthetic evidence close failure');}return result;};",
    "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(events)));",
    "require('node:module').syncBuiltinESMExports();",
@@ -1484,6 +1486,7 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   const control=invoke(false,'--require',preload);assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
   assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
   assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected([file,side]));
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
   rmSync(trace,{force:true});
   const refused=invoke(true,'--require',preload);
   assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
