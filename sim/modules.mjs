@@ -9,12 +9,15 @@ function planInstall(s,m,policy,e){
  if(!validManifest(m)||!policy||!e)return deny("invalid");
  if(e.signatureVerified!==true||e.digestVerified!==true||e.metadataFresh!==true||e.publisherApproved!==true||e.artifactDigest!==m.digest)return deny("untrusted_artifact");
  if(!policy.apiVersions?.includes(m.api)||!m.permissions.every(x=>policy.allowedPermissions?.includes(x)))return deny("incompatible_or_permission");
+ if(s.modules.some(x=>x.id===m.id&&x.version===m.version&&x.digest!==m.digest))return deny("release_digest_conflict");
+ const sameSet=(a,b)=>a.every(x=>b.includes(x))&&b.every(x=>a.includes(x));
+ if(s.modules.some(x=>x.id===m.id&&x.version===m.version&&(x.api!==m.api||!sameSet(x.provides,m.provides)||!sameSet(x.requires,m.requires)||!sameSet(x.permissions,m.permissions))))return deny("release_manifest_conflict");
  if(s.modules.some(x=>x.id===m.id&&x.state==="staged"))return deny("pending");
  const prior=s.modules.filter(x=>x.id===m.id&&x.state==="active");
  if(prior.length&&m.version<=prior[0].version)return deny("version_not_forward");
  const providers=new Set(s.modules.filter(x=>x.state==="active"&&x.id!==m.id).flatMap(x=>x.provides));
  if(!m.requires.every(x=>providers.has(x)))return deny("missing_dependency");
- if(prior.length&&(!e.backupVerified||!e.rollbackVerified))return deny("recovery_gate");
+ if(prior.length&&(e.backupVerified!==true||e.rollbackVerified!==true))return deny("recovery_gate");
  const replacedCapabilities=prior.flatMap(x=>x.provides).filter(x=>!m.provides.includes(x)&&!providers.has(x));
  if(s.modules.some(x=>x.id!==m.id&&x.state==="active"&&x.requires.some(c=>replacedCapabilities.includes(c))))return deny("dependent_capability");
  return {ok:true};
@@ -46,6 +49,7 @@ function rollback(s,id,e){
 function remove(s,id,e){
  const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m||e?.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
  const rest=s.modules.filter(x=>x.id!==id&&x.state==="active"),caps=new Set(rest.flatMap(x=>x.provides));if(rest.some(x=>x.requires.some(c=>!caps.has(c))))return false;
+ for(const prior of s.modules)if(prior.id===id&&(prior.state==="previous"||prior.state==="staged"))prior.state="retired";
  m.state="retired";s.journal.push({event:"retired",id,version:m.version});return true;
 }
 
@@ -69,14 +73,48 @@ function runModuleTests(){
  check("removal blocked by dependency",!remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("update cannot drop needed capability",!stage(s,{...m,version:2,provides:["other"]},p,e).ok);
  check("update requires rollback proof",!stage(s,{...m,version:2},p,{...e,rollbackVerified:false}).ok);
+ const recoveryBefore=JSON.stringify(s);
+ for(const field of ["backupVerified","rollbackVerified"])for(const value of [undefined,null,false,0,1,"true","false",[],{}]){
+  const rejected=stage(s,{...m,version:2},p,{...e,[field]:value});
+  check("strict recovery proof "+field+" "+String(value),!rejected.ok&&rejected.reason==="recovery_gate"&&JSON.stringify(s)===recoveryBefore);
+ }
  check("upgrade staged",stage(s,{...m,version:2},p,e).ok);
  check("in-flight operation blocks activation",!activate(s,"compute",2,{...a,activeOperationsSafe:false}));
  check("verified upgrade",activate(s,"compute",2,a));
  check("unverified restore blocks rollback",!rollback(s,"compute",{approved:true,previousArtifactVerified:true,stateRestored:false,activeOperationsSafe:true,policyRechecked:true}));
  check("verified rollback",rollback(s,"compute",{approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true}));
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
+ const alternate="sha256:"+"b".repeat(64),before=JSON.stringify(s);
+ check("failed release cannot be rebound to another digest",stage(s,{...m,version:2,digest:alternate},p,{...e,artifactDigest:alternate}).reason==="release_digest_conflict"&&JSON.stringify(s)===before);
+ const widerPolicy={apiVersions:[1,2],allowedPermissions:["vm.start","vm.stop"]};
+ for(const [field,value] of [["api",2],["provides",["workspace.start","workspace.stop"]],["requires",["client.connect"]],["permissions",["vm.start","vm.stop"]]]){
+  check("same digest cannot change release "+field,stage(s,{...m,version:2,[field]:value},widerPolicy,e).reason==="release_manifest_conflict"&&JSON.stringify(s)===before);
+ }
+ check("same verified digest may be restaged",stage(s,{...m,version:2},p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+ const fresh=createRegistry(),rollbackProof={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true},exitProof={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ check("first installation",stage(fresh,m,p,e).ok&&activate(fresh,m.id,1,a));
+ check("first upgrade",stage(fresh,{...m,version:2},p,e).ok&&activate(fresh,m.id,2,a));
+ check("verified removal",remove(fresh,m.id,exitProof));
+ check("fresh installation",stage(fresh,{...m,version:3},p,e).ok&&activate(fresh,m.id,3,a));
+ const snapshot=JSON.stringify(fresh);
+ check("rollback cannot cross verified removal",!rollback(fresh,m.id,rollbackProof)&&JSON.stringify(fresh)===snapshot);
+ check("new upgrade",stage(fresh,{...m,version:4},p,e).ok&&activate(fresh,m.id,4,a));
+ check("rollback within new lifecycle",rollback(fresh,m.id,rollbackProof)&&fresh.modules.find(x=>x.state==="active").version===3);
+
+ const pending=createRegistry();
+ check("install before pending upgrade",stage(pending,m,p,e).ok&&activate(pending,m.id,1,a));
+ check("stage pending upgrade",stage(pending,{...m,version:2},p,e).ok);
+ const unrelated={...m,id:"unrelated",provides:["other"]};
+ check("unrelated stage",stage(pending,unrelated,p,e).ok);
+ const pendingBefore=JSON.stringify(pending);
+ check("denied removal preserves pending stage",!remove(pending,m.id,{...exitProof,approved:false})&&JSON.stringify(pending)===pendingBefore);
+ check("verified removal retires pending upgrade",remove(pending,m.id,exitProof)&&pending.modules.filter(x=>x.id===m.id).every(x=>x.state==="retired"));
+ const removedBefore=JSON.stringify(pending);
+ check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
+ check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
+ check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
  return tests;
 }
 
