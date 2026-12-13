@@ -90,7 +90,9 @@ function recommendPlacement(work,candidates,policy){
    if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
   }
  }
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ // Session preservation is optional, but requires explicit own data evidence.
+ const running=Object.getOwnPropertyDescriptor(work,"running"),current=Object.getOwnPropertyDescriptor(work,"current");
+ if(running&&Object.hasOwn(running,"value")&&running.value===true&&current&&Object.hasOwn(current,"value")&&typeof current.value==="string"&&eligible.some(n=>n.id===current.value))return {ok:true,node:current.value,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
@@ -381,6 +383,23 @@ function runEconomyTests(){
   }
  }
  check("frozen resource records accepted",recommendPlacement({...w,minimum:Object.freeze({...w.minimum})},[{...b,free:Object.freeze({...b.free})}],p).node==="b");
+
+ // Untrusted session fields must not bypass the ordinary authorized placement path.
+ for(const field of ["running","current"]){
+  for(const kind of ["missing","inherited","getter","throwing","wrong_type"]){
+   let calls=0;
+   const work={...w,running:true,current:"a"},value=work[field];
+   delete work[field];
+   if(kind==="inherited")Object.setPrototypeOf(work,{[field]:value});
+   if(kind==="getter"||kind==="throwing")Object.defineProperty(work,field,{get(){calls++;if(kind==="throwing")throw Error("session getter invoked");return value;}});
+   if(kind==="wrong_type")work[field]=field==="running"?1:new String("a");
+   const result=recommendPlacement(work,[n,b],p);
+   check("malformed session uses authorized placement "+field+"/"+kind,result.node==="b"&&result.reason==="lowest_known_marginal_cost"&&result.requiresExecutionAuthorization===true);
+   check("session accessor not invoked "+field+"/"+kind,calls===0);
+  }
+ }
+ check("frozen own session preserved",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
+ check("unknown session identity uses authorized placement",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
  return tests;
 }
 
