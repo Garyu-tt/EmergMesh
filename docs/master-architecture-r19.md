@@ -68,13 +68,15 @@ Refs #949, #950 and #947. These refine the P0 client surface without replacing t
 | Responsibility | Owner / boundary | Acceptance evidence |
 | --- | --- | --- |
 | Enrollment and workspace assignment | Identity/security and broker; token exchange, scoped grants, revocation and per-operation enforcement | Deny stale, revoked, unauthorized and cross-tenant requests; no manual IP/PIN or hypervisor credentials in normal flow |
-| Start/resume, restart, graceful shutdown | Workspace lifecycle through the scoped API; idempotent operation receipts | Explicit confirmation of disruptive actions; disconnect only ends a connection, never powers off the VM |
+| Control Center assignments and feature grants | Identity/security policy via Control Center; users, groups, devices and workspaces; individual operation, feature, language, voice-profile and provider grants | Server-side default deny, revocation and audit; denied or locked operations cannot be enabled by either client |
+| Start/resume, restart, graceful shutdown | Workspace lifecycle through the scoped API; idempotent operation receipts | Explicit confirmation of disruptive actions; disconnect only ends a connection, never powers off the VM; separate confirmed guest logoff is not shutdown |
 | Shared settings and policy locks | Media/profile domain and security policy; revisioned shared profile, device-specific endpoints remain local | Two authorized surfaces converge, stale revisions conflict, locks remain enforced server-side |
-| RDP-style connection bar and cursor | External Windows Client; presentation only, no new frame-generation requirement | Pin/autohide, keyboard access, 100/125/150% DPI; bar clicks not forwarded, no stuck keys or cursor duplication |
+| RDP-style connection bar and cursor | External Windows Client; presentation only, no new frame-generation requirement | Pin/autohide, keyboard access, 100/125/150% DPI, fullscreen/windowed transitions and reconnect; bar clicks not forwarded, no stuck keys or cursor duplication; suppress remote cursor only after verified host capability, synchronize shape/hotspot and preserve local OS acceleration |
+| Audio and microphone controls | Shared authorized media profile; local device selection and capability-aware UI | Show only available controls/modes; verify actual audio, microphone and translation, with unsupported modes explicitly unavailable |
 | Guest Companion and sign-in | Signed Windows tray client; supported Windows identity/Credential Provider only if necessary | Independent recovery sign-in retained; no OS authentication bypass, signed build and controlled canary |
 | macOS follow-up | Existing client contract with native platform adapters | #947 remains a separate hardware acceptance track, not a prerequisite for the Windows P0 |
 
-Record the actual client build, environment, operator, server-side authorization outcome, session lifecycle and observed audio/mic behavior. Distinguish simulated policy/profile tests from real media, UI and network acceptance. Preserve a working rollback route. None of these rows is marked PASS by this ADR.
+Record the actual client build, environment, operator, server-side authorization outcome, session lifecycle and observed audio/mic behavior. Distinguish simulated policy/profile tests from real media, UI and network acceptance. Preserve a working rollback route. None of these rows is marked PASS by this ADR. Start with offline shared policy/profile and shell fixtures, then broker integration and a signed canary; real acceptance must include both surfaces and the supported recovery path.
 
 ## 6. Release scope and sequencing
 
