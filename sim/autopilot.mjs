@@ -73,6 +73,19 @@ function runAutopilotTests(){
  check("retry budget escalates",s.incidents[0].state==="escalated"&&!propose(s,id,{...p,id:"p3"}));
  const i2=ingest(s,{...e,id:"e3",target:"vm3"});propose(s,i2,{...p,id:"p4",target:"vm3"});admit(s,"p4",{...env,target:"vm3"});check("unknown outcome requires reconciliation",outcome(s,"p4",{now:25,known:false})&&s.incidents.find(x=>x.id===i2).state==="reconcile");
  const i3=ingest(s,{...e,id:"e4",target:"vm4"});propose(s,i3,{...p,id:"p5",target:"vm4"});admit(s,"p5",{...env,target:"vm4"});check("verified success closes incident",outcome(s,"p5",{now:26,known:true,authoritative:true,epoch:1,healthy:true,symptomCleared:true})&&s.incidents.find(x=>x.id===i3).state==="resolved");
+ // A distinct incident on the same tenant/target must not dispatch around an unresolved repair.
+ for(const phase of ["executing","unknown","rollback_required","rolled_back"]){
+  const q=createIncidentState(),first=ingest(q,e),second=ingest(q,{...e,id:"second",kind:"network"});
+  check("interlock setup "+phase,propose(q,first,p)&&admit(q,p.id,env).ok&&propose(q,second,{...p,id:"other"}));
+  if(phase==="unknown")check("unknown repair "+phase,outcome(q,p.id,{now:21,known:false}));
+  if(phase==="rollback_required"||phase==="rolled_back")check("failed repair "+phase,outcome(q,p.id,{now:21,known:true,authoritative:true,epoch:1,healthy:false,symptomCleared:false}));
+  if(phase==="rolled_back")check("restored repair",rollbackResult(q,p.id,{now:22,authoritative:true,epoch:1,restored:true}));
+  const before=JSON.stringify(q),decision=admit(q,"other",env);
+  check("same target interlock "+phase,phase==="rolled_back"?decision.ok:!decision.ok&&decision.reason==="target_busy"&&JSON.stringify(q)===before);
+  const foreign=ingest(q,{...e,id:"foreign",tenant:"t2"}),different=ingest(q,{...e,id:"different",target:"vm2"});
+  check("other tenant independent "+phase,propose(q,foreign,{...p,id:"foreign-plan",tenant:"t2"})&&admit(q,"foreign-plan",{...env,tenant:"t2"}).ok);
+  check("other target independent "+phase,propose(q,different,{...p,id:"different-plan",target:"vm2"})&&admit(q,"different-plan",{...env,target:"vm2"}).ok);
+ }
  return tests;
 }
 
