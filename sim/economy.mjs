@@ -210,6 +210,24 @@ function runEconomyTests(){
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
  check("zero desks no division",economics(l,20000,0).averageCostCents===null);
+ // All monetary and count fields use safe integer evidence without coercion.
+ let moneyCoercions=0;
+ const hostileMoney={valueOf(){moneyCoercions++;throw Error("money coercion")},toString(){moneyCoercions++;throw Error("money coercion")}};
+ for(const value of [undefined,false,true,"0",-1,0.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,0n,Symbol("cents"),[],new Number(0),hostileMoney]){
+  check("invalid invoice cents refused",ledger([{...e[0],cents:value}],"USD").reason==="invalid_cost");
+  for(const complete of [false,true]){
+   check("invalid summary cents refused",economics({...l,complete,knownCents:value},20000,4).ok===false);
+   check("invalid revenue refused",economics({...l,complete},value,4).ok===false);
+   check("invalid desk count refused",economics({...l,complete},20000,value).ok===false);
+  }
+ }
+ check("money/count validation does not coerce",moneyCoercions===0);
+ check("null invoice remains unknown",ledger([{...e[0],cents:null}],"USD").complete===false);
+ check("null summary cents refused",economics({...l,knownCents:null},20000,4).ok===false);
+ const unknownRevenue=economics(l,null,4);
+ check("null revenue hides margin but not average",unknownRevenue.ok&&unknownRevenue.marginCents===null&&unknownRevenue.marginPct===null&&unknownRevenue.averageCostCents===3000);
+ check("null desk count refused",economics(l,20000,null).ok===false);
+
  // Compare integer-cent results against exact BigInt arithmetic, including near multiples.
  const maxCents=Number.MAX_SAFE_INTEGER;
  for(const desks of [1,2,3,7,31,1024,65537,2**32,2**52,maxCents]){
