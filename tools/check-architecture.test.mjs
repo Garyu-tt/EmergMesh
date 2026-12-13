@@ -119,3 +119,17 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks literal module resolution without treating ordinary modules as forbidden',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const method of ['require.resolve','require . resolve','import.meta.resolve','import . meta . resolve']){
+  for(const spec of ['../sim/model.mjs','../%73im/model.mjs','./helper.test.mjs','../../outside.mjs']){
+   f.source('core/store.mjs',`const resolved=${method}('${spec}');`);
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  for(const spec of ['./helper.mjs','node:path']){
+   f.source('core/store.mjs',`const resolved=${method}('${spec}');`);
+   const result=f.run();assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
