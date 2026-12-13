@@ -32,9 +32,15 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
  for(const [index,[name,args]] of stages.entries()){
   log('Checking '+name);
   const started=now();
+  if(!Number.isFinite(started)||started<0){error('FAILED: '+name+' (invalid monotonic clock)');return 1}
   const result=runStage([...args],results[index].timeoutMs);
-  // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
-  results[index].durationMs=Math.max(0,Math.round(now()-started));
+  // A malformed clock is an evidence failure, not a gate result. Do not emit a v1 report.
+  const ended=now();
+  const duration=Number.isFinite(ended)&&ended>=started?Math.round(ended-started):NaN;
+  if(!Number.isSafeInteger(duration)){
+   error('FAILED: '+name+' (invalid monotonic clock)');return 1;
+  }
+  results[index].durationMs=duration;
   if(result.error||result.signal||result.status!==0){
    results[index].status='fail';
    results[index].failureKind=result.error?.code==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
