@@ -2,7 +2,7 @@ import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,mkdirSync,lstatSync,readdirSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
+import {existsSync,mkdtempSync,mkdirSync,lstatSync,readdirSync,readFileSync,readlinkSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -1198,5 +1198,45 @@ test('CLI refuses already oversized regular evidence before opening it',t=>{
   const retry=invoke();assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
   assert.equal(readFileSync(trace,'utf8'),'open\n');
+ }
+});
+
+
+test('POSIX CLI refuses existing valid and dangling evidence symlinks before open',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-existing-evidence-links-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'open.trace');
+ const referent=join(dir,'referent'),missing=join(dir,'missing');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ for(const [target,limit] of [[file,16384],[side,32]]){
+  writeFileSync(file,report);writeFileSync(side,status);writeFileSync(trace,'');
+  const good=target===file?report:status;
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync;const target="+JSON.stringify(target)+",trace="+JSON.stringify(trace)+";",
+   "fs.openSync=(path,...args)=>{if(path===target)fs.appendFileSync(trace,'open\\n');return open(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:15000});
+  const success=()=>{
+   writeFileSync(trace,'');
+   const result=invoke();assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,0,result.stderr);
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(trace,'utf8'),'open\n');
+  };
+  success();writeFileSync(referent,good);rmSync(target);
+  for(const linkTo of [referent,missing]){
+   symlinkSync(linkTo,target);writeFileSync(trace,'');
+   const refused=invoke();assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+   assert.equal(refused.stdout,'');
+   assert.equal(refused.stderr,'Saved lab report not accepted: expected a regular evidence file within '+limit+' bytes\n');
+   assert.equal(readFileSync(trace,'utf8'),'');
+   assert.equal(lstatSync(target).isSymbolicLink(),true);
+   assert.equal(readlinkSync(target),linkTo);
+   assert.deepEqual(readFileSync(referent),good);
+   assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
+   assert.throws(()=>lstatSync(missing),{code:'ENOENT'});
+   rmSync(target);
+  }
+  writeFileSync(target,good);success();
  }
 });
