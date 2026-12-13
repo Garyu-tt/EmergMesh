@@ -59,6 +59,16 @@ function runSipTests(){
  check("pending change blocks concurrent update",!reconcile(s,"a1",{...r,id:"c2",now:16},auth).ok);
  check("offboard blocks future changes",revoke(s,"a1",auth)&&!reconcile(s,"a1",{...r,now:16},auth).ok);
  check("revoked observation rejected",!observe(s,{...o,time:17}));
+ // Health classifies registration before audio; microphone failure precedes media failure.
+ const statuses=["registered","auth_failed","unreachable","unregistered","unknown"];
+ const audio=["healthy","failed","unknown"],mic=["ready","failed","unknown"];
+ const expected=[["healthy","microphone_failed","registered_unverified"],["media_failed","microphone_failed","media_failed"],["registered_unverified","microphone_failed","registered_unverified"]];
+ for(const registration of statuses)for(const [i,media] of audio.entries())for(const [j,microphone] of mic.entries())for(const call of ["idle","active","unknown"]){
+  const isolated=createSip();
+  const sample={...o,registration,media,microphone,call};
+  const want=registration==="registered"?expected[i][j]:registration;
+  check(`health matrix ${registration}/${media}/${microphone}/${call}`,addAccount(isolated,a,auth)&&observe(isolated,sample)&&health(isolated,a.id,sample.time)===want);
+ }
  return tests
 }
 
