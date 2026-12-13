@@ -145,3 +145,21 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight refuses unavailable Git scratch directories without suppressing other checks on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-missing-scratch-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const missing=join(root,'missing'),file=join(root,'file'),scratch=join(root,'scratch');
+ writeFileSync(file,'sentinel');mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const control=report(run([],{...process.env,TMPDIR:scratch}),0);
+ for(const [path,code] of [[missing,'ENOENT'],[file,'ENOTDIR']]){
+  const checks=report(run([],{...process.env,TMPDIR:path}),1);
+  assert.deepEqual(checks.git,{ok:false,version:control.git.version,reason:'sha256-probe-'+code});
+  for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+  assert.deepEqual(readdirSync(root).sort(),['file','scratch']);
+  assert.equal(existsSync(missing),false);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ assert.deepEqual(report(run([],{...process.env,TMPDIR:scratch}),0),control);
+});
