@@ -48,12 +48,15 @@ function recommendPlacement(work,candidates,policy){
   const slot=Object.getOwnPropertyDescriptor(candidates,String(i));
   if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_candidate_identity"};
   const n=slot.value;
-  if(!n||typeof n.id!=="string"||!n.id||ids.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
-  ids.add(n.id);inventory.push(n);
+  if(!n)return {ok:false,reason:"invalid_candidate_identity"};
+  const identity=Object.getOwnPropertyDescriptor(n,"id");
+  if(!identity||!Object.hasOwn(identity,"value")||typeof identity.value!=="string"||!identity.value||ids.has(identity.value))return {ok:false,reason:"invalid_candidate_identity"};
+  const id=identity.value;
+  ids.add(id);inventory.push({id,n});
  }
- const eligible=inventory.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
+ const known=eligible.filter(({n})=>money(n.marginalCents)).sort((a,b)=>a.n.marginalCents-b.n.marginalCents||a.n.latencyMs-b.n.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -164,6 +167,26 @@ function runEconomyTests(){
  check("selection uses actual inventory slots",recommendPlacement(w,overriddenInventory,p).node==="b");
  check("inventory hooks not invoked",inventoryHooks===0);
  check("frozen candidate inventory works",recommendPlacement(w,Object.freeze([n,b]),p).node==="b");
+
+ // A candidate ID is own immutable-at-admission evidence, not a getter.
+ let idReads=0;
+ const inheritedId=Object.assign(Object.create({id:"b"}),b);
+ delete inheritedId.id;
+ const accessorId={...b};
+ Object.defineProperty(accessorId,"id",{get(){idReads++;return "b";}});
+ const throwingId={...b};
+ Object.defineProperty(throwingId,"id",{get(){throw Error("candidate ID getter invoked");}});
+ for(const bad of [inheritedId,accessorId,throwingId]){
+  for(const work of [w,{...w,running:true,current:"b"}]){
+   check("non-own-data candidate identity refused",recommendPlacement(work,[n,bad],p).reason==="invalid_candidate_identity");
+  }
+ }
+ check("candidate ID getter never invoked",idReads===0);
+ const ownId=Object.assign(Object.create({id:"a"}),b);
+ check("own ID overrides inherited ID",recommendPlacement(w,[n,ownId],p).node==="b");
+ const changingId={...b};
+ Object.defineProperty(changingId,"ready",{get(){changingId.id="a";return true;}});
+ check("selection returns admitted ID snapshot",recommendPlacement(w,[n,changingId],p).node==="b");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
