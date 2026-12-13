@@ -1474,8 +1474,8 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
    writeFileSync(preload,[
     "const fs=require('node:fs'),stat=fs.lstatSync,fstat=fs.fstatSync,open=fs.openSync,read=fs.readSync,close=fs.closeSync;const descriptors=new Map(),stats=new Map(),fstats=new Map();",
     "const target="+JSON.stringify(target)+",paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const events=[];const mode=process.env.EMERGMESH_TEST_CLOSE_FAILURE,inject=mode!=='0',short=process.env.EMERGMESH_TEST_SHORT_READ==='1';let targetRead=false;",
-    "fs.lstatSync=(path,...args)=>{if(paths.includes(path)){events.push(['stat',path]);const count=(stats.get(path)||0)+1;stats.set(path,count);if(path===target&&mode==='final-lstat'&&count===2)throw Error('synthetic evidence '+mode+' failure');}return stat(path,...args);};",
-    "fs.openSync=(path,...args)=>{if(paths.includes(path))events.push(['open',path]);const fd=open(path,...args);if(paths.includes(path))descriptors.set(fd,path);return fd;};",
+    "fs.lstatSync=(path,...args)=>{if(paths.includes(path)){events.push(['stat',path]);const count=(stats.get(path)||0)+1;stats.set(path,count);if(path===target&&((mode==='initial-lstat'&&count===1)||(mode==='final-lstat'&&count===2)))throw Error('synthetic evidence '+mode+' failure');}return stat(path,...args);};",
+    "fs.openSync=(path,...args)=>{if(paths.includes(path))events.push(['open',path]);if(path===target&&mode==='open')throw Error('synthetic evidence open failure');const fd=open(path,...args);if(paths.includes(path))descriptors.set(fd,path);return fd;};",
     "fs.fstatSync=(fd,...args)=>{const path=descriptors.get(fd);if(path!==undefined){events.push(['fstat',path]);const count=(fstats.get(path)||0)+1;fstats.set(path,count);if(path===target&&((mode==='initial-fstat'&&count===1)||(mode==='final-fstat'&&count===2)))throw Error('synthetic evidence '+mode+' failure');}return fstat(fd,...args);};",
     // Coalesce ordinary reads, but explicitly observe every forced one-byte read.
     "fs.readSync=(fd,...args)=>{const path=descriptors.get(fd);if(mode==='read'&&path===target){if(targetRead){events.push(['read-error',path]);throw Error('synthetic evidence read failure');}args[2]=Math.min(args[2],1);targetRead=true;}if(short&&path!==undefined)args[2]=Math.min(args[2],1);const count=mode==='eof'&&path===target?0:read(fd,...args);if(path!==undefined){const last=events.at(-1);if(count===0)events.push(['eof',path]);else if(!short&&last?.[0]==='read'&&last[1]===path)last[2]+=count;else events.push(['read',path,count]);}return count;};",
@@ -1515,6 +1515,15 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
     const full=expected([target]);
     const prefix=phase==='initial-fstat'?full.slice(0,3):phase==='final-lstat'?full.slice(0,-2):full.slice(0,-1);
     assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...expected(target===file?[]:[file]),...prefix,['close',target]]);
+    assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+    rmSync(trace,{force:true});
+   }
+   for(const phase of ['initial-lstat','open']){
+    const beforeOpen=invoke(phase,'--require',preload);
+    assert.ifError(beforeOpen.error);assert.equal(beforeOpen.signal,null);assert.equal(beforeOpen.status,1,beforeOpen.stderr);
+    assert.equal(beforeOpen.stdout,'');assert.equal(beforeOpen.stderr.trimEnd(),'Saved lab report not accepted: synthetic evidence '+phase+' failure');
+    const prefix=phase==='initial-lstat'?[['stat',target]]:[['stat',target],['open',target]];
+    assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...expected(target===file?[]:[file]),...prefix]);
     assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
     rmSync(trace,{force:true});
    }
