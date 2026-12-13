@@ -222,3 +222,22 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+
+test('mutated stage arguments cannot alter the next offline acceptance run',()=>{
+ const baseline=[];
+ assert.equal(runAcceptance({runStage:(args,timeout)=>{baseline.push({args:[...args],timeout});return {status:0}},log:()=>{}}),0);
+ assert.equal(baseline.length,7);
+ for(let failedAt=0;failedAt<baseline.length;failedAt++){
+  let index=0;
+  assert.equal(runAcceptance({runStage:(args,timeout)=>{
+   assert.deepEqual({args,timeout},baseline[index]);
+   args.splice(0,args.length,'synthetic-mutation');
+   return {status:index++===failedAt?17:0};
+  },log:()=>{},error:()=>{}}),17);
+  assert.equal(index,failedAt+1);
+  const retry=[];
+  assert.equal(runAcceptance({runStage:(args,timeout)=>{retry.push({args:[...args],timeout});return {status:0}},log:()=>{}}),0);
+  assert.deepEqual(retry,baseline);
+ }
+});
