@@ -1414,7 +1414,7 @@ test('shared saved-report API refuses invalid trusted pins before evidence acces
 });
 
 
-test('invalid trusted pins never stat or open either existing evidence path',t=>{
+test('invalid trusted pins and reports never access subsequent saved evidence',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-shared-pin-trace-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
@@ -1436,6 +1436,26 @@ test('invalid trusted pins never stat or open either existing evidence path',t=>
   assert.throws(()=>observe(()=>checkSavedReport(file,side,invalid)),{message:'invalid trusted Node version'});
   assert.deepEqual(trace,[]);
  }
+ // A canonical pin permits report reads, but a rejected report must never
+ // stat or open the process-exit evidence. Restore the same files for retry.
+ const failed=record();failed.stages[0].status='fail';
+ for(const [invalid,reason] of [
+  ['{',SyntaxError],
+  [source.replace('"exitCode":0','"exitCode":7,"exitCode":0'),/duplicate report key/],
+  [JSON.stringify({...record(),node:pin==='v0.0.0'?'v1.0.0':'v0.0.0'}),/does not match/],
+  [JSON.stringify({...record(),exitCode:1}),/invalid report header literal/],
+  [JSON.stringify(failed),/expected passed stage/],
+ ]){
+  assert.notEqual(invalid,source);
+  writeFileSync(file,invalid);
+  assert.throws(()=>observe(()=>checkSavedReport(file,side,pin)),reason);
+  for(const name of ['lstatSync','openSync'])assert.ok(trace.some(call=>call[0]===name&&call[1]===file));
+  assert.equal(trace.some(call=>call[1]===side),false,'refused report must not access sidecar');
+  assert.equal(readFileSync(file,'utf8'),invalid);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+ writeFileSync(file,source);
+ assert.deepEqual(observe(()=>checkSavedReport(file,undefined,pin)),{ok:true,node:pin,passedStages:7});
+ assert.equal(trace.some(call=>call[1]===side),false,'omitted sidecar must not be accessed');
  assert.deepEqual(observe(()=>checkSavedReport(file,side,pin)),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  // A real positive control proves that the ESM hooks observe both input paths.
  for(const path of [file,side])for(const name of ['lstatSync','openSync'])
