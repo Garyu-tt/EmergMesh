@@ -1283,16 +1283,27 @@ test('saved report CLI refuses contradictory diagnostics even with canonical pro
  writeFileSync(side,'0\r\n');
  const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
  for(let i=0;i<7;i++){
-  for(const [key,value,reason,stageSpecific=true] of [
+  const diagnostics=[
    ['failureKind',null,/passed stage contains failureKind/],
    ['failureKind','exit',/passed stage contains failureKind/],
    ['durationMs',-1,/invalid stage timing literal/,false],
    ['durationMs',{},/invalid stage duration/],
    ['timeoutMs',0,/invalid stage timeout/],
    ['timeoutMs',[],/invalid stage timeout/],
-  ]){
+  ];
+  for(const [index,[key,value,reason,stageSpecific=true]] of diagnostics.entries()){
    const r=record();r.stages[i][key]=value;
    const source=JSON.stringify(r)+'\n';writeFileSync(file,source);
+   assert.throws(()=>checkSavedReport(file,side,pin),error=>{
+    assert.match(error.message,reason);
+    if(stageSpecific)assert.ok(error.message.includes(r.stages[i].name));
+    return true;
+   });
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+   // The full matrix exercises real files above. Keep a rotating process
+   // boundary case for every stage and every diagnostic variant.
+   if(index!==i%diagnostics.length)continue;
    const result=invoke();assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,1,result.stderr);
    assert.equal(result.stdout,'');assert.match(result.stderr,reason);
    if(stageSpecific)assert.ok(result.stderr.includes(r.stages[i].name));
@@ -1303,6 +1314,9 @@ test('saved report CLI refuses contradictory diagnostics even with canonical pro
   delete entry.durationMs;delete entry.timeoutMs;
   entry.futureDiagnostic={failureKind:null,durationMs:-1,timeoutMs:0};
   const source=JSON.stringify(r)+'\n';writeFileSync(file,source);
+  assert.deepEqual(checkSavedReport(file,side,pin),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
   const result=invoke();assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,0,result.stderr);
   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
   assert.equal(result.stderr,'');assert.equal(readFileSync(file,'utf8'),source);
