@@ -51,6 +51,9 @@ test('CLI refuses malformed, oversized, non-report, or missing files without wri
  }
  for(const ambiguous of [
   valid.replace('"exitCode":0','"exitCode":7,"exitCode":0'),
+  valid.replace('"exitCode":0','"exitCode":0,"exitCode":7'),
+  valid.replace('"schemaVersion":1','"schemaVersion":1.0,"schema\\u0056ersion":1'),
+  valid.replace('"schemaVersion":1','"schemaVersion":1.0,"diagnostics":{"x":1,"x":2}'),
   valid.replace('"status":"pass"','"status":"fail","st\\u0061tus":"pass"'),
  ]){
   assert.notEqual(ambiguous,valid);
