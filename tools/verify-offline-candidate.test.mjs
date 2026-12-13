@@ -152,3 +152,47 @@ test('accepts unique escaped keys, reordered fields and ordinary JSON whitespace
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
 });
+
+// Exercise the actual documented mkdir command, not a duplicate implementation.
+test('documented extraction mkdir accepts literal paths and refuses reuse',t=>{
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const command=guide.match(/^    node -e "([^"\r\n]+)" -- \$destination\r?$/m);
+ assert.ok(command,'documented mkdir command missing');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-extract-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const run=path=>spawnSync(process.execPath,['-e',command[1],'--',path],{encoding:'utf8',timeout:10000,windowsHide:true});
+ const destination=join(root,"new [copy] O'Brien");
+ const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
+ assert.ok(existsSync(destination));
+ const sentinel=join(destination,'sentinel');writeFileSync(sentinel,'keep');
+ const file=join(root,'file');writeFileSync(file,'keep file');
+ const missing=join(root,'missing','child');
+ for(const path of [destination,file,missing]){
+  const bad=run(path);assert.ifError(bad.error);assert.equal(bad.status,1,bad.stderr);
+ }
+ assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
+ assert.equal(existsSync(join(root,'missing')),false);
+});
+
+// Execute the exact PowerShell guide on Windows using a real synthetic Git tar.
+test('documented Windows extraction handles literal paths and refuses reused destinations',{skip:process.platform!=='win32'},t=>{
+ const f=fixture(t);
+ const guide=readFileSync(new URL('../docs/offline-candidate-verification.md',import.meta.url),'utf8');
+ const block=guide.match(/^    \$archive = Read-Host[^\r\n]*\r?\n(?:    [^\r\n]+\r?\n)*/m);
+ assert.ok(block,'documented PowerShell block missing');
+ const script="$ErrorActionPreference='Stop'\nfunction Read-Host([string]$Prompt) { if ($Prompt -eq 'Absolute verified archive path') { return $env:EM_TEST_ARCHIVE }; if ($Prompt -eq 'Absolute new extraction directory path') { return $env:EM_TEST_DESTINATION }; throw 'Unexpected prompt' }\n"+block[0].replace(/^    /gm,'');
+ const encoded=Buffer.from(script,'utf16le').toString('base64');
+ const archive=join(f.dir,"verified [copy] O'Brien.tar");renameSync(f.archive,archive);
+ const destination=join(f.dir,"new [copy] O'Brien");
+ const run=path=>spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',encoded],{encoding:'utf8',timeout:30000,windowsHide:true,env:{...process.env,EM_TEST_ARCHIVE:archive,EM_TEST_DESTINATION:path}});
+ const good=run(destination);assert.ifError(good.error);assert.equal(good.status,0,good.stderr);
+ assert.equal(readFileSync(join(destination,'EmergMesh','tracked.txt'),'utf8'),'synthetic\n');
+ const existing=join(f.dir,'existing');mkdirSync(existing);
+ const sentinel=join(existing,'sentinel');writeFileSync(sentinel,'keep');
+ const file=join(f.dir,'file');writeFileSync(file,'keep file');
+ for(const path of [destination,existing,file]){
+  const bad=run(path);assert.ifError(bad.error);assert.notEqual(bad.status,0,bad.stderr);
+ }
+ assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
+ assert.equal(existsSync(join(existing,'EmergMesh')),false);
+});
