@@ -1309,3 +1309,33 @@ test('saved report CLI refuses contradictory diagnostics even with canonical pro
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI gives duplicate keys precedence over simultaneous header and stage timing errors',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-error-precedence-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ const check=(source,diagnostic)=>{
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,diagnostic?1:0,result.stderr);
+  if(diagnostic){assert.equal(result.stdout,'');assert.equal(result.stderr,'Saved lab report not accepted: '+diagnostic+'\n');}
+  else {assert.equal(result.stderr,'');assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});}
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ };
+ for(let i=0;i<7;i++)for(const [key,canonical,badLiteral] of [['schemaVersion',1,'1e0'],['exitCode',0,'0e0']])for(const timing of ['durationMs','timeoutMs'])for(const stagesFirst of [false,true]){
+  const {stages,...header}=record();stages[i][timing]=123456789;
+  const root=JSON.stringify(header).slice(1,-1),stage='"stages":'+JSON.stringify(stages);
+  const badRoot=root.replace('"'+key+'":'+canonical,'"'+key+'":'+badLiteral);
+  const badStage=stage.replace('"'+timing+'":123456789','"'+timing+'":1e0');
+  assert.notEqual(badRoot,root);assert.notEqual(badStage,stage);
+  const compose=(a,b,diagnostic)=>'{'+(stagesFirst?[b,a]:[a,b]).concat(diagnostic).join(',')+'}\n';
+  const unique='"futureDiagnostic":{"x":0,"y":1}';
+  const duplicate='"futureDiagnostic":{"x":0,"\\u0078":1}';
+  check(compose(root,stage,unique),null);
+  check(compose(root,badStage,unique),'invalid stage timing literal');
+  check(compose(badRoot,badStage,unique),'invalid report header literal');
+  check(compose(badRoot,badStage,duplicate),'duplicate report key');
+ }
+});
