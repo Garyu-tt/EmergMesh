@@ -430,3 +430,33 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('workspace list orders case-sensitive ASCII IDs, deduplicates grants and excludes other tenants',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-list-order-')),path=join(dir,'db');
+ const keys=['a_','a.','b','a','constructor','Z','A','0','a-','a','toString'];
+ const expected=['0','A','Z','a','a-','a.','a_'];
+ const workspaces=Object.fromEntries([...expected,'b'].map(key=>[key,{tenant:key==='b'?'blue':'red',epoch:7,active:true}]));
+ let principal,api;
+ const open=()=>openWorkspaceGateway(path,{initial:{workspaces},verifyPrincipal:async()=>principal});
+ t.after(()=>{try{api?.close()}finally{rmSync(dir,{recursive:true,force:true})}});
+ api=open();
+ const list={version:1,kind:'workspace.list'};
+ const projection=(ids,changed=false)=>({ok:true,workspaces:ids.map(workspaceId=>({
+  workspaceId,epoch:changed&&workspaceId==='A'?8:7,active:!(changed&&workspaceId==='A')
+ }))});
+ for(let i=0;i<keys.length;i++){
+  const rotated=keys.slice(i).concat(keys.slice(0,i));
+  principal={id:'operator',tenant:'red',grants:[...rotated.map(workspaceId=>({kind:G,workspaceId})),{kind:F,workspaceId:'A'}]};
+  assert.deepEqual(await api.handle(ctxA,list),projection(expected));
+ }
+ assert.deepEqual(await api.handle(ctxA,freeze('A')),{ok:true,replayed:false,workspace:{workspaceId:'A',epoch:8,active:false}});
+ assert.deepEqual(await api.handle(ctxA,list),projection(expected,true));
+ api.close();api=undefined;api=open();
+ assert.deepEqual(await api.handle(ctxA,list),projection(expected,true));
+ principal={id:'operator',tenant:'red',grants:[{kind:G,workspaceId:'a'},{kind:G,workspaceId:'A'},{kind:F,workspaceId:'0'}]};
+ assert.deepEqual(await api.handle(ctxA,list),projection(['A','a'],true));
+ const db=new DatabaseSync(path,{readOnly:true});
+ try{
+  for(const table of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,1);
+ }finally{db.close()}
+});
