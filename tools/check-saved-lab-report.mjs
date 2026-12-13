@@ -76,24 +76,25 @@ function readText(path,limit,ignoreBOM=false) {
 }
 
 function parseReport(source){
-  // Preserve the root literals before IEEE-754 rounding loses precision (#200).
-  const invalidHeader=new WeakSet();
-  const report=JSON.parse(source,function(key,value,context){
-   if(typeof value==='number'&&((key==='schemaVersion'&&context.source!=='1')||
-      (key==='exitCode'&&context.source!=='0')))invalidHeader.add(this);
-   return value;
-  });
-  if(invalidHeader.has(report))throw Error('invalid report header literal');
+  const report=JSON.parse(source);
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
   // while allowing identical names in different stage or diagnostic objects.
   const objects=[];
   for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)){
    if(token[0]==='{')objects.push(new Set());
    else if(token[0]==='}')objects.pop();
-   else if(/^[\x20\t\r\n]*:/.test(source.slice(token.index+token[0].length))){
+   else {
+    const after=source.slice(token.index+token[0].length);
+    const colon=/^[\x20\t\r\n]*:[\x20\t\r\n]*/.exec(after);
+    if(!colon)continue;
     const key=JSON.parse(token[0]),seen=objects.at(-1);
     if(seen.has(key))throw Error('duplicate report key');
     seen.add(key);
+    // Only root numeric headers are canonical; avoid a recursive JSON reviver.
+    if(objects.length===1&&(key==='schemaVersion'||key==='exitCode')){
+     const number=/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(after.slice(colon[0].length));
+     if(number&&number[0]!== (key==='schemaVersion'?'1':'0'))throw Error('invalid report header literal');
+    }
    }
   }
   return report;
