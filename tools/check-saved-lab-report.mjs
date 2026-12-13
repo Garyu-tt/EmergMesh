@@ -124,6 +124,16 @@ function parseReport(source){
   return report;
 }
 
+// Both the CLI and in-process file regressions use the identical validation path.
+export function checkSavedReport(path,statusPath,expectedNode){
+ const result=checkReport(parseReport(readText(path,maxBytes)),expectedNode);
+ if(statusPath!==undefined){
+  if(!['0','0\n','0\r\n'].includes(readText(statusPath,32,true)))throw Error('saved process exit code is not canonical zero');
+  result.processExitVerified=true;
+ }
+ return result;
+}
+
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
  const [path,statusPath,...extra]=process.argv.slice(2);
  if(!path||extra.length){
@@ -133,12 +143,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
   try{
    const pin=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
    if(!/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(pin))throw Error('invalid trusted Node pin');
-   const result=checkReport(parseReport(readText(path,maxBytes)),'v'+pin);
-   if(statusPath!==undefined){
-    if(!['0','0\n','0\r\n'].includes(readText(statusPath,32,true)))throw Error('saved process exit code is not canonical zero');
-    result.processExitVerified=true;
-   }
-   console.log(JSON.stringify(result));
+   console.log(JSON.stringify(checkSavedReport(path,statusPath,'v'+pin)));
   }catch(error){
    console.error('Saved lab report not accepted: '+errorMessage(error));
    process.exitCode=1;
