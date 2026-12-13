@@ -619,3 +619,32 @@ test('CLI refuses unprintable initial metadata and open failures before obtainin
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('CLI retains unprintable metadata and cleanup diagnostics together',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-metadata-unprintable-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const fallback='<unprintable thrown value>';
+ for(const target of [file,side])for(const phase of ['initial-fstat','final-fstat','final-lstat'])for(const mode of ['metadata','cleanup','both']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync,close=fs.closeSync;let watched,stats=0;",
+   "const target="+JSON.stringify(target)+",phase="+JSON.stringify(phase)+",mode="+JSON.stringify(mode)+";",
+   "const fail=()=>{process.stderr.write('metadata fault\\n');throw mode==='cleanup'?Error('metadata failure'):{get message(){throw Error('getter failure')}}};",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched){stats++;if((phase==='initial-fstat'&&stats===1)||(phase==='final-fstat'&&stats===2))fail();}return fstat(fd,...args);};",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&watched!==undefined&&phase==='final-lstat')fail();return lstat(path,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');throw mode==='metadata'?Error('cleanup failure'):{[Symbol.toPrimitive](){throw Error('coercion failure')}};}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'metadata fault\ndescriptor closed\nSaved lab report not accepted: '+(mode==='cleanup'?'metadata failure':fallback)+'; evidence descriptor cleanup failed: '+(mode==='metadata'?'cleanup failure':fallback)+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
