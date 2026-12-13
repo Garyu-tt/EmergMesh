@@ -89,6 +89,28 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('prototype-named JSON keys survive cold replay as own data',t=>{
+  const path=fixture(t);
+  const value=JSON.parse('{"__proto__":{"emergmeshProbe":true},"constructor":{"prototype":{"emergmeshProbe":false}},"prototype":[1]}');
+  const reordered=JSON.parse('{"prototype":[1],"constructor":{"prototype":{"emergmeshProbe":false}},"__proto__":{"emergmeshProbe":true}}');
+  const omitted=JSON.parse('{"constructor":{"prototype":{"emergmeshProbe":false}},"prototype":[1]}');
+  let calls=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.data=args;return {ok:true,data:args}}};
+  const command={id:'prototype-keys',kind:'check',expectedRevision:0,args:value};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,data:value},revision:1});
+   assert.deepEqual(s.snapshot(),{revision:1,state:{data:value}});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{data:value}});
+  assert.deepEqual(reopened.execute(actor,{...command,args:reordered}),{ok:true,replayed:true,result:{ok:true,data:value},revision:1});
+  assert.deepEqual(reopened.execute(actor,{...command,args:omitted}),{ok:false,reason:'id_conflict'});
+  assert.equal(calls,1);assert.equal(reopened.pending().length,1);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  assert.equal(Object.prototype.emergmeshProbe,undefined);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
