@@ -838,3 +838,40 @@ test('receipt identifier aliases still obey cross-row observation time consisten
   }
  }
 });
+
+test('full byte and row budgets preserve late ordinary-gate conflicts with SIP out of scope',()=>{
+ for(const firstGate of ['F','T','M','G'])for(const firstStatus of ['PASS','FAIL'])
+ for(const lastStatus of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const r=make();
+  r.environment='e'.repeat(128);
+  r.workspace='w'.repeat(64);
+  const observedAt=reverse?r.end:r.start;
+  for(const [name,row] of Object.entries(r.rows)){
+   row.evidence=Array.from({length:32},(_,i)=>({...row.evidence[0],
+    environment:r.environment,workspace:r.workspace,ref:name+'-'+i,observedAt}));
+  }
+  r.rows[firstGate].status=firstStatus;
+  r.rows.Recovery.status=lastStatus;
+  const first=r.rows[firstGate].evidence[0],last=r.rows.Recovery.evidence[31];
+  first.ref=last.ref='shared-observation';
+  let remaining=65536-Buffer.byteLength(JSON.stringify(r),'utf8');
+  assert.ok(remaining>=0);
+  for(const row of Object.values(r.rows))for(const item of row.evidence){
+   if(item===first||item===last)continue;
+   const n=Math.min(remaining,128-item.ref.length);
+   item.ref+='x'.repeat(n);remaining-=n;
+  }
+  assert.equal(remaining,0);
+  const validate=()=>{
+   const json=JSON.stringify(r);
+   assert.equal(Buffer.byteLength(json,'utf8'),65536);
+   return checkSessionReceipt(json);
+  };
+  const good={consistent:true,allRowsReportedPass:firstStatus==='PASS'&&lastStatus==='PASS',errors:[]};
+  assert.deepEqual(validate(),good);
+  last.observedAt=reverse?r.start:r.end;
+  assert.deepEqual(validate(),{consistent:false,allRowsReportedPass:false,errors:['Recovery: conflicting observation time for evidence ref']});
+  last.observedAt=observedAt;
+  assert.deepEqual(validate(),good);
+ }
+});
