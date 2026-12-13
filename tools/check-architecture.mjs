@@ -15,16 +15,23 @@ function walk(path){
  return readdirSync(path,{withFileTypes:true}).flatMap(e=>{
   const p=resolve(path,e.name);
   if(e.isSymbolicLink())throw Error('symlink in production tree: '+p);
+  if(!e.isDirectory()&&!e.isFile())throw Error('non-regular entry in production tree: '+p);
   return e.isDirectory()?walk(p):e.isFile()&&/\.[cm]?[jt]sx?$/i.test(e.name)&&!/\.(test|spec)\.[cm]?[jt]sx?$/i.test(e.name)?[p]:[];
  });
 }
+// JavaScript permits comments between import/require tokens. Keep the tripwire
+// literal-only, but treat these comments as lexical whitespace.
+const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
+const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(['"])((?:\\[\s\S]|(?!\1)[^\\\r\n\u2028\u2029])*)\1`,'g');
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
- const patterns=[/\b(?:from\s*|import\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g];
- for(const pattern of patterns)for(const match of source.matchAll(pattern)){
-  const spec=match[1];
+ for(const match of source.matchAll(dependencyPattern)){
+  const spec=match[2];
+  // Do not guess at JavaScript escape semantics in a text-only tripwire.
+  // Require plain dependency literals; URL percent encoding remains supported.
+  if(spec.includes('\\')){violations.push(relative(root,path)+' -> escaped dependency literal');continue;}
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
