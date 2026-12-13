@@ -145,3 +145,37 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight cleans partially initialized Git repositories on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-partial-git-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const [initExit,formatExit,format,reason] of [[7,0,'sha256','sha256-init-exit-7'],[0,3,'sha256','sha256-format-exit-3'],[0,0,'sha1','sha256-format-mismatch'],[0,0,'sha256',null]]){
+  const marker=join(root,'executed');
+  rmSync(marker,{force:true});
+  put('git',`
+   const fs=require('node:fs');
+   if(process.argv[2]==='--version')console.log('synthetic git version');
+   else if(process.argv[2]==='init'){
+    fs.mkdirSync('objects/pack',{recursive:true});
+    fs.writeFileSync('objects/pack/partial','synthetic');
+    fs.writeFileSync(${JSON.stringify(marker)},'init');
+    process.exitCode=${initExit};
+   }else{
+    if(!fs.existsSync('objects/pack/partial'))process.exit(99);
+    fs.appendFileSync(${JSON.stringify(marker)},' format');
+    console.log(${JSON.stringify(format)});process.exitCode=${formatExit};
+   }
+  `);
+  const checks=report(run([],env),reason?1:0);
+  assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
+  assert.equal(existsSync(marker),true);
+  assert.deepEqual(readdirSync(scratch),[]);
+  for(const key of ['node','sqlite','tar'])assert.equal(checks[key].ok,true);
+ }
+});
