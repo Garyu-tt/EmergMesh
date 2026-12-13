@@ -436,6 +436,29 @@ function runEconomyTests(){
  }
  check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
 
+ // Truthiness is not evidence: every readiness flag must be literally true.
+ let readinessCoercions=0;
+ const coercibleFlag={valueOf(){readinessCoercions++;return true;},[Symbol.toPrimitive](){readinessCoercions++;return 1;}};
+ for(const key of ["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"]){
+  for(const value of [false,undefined,null,0,1,-1,"true","false",NaN,Infinity,1n,{},[],new Boolean(true),Symbol("flag"),coercibleFlag]){
+   const invalid={...b,[key]:value};
+   for(const running of [false,true]){
+    const request={...w,running,current:"b"};
+    for(const order of [[n,invalid],[invalid,n]]){
+     const fallback=recommendPlacement(request,order,p);
+     check("nontrue readiness requires authorized fallback "+key,fallback.ok&&fallback.node==="a"&&fallback.requiresExecutionAuthorization===true&&fallback.reason==="lowest_known_marginal_cost");
+    }
+    const alone=recommendPlacement(request,[invalid],p);
+    check("nontrue readiness cannot admit or preserve "+key,!alone.ok&&alone.reason==="no_safe_capacity");
+   }
+  }
+  const exact={...b,[key]:true};
+  const preserved=recommendPlacement({...w,running:true,current:"b"},[n,exact],p);
+  check("exact boolean readiness preserves healthy session "+key,preserved.ok&&preserved.node==="b"&&preserved.reason==="preserve_healthy_session"&&!Object.hasOwn(preserved,"requiresExecutionAuthorization"));
+ }
+ check("readiness never coerces objects",readinessCoercions===0);
+
+
  // Both resource records and every dimension require own numeric data.
  for(const field of ["minimum","free"]){
   for(const key of [null,"ram","cpu","disk","gpu"]){
