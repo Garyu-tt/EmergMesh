@@ -23,8 +23,9 @@ function tenantAllowed(tenants,tenant){
  if(!Array.isArray(tenants))return false;
  let matched=false;
  for(let i=0;i<tenants.length;i++){
-  if(!Object.hasOwn(tenants,i))return false;
-  const value=tenants[i];
+  const slot=Object.getOwnPropertyDescriptor(tenants,i);
+  if(!slot||!Object.hasOwn(slot,"value"))return false;
+  const value=slot.value;
   if(typeof value!=="string"||!value)return false;
   if(value===tenant)matched=true;
  }
@@ -78,6 +79,18 @@ function runEconomyTests(){
   check("incomplete tenant evidence cannot admit candidate",recommendPlacement(w,[n,bad],p).node==="a");
   check("incomplete tenant evidence cannot preserve session",recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
  }
+ let getterCalls=0;
+ for(const index of [0,1]){
+  const tenants=["t1","t1"];
+  Object.defineProperty(tenants,index,{get(){getterCalls++;return "t1";}});
+  const bad={...b,tenants};
+  check("accessor tenant evidence cannot admit candidate",recommendPlacement(w,[n,bad],p).node==="a");
+  check("accessor tenant evidence cannot preserve session",recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
+ }
+ check("tenant evidence getter was never invoked",getterCalls===0);
+ const throwingTenants=["t1"];
+ Object.defineProperty(throwingTenants,0,{get(){throw Error("tenant getter invoked");}});
+ check("throwing tenant accessor refused without invocation",recommendPlacement(w,[{...b,tenants:throwingTenants}],p).reason==="no_safe_capacity");
  check("non-string workload tenant refused",recommendPlacement({...w,tenant:1},[{...n,tenants:[1]}],p).reason==="invalid");
  check("exact tenant list remains eligible",recommendPlacement(w,[{...b,tenants:["t10","t1"]}],p).node==="b");
  check("guaranteed floor before cost",recommendPlacement(w,[n,{...b,free:{...b.free,ram:1}}],p).node==="a");
