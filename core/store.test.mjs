@@ -59,13 +59,29 @@ CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY REFERENCES operations(id)
 }
 const meta=db=>[db.prepare('PRAGMA application_id').get().application_id,db.prepare('PRAGMA user_version').get().user_version];
 if(process.argv[2]==='race-child'){
- const s=new ControlStore(process.argv[3],handlers);
  const [mode,identity]=process.argv.slice(4);
+ const injected=Error('injected verifier failure');
+ const s=new ControlStore(process.argv[3],mode==='finish-throw'?{
+  ...handlers,verifyReceipt:e=>{
+   if(e.digest==='b'.repeat(64))throw injected;
+   return handlers.verifyReceipt(e);
+  }
+ }:handlers);
  process.once('message',message=>{
   try{
    assert.equal(message,'go');
    let result;
-   if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
+   if(mode==='finish-throw'){
+    try{result=s.finishDelivery(event,'worker',identity)}
+    catch(e){
+     if(e!==injected)throw e;
+     // The same connection must be usable even after the verifier throws.
+     const retry=s.reserveDelivery(event,'worker');
+     assert.ok(retry.ok&&['reconcile','delivered'].includes(retry.state));
+     result={threw:'injected verifier failure'};
+    }
+   }
+   else if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
    else if(mode==='claim')result=s.reserveDelivery(event,identity);
    else result=s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
@@ -1233,6 +1249,28 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
    const rows=inspect(t,path).prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all();
    assert.deepEqual(rows.map(r=>[r.consumer,r.receipt_digest]),[['worker',digests[winner]]]);
+  });
+ }
+ // A throwing synchronous verifier must not strand the other process or
+ // complete the reservation. A verified peer may commit; if both throw,
+ // the original reservation must survive reopening and accept a valid retry.
+ for(const digests of [[receipt,'b'.repeat(64)],['b'.repeat(64),receipt],['b'.repeat(64),'b'.repeat(64)]]){
+  test('independent throwing receipt verifier: '+digests.map(d=>d[0]).join('/'),async t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const committed=digests.includes(receipt);
+   assert.deepEqual(await race(path,'finish-throw',digests),digests.map(d=>d===receipt?
+    {ok:true,replayed:false}:{threw:'injected verifier failure'}));
+   const db=inspect(t,path);
+   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(
+    r=>[r.id,r.consumer,r.receipt_digest]),[[event.id,'worker',committed?receipt:null]]);
+   assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,committed?1:0);
+   const restored=use(t,path);
+   assert.equal(restored.pending().length,committed?0:1);
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(restored.pending(),[]);
   });
  }
  test('independent processes acquire only one durable delivery claim',async t=>{
