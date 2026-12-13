@@ -795,3 +795,31 @@ test('direct report validation refuses inherited and accessor evidence without e
  assert.equal(checkReport(valid,pin).passedStages,7);
  assert.equal(calls,0);
 });
+
+test('direct evidence refuses revoked nested proxies and never coerces required scalars',()=>{
+ let calls=0;
+ const revoked=value=>{const handle=Proxy.revocable(value,{});handle.revoke();return handle.proxy;};
+ const scalar=value=>({[Symbol.toPrimitive](){calls++;return value;}});
+ const expected={ok:true,node:pin,passedStages:7};
+ const root=record();
+ assert.throws(()=>checkReport(revoked(root),pin),/expected a version-1/);
+ const nested=record();nested.stages=revoked(nested.stages);
+ assert.throws(()=>checkReport(nested,pin),/exactly seven stages/);
+ for(let i=0;i<7;i++){
+  const r=record();r.stages[i]=revoked(r.stages[i]);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+ }
+ for(const key of ['schemaVersion','mode','node','exitCode']){
+  const r=record();r[key]=scalar(r[key]);
+  assert.throws(()=>checkReport(r,pin));
+ }
+ for(let i=0;i<7;i++)for(const key of ['name','status']){
+  const r=record();r.stages[i][key]=scalar(r.stages[i][key]);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+ }
+ const valid=record();valid.diagnostics=revoked({});
+ for(const entry of valid.stages)entry.diagnostics=revoked({});
+ assert.deepEqual(checkReport(valid,pin),expected);
+ assert.deepEqual(checkReport(record(),pin),expected);
+ assert.equal(calls,0);
+});
