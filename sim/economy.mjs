@@ -185,6 +185,22 @@ function runEconomyTests(){
    check("incomplete costs retain known cents but hide estimates",partial.ok&&partial.knownCostCents===cents&&partial.averageCostCents===null&&partial.marginCents===null&&partial.marginPct===null);
   }
  }
+ // No active desks suppresses the average only, not a complete ledger's margin.
+ for(const cents of [0,1,Number.MAX_SAFE_INTEGER])for(const revenue of [null,0,1,Number.MAX_SAFE_INTEGER])for(const complete of [false,true]){
+  const result=economics({ok:true,knownCents:cents,complete},revenue,0);
+  check("zero desks retain known cost and completeness",result.ok&&result.knownCostCents===cents&&result.costComplete===complete);
+  check("zero desks always suppress average",result.averageCostCents===null);
+  check("zero desks do not hide complete signed margin",result.marginCents===(complete&&revenue!==null?revenue-cents:null));
+  const pct=complete&&revenue>0?100*(revenue-cents)/revenue:null;
+  check("zero desks do not hide complete margin percentage",result.marginPct===pct);
+ }
+ // Malformed numeric inputs must never be coerced into valid accounting evidence.
+ for(const invalid of [-1,0.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,"1",true,1n,Symbol("amount"),undefined]){
+  check("invalid known cost refused",economics({ok:true,knownCents:invalid,complete:true},1,1).ok===false);
+  check("invalid revenue refused",economics({ok:true,knownCents:1,complete:true},invalid,1).ok===false);
+  check("invalid desk count refused",economics({ok:true,knownCents:1,complete:true},1,invalid).ok===false);
+ }
+ check("null desk count refused",economics({ok:true,knownCents:1,complete:true},1,null).ok===false);
  // Summary accepts only explicit own data from the ledger; never read ordinary getters.
  let summaryReads=0;
  for(const key of ["ok","knownCents","complete"]){
