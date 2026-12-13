@@ -46,6 +46,7 @@ function rollback(s,id,e){
 function remove(s,id,e){
  const m=s.modules.find(x=>x.id===id&&x.state==="active");if(!m||e?.approved!==true||e.exitVerified!==true||e.dataPreserved!==true||e.activeOperationsSafe!==true)return false;
  const rest=s.modules.filter(x=>x.id!==id&&x.state==="active"),caps=new Set(rest.flatMap(x=>x.provides));if(rest.some(x=>x.requires.some(c=>!caps.has(c))))return false;
+ for(const prior of s.modules)if(prior.id===id&&prior.state==="previous")prior.state="retired";
  m.state="retired";s.journal.push({event:"retired",id,version:m.version});return true;
 }
 
@@ -77,6 +78,16 @@ function runModuleTests(){
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
+
+ const fresh=createRegistry(),rollbackProof={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true},exitProof={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ check("first installation",stage(fresh,m,p,e).ok&&activate(fresh,m.id,1,a));
+ check("first upgrade",stage(fresh,{...m,version:2},p,e).ok&&activate(fresh,m.id,2,a));
+ check("verified removal",remove(fresh,m.id,exitProof));
+ check("fresh installation",stage(fresh,{...m,version:3},p,e).ok&&activate(fresh,m.id,3,a));
+ const snapshot=JSON.stringify(fresh);
+ check("rollback cannot cross verified removal",!rollback(fresh,m.id,rollbackProof)&&JSON.stringify(fresh)===snapshot);
+ check("new upgrade",stage(fresh,{...m,version:4},p,e).ok&&activate(fresh,m.id,4,a));
+ check("rollback within new lifecycle",rollback(fresh,m.id,rollbackProof)&&fresh.modules.find(x=>x.state==="active").version===3);
  return tests;
 }
 
