@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
+import {existsSync,mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -731,4 +731,25 @@ test('CLI decodes multibyte UTF-8 only after assembling one-byte evidence reads'
   {path:side,counts:[...Array(status.length).fill(1),0]},
  ]);
  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+});
+
+test('direct and CLI validation reject zero-padded Node version components',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-pin-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');
+ writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json');
+ for(const [version,valid] of [['022.16.0',false],['22.016.0',false],['22.16.00',false],['00.0.0',false],['0.00.0',false],['0.0.00',false],['0.0.0',true],['22.16.0',true],['102.103.104',true]]){
+  const r=record();r.node='v'+version;
+  if(valid)assert.equal(checkReport(r,r.node).passedStages,7);
+  else assert.throws(()=>checkReport(r,r.node),/invalid trusted Node version/);
+  const source=JSON.stringify(r)+'\n';writeFileSync(pinFile,version+'\n');writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[isolated,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,valid?0:1,result.stderr);
+  if(valid)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:r.node,passedStages:7});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);}
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(pinFile,'utf8'),version+'\n');
+ }
 });

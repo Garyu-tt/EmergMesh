@@ -10,6 +10,7 @@ const stages=[
 const maxBytes=16_384;
 
 export function checkReport(report,expectedNode) {
+ if(typeof expectedNode!=='string' || !/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(expectedNode)) throw Error('invalid trusted Node version');
  if (!report || report.schemaVersion!==1 || report.mode!=='synthetic-offline')
   throw Error('expected a version-1 synthetic offline report');
  if (report.node!==expectedNode) throw Error('report Node version does not match the trusted pin');
@@ -91,7 +92,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
  }else{
   try{
    const pin=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
-   if(!/^\d+\.\d+\.\d+$/.test(pin))throw Error('invalid trusted Node pin');
+   if(!/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(pin))throw Error('invalid trusted Node pin');
    const result=checkReport(parseReport(readText(path,maxBytes)),'v'+pin);
    if(statusPath!==undefined){
     if(!['0','0\n','0\r\n'].includes(readText(statusPath,32,true)))throw Error('saved process exit code is not canonical zero');
