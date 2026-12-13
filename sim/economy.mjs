@@ -478,6 +478,24 @@ function runEconomyTests(){
   const below=recommendPlacement(exactFloor,[{...exactFree,free:{...exactFree.free,[key]:0.5-Number.EPSILON}}],p);
   check("fractional capacity just below floor queues "+key,!below.ok&&below.reason==="no_safe_capacity");
  }
+ // Resource floors are inclusive even for running sessions; the immediate
+ // representable predecessor must not preserve the current session.
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const [floor,below] of [[Number.MIN_VALUE,0],[0.5,0.5-2**-54],[1,1-2**-53],[Number.MAX_VALUE,Number.MAX_VALUE-2**971]]){
+   for(const running of [false,true]){
+    const request={...w,running,current:"b",minimum:{...w.minimum,[key]:floor}};
+    const exact={...b,free:{...b.free,[key]:floor}};
+    const lower={...exact,free:{...exact.free,[key]:below}};
+    const alternative={...n,free:{...n.free,[key]:floor}};
+    const admitted=recommendPlacement(request,[exact],p);
+    check("exact resource floor is inclusive "+key,admitted.ok&&admitted.node==="b"&&admitted.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
+    const queued=recommendPlacement(request,[lower],p);
+    check("immediate resource predecessor is insufficient "+key,!queued.ok&&queued.reason==="no_safe_capacity");
+    const moved=recommendPlacement(request,[lower,alternative],p);
+    check("resource shortfall needs authorized alternative "+key,moved.ok&&moved.node==="a"&&moved.requiresExecutionAuthorization===true);
+   }
+  }
+ }
  // Tie-break by exact UTF-16 code units, independent of input order and locale.
  const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
  for(const a of tied)for(const b of tied)if(a!==b){
