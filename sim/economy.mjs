@@ -62,6 +62,12 @@ function recommendPlacement(work,candidates,policy){
  const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
  if(!latencyLimit||!Object.hasOwn(latencyLimit,"value")||!Number.isFinite(latencyLimit.value)||latencyLimit.value<0)return {ok:false,reason:"invalid"};
  const maxLatencyMs=latencyLimit.value;
+ // Optional session evidence must be own data; malformed evidence is not a new placement.
+ const runningField=Object.getOwnPropertyDescriptor(work,"running"),currentField=Object.getOwnPropertyDescriptor(work,"current");
+ if((runningField?!Object.hasOwn(runningField,"value"):"running" in work)||(currentField?!Object.hasOwn(currentField,"value"):"current" in work))return {ok:false,reason:"invalid"};
+ const running=runningField?.value,current=currentField?.value;
+ if((running!==undefined&&typeof running!=="boolean")||(running===true&&(typeof current!=="string"||!current)))return {ok:false,reason:"invalid"};
+
  const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
@@ -90,7 +96,7 @@ function recommendPlacement(work,candidates,policy){
    if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
   }
  }
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ if(running===true&&eligible.some(n=>n.id===current))return {ok:true,node:current,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
@@ -390,6 +396,26 @@ function runEconomyTests(){
  }
  check("latency still precedes identity",recommendPlacement(w,[{...n,id:"A",latencyMs:21},{...n,id:"z"}],p).node==="z");
  check("cost still precedes identity",recommendPlacement(w,[{...n,id:"A"},{...n,id:"z",marginalCents:199}],p).node==="z");
+
+ // Integrate #560 and reject inherited/accessor session evidence without invoking it.
+ for(const running of [null,0,1,"true","false",{},[],NaN])
+  for(const order of [[n,b],[b,n]])check("malformed running flag refused",recommendPlacement({...w,running,current:"a"},order,p).reason==="invalid");
+ for(const current of [undefined,null,"",0,1,true,{},[]])
+  for(const order of [[n,b],[b,n]])check("running session without exact current identity refused",recommendPlacement({...w,running:true,current},order,p).reason==="invalid");
+ for(const key of ["running","current"]){
+  for(const kind of ["inherited","getter","throwing"]){
+   let calls=0;const bad={...w,running:true,current:"a"},value=bad[key];delete bad[key];
+   if(kind==="inherited")Object.setPrototypeOf(bad,{[key]:value});
+   else Object.defineProperty(bad,key,{get(){calls++;if(kind==="throwing")throw Error("session getter invoked");return value;}});
+   check("non-own-data session evidence refused",recommendPlacement(bad,[n,b],p).reason==="invalid");
+   check("session getter not called",calls===0);
+  }
+ }
+ check("missing current while running refused",recommendPlacement({...w,running:true},[n,b],p).reason==="invalid");
+ check("known running session preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
+ check("known unhealthy current can be replanned",recommendPlacement({...w,running:true,current:"a"},[{...n,ready:false},b],p).node==="b");
+ check("explicit inactive workload can be placed",recommendPlacement({...w,running:false,current:null},[n,b],p).node==="b");
+ check("optional absent session evidence accepted",recommendPlacement(w,[n,b],p).node==="b");
  return tests;
 }
 
