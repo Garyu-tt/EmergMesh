@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -950,6 +951,38 @@ if(process.argv[2]==='race-child'){
  });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
+ });
+ test('non-FIFO receipts preserve every other reservation across reopen',t=>{
+  const path=fixture(t),events=Array.from({length:12},(_,i)=>({id:'event-'+(12-i),tenant:'t'+(i%2),kind:'move',revision:i+1}));
+  const workers=events.map((_,i)=>'worker-'+(i%3));
+  const digests=events.map((_,i)=>i.toString(16).repeat(64));
+  const complete=new Set();
+  const verify=e=>events.some((event,i)=>Object.keys(event).every(k=>e[k]===event[k])&&e.consumer===workers[i]&&e.digest===digests[i]);
+  const check=db=>{
+   assert.deepEqual(db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox ORDER BY revision').all().map(x=>({...x})),events.map((event,i)=>({...event,delivered:Number(complete.has(i))})));
+   assert.deepEqual(db.prepare('SELECT dr.id,consumer,receipt_digest FROM delivery_receipts dr JOIN outbox ob ON ob.id=dr.id ORDER BY ob.revision').all().map(x=>({...x})),events.map((event,i)=>({id:event.id,consumer:workers[i],receipt_digest:complete.has(i)?digests[i]:null})));
+  };
+  let db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+   db.exec(deliverySql);
+   for(const [i,event] of events.entries()){
+    db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+    assert.deepEqual(reserveDelivery(db,verify,event,workers[i]),{ok:true,state:'reserved'});
+   }
+   check(db);
+   for(const i of [11,0,8,2,10,4,6,1,9,3,7,5]){
+    assert.deepEqual(finishDelivery(db,verify,events[i],workers[i]+'-wrong',digests[i]),{ok:false,reason:'rejected'});
+    check(db);
+    assert.deepEqual(finishDelivery(db,verify,events[i],workers[i],digests[i]),{ok:true,replayed:false});
+    complete.add(i);check(db);
+    db.close();db=new DatabaseSync(path);db.exec('PRAGMA foreign_keys=ON');
+    assert.deepEqual(finishDelivery(db,verify,events[i],workers[i],digests[i]),{ok:true,replayed:true});
+    check(db);
+   }
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+  }finally{db.close()}
  });
  test('reservation and verified receipt persist; retry does not dispatch twice',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());
