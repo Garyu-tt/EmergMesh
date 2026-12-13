@@ -43,14 +43,16 @@ function recommendPlacement(work,candidates,policy){
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
- const ids=new Set();
+ const ids=new Set(),identified=[];
  for(const n of candidates){
-  if(!n||typeof n.id!=="string"||!n.id||ids.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
-  ids.add(n.id);
+  const identity=n&&Object.getOwnPropertyDescriptor(n,"id");
+  if(!identity||!Object.hasOwn(identity,"value")||typeof identity.value!=="string"||!identity.value||ids.has(identity.value))return {ok:false,reason:"invalid_candidate_identity"};
+  const id=identity.value;
+  ids.add(id);identified.push({id,candidate:n});
  }
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=identified.filter(({candidate:n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
+ const known=eligible.filter(({candidate:n})=>money(n.marginalCents)).sort((a,b)=>a.candidate.marginalCents-b.candidate.marginalCents||a.candidate.latencyMs-b.candidate.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -139,6 +141,24 @@ function runEconomyTests(){
    check("ambiguous or malformed placement identity refused",!result.ok&&result.reason==="invalid_candidate_identity");
   }
  }
+ let idGetterCalls=0;
+ const inheritedId=Object.assign(Object.create({id:"b"}),b);
+ delete inheritedId.id;
+ const accessorId={...b};
+ Object.defineProperty(accessorId,"id",{get(){idGetterCalls++;return "b";}});
+ const throwingId={...b};
+ Object.defineProperty(throwingId,"id",{get(){throw Error("candidate id getter invoked");}});
+ for(const candidate of [inheritedId,accessorId,throwingId]){
+  for(const inventory of [[n,candidate],[candidate,n]])for(const work of [w,{...w,running:true,current:"a"}]){
+   check("non-own-data candidate identity refused",recommendPlacement(work,inventory,p).reason==="invalid_candidate_identity");
+  }
+ }
+ check("candidate id accessor never invoked",idGetterCalls===0);
+ const ownId=Object.assign(Object.create({id:"a"}),b);
+ check("own candidate id overrides inherited identity",recommendPlacement(w,[n,ownId],p).node==="b");
+ const changedId={...b};
+ Object.defineProperty(changedId,"ready",{get(){changedId.id="a";return true;}});
+ check("recommendation uses validated identity snapshot",recommendPlacement(w,[n,changedId],p).node==="b");
  check("distinct candidates remain eligible",recommendPlacement(w,[n,b],p).node==="b");
  check("distinct running candidate preserved",recommendPlacement({...w,running:true,current:"a"},[n,b],p).node==="a");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
