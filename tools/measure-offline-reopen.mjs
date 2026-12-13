@@ -81,15 +81,21 @@ if(process.argv.length!==2){
  const temp=realpathSync(tmpdir());
  const prefix='emergmesh-reopen-timing-';
  const created=mkdtempSync(join(temp,prefix));
- let evidence;
+ let evidence,primary,failed=false;
  try {
   const directory=realpathSync(created);
   assert.equal(dirname(directory),temp);
   assert.ok(basename(directory).startsWith(prefix));
   assert.equal(directory,created,'timing fixture identity mismatch');
   evidence=profiles.flatMap(profile=>counts.map(count=>measure(directory,profile,count)));
+ } catch(error) {
+  failed=true;primary=error;
+  throw error;
  } finally {
-  rmSync(created,{recursive:true,force:true});
+  try {rmSync(created,{recursive:true,force:true});} catch(cleanup) {
+   if(failed)throw new AggregateError([primary,cleanup],'timing fixture and cleanup failed',{cause:primary});
+   throw cleanup;
+  }
  }
  console.log(JSON.stringify({schemaVersion:2,mode:'synthetic-offline',node:process.version,
   platform:process.platform,architecture:process.arch,sampleCount,evidence},null,2));
