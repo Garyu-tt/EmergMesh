@@ -26,7 +26,7 @@ function schedule(p,w){
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
 
-function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.nodes.find(n=>n.id===target);if(!p.quorum||!w||!n||w.node===target||!eligible(p,w,n)||proof?.workload!==id||proof?.source!==w.node||proof?.epoch!==w.epoch||proof?.sourceStopped!==true||proof?.stateVerified!==true)return false;w.node=target;w.epoch++;p.revision++;return true}
+function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.nodes.find(n=>n.id===target);if(!p.quorum||!w||!n||w.node===target||!Number.isSafeInteger(w.epoch)||w.epoch<1||w.epoch>=Number.MAX_SAFE_INTEGER||!eligible(p,w,n)||proof?.workload!==id||proof?.source!==w.node||proof?.epoch!==w.epoch||proof?.sourceStopped!==true||proof?.stateVerified!==true)return false;w.node=target;w.epoch++;p.revision++;return true}
 
 function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
@@ -55,6 +55,20 @@ function runMembershipTests(){
  check("occupied node cannot retire",!retire(p,"node-0",{lastCopySafe:true,identityRevoked:true}));
  check("move requires proof",!move(p,"work-0","node-1",{}));
  const proof={workload:"work-0",source:"node-0",epoch:1,sourceStopped:true,stateVerified:true};
+ for(const epoch of [0,-1,1.5,"1",NaN,Infinity,Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER+1]){
+  const copy=JSON.parse(JSON.stringify(p)),entry=copy.workloads.find(x=>x.id==="work-0");
+  entry.epoch=epoch;
+  const before=JSON.stringify(copy);
+  check("invalid or exhausted move epoch "+String(epoch),!move(copy,"work-0","node-1",{...proof,epoch})&&JSON.stringify(copy)===before&&Object.is(entry.epoch,epoch));
+ }
+ {
+  const copy=JSON.parse(JSON.stringify(p)),entry=copy.workloads.find(x=>x.id==="work-0");
+  entry.epoch=Number.MAX_SAFE_INTEGER-1;
+  check("last safe move advances exactly once",move(copy,"work-0","node-1",{...proof,epoch:entry.epoch})&&entry.epoch===Number.MAX_SAFE_INTEGER&&copy.revision===p.revision+1);
+  copy.nodes.find(x=>x.id==="node-0").state="ready";
+  const before=JSON.stringify(copy);
+  check("exhausted epoch cannot move again",!move(copy,"work-0","node-0",{...proof,source:"node-1",epoch:entry.epoch})&&JSON.stringify(copy)===before);
+ }
  check("verified move",move(p,"work-0","node-1",proof));
  check("stale move blocked",!move(p,"work-0","node-5",proof));
  check("last copy gate",!retire(p,"node-0",{lastCopySafe:false,identityRevoked:true}));
