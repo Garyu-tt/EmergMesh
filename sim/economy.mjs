@@ -56,7 +56,12 @@ function recommendPlacement(work,candidates,policy){
  }
  const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(({n})=>money(n.marginalCents)).sort((a,b)=>a.n.marginalCents-b.n.marginalCents||a.n.latencyMs-b.n.latencyMs||a.id.localeCompare(b.id));
+ const known=[];
+ for(const candidate of eligible){
+  const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
+  if(cost&&Object.hasOwn(cost,"value")&&money(cost.value))known.push({...candidate,cost:cost.value});
+ }
+ known.sort((a,b)=>a.cost-b.cost||a.n.latencyMs-b.n.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -187,6 +192,22 @@ function runEconomyTests(){
  const changingId={...b};
  Object.defineProperty(changingId,"ready",{get(){changingId.id="a";return true;}});
  check("selection returns admitted ID snapshot",recommendPlacement(w,[n,changingId],p).node==="b");
+ let costReads=0;
+ const inheritedCost=Object.assign(Object.create({marginalCents:100}),b);
+ delete inheritedCost.marginalCents;
+ const accessorCost={...b};
+ Object.defineProperty(accessorCost,"marginalCents",{get(){costReads++;return 100;}});
+ const throwingCost={...b};
+ Object.defineProperty(throwingCost,"marginalCents",{get(){throw Error("cost getter invoked");}});
+ for(const candidate of [inheritedCost,accessorCost,throwingCost]){
+  const result=recommendPlacement(w,[n,candidate],p);
+  check("non-own-data marginal cost remains unknown",result.reason==="cost_unknown"&&result.eligible.join(",")==="a,b");
+  check("healthy session preserved despite unknown price",recommendPlacement({...w,running:true,current:"b"},[n,candidate],p).node==="b");
+ }
+ check("cost getter never invoked",costReads===0);
+ const ownCost=Object.assign(Object.create({marginalCents:999}),b);
+ check("own marginal cost takes precedence",recommendPlacement(w,[n,ownCost],p).node==="b");
+ check("zero marginal cost is known",recommendPlacement(w,[n,{...b,marginalCents:0}],p).node==="b");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
