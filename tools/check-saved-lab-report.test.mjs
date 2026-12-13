@@ -1334,3 +1334,26 @@ test('saved report CLI enforces safe integer timing boundaries in every stage',t
   }
  }
 });
+
+test('frozen direct report records preserve descriptors and refuse hidden contradictions',()=>{
+ for(const proto of [Object.prototype,null])for(const target of [-1,0,1,2,3,4,5,6]){
+  const source=record();let calls=0;
+  const make=value=>{
+   const out=Object.assign(Object.create(proto),value);
+   Object.defineProperty(out,'futureDiagnostic',{get(){calls++;throw Error('unexpected diagnostic access')}});
+   return out;
+  };
+  const entries=source.stages.map((stage,i)=>{
+   const entry=make(stage);
+   if(i===target)Object.defineProperty(entry,'failureKind',{value:'unexpected',enumerable:false});
+   return Object.freeze(entry);
+  });
+  const report=Object.freeze(make({...source,stages:Object.freeze(entries)}));
+  const before=Object.getOwnPropertyDescriptors(report),slots=entries.map(Object.getOwnPropertyDescriptors);
+  if(target===-1)assert.deepEqual(checkReport(report,pin),{ok:true,node:pin,passedStages:7});
+  else assert.throws(()=>checkReport(report,pin),{message:'passed stage contains failureKind: '+source.stages[target].name});
+  assert.equal(calls,0);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(report),before);
+  assert.deepEqual(entries.map(Object.getOwnPropertyDescriptors),slots);
+ }
+});
