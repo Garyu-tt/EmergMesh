@@ -89,6 +89,36 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('own JSON prototype-like keys preserve exact durable command identity',t=>{
+  const path=fixture(t);
+  let calls=0;
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   calls++;state.payload=args;return {ok:true,payload:args};
+  }};
+  const payload=JSON.parse('{"__proto__":{"polluted":true},"constructor":{"prototype":1},"toString":"value"}');
+  const reordered=JSON.parse('{"toString":"value","constructor":{"prototype":1},"__proto__":{"polluted":true}}');
+  const changed=JSON.parse('{"toString":"value","constructor":{"prototype":1},"__proto__":{"polluted":false}}');
+  const command={id:'special',kind:'special',expectedRevision:0,args:payload};
+  const result={ok:true,payload};
+  const s=new ControlStore(path,opts);
+  try{
+   assert.deepEqual(s.execute(actor,command),{ok:true,result,revision:1});
+   assert.deepEqual(s.snapshot(),{revision:1,state:{payload}});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  assert.deepEqual(reopened.execute(actor,{...command,args:reordered}),{ok:true,replayed:true,result,revision:1});
+  assert.deepEqual(reopened.execute(actor,{...command,args:changed}),{ok:false,reason:'id_conflict'});
+  assert.deepEqual(rows(),before);
+  assert.equal(calls,1);
+  const recovered=reopened.snapshot().state.payload;
+  assert.equal(Object.getPrototypeOf(recovered),Object.prototype);
+  assert.equal(Object.hasOwn(recovered,'__proto__'),true);
+  assert.equal({}.polluted,undefined);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
