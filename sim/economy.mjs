@@ -753,6 +753,30 @@ function runEconomyTests(){
   check("mixed category uncertainty hides all estimates",report.ok&&report.knownCostCents===234&&report.averageCostCents===null&&report.marginCents===null&&report.marginPct===null);
  }
 
+
+ // Exhaustively cross safety, known price, current identity and inventory order.
+ // Independent two-node decision table: never authorize movement without a known price
+ // for every safe candidate, and never preserve an unsafe current session.
+ for(const aSafe of [false,true])for(const bSafe of [false,true])
+ for(const aPrice of [null,0,200])for(const bPrice of [null,0,200])
+ for(const current of [null,"a","b","absent"]){
+  const a={...n,ready:aSafe,marginalCents:aPrice};
+  const second={...b,ready:bSafe,marginalCents:bPrice};
+  const request=current===null?w:{...w,running:true,current};
+  let expected;
+  if((current==="a"&&aSafe)||(current==="b"&&bSafe)){
+   expected={ok:true,node:current,reason:"preserve_healthy_session"};
+  }else if(!aSafe&&!bSafe){
+   expected={ok:false,reason:"no_safe_capacity"};
+  }else if((aSafe&&aPrice===null)||(bSafe&&bPrice===null)){
+   expected={ok:false,reason:"cost_unknown",eligible:aSafe?(bSafe?["a","b"]:["a"]):["b"]};
+  }else{
+   const winner=aSafe&&(!bSafe||aPrice<=bPrice)?"a":"b";
+   expected={ok:true,node:winner,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+  }
+  for(const order of [[a,second],[second,a]])
+   check("combined safety price and session decision",JSON.stringify(recommendPlacement(request,order,p))===JSON.stringify(expected));
+ }
  return tests;
 }
 
