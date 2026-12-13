@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -89,6 +90,31 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ for(const mode of ['BEGIN','BEGIN IMMEDIATE'])for(const operation of ['reserve','finish'])
+ test(`delivery ${operation} refuses a nested ${mode} without rolling back its caller`,()=>{
+  const db=new DatabaseSync(':memory:');
+  const event={id:'move',tenant:'t1',kind:'move',revision:1};
+  const digest='a'.repeat(64);
+  let calls=0;
+  const verify=()=>{calls++;return true};
+  try{
+   db.exec('PRAGMA foreign_keys=ON; CREATE TABLE outbox(id TEXT PRIMARY KEY,tenant TEXT,kind TEXT,revision INTEGER,delivered INTEGER); CREATE TABLE sentinel(value INTEGER)');
+   db.exec(deliverySql);
+   db.exec("INSERT INTO outbox VALUES('move','t1','move',1,0)");
+   if(operation==='finish')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+   const snapshot=()=>[db.prepare('SELECT * FROM outbox').all(),db.prepare('SELECT * FROM delivery_receipts').all()];
+   const before=snapshot();
+   const run=()=>operation==='reserve'?reserveDelivery(db,verify,event,'worker'):finishDelivery(db,verify,event,'worker',digest);
+   db.exec(mode);db.exec('INSERT INTO sentinel VALUES(17)');
+   assert.throws(run,/transaction/i);
+   assert.deepEqual(snapshot(),before);assert.equal(calls,0);
+   assert.equal(db.prepare('SELECT value FROM sentinel').get().value,17);
+   db.exec('COMMIT');
+   assert.equal(db.prepare('SELECT value FROM sentinel').get().value,17);
+   assert.deepEqual(run(),operation==='reserve'?{ok:true,state:'reserved'}:{ok:true,replayed:false});
+   assert.equal(calls,operation==='finish'?1:0);
+  }finally{db.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
