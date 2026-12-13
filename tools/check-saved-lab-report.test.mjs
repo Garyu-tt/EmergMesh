@@ -860,3 +860,32 @@ test('direct report and stage records cannot be arrays with named properties',()
   assert.equal(checkReport(r,pin).passedStages,7);
  }
 });
+
+
+test('CLI scopes escaped canonical header literals and preserves duplicate precedence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-escaped-root-literals-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const valid=JSON.stringify(record());
+ for(const [key,escaped,canonical,invalid] of [
+  ['schemaVersion','sch\\u0065maVersion','1',['1.0','1e0','1.0000000000000001']],
+  ['exitCode','exitC\\u006fde','0',['-0','0e0','1e-999']],
+ ]) for(const gap of ['',' \t\r\n']) for(const literal of invalid){
+  const header='"'+escaped+'"'+gap+':'+gap;
+  const replace=value=>valid.replace('"'+key+'":'+canonical,header+value);
+  assert.notEqual(replace(canonical),valid);
+  const nested=replace(canonical).slice(0,-1)+',"diagnostics":{'+header+literal+'}}\n';
+  const bad=replace(literal);
+  const duplicate=bad.slice(0,-1)+',"'+key+'":'+canonical+'}\n';
+  for(const [source,diagnostic] of [[nested,null],[bad,'invalid report header literal'],[duplicate,'duplicate report key']]){
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,diagnostic?1:0,result.stderr);
+   if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+   else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
