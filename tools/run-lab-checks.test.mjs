@@ -337,3 +337,20 @@ test('reopen end-clock failure rolls back constructor writes and releases the fi
   }
  }
 });
+
+test('reopen reports both primary and cleanup failures without returning evidence',()=>{
+ for(const phase of ['clock','inspection'])for(const primary of [Error(phase),undefined,null]){
+  const cleanup=Error('close failed');
+  let reads=0,inspections=0,closes=0;
+  const store={close(){closes++;throw cleanup;}};
+  assert.throws(()=>withTimedReopen(()=>store,()=>{
+   inspections++;throw primary;
+  },()=>{if(++reads===1)return 2;if(phase==='clock')throw primary;return 3;}),error=>{
+   assert.ok(error instanceof AggregateError);
+   assert.deepEqual(error.errors,[primary,cleanup]);
+   assert.equal(error.cause,primary);
+   return true;
+  });
+  assert.deepEqual([reads,inspections,closes],[2,phase==='clock'?0:1,1]);
+ }
+});
