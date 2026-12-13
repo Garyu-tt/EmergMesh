@@ -716,6 +716,22 @@ function runEconomyTests(){
    check("exact opaque tenant match remains eligible",exact.ok&&exact.node==="b"&&exact.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
   }
  }
+ // Invoice and candidate IDs are exact opaque strings, not normalized labels.
+ for(const [left,right] of [["A","a"],["a","a "],["a"," a"],["é","e\u0301"],["a","a\u0000"],["__proto__","constructor"]]){
+  for(const [first,second] of [[left,right],[right,left]]){
+   const rows=[{...e[0],id:first,cents:0},{...e[1],id:second,cents:null}];
+   const summary=ledger(rows,"USD");
+   check("distinct opaque invoice IDs remain distinct",summary.ok&&!summary.complete&&summary.knownCents===0&&summary.unknown.length===1&&summary.unknown[0]===second);
+   check("exact duplicate unknown invoice ID refused",ledger([...rows,{...rows[1],cents:1}],"USD").reason==="invalid_or_duplicate");
+   const nodes=[{...n,id:first},{...b,id:second}];
+   const chosen=recommendPlacement(w,nodes,p);
+   check("distinct opaque candidate IDs are eligible",chosen.ok&&chosen.node===second);
+   const kept=recommendPlacement({...w,running:true,current:first},nodes,p);
+   check("exact current identity preserved",kept.ok&&kept.node===first&&kept.reason==="preserve_healthy_session");
+   check("duplicate candidate ID refused even if ineligible",recommendPlacement(w,[...nodes,{...b,id:first,ready:false}],p).reason==="invalid_candidate_identity");
+  }
+ }
+
  return tests;
 }
 
