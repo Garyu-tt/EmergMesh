@@ -3,8 +3,13 @@ function money(v){return Number.isSafeInteger(v)&&v>=0}
 function ledger(entries,currency){
  if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
- for(const e of entries){
- if(!e)return {ok:false,reason:"invalid_or_duplicate"};
+ // Own data slots only; ignore custom iterators and refuse holes.
+ const length=entries.length;
+ for(let i=0;i<length;i++){
+ const slot=Object.getOwnPropertyDescriptor(entries,i);
+ if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_or_duplicate"};
+ const e=slot.value;
+ if(!e||typeof e!=="object"||Array.isArray(e))return {ok:false,reason:"invalid_or_duplicate"};
  const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category"),entryCurrency=Object.getOwnPropertyDescriptor(e,"currency"),cost=Object.getOwnPropertyDescriptor(e,"cents");
  if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
@@ -69,6 +74,27 @@ function runEconomyTests(){
    check("cost evidence accessor not invoked",calls===0);
   }
  }
+ // Integrate dense own-slot contract from #551; array iterators are not evidence.
+ let slotReads=0;
+ const unexpectedSlot=()=>{slotReads++;throw Error("ledger slot getter invoked")};
+ const sparse=[e[0],,e[1]];
+ check("sparse ledger refused",ledger(sparse,"USD").reason==="invalid_or_duplicate");
+ const inheritedSlot=[e[0],,e[1]];
+ Object.setPrototypeOf(inheritedSlot,Object.assign(Object.create(Array.prototype),{1:{...e[1],id:"3"}}));
+ check("inherited ledger slot refused",ledger(inheritedSlot,"USD").reason==="invalid_or_duplicate");
+ const accessorSlot=[e[0]];Object.defineProperty(accessorSlot,"0",{get:unexpectedSlot});
+ check("accessor ledger slot refused",ledger(accessorSlot,"USD").reason==="invalid_or_duplicate");
+ const custom=[...e];Object.defineProperty(custom,Symbol.iterator,{get:unexpectedSlot});
+ check("ledger ignores custom iterator",ledger(custom,"USD").knownCents===12000);
+ const disguised=Object.assign([],e[0]);
+ check("array ledger record refused",ledger([disguised],"USD").reason==="invalid_or_duplicate");
+ const callable=Object.assign(()=>{}, {category:"compute",currency:"USD",cents:1,id:"callable"});
+ check("callable ledger record refused",ledger([callable],"USD").reason==="invalid_or_duplicate");
+ check("no ledger slot getter ran",slotReads===0);
+ const frozen=Object.freeze(e.map(x=>Object.freeze(Object.assign(Object.create(null),x))));
+ check("frozen null-prototype records accepted",ledger(frozen,"USD").knownCents===12000);
+ check("empty ledger remains valid",ledger([],"USD").ok&&ledger([],"USD").complete);
+ check("invalid ledger does not poison retry",ledger(e,"USD").knownCents===12000);
  check("zero cost remains known",ledger([{...e[0],cents:0}],"USD").knownCents===0);
  check("null cost remains unknown",ledger([{...e[0],cents:null}],"USD").complete===false);
  check("unsafe total refused",ledger([{...e[0],cents:Number.MAX_SAFE_INTEGER},e[1]],"USD").reason==="invalid_cost");
