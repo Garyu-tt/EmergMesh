@@ -46,9 +46,11 @@ function tenantAllowed(candidate,tenant){
 }
 
 // Read each resource dimension once from own data, without invoking accessors.
+function evidenceRecord(value){return value!==null&&typeof value==="object"&&!Array.isArray(value)}
+
 function resourceEvidence(record,field,keys){
  const d=Object.getOwnPropertyDescriptor(record,field);
- if(!d||!Object.hasOwn(d,"value")||!d.value||typeof d.value!=="object")return null;
+ if(!d||!Object.hasOwn(d,"value")||!evidenceRecord(d.value))return null;
  const values=[];
  for(const k of keys){
   const v=Object.getOwnPropertyDescriptor(d.value,k);
@@ -59,7 +61,7 @@ function resourceEvidence(record,field,keys){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
+ if(!evidenceRecord(work)||!Array.isArray(candidates)||!evidenceRecord(policy))return {ok:false,reason:"invalid"};
  const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
  if(!latencyLimit||!Object.hasOwn(latencyLimit,"value")||!Number.isFinite(latencyLimit.value)||latencyLimit.value<0)return {ok:false,reason:"invalid"};
  const maxLatencyMs=latencyLimit.value;
@@ -75,7 +77,7 @@ function recommendPlacement(work,candidates,policy){
   const slot=Object.getOwnPropertyDescriptor(candidates,String(i));
   if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_candidate_identity"};
   const n=slot.value;
-  if(!n)return {ok:false,reason:"invalid_candidate_identity"};
+  if(!evidenceRecord(n))return {ok:false,reason:"invalid_candidate_identity"};
   const identity=Object.getOwnPropertyDescriptor(n,"id");
   if(!identity||!Object.hasOwn(identity,"value")||typeof identity.value!=="string"||!identity.value||ids.has(identity.value))return {ok:false,reason:"invalid_candidate_identity"};
   const id=identity.value;
@@ -477,6 +479,26 @@ function runEconomyTests(){
   }
  }
  check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
+
+
+ // Evidence records must not be callable or arrays with named properties.
+ for(const wrap of [v=>Object.assign([],v),v=>Object.assign(function(){throw Error("unexpected call")},v)]){
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   check("non-record workload refused",recommendPlacement(wrap(request),[b],p).reason==="invalid");
+   check("non-record policy refused",recommendPlacement(request,[b],wrap(p)).reason==="invalid");
+   check("non-record candidate identity refused",recommendPlacement(request,[n,wrap(b)],p).reason==="invalid_candidate_identity");
+   check("non-record resource floor refused",recommendPlacement({...request,minimum:wrap(w.minimum)},[b],p).reason==="invalid_floor");
+   check("non-record free capacity cannot admit or preserve",recommendPlacement(request,[{...b,free:wrap(b.free)}],p).reason==="no_safe_capacity");
+  }
+ }
+ const frozenPlacementRecord=v=>Object.freeze(Object.assign(Object.create(null),v));
+ for(const running of [false,true]){
+  const request=frozenPlacementRecord({...w,running,current:"b",minimum:frozenPlacementRecord(w.minimum)});
+  const candidate=frozenPlacementRecord({...b,free:frozenPlacementRecord(b.free)});
+  const choice=recommendPlacement(request,[candidate],frozenPlacementRecord(p));
+  check("frozen null-prototype evidence accepted",choice.ok&&choice.node==="b"&&choice.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
+ }
 
  // Both resource records and every dimension require own numeric data.
  for(const field of ["minimum","free"]){
