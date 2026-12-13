@@ -418,6 +418,34 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+
+ // Admission gates precede price completeness and session preservation, in either input order.
+ const gateFailures=[
+  ...["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].map(key=>({[key]:false})),
+  {tenants:["other"]},{latencyMs:p.maxLatencyMs+1},
+  ...["ram","cpu","disk","gpu"].map(key=>({free:{...n.free,[key]:-1}}))
+ ];
+ for(const [gate,delta] of gateFailures.entries()){
+  for(const price of [0,null]){
+   const invalid={...n,...delta,id:"unsafe",marginalCents:price};
+   for(const running of [false,true]){
+    const work={...w,running,current:"unsafe"};
+    for(const order of [[b,invalid],[invalid,b]]){
+     const result=recommendPlacement(work,order,p);
+     check("unsafe node excluded before price or session "+gate,result.ok&&result.node==="b"&&result.reason==="lowest_known_marginal_cost"&&result.requiresExecutionAuthorization===true);
+    }
+    const refused=recommendPlacement(work,[invalid],p);
+    check("unsafe only node cannot be preserved or priced "+gate,!refused.ok&&refused.reason==="no_safe_capacity");
+   }
+  }
+ }
+ for(const price of [0,null]){
+  const current={...n,marginalCents:price};
+  for(const order of [[current,b],[b,current]]){
+   const result=recommendPlacement({...w,running:true,current:"a"},order,p);
+   check("safe current session precedes price completeness",result.ok&&result.node==="a"&&result.reason==="preserve_healthy_session"&&!Object.hasOwn(result,"requiresExecutionAuthorization"));
+  }
+ }
  return tests;
 }
 
