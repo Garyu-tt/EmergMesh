@@ -142,3 +142,34 @@ test('requires trusted pin and own data fields without invoking accessors or pro
  assert.throws(()=>checkReport(new Proxy(valid,{getOwnPropertyDescriptor:trap}),pin));
  assert.equal(calls,0);
 });
+
+test('CLI refuses an evidence file replaced between path inspection and open',{skip:process.platform!=='linux'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-replacement-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'), preload=join(dir,'replace.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ // Interpose only the target's open in a disposable child. Both old and new
+ // files contain valid identical reports, so a content-only check would pass.
+ writeFileSync(preload,`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const target=process.argv[2];
+const open=fs.openSync;
+fs.openSync=function(path,...args){
+ if(path===target){
+  fs.renameSync(target,target+'.previous');
+  fs.renameSync(target+'.replacement',target);
+ }
+ return open.call(this,path,...args);
+};
+syncBuiltinESMExports();
+`);
+ writeFileSync(file,valid);
+ writeFileSync(file+'.replacement',valid);
+ const result=spawnSync(process.execPath,['--import',preload,cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.equal(result.status,1,result.stderr);
+ assert.equal(result.stdout,'');
+ assert.match(result.stderr,/evidence file changed/);
+ assert.equal(readFileSync(file,'utf8'),valid);
+ assert.equal(readFileSync(file+'.previous','utf8'),valid);
+ assert.equal(existsSync(file+'.replacement'),false);
+});
