@@ -298,6 +298,38 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.execute(actor,command),{...first,replayed:true});
   assert.equal(reopened.pending().length,1);
  });
+ test('nested signed zero has stable request identity before and after cold replay',t=>{
+  const path=fixture(t);let calls=0;
+  const args=value=>({nested:[{value}]});
+  const opts={initial:{},authorize:(_subject,command)=>{
+   assert.equal(Object.is(command.args.nested[0].value,-0),false);
+   return true;
+  },transition:(state,_kind,input)=>{
+   calls++;
+   assert.deepEqual(input,args(0));
+   state.value=input.nested[0].value;
+   return {ok:true,value:state.value};
+  }};
+  const command=value=>({id:'signed-zero',kind:'zero',expectedRevision:0,args:args(value)});
+  const s=new ControlStore(path,opts);
+  let first;
+  try{
+   first=s.execute(actor,command(-0));
+   assert.deepEqual(first,{ok:true,result:{ok:true,value:0},revision:1});
+   assert.deepEqual(s.execute(actor,command(0)),{...first,replayed:true});
+   assert.deepEqual(s.snapshot(),{revision:1,state:{value:0}});
+  }finally{s.close()}
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  for(const value of [-0,0])assert.deepEqual(reopened.execute(actor,command(value)),{...first,replayed:true});
+  for(const value of [null,'0',1])assert.deepEqual(reopened.execute(actor,command(value)),{ok:false,reason:'id_conflict'});
+  assert.deepEqual(reopened.execute(actor,command(NaN)),{ok:false,reason:'invalid_payload'});
+  assert.equal(calls,1);
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{value:0}});
+  assert.equal(reopened.pending().length,1);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
+ });
  test('fresh database has an application layout marker and schema version',t=>{
   const path=fixture(t),s=use(t,path);
   const db=inspect(t,path);
