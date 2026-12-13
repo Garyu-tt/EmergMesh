@@ -765,3 +765,34 @@ test('direct validation requires a canonical trusted Node version even when repo
  assert.throws(()=>checkReport(missing,pin),/does not match/);
  assert.equal(checkReport(record(),pin).passedStages,7);
 });
+
+test('CLI requires canonical numeric root literals without changing diagnostic number syntax',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-root-number-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const valid=JSON.stringify(record());
+ writeFileSync(side,'0\n');
+ const invoke=(source,diagnostic)=>{
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,diagnostic?1:0,result.stderr);
+  if(diagnostic){assert.equal(result.stdout,'');assert.match(result.stderr,diagnostic);}
+  else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+ };
+ for(const [key,canonical,raws] of [
+  ['schemaVersion','1',['1.0000000000000001','1.0','1e0']],
+  ['exitCode','0',['1e-999','-1e-999','-0','0.0','0e0']],
+ ]) for(const raw of raws){
+  const source=valid.replace('"'+key+'":'+canonical,'"'+key+'":'+raw);
+  assert.notEqual(source,valid);assert.ok(JSON.parse(source)[key]===Number(canonical));
+  invoke(source,/invalid report header literal/);
+ }
+ invoke(valid.replace('"schemaVersion":1','"schema\\u0056ersion" : 1e0'),/invalid report header literal/);
+ invoke(valid.replace('"schemaVersion":1','"schemaVersion":1.0,"schemaVersion":1'),/duplicate report key/);
+ invoke(valid);
+ invoke(valid.replace('"exitCode":0','"exit\\u0043ode" : 0'));
+ invoke(valid.slice(0,-1)+',"diagnostics":{"schemaVersion":1e0,"exitCode":-0}}');
+ invoke(valid.slice(0,-1)+',"diagnostics":'+ '['.repeat(4500)+'{"exitCode":0e0}'+']'.repeat(4500)+'}');
+});
