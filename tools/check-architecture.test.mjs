@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -422,6 +422,34 @@ test('checks bare dot CommonJS directory entry points',t=>{
    const result=f.run();
    if(allowed)assert.equal(result.status,0,result.stderr);
    else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+});
+
+test('bare dot CommonJS resolution checks aliased package entries without executing them',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-bare-dot-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const dir of ['tools','core','sim','aliases','allowed'])mkdirSync(join(root,dir));
+ const checker=join(root,'tools','check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ const entry=join(root,'core','entry.cjs');
+ const kind=process.platform==='win32'?'junction':'dir';
+ for(const dir of ['sim','allowed']){
+  writeFileSync(join(root,dir,'index.cjs'),"throw Error('must never execute package entry');");
+  symlinkSync(join(root,dir),join(root,'aliases',dir==='sim'?'blocked':'safe'),kind);
+ }
+ for(const spec of ['.','..'])for(const allowed of [true,false]){
+  const alias=allowed?'safe':'blocked';
+  const pkg=join(root,spec==='.'?'core/package.json':'package.json');
+  writeFileSync(pkg,JSON.stringify({main:(spec==='.'?'../':'')+'aliases/'+alias+'/index.cjs'}));
+  for(const expr of ['require.resolve('+JSON.stringify(spec)+')',"require['resolve']("+JSON.stringify(spec)+')','require.resolve(`'+spec+'`)']){
+   writeFileSync(entry,'console.log('+expr+');');
+   const resolved=spawnSync(process.execPath,[entry],{encoding:'utf8',timeout:10000});
+   assert.ifError(resolved.error);assert.equal(resolved.status,0,resolved.stderr);
+   assert.equal(realpathSync(resolved.stdout.trim()),realpathSync(join(root,allowed?'allowed':'sim','index.cjs')));
+   const checked=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+   assert.ifError(checked.error);assert.equal(checked.status,allowed?0:1,expr+'\n'+checked.stdout+checked.stderr);
+   if(!allowed)assert.match(checked.stderr,/Forbidden production dependencies/);
   }
  }
 });
