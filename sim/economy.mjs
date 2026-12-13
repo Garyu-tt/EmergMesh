@@ -905,6 +905,31 @@ function runEconomyTests(){
  }
  check("dense evidence never reads iterator",denseIteratorReads===0);
 
+ // Valid own fields must shadow inherited throwing getters without consulting them.
+ let shadowReads=0;
+ const shadowed=record=>{
+  const proto=Object.create(null);
+  for(const key of Object.keys(record))Object.defineProperty(proto,key,{get(){shadowReads++;throw Error("inherited evidence read: "+key)}});
+  return Object.freeze(Object.defineProperties(Object.create(proto),Object.getOwnPropertyDescriptors(record)));
+ };
+ const shadowRows=e.map(shadowed);
+ const shadowLedger=ledger(shadowRows,"USD");
+ check("own invoice fields shadow inherited getters",shadowLedger.ok&&shadowLedger.complete&&shadowLedger.knownCents===12000);
+ const shadowEconomics=economics(shadowed(shadowLedger),20000,4);
+ check("own summary fields shadow inherited getters",shadowEconomics.ok&&shadowEconomics.averageCostCents===3000&&shadowEconomics.marginCents===8000);
+ const shadowNode=node=>shadowed({...node,free:shadowed(node.free)});
+ for(const running of [false,true]){
+  const request=shadowed({...w,minimum:shadowed(w.minimum),running,current:"a"});
+  for(const order of [[n,b],[b,n]]){
+   const candidates=order.map(shadowNode);
+   const result=recommendPlacement(request,candidates,shadowed(p));
+   check("own placement fields shadow inherited getters",result.ok&&result.node===(running?"a":"b")&&
+    result.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost")&&
+    (running?!Object.hasOwn(result,"requiresExecutionAuthorization"):result.requiresExecutionAuthorization===true));
+  }
+ }
+ check("shadowed inherited getters never invoked",shadowReads===0);
+
  return tests;
 }
 
