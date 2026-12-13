@@ -145,3 +145,26 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+
+test('preflight bounds tar diagnostic output and requires a stdout version on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-stderr-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin+':'+process.env.PATH,TMPDIR:scratch};
+ const baseline=report(run([],env),0);
+ for(const [body,expected] of [
+  ['process.stderr.write("synthetic tar version\\n")',{ok:false,reason:'missing-version-output'}],
+  ['console.log("synthetic tar version");process.stderr.write("x".repeat(65537))',{ok:false,reason:'ENOBUFS'}],
+  ['console.log("synthetic tar version");process.stderr.write("x".repeat(60000))',{ok:true,version:'synthetic tar version'}],
+  ['process.stdout.write("synthetic tar version\\r\\nsecond line\\r\\n");console.error("diagnostic")',{ok:true,version:'synthetic tar version'}],
+ ]){
+  writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+  const checks=report(run([],env),expected.ok?0:1);
+  assert.deepEqual(checks.tar,expected);
+  for(const key of ['node','sqlite','git'])assert.deepEqual(checks[key],baseline[key]);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
