@@ -1024,3 +1024,32 @@ test('direct report and stage records distinguish foreign prototypes from null p
  }
  assert.equal(checkReport(JSON.parse(JSON.stringify(Object.assign(foreign.plain(),record()))),pin).passedStages,7);
 });
+
+test('CLI scopes timing to every stage of an escaped root stages key',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-escaped-stages-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const check=(source,diagnostic)=>{
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,diagnostic?1:0,result.stderr);
+  if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+  else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ };
+ for(let i=0;i<7;i++)for(const [key,escaped] of [['durationMs','dur\\u0061tionMs'],['timeoutMs','time\\u006futMs']]){
+  const r=record();
+  r.stages[i][key]=123456789;
+  const valid=JSON.stringify(r).replace('"stages":[','"st\\u0061ges" \t:\r\n[');
+  assert.notEqual(valid,JSON.stringify(r));
+  const field='"'+key+'":123456789';
+  const bad=valid.replace(field,'"'+escaped+'":1e0');
+  assert.notEqual(bad,valid);
+  check(valid,null);
+  check(bad,'invalid stage timing literal');
+  check(bad.slice(0,-1)+',"stages":[]}', 'duplicate report key');
+  check(valid.replace(field,field+',"futureDiagnostic":{"'+escaped+'":1e0}'),null);
+ }
+});
