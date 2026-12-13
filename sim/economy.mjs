@@ -930,6 +930,39 @@ function runEconomyTests(){
  }
  check("shadowed inherited getters never invoked",shadowReads===0);
 
+ // Reproducible multi-invoice batches: compare aggregation to an independent BigInt oracle.
+ let batchSeed=0x63a91d2f;
+ const nextBatch=()=>batchSeed=(Math.imul(batchSeed,1664525)+1013904223)>>>0;
+ const batchLabels=["compute","sip","__proto__","constructor","unknown-only"];
+ for(let sample=0;sample<64;sample++){
+  const rows=Array.from({length:8},(_,i)=>{
+   const a=nextBatch(),b=nextBatch();
+   const cents=i===7&&sample%3===0?null:
+    sample%4===0?Number.MAX_SAFE_INTEGER-(a%32):
+    sample%4===1?Math.floor(Number.MAX_SAFE_INTEGER/16)+(b%1024):
+    sample%4===2?a%1024:0;
+   return Object.freeze({id:"batch-"+i,category:i===7&&cents===null?"unknown-only":batchLabels[(a>>>16)%4],currency:"USD",cents});
+  });
+  for(const order of [rows,[...rows].reverse()]){
+   let exact=0n;
+   const byCategory=new Map(),missing=[];
+   for(const row of order){
+    if(row.cents===null){missing.push(row.id);continue;}
+    const amount=BigInt(row.cents);
+    exact+=amount;byCategory.set(row.category,(byCategory.get(row.category)??0n)+amount);
+   }
+   const result=ledger(Object.freeze(order),"USD");
+   if(exact>BigInt(Number.MAX_SAFE_INTEGER)){
+    check("multi-invoice overflow is atomic",!result.ok&&result.reason==="invalid_cost"&&Object.keys(result).sort().join(",")==="ok,reason");
+   }else{
+    check("multi-invoice exact total",result.ok&&BigInt(result.knownCents)===exact&&result.complete===(missing.length===0));
+    check("multi-invoice unknown order",JSON.stringify(result.unknown)===JSON.stringify(missing));
+    check("multi-invoice category oracle",Object.getPrototypeOf(result.totals)===null&&Object.keys(result.totals).length===byCategory.size&&
+     [...byCategory].every(([k,v])=>Object.hasOwn(result.totals,k)&&BigInt(result.totals[k])===v));
+   }
+  }
+ }
+
  return tests;
 }
 
