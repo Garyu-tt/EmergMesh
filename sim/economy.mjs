@@ -48,7 +48,7 @@ function tenantAllowed(candidate,tenant){
 // Read each resource dimension once from own data, without invoking accessors.
 function resourceEvidence(record,field,keys){
  const d=Object.getOwnPropertyDescriptor(record,field);
- if(!d||!Object.hasOwn(d,"value")||!d.value||typeof d.value!=="object")return null;
+ if(!d||!Object.hasOwn(d,"value")||!d.value||typeof d.value!=="object"||Array.isArray(d.value))return null;
  const values=[];
  for(const k of keys){
   const v=Object.getOwnPropertyDescriptor(d.value,k);
@@ -523,6 +523,18 @@ function runEconomyTests(){
  }
  check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
 
+ // Resource evidence is a record, not an array with named properties.
+ for(const running of [false,true]){
+  const request={...w,running,current:"b"};
+  const arrayFloor=Object.assign([],w.minimum);
+  const arrayFree=Object.assign([],b.free);
+  check("array resource floor refused",recommendPlacement({...request,minimum:arrayFloor},[b],p).reason==="invalid_floor");
+  check("array capacity cannot admit or preserve",recommendPlacement(request,[{...b,free:arrayFree}],p).reason==="no_safe_capacity");
+  const fallback=recommendPlacement(request,[n,{...b,free:arrayFree}],p);
+  check("array capacity fallback requires authorization",fallback.ok&&fallback.node==="a"&&fallback.requiresExecutionAuthorization===true);
+  const control=recommendPlacement({...request,minimum:Object.freeze(Object.assign(Object.create(null),w.minimum))},[{...b,free:Object.freeze(Object.assign(Object.create(null),b.free))}],p);
+  check("null-prototype resource evidence remains valid",control.ok&&control.node==="b");
+ }
  // Both resource records and every dimension require own numeric data.
  for(const field of ["minimum","free"]){
   for(const key of [null,"ram","cpu","disk","gpu"]){
