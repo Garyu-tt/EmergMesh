@@ -432,3 +432,35 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('full receipt budget still validates the last evidence item of every row',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL']){
+  const [r]=receiptWithRow('SIP');
+  r.environment='e'.repeat(128);
+  const rows=[...Object.values(r.rows),r.sip];
+  for(const row of rows){
+   const item={...row.evidence[0],environment:r.environment};
+   row.evidence=Array.from({length:32},()=>({...item,ref:'r'}));
+  }
+  const target=name==='SIP'?r.sip:r.rows[name];
+  target.status=status;
+  let remaining=65536-Buffer.byteLength(JSON.stringify(r));
+  for(const row of rows)for(const item of row.evidence){
+   const n=Math.min(remaining,126);
+   item.ref+='x'.repeat(n);remaining-=n;
+  }
+  assert.equal(remaining,0);
+  const verifyAtLimit=expected=>{
+   const json=JSON.stringify(r);
+   assert.equal(Buffer.byteLength(json),65536);
+   assert.deepEqual(checkSessionReceipt(json),expected,name+' '+status);
+  };
+  const valid={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+  verifyAtLimit(valid);
+  const last=target.evidence[31];
+  last.session='run-2'; // same byte length, distinct identity
+  verifyAtLimit({consistent:false,allRowsReportedPass:false,errors:[name+': mismatched session']});
+  last.session=r.session;
+  verifyAtLimit(valid);
+ }
+});
