@@ -145,3 +145,29 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight keeps Git and SQLite ready when tar alone fails on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-probe-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin+':'+process.env.PATH,TMPDIR:scratch};
+ const marker=join(root,'tar-ran');
+ const control=report(run([],env),0);
+ for(const [body,reason] of [
+  ['console.log("not a successful probe");process.exitCode=7','exit-7'],
+  ['console.log("   ")','missing-version-output'],
+  ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+  ['process.stdout.write("x".repeat(131072))','ENOBUFS'],
+  ['console.log("synthetic tar version")',null]
+ ]){
+  rmSync(marker,{force:true});
+  writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconst assert=require('node:assert/strict');\nassert.deepEqual(process.argv.slice(2),['--version']);\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)},'ran');\n${body}\n`,{mode:0o700});
+  const checks=report(run([],env),reason?1:0);
+  assert.equal(existsSync(marker),true);
+  assert.deepEqual(checks.tar,reason?{ok:false,reason}:{ok:true,version:'synthetic tar version'});
+  for(const key of ['node','sqlite','git'])assert.deepEqual(checks[key],control[key]);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
