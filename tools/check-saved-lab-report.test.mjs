@@ -1531,3 +1531,40 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   }
  }
 });
+
+
+test('saved-report API validates report before accessing sidecar and recovers in process',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-first-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const valid=JSON.stringify(record()),badStage=record();badStage.stages[6].status='fail';
+ const cases=[['{',SyntaxError],['{"schemaVersion":1,"schemaVersion":1}',/duplicate report key/],
+  [valid.replace('"schemaVersion":1','"schemaVersion":1.0'),/invalid report header literal/],
+  [JSON.stringify(badStage),/expected passed stage: candidate evidence/]];
+ const trace=[],originals={lstatSync:fs.lstatSync,openSync:fs.openSync};
+ const observe=fn=>{
+  trace.length=0;
+  for(const [name,original] of Object.entries(originals))fs[name]=function(path,...args){
+   if(path===file||path===side)trace.push([name,path]);
+   return Reflect.apply(original,this,[path,...args]);
+  };
+  syncBuiltinESMExports();
+  try{return fn()}finally{Object.assign(fs,originals);syncBuiltinESMExports()}
+ };
+ const accesses=path=>[['lstatSync',path],['openSync',path],['lstatSync',path]];
+ for(const [invalid,diagnostic] of cases){
+  assert.notEqual(invalid,valid);
+  writeFileSync(file,invalid);writeFileSync(side,'7\n');
+  assert.throws(()=>observe(()=>checkSavedReport(file,side,pin)),diagnostic);
+  assert.deepEqual(trace,accesses(file));
+  assert.equal(readFileSync(file,'utf8'),invalid);assert.equal(readFileSync(side,'utf8'),'7\n');
+  writeFileSync(file,valid);
+  assert.throws(()=>observe(()=>checkSavedReport(file,side,pin)),/saved process exit code is not canonical zero/);
+  assert.deepEqual(trace,[...accesses(file),...accesses(side)]);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'7\n');
+  writeFileSync(side,'0\n');
+  assert.deepEqual(observe(()=>checkSavedReport(file,side,pin)),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(trace,[...accesses(file),...accesses(side)]);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
