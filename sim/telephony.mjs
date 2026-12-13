@@ -80,7 +80,24 @@ function health(s,id,now,maxAge=90){
  return "healthy"
 }
 
+// Admit only inert request data; the change ID must remain an immutable string.
+function reconcileRequestData(input){
+ if(!input||typeof input!=="object"||types.isProxy(input)||Array.isArray(input))return null;
+ const fields=["id","revision","targetVerified","secretAvailable","ownershipVerified","rollbackVerified","now"];
+ if(Reflect.ownKeys(input).length!==fields.length)return null;
+ const record={};
+ for(const key of fields){
+  const d=Object.getOwnPropertyDescriptor(input,key);
+  if(!d||!d.enumerable||!Object.hasOwn(d,"value"))return null;
+  const value=d.value;
+  if(key==="id"?typeof value!=="string"||!value:key==="revision"?!Number.isSafeInteger(value)||value<1:key==="now"?!Number.isFinite(value):value!==true)return null;
+  record[key]=value;
+ }
+ return record;
+}
+
 function reconcile(s,id,r,auth){
+ r=reconcileRequestData(r);
  const a=s.accounts.find(x=>x.id===id),o=s.observations.find(x=>x.account===id);
  if(!a||!a.enabled||!r||!r.id||ownData(auth,"verified")!==true||ownData(auth,"tenant")!==a.tenant||!hasScope(auth,"workspaces",a.workspace)||!hasScope(auth,"actions","sip.apply")||r.revision!==a.revision||r.targetVerified!==true||r.secretAvailable!==true||r.ownershipVerified!==true||r.rollbackVerified!==true||!Number.isFinite(r.now))return {ok:false,reason:"authority_or_recovery"};
  const old=s.changes.find(x=>x.id===r.id);if(old)return old.account===id&&old.revision===r.revision?{ok:true,replayed:true}:{ok:false,reason:"conflict"};
@@ -169,6 +186,30 @@ function runSipTests(){
  check("disabled account refuses current revision observation",!observe(disabled,{...o,revision:2})&&disabled.observations.length===0);
  const plainObs=createSip();addAccount(plainObs,a,auth);
  check("own null-prototype observation accepted",observe(plainObs,Object.assign(Object.create(null),o)));
+ // Reconciliation must never execute caller hooks or store a mutable change ID.
+ {
+ const sample=createSip();check("request fixture account",addAccount(sample,a,auth));
+ check("request fixture observation",observe(sample,{...o,time:10}));
+ const valid={...r,now:10};let hooks=0;
+ const bad=[];
+ for(const key of Object.keys(valid)){
+  const getter={...valid};Object.defineProperty(getter,key,{get(){hooks++;return valid[key]},enumerable:true});
+  const inherited=Object.create(valid);for(const k of Object.keys(valid))if(k!==key)inherited[k]=valid[k];
+  const hidden={...valid};Object.defineProperty(hidden,key,{enumerable:false});
+  bad.push(getter,inherited,hidden);
+ }
+ bad.push({...valid,id:1},{...valid,id:{}},{...valid,id:[]},{...valid,id:""},{...valid,extra:1},{...valid,[Symbol("extra")]:1});
+ bad.push(new Proxy(valid,{get(){hooks++;throw Error("request trap")},ownKeys(){hooks++;throw Error("request trap")}}));
+ const revoked=Proxy.revocable(valid,{});revoked.revoke();bad.push(revoked.proxy);
+ const before=JSON.stringify(sample);
+ for(let i=0;i<bad.length;i++)check("inert request refusal "+i,!reconcile(sample,"a1",bad[i],auth).ok&&JSON.stringify(sample)===before);
+ check("no request hooks",hooks===0);
+ check("valid immutable request",reconcile(sample,"a1",Object.freeze({...valid}),auth).ok&&sample.changes[0].id===valid.id);
+ const pending=JSON.stringify(sample);
+ for(let i=0;i<bad.length;i++)check("inert replay refusal "+i,!reconcile(sample,"a1",bad[i],auth).ok&&JSON.stringify(sample)===pending);
+ check("no replay hooks",hooks===0);
+ check("valid immutable replay",reconcile(sample,"a1",Object.freeze({...valid}),auth).replayed===true);
+ }
  return tests
 }
 
