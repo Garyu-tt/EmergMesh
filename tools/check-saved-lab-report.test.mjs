@@ -514,28 +514,36 @@ test('CLI reads a thrown diagnostic accessor once and preserves distinct cleanup
 test('CLI retains metadata and cleanup diagnostics for either evidence descriptor',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-metadata-dual-error-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
- const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'trace.json');
  const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
  writeFileSync(file,report);writeFileSync(side,status);
- const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const invoke=inject=>{rmSync(trace,{force:true});return spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EMERGMESH_METADATA_FAULT:inject?'1':'0'}})};
+ const complete=path=>['stat','open','fstat','read','stat','fstat','close'].map(op=>[op,path]);
  for(const target of [file,side])for(const phase of ['initial fstat','final fstat','final lstat']){
   writeFileSync(preload,[
-   "const fs=require('node:fs'),open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync,close=fs.closeSync;let watched,stats=0;",
-   "const target="+JSON.stringify(target)+",phase="+JSON.stringify(phase)+";",
-   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
-   "fs.fstatSync=(fd,...args)=>{if(fd===watched&&++stats===(phase==='initial fstat'?1:phase==='final fstat'?2:0))throw Error(phase+' fault');return fstat(fd,...args);};",
-   "fs.lstatSync=(path,...args)=>{if(path===target&&watched!==undefined&&phase==='final lstat')throw Error(phase+' fault');return lstat(path,...args);};",
-   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');throw Error('close fault');}return result;};",
+   "const fs=require('node:fs'),open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync,read=fs.readSync,close=fs.closeSync;const descriptors=new Map(),events=[],seen=new Set();let stats=0;",
+   "const target="+JSON.stringify(target)+",phase="+JSON.stringify(phase)+",paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const inject=process.env.EMERGMESH_METADATA_FAULT==='1';",
+   "fs.openSync=(path,...args)=>{if(paths.includes(path))events.push(['open',path]);const fd=open(path,...args);if(paths.includes(path))descriptors.set(fd,path);return fd;};",
+   "fs.fstatSync=(fd,...args)=>{const path=descriptors.get(fd);if(path!==undefined)events.push(['fstat',path]);if(inject&&path===target&&++stats===(phase==='initial fstat'?1:phase==='final fstat'?2:0))throw Error(phase+' fault');return fstat(fd,...args);};",
+   "fs.lstatSync=(path,...args)=>{if(paths.includes(path))events.push(['stat',path]);if(inject&&path===target&&[...descriptors.values()].includes(path)&&phase==='final lstat')throw Error(phase+' fault');return lstat(path,...args);};",
+   "fs.readSync=(fd,...args)=>{const path=descriptors.get(fd);if(path!==undefined&&!seen.has(fd)){seen.add(fd);events.push(['read',path]);}return read(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd),path=descriptors.get(fd);if(path!==undefined){descriptors.delete(fd);seen.delete(fd);events.push(['close',path]);if(inject&&path===target){process.stderr.write('descriptor closed\\n');throw Error('close fault');}}return result;};",
+   "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(events)));",
    "require('node:module').syncBuiltinESMExports();",
   ].join('\n'));
-  const refused=invoke('--require',preload);
+  const refused=invoke(true);
   assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
   assert.equal(refused.stdout,'');
   assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'descriptor closed\nSaved lab report not accepted: '+phase+' fault; evidence descriptor cleanup failed: close fault\n');
+  const prefix=target===file?[]:complete(file);
+  const operations=phase==='initial fstat'?['stat','open','fstat','close']:phase==='final lstat'?['stat','open','fstat','read','stat','close']:['stat','open','fstat','read','stat','fstat','close'];
+  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...prefix,...operations.map(op=>[op,target])]);
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
- const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ const retry=invoke(false);assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...complete(file),...complete(side)]);
+ assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
 });
 
 
