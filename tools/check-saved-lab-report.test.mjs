@@ -1309,3 +1309,33 @@ test('saved report CLI refuses contradictory diagnostics even with canonical pro
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI restores root literal scope after deep diagnostics and retains duplicate precedence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-depth-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record()).slice(1,-1);
+ assert.ok(base.includes('"exitCode":0'));
+ for(const [open,close,depth] of [['[',']',7000],['{"child":','}',1400]])
+ for(const before of [false,true])
+ for(const [leaf,literal,reason] of [
+  ['{"exitCode":0e0}','0',null],
+  ['{"exitCode":0e0}','0e0','invalid report header literal'],
+  ['{"key":1,"k\\u0065y":2}','0e0','duplicate report key'],
+ ]){
+  const root=base.replace('"exitCode":0','"exitCode":'+literal);
+  const diagnostics='"diagnostics":'+open.repeat(depth)+leaf+close.repeat(depth);
+  const source='{'+(before?diagnostics+','+root:root+','+diagnostics)+'}\n';
+  assert.ok(Buffer.byteLength(source)<=16_384);
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,reason?1:0,result.stderr);
+  if(reason){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(reason),result.stderr);}
+  else {assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});assert.equal(result.stderr,'');}
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
