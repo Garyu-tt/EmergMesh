@@ -17,7 +17,10 @@ export function requireWal(db){
    // Timeout setup can itself consume the remaining retry budget.
    if(performance.now()>=deadline)throw lastBusy??Error("wal_timeout");
    try{
-    const mode=db.prepare('PRAGMA journal_mode=WAL').get().journal_mode;
+    const statement=db.prepare('PRAGMA journal_mode=WAL');
+    // Preparing the statement can also exhaust the budget.
+    if(performance.now()>=deadline)throw lastBusy??Error('wal_timeout');
+    const mode=statement.get().journal_mode;
     if(mode!=='wal')throw Error('wal_required');
     break;
    }catch(e){
