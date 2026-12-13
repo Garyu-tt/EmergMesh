@@ -56,7 +56,11 @@ function recommendPlacement(work,candidates,policy){
  }
  const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
- const known=eligible.filter(({n})=>money(n.marginalCents)).sort((a,b)=>a.n.marginalCents-b.n.marginalCents||a.n.latencyMs-b.n.latencyMs||a.id.localeCompare(b.id));
+ // Price evidence must be own data and the same admitted value must be sorted.
+ const known=eligible.flatMap(item=>{
+  const price=Object.getOwnPropertyDescriptor(item.n,"marginalCents");
+  return price&&Object.hasOwn(price,"value")&&money(price.value)?[{...item,price:price.value}]:[];
+ }).sort((a,b)=>a.price-b.price||a.n.latencyMs-b.n.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -187,6 +191,26 @@ function runEconomyTests(){
  const changingId={...b};
  Object.defineProperty(changingId,"ready",{get(){changingId.id="a";return true;}});
  check("selection returns admitted ID snapshot",recommendPlacement(w,[n,changingId],p).node==="b");
+ // Missing, inherited and accessor prices are unknown, not executable quotes.
+ let priceReads=0;
+ const inheritedPrice=Object.assign(Object.create({marginalCents:0}),b);
+ delete inheritedPrice.marginalCents;
+ const accessorPrice={...b};
+ Object.defineProperty(accessorPrice,"marginalCents",{get(){priceReads++;return 0;}});
+ const throwingPrice={...b};
+ Object.defineProperty(throwingPrice,"marginalCents",{get(){throw Error("price getter invoked");}});
+ for(const bad of [inheritedPrice,accessorPrice,throwingPrice]){
+  for(const inventory of [[n,bad],[bad,n]]){
+   const result=recommendPlacement(w,inventory,p);
+   check("non-own-data price stays unknown",!result.ok&&result.reason==="cost_unknown"&&result.eligible.includes("b"));
+  }
+  check("healthy session remains preserved without price",recommendPlacement({...w,running:true,current:"b"},[n,bad],p).node==="b");
+ }
+ check("price getters never invoked",priceReads===0);
+ const ownPrice=Object.assign(Object.create({marginalCents:500}),b);
+ check("own price wins over inherited price",recommendPlacement(w,[n,ownPrice],p).node==="b");
+ check("zero own price remains valid",recommendPlacement(w,[n,{...b,marginalCents:0}],p).node==="b");
+ check("maximum safe own price remains valid",recommendPlacement(w,[{...n,marginalCents:Number.MAX_SAFE_INTEGER},b],p).node==="b");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
