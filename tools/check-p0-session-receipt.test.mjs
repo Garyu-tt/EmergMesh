@@ -432,3 +432,24 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('Gregorian century leap rules apply equally to session boundaries and every observation',()=>{
+ for(const [year,leap] of [['1900',false],['2000',true],['2100',false],['2400',true]]){
+  const before=year+'-02-28T00:00:00.000Z',middle=year+'-02-29T00:00:00.000Z',after=year+'-03-02T00:00:00.000Z';
+  for(const name of rowNames){
+   const [r,row]=receiptWithRow(name);
+   r.start=before;r.end=after;
+   for(const other of [...Object.values(r.rows),...(r.sip.required?[r.sip]:[])])other.evidence[0].observedAt=before;
+   row.evidence[0].observedAt=middle;
+   assert.deepEqual(check(r),leap?{consistent:true,allRowsReportedPass:true,errors:[]}:{consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']},year+' '+name);
+  }
+  for(const key of ['start','end']){
+   const r=make();r.start=before;r.end=after;r[key]=middle;
+   for(const row of Object.values(r.rows))row.evidence[0].observedAt=middle;
+   const result=check(r);
+   assert.equal(result.consistent,leap,year+' '+key);
+   assert.equal(result.allRowsReportedPass,leap,year+' '+key);
+   assert.equal(result.errors.includes('invalid UTC interval'),!leap,year+' '+key);
+  }
+ }
+});
