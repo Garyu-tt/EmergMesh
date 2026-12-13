@@ -253,3 +253,59 @@ syncBuiltinESMExports();
   if(!afterRemoval)assert.match(remaining[0],/^emergmesh-reopen-timing-/);
  }
 });
+
+
+test('reopen timing preserves primitive path and directory cleanup errors',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-primitive-errors-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const temp=join(root,'temp');mkdirSync(temp);
+ const preload=join(root,'primitive-fault.mjs');
+ const marker=join(root,'checked.txt');
+ writeFileSync(preload,`
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const values=[undefined,null,false,0,-0,NaN,'',Symbol('fault')];
+const primary=values[Number(process.env.TEST_PRIMARY)],cleanup=values[Number(process.env.TEST_CLEANUP)];
+const resolve=fs.realpathSync,remove=fs.rmSync;
+let owned,removals=0;
+fs.realpathSync=Object.assign(function(path,...args){
+ const value=resolve(path,...args);
+ if(basename(String(path)).startsWith('emergmesh-reopen-timing-')){
+  owned=String(path);throw primary;
+ }
+ return value;
+},resolve);
+fs.rmSync=function(path,...args){
+ if(String(path)!==owned)return remove(path,...args);
+ removals++;remove(path,...args);throw cleanup;
+};
+syncBuiltinESMExports();
+process.on('uncaughtException',error=>{
+ assert.ok(error instanceof AggregateError);
+ assert.equal(error.errors.length,2);
+ assert.ok(Object.is(error.errors[0],primary));
+ assert.ok(Object.is(error.errors[1],cleanup));
+ assert.ok(Object.hasOwn(error,'cause')&&Object.is(error.cause,primary));
+ assert.equal(removals,1);
+ fs.appendFileSync(${JSON.stringify(marker)},'checked\\n');
+ process.exitCode=1;
+});
+`);
+ const env={...process.env,TMPDIR:temp,TMP:temp,TEMP:temp};
+ delete env.NODE_TEST_CONTEXT;
+ const script=fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url));
+ for(let primary=0;primary<8;primary++)for(let cleanup=0;cleanup<8;cleanup++){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,script],{
+   env:{...env,TEST_PRIMARY:String(primary),TEST_CLEANUP:String(cleanup)},
+   encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.deepEqual(readdirSync(temp),[]);
+ }
+ assert.equal(readFileSync(marker,'utf8'),'checked\n'.repeat(64));
+});
