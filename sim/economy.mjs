@@ -45,7 +45,10 @@ function tenantAllowed(candidate,tenant){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0)return {ok:false,reason:"invalid"};
+ if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
+ const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
+ if(!latencyLimit||!Object.hasOwn(latencyLimit,"value")||!Number.isFinite(latencyLimit.value)||latencyLimit.value<0)return {ok:false,reason:"invalid"};
+ const maxLatencyMs=latencyLimit.value;
  const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
@@ -63,14 +66,20 @@ function recommendPlacement(work,candidates,policy){
   const id=identity.value;
   ids.add(id);inventory.push({id,n});
  }
- const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=[];
+ for(const candidate of inventory){
+  const {n}=candidate;
+  const latency=Object.getOwnPropertyDescriptor(n,"latencyMs");
+  if(!latency||!Object.hasOwn(latency,"value")||!Number.isFinite(latency.value)||latency.value<0||latency.value>maxLatencyMs)continue;
+  if(n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]))eligible.push({...candidate,latency:latency.value});
+ }
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
   if(cost&&Object.hasOwn(cost,"value")&&money(cost.value))known.push({...candidate,cost:cost.value});
  }
- known.sort((a,b)=>a.cost-b.cost||a.n.latencyMs-b.n.latencyMs||a.id.localeCompare(b.id));
+ known.sort((a,b)=>a.cost-b.cost||a.latency-b.latency||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
@@ -304,6 +313,23 @@ function runEconomyTests(){
   const summary=economics(partial,limit,1);
   check("unknown cost stays unknown "+bit,partial.ok&&!partial.complete&&partial.knownCents===limit&&partial.unknown.length===1&&partial.unknown[0]==="boundary-c"&&summary.ok&&summary.averageCostCents===null&&summary.marginCents===null&&summary.marginPct===null);
  }
+
+ // Latency evidence must be own numeric data; sorting uses the admitted value.
+ for(const kind of ["inherited","missing","accessor","throwing"]){
+  let calls=0;const bad={...b};delete bad.latencyMs;
+  if(kind==="inherited")Object.setPrototypeOf(bad,{latencyMs:10});
+  if(kind==="accessor"||kind==="throwing")Object.defineProperty(bad,"latencyMs",{get(){calls++;if(kind==="throwing")throw Error("latency getter invoked");return 10;}});
+  check("invalid candidate latency cannot admit",recommendPlacement(w,[n,bad],p).node==="a");
+  check("invalid candidate latency cannot preserve",recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
+  check("candidate latency getter not called",calls===0);
+  const policy={};if(kind==="inherited")Object.setPrototypeOf(policy,{maxLatencyMs:60});
+  if(kind==="accessor"||kind==="throwing")Object.defineProperty(policy,"maxLatencyMs",{get(){calls++;if(kind==="throwing")throw Error("policy getter invoked");return 60;}});
+  check("invalid latency policy refused",recommendPlacement(w,[n,b],policy).reason==="invalid");
+  check("policy getter not called",calls===0);
+ }
+ check("equal cost uses lower admitted latency",recommendPlacement(w,[n,{...b,marginalCents:200,latencyMs:10}],p).node==="b");
+ check("zero latency and limit accepted",recommendPlacement(w,[{...b,latencyMs:0}],{maxLatencyMs:0}).node==="b");
+ check("latency at inclusive limit accepted",recommendPlacement(w,[{...b,latencyMs:60}],p).node==="b");
  return tests;
 }
 
