@@ -117,3 +117,15 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('rejects contradictory successful-stage diagnostics while preserving optional diagnostics',()=>{
+ for(let i=0;i<7;i++){
+  const valid=record();
+  for(const diagnostics of [{failureKind:'timeout'},{failureKind:null},{durationMs:-1},{durationMs:0.5},{durationMs:'1'},{durationMs:Infinity},{timeoutMs:0},{timeoutMs:1},{timeoutMs:null}]){
+   const r=record();Object.assign(r.stages[i],diagnostics);
+   assert.throws(()=>checkReport(r,pin),/inconsistent passed-stage diagnostics/);
+  }
+  valid.stages[i].durationMs=0;
+  assert.equal(checkReport(valid,pin).passedStages,7);
+ }
+});
