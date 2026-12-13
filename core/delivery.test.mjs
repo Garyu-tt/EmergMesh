@@ -85,3 +85,32 @@ test('throwing verifier rolls back delivery and permits a verified retry',t=>{
  assert.deepEqual(snapshot(),completed);
  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
 });
+
+for(const completed of [false,true])for(const release of [false,true]){
+ test(`verifier exception rolls back outer transaction with ${release?'released':'open'} savepoint (${completed?'replay':'pending'})`,t=>{
+  const db=fixture(t),consumer='worker',failure=new Error('verifier savepoint failure');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  if(completed)assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+  const before=snapshot();
+  let calls=0;
+  assert.throws(()=>finishDelivery(db,()=>{
+   calls++;
+   db.exec("UPDATE outbox SET delivered=1 WHERE id='second'; SAVEPOINT verifier_nested; INSERT INTO delivery_receipts (id,consumer) VALUES ('second','other')");
+   assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,1);
+   assert.equal(db.prepare("SELECT consumer FROM delivery_receipts WHERE id='second'").get().consumer,'other');
+   if(release)db.exec('RELEASE verifier_nested');
+   throw failure;
+  },event,consumer,digest),e=>e===failure);
+  assert.equal(calls,1);
+  assert.deepEqual(snapshot(),before);
+  assert.throws(()=>db.exec('RELEASE verifier_nested'),/no such savepoint/);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:completed});
+  const after=snapshot();
+  assert.deepEqual(after.outbox,before.outbox.map(row=>Object.assign(Object.create(null),row,row.id==='first'?{delivered:1}:{})));
+  assert.deepEqual(after.receipts,before.receipts.map(row=>Object.assign(Object.create(null),row,row.id==='first'?{receipt_digest:digest}:{})));
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),after);
+ });
+}
