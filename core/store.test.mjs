@@ -431,6 +431,36 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore()}
   }
  });
+ test('WAL refusal preserves the caller transaction and permits recovery',t=>{
+  for(const begin of ['BEGIN','BEGIN IMMEDIATE'])for(const end of ['COMMIT','ROLLBACK']){
+   const dir=mkdtempSync(join(tmpdir(),'emergmesh-wal-transaction-'));
+   t.after(()=>rmSync(dir,{recursive:true,force:true}));
+   const db=new DatabaseSync(join(dir,'probe.sqlite'));
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(value INTEGER); INSERT INTO probe VALUES(1)');
+    db.exec(begin);
+    assert.equal(db.prepare('SELECT value FROM probe').get().value,1);
+    if(begin==='BEGIN IMMEDIATE')db.exec('UPDATE probe SET value=2');
+    let attempts=0,original,mode;
+    const wrapped={exec:sql=>db.exec(sql),prepare:sql=>({get(){
+     attempts++;
+     try{const row=db.prepare(sql).get();mode=row.journal_mode;return row}catch(e){original=e;throw e}
+    }})};
+    assert.throws(()=>requireWal(wrapped),e=>original?e===original&&e.code==='ERR_SQLITE_ERROR'&&e.errcode===1:
+     mode==='delete'&&e.message==='wal_required');
+    assert.equal(attempts,1);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+    assert.equal(db.prepare('SELECT value FROM probe').get().value,begin==='BEGIN IMMEDIATE'?2:1);
+    db.exec(end);
+    const expected=begin==='BEGIN IMMEDIATE'&&end==='COMMIT'?2:1;
+    requireWal(db);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    assert.equal(db.prepare('SELECT value FROM probe').get().value,expected);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
