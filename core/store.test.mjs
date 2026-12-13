@@ -912,6 +912,45 @@ if(process.argv[2]==='race-child'){
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
+ // A synchronous observer failure must distinguish rollback from a lost reply.
+ for(const phase of ['before_commit','after_commit'])test('throw from '+phase+' hook preserves durable commit boundary',t=>{
+  const path=fixture(t),failure=Error('injected synchronous observer failure'),seen=[];
+  const s=new ControlStore(path,handlers);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const before=rows();
+  let after;
+  try{
+   assert.throws(()=>s.execute(actor,req(),{faultHook:p=>{
+    seen.push(p);if(p===phase)throw failure;
+   }}),e=>e===failure);
+   assert.deepEqual(seen,phase==='before_commit'?['before_commit']:['before_commit','after_commit']);
+   after=rows();
+   if(phase==='before_commit'){
+    assert.deepEqual(after,before);
+    assert.equal(s.snapshot().revision,0);assert.deepEqual(s.pending(),[]);
+   }else{
+    assert.equal(s.snapshot().revision,1);
+    assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+    assert.deepEqual(s.pending().map(x=>({...x})),[event]);
+    assert.equal(after[1].length,1);assert.equal(after[2].length,1);
+    assert.deepEqual(after[3],before[3]);
+   }
+  }finally{s.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(rows(),after);
+  const reply=reopened.execute(actor,req());
+  assert.equal(reply.ok,true);assert.equal(!!reply.replayed,phase==='after_commit');
+  assert.equal(reply.revision,1);assert.deepEqual(reply.result,{ok:true,epoch:2});
+  const committed=rows();
+  assert.equal(committed[0][0].revision,1);
+  assert.equal(committed[1].length,1);assert.equal(committed[2].length,1);
+  assert.deepEqual(committed[3],before[3]);
+  if(phase==='after_commit')assert.deepEqual(committed,after);
+  assert.deepEqual(reopened.execute(actor,req()),{...reply,replayed:true});
+  assert.deepEqual(rows(),committed);
+ });
  test('exception rolls back all records',t=>{
   const s=use(t,fixture(t));assert.throws(()=>s.execute(actor,{...req(),kind:'fault'}),/injected/);assert.equal(s.snapshot().state.workspaces.w.owner,'n1');assert.equal(s.snapshot().revision,0);assert.equal(s.pending().length,0);
  });
