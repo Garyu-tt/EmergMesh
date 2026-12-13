@@ -112,6 +112,34 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
+ test('nonfinite request values cannot alias a valid null command before or after replay',t=>{
+  const path=fixture(t);let policies=0,transitions=0;
+  const opts={initial:{},authorize:()=>{policies++;return true},transition:(state,kind,args)=>{
+   transitions++;state.values=args.values;return {ok:true,values:args.values};
+  }};
+  const s=new ControlStore(path,opts);cleanup.get(t).push(s);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+  const command={id:'nonfinite',kind:'numeric',expectedRevision:0,args:{values:[null]}};
+  const invalid=[NaN,Infinity,-Infinity].flatMap(value=>[value,{values:[value]},{values:[{value}]}]);
+  const refuse=(store)=>{
+   const before=rows(),counts=[policies,transitions];
+   for(const args of invalid)
+    assert.deepEqual(store.execute(actor,{...command,args}),{ok:false,reason:'invalid_payload'});
+   assert.deepEqual(rows(),before);
+   assert.deepEqual([policies,transitions],counts);
+  };
+  refuse(s);
+  assert.deepEqual(s.execute(actor,command),{ok:true,result:{ok:true,values:[null]},revision:1});
+  refuse(s);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  refuse(reopened);
+  assert.deepEqual(reopened.execute(actor,command),{ok:true,replayed:true,result:{ok:true,values:[null]},revision:1});
+  assert.deepEqual(reopened.snapshot(),{revision:1,state:{values:[null]}});
+  assert.equal(reopened.pending().length,1);
+  assert.deepEqual([policies,transitions],[2,1]);
+ });
  test('dense nested arrays preserve canonical identity without calling custom map',t=>{
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
