@@ -970,3 +970,38 @@ test('direct stage duration rejects signed zero while preserving canonical bound
   assert.equal(checkReport(r,pin).passedStages,7);
  }
 });
+
+test('CLI preserves lexical and semantic timing diagnostic precedence at every stage',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-timing-precedence-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ for(let i=0;i<7;i++)for(const [key,min,invalid,label] of [
+  ['durationMs',0,'9007199254740992','duration'],
+  ['timeoutMs',1,'0','timeout'],
+ ]){
+  const r=record();r.stages[i][key]=123456789;
+  const base=JSON.stringify(r);
+  const replace=raw=>base.replace('"'+key+'":123456789','"'+key+'":'+raw);
+  const lexical=replace('1e0');
+  assert.notEqual(lexical,base);
+  const header=lexical.replace('"exitCode":0','"exitCode":0e0');
+  assert.notEqual(header,lexical);
+  const duplicate=header.slice(0,-1)+',"diagnostics":{"x":1,"x":2}}';
+  for(const [source,diagnostic] of [
+   [replace(String(min)),null],
+   [replace(invalid),'invalid stage '+label],
+   [lexical,'invalid stage timing literal'],
+   [header,'invalid report header literal'],
+   [duplicate,'duplicate report key'],
+  ]){
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,diagnostic?1:0,result.stderr);
+   if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+   else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
