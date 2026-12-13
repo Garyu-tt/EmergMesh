@@ -96,6 +96,32 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ // An already established WAL must not require the concurrent writer's lock.
+ // A reader must see the committed generation only until the writer commits.
+ for(const outcome of ['COMMIT','ROLLBACK'])test(`WAL handshake preserves active writer isolation (${outcome})`,()=>{
+  const root=mkdtempSync(join(tmpdir(),'em-wal-active-'));
+  let writer,reader;
+  try{
+   const path=join(root,'probe.db');
+   writer=new DatabaseSync(path);
+   assert.equal(writer.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+   writer.exec('CREATE TABLE probe(id INTEGER PRIMARY KEY); INSERT INTO probe VALUES(1)');
+   reader=new DatabaseSync(path);
+   writer.exec('BEGIN IMMEDIATE; INSERT INTO probe VALUES(2)');
+   let attempts=0;
+   const wrapped={exec:sql=>reader.exec(sql),prepare(sql){attempts++;return reader.prepare(sql)}};
+   requireWal(wrapped);
+   assert.equal(attempts,1);
+   assert.equal(reader.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.deepEqual(reader.prepare('SELECT id FROM probe ORDER BY id').all().map(row=>row.id),[1]);
+   assert.deepEqual(writer.prepare('SELECT id FROM probe ORDER BY id').all().map(row=>row.id),[1,2]);
+   writer.exec(outcome);
+   assert.deepEqual(reader.prepare('SELECT id FROM probe ORDER BY id').all().map(row=>row.id),outcome==='COMMIT'?[1,2]:[1]);
+   assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{
+   try{reader?.close()}finally{try{writer?.close()}finally{rmSync(root,{recursive:true,force:true})}}
+  }
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
