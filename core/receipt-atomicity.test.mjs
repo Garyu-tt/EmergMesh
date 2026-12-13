@@ -106,3 +106,51 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+test('overlapping WAL snapshots preserve reverse-order receipt commits',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-snapshots-'));
+ const path=join(dir,'fixture.sqlite');
+ const connections=[];
+ const connect=(options={})=>{
+  const db=new DatabaseSync(path,options);connections.push(db);return db;
+ };
+ const cases=[
+  {event:{id:'one',tenant:'tenant-a',kind:'freeze',revision:1},consumer:'worker-a',digest:'a'.repeat(64)},
+  {event:{id:'two',tenant:'tenant-b',kind:'move',revision:2},consumer:'worker-b',digest:'b'.repeat(64)}
+ ];
+ const verify=e=>cases.some(c=>Object.keys(c.event).every(k=>e[k]===c.event[k])&&e.consumer===c.consumer&&e.digest===c.digest);
+ const view=db=>db.prepare('SELECT ob.id,ob.tenant,ob.kind,ob.revision,dr.consumer,dr.receipt_digest,ob.delivered FROM outbox ob JOIN delivery_receipts dr ON dr.id=ob.id ORDER BY ob.revision').all().map(r=>({...r}));
+ const expected=(first,second)=>cases.map((c,i)=>({...c.event,consumer:c.consumer,receipt_digest:[first,second][i]?c.digest:null,delivered:[first,second][i]?1:0}));
+ try{
+  const writer=connect();
+  assert.equal(writer.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  writer.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  writer.exec(deliverySql);
+  for(const c of cases){
+   writer.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(c.event.id,c.event.tenant,c.event.kind,c.event.revision);
+   assert.deepEqual(reserveDelivery(writer,verify,c.event,c.consumer),{ok:true,state:'reserved'});
+  }
+  const old=connect({readOnly:true}),middle=connect({readOnly:true}),fresh=connect({readOnly:true});
+  old.exec('BEGIN');assert.deepEqual(view(old),expected(false,false));
+  const finish=(c)=>finishDelivery(writer,verify,c.event,c.consumer,c.digest);
+  assert.deepEqual(finish(cases[1]),{ok:true,replayed:false});
+  middle.exec('BEGIN');assert.deepEqual(view(middle),expected(false,true));
+  assert.deepEqual(view(old),expected(false,false));
+  assert.deepEqual(view(fresh),expected(false,true));
+  assert.deepEqual(finish(cases[0]),{ok:true,replayed:false});
+  assert.deepEqual(view(old),expected(false,false));
+  assert.deepEqual(view(middle),expected(false,true));
+  assert.deepEqual(view(fresh),expected(true,true));
+  middle.exec('COMMIT');assert.deepEqual(view(middle),expected(true,true));
+  assert.deepEqual(view(old),expected(false,false));
+  old.exec('COMMIT');assert.deepEqual(view(old),expected(true,true));
+  const reopened=connect({readOnly:true});
+  assert.deepEqual(view(reopened),expected(true,true));
+  for(const c of cases)assert.deepEqual(finish(c),{ok:true,replayed:true});
+  assert.deepEqual(view(reopened),expected(true,true));
+  assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
+ }finally{
+  try{for(const db of connections.reverse())db.close()}
+  finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
