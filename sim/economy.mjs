@@ -612,6 +612,36 @@ function runEconomyTests(){
   const below=recommendPlacement(exactFloor,[{...exactFree,free:{...exactFree.free,[key]:0.5-Number.EPSILON}}],p);
   check("fractional capacity just below floor queues "+key,!below.ok&&below.reason==="no_safe_capacity");
  }
+ // Exercise exact adjacent floating-point resource boundaries, including subnormals.
+ const bits=new DataView(new ArrayBuffer(8));
+ const adjacent=(value,step)=>{
+  bits.setFloat64(0,value);
+  bits.setBigUint64(0,bits.getBigUint64(0)+step);
+  return bits.getFloat64(0);
+ };
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const floor of [Number.MIN_VALUE,0.5,1,Number.MAX_VALUE]){
+   for(const running of [false,true]){
+    const request={...w,minimum:{...w.minimum,[key]:floor},running,current:"b"};
+    const at={...b,free:{...b.free,[key]:floor}};
+    const accepted=recommendPlacement(request,[at],p);
+    check("exact resource floor is inclusive "+key,accepted.ok&&accepted.node==="b"&&(running?accepted.reason==="preserve_healthy_session":accepted.requiresExecutionAuthorization===true));
+    const below={...at,free:{...at.free,[key]:adjacent(floor,-1n)}};
+    const refused=recommendPlacement(request,[below],p);
+    check("immediately preceding capacity cannot admit or preserve "+key,!refused.ok&&refused.reason==="no_safe_capacity");
+    if(floor!==Number.MAX_VALUE){
+     const above={...at,free:{...at.free,[key]:adjacent(floor,1n)}};
+     check("immediately following capacity accepted "+key,recommendPlacement(request,[above],p).node==="b");
+    }
+   }
+  }
+  for(const floor of [0,-0]){
+   const request={...w,minimum:{...w.minimum,[key]:floor}};
+   for(const capacity of [0,-0,Number.MIN_VALUE])
+    check("zero resource floor admits nonnegative capacity "+key,recommendPlacement(request,[{...b,free:{...b.free,[key]:capacity}}],p).node==="b");
+   check("zero resource floor rejects negative subnormal "+key,recommendPlacement(request,[{...b,free:{...b.free,[key]:-Number.MIN_VALUE}}],p).reason==="no_safe_capacity");
+  }
+ }
  // Tie-break by exact UTF-16 code units, independent of input order and locale.
  const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
  for(const a of tied)for(const b of tied)if(a!==b){
