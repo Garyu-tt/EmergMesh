@@ -1053,3 +1053,33 @@ test('CLI scopes timing to every stage of an escaped root stages key',t=>{
   check(valid.replace(field,field+',"futureDiagnostic":{"'+escaped+'":1e0}'),null);
  }
 });
+
+test('CLI preserves duplicate and header precedence across invalid stage timing',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-header-timing-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const check=(source,diagnostic)=>{
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,diagnostic?1:0,result.stderr);
+  if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+  else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ };
+ for(let i=0;i<7;i++)for(const headerLast of [false,true]){
+  const r=record();r.stages[i].durationMs=123456789;
+  const {schemaVersion,...rest}=r;
+  const valid=JSON.stringify(headerLast?{...rest,schemaVersion}:{schemaVersion,...rest});
+  const header=valid.replace('"schemaVersion":1','"schema\\u0056ersion":1e0');
+  const timing=valid.replace('"durationMs":123456789','"dur\\u0061tionMs":1e0');
+  const both=timing.replace('"schemaVersion":1','"schema\\u0056ersion":1e0');
+  assert.notEqual(header,valid);assert.notEqual(timing,valid);assert.notEqual(both,timing);
+  check(valid,null);
+  check(header,'invalid report header literal');
+  check(timing,'invalid stage timing literal');
+  check(both,'invalid report header literal');
+  check(both.slice(0,-1)+',"futureDiagnostic":{"nested":[{"x":1,"\\u0078":2}]}}','duplicate report key');
+ }
+});
