@@ -107,7 +107,7 @@ function recommendPlacement(work,candidates,policy){
  }
  known.sort((a,b)=>a.cost-b.cost||a.latency-b.latency||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
- if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id)};
+ if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
  return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
 }
 
@@ -179,7 +179,9 @@ function runEconomyTests(){
   for(const cents of costs){
    const summary={ok:true,knownCents:cents,complete:true};
    const expected=Number((BigInt(cents)+BigInt(desks)-1n)/BigInt(desks));
-   for(const revenue of [null,0,1,maxCents]){
+   // Exercise break-even and adjacent signed margins, plus interior revenue denominators.
+   const revenues=new Set([null,0,1,maxCents,cents-1,cents,cents+1,Math.floor(maxCents/2),7,31].filter(v=>v===null||money(v)));
+   for(const revenue of revenues){
     const result=economics(summary,revenue,desks);
     check("exact rounded average cents",result.ok&&result.averageCostCents===expected);
     check("exact signed margin cents",result.marginCents===(revenue===null?null:Number(BigInt(revenue)-BigInt(cents))));
@@ -440,6 +442,15 @@ function runEconomyTests(){
  check("explicit non-running workload still uses cost",recommendPlacement({...w,running:false,current:"a"},[n,b],p).node==="b");
  check("healthy frozen session stays",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
  check("absent current candidate allows a new authorized recommendation",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
+ // Unknown cost is a refusal, not a recommendation; report every eligible ID in ordinal order.
+ const unknownNodes=[{...n,id:"é",marginalCents:null},{...n,id:"e\u0301"},{...n,id:"A"}];
+ const expectedUnknown={ok:false,reason:"cost_unknown",eligible:["A","e\u0301","é"]};
+ for(let i=0;i<3;i++)for(let j=0;j<3;j++)if(i!==j){
+  const order=[unknownNodes[i],unknownNodes[j],unknownNodes[3-i-j]];
+  check("unknown cost report is ordinal for every permutation",JSON.stringify(recommendPlacement(w,order,p))===JSON.stringify(expectedUnknown));
+  check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
+  check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
+ }
  return tests;
 }
 
