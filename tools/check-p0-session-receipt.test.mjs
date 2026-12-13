@@ -838,3 +838,19 @@ test('receipt identifier aliases still obey cross-row observation time consisten
   }
  }
 });
+
+test('evidence identity bindings reject string-equivalent arrays in every recorded gate',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL'])for(const key of ['candidate','environment','workspace','session']){
+  const [r,row]=receiptWithRow(name);
+  row.status=status;
+  const value=row.evidence[0][key];
+  const good={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+  assert.deepEqual(check(r),good);
+  for(const invalid of [[value],[[value]]]){
+   row.evidence[0][key]=invalid;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': mismatched '+key]});
+  }
+  row.evidence[0][key]=value;
+  assert.deepEqual(check(r),good);
+ }
+});
