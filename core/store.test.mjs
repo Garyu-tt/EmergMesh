@@ -1137,6 +1137,42 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(s.pending(),[]);
   }finally{s.close()}
  });
+ for(const phase of ['before_commit','after_commit'])test('throwing fault hook at '+phase+' preserves commit boundary',t=>{
+  const path=fixture(t), failure=Error('synthetic hook failure'), seen=[];
+  const tables=['control_state','operations','outbox','delivery_receipts'];
+  const snapshot=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all())}finally{db.close()}
+  };
+  let s=new ControlStore(path,handlers);
+  const committed=phase==='after_commit';
+  try{
+   const before=snapshot();
+   assert.throws(()=>s.execute(actor,req(),{faultHook:at=>{seen.push(at);if(at===phase)throw failure}}),e=>e===failure);
+   assert.deepEqual(seen,committed?['before_commit','after_commit']:['before_commit']);
+   if(!committed)assert.deepEqual(snapshot(),before);
+   else{
+    assert.equal(s.snapshot().revision,1);
+    assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+    assert.deepEqual(snapshot().map(rows=>rows.length),[1,1,1,0]);
+   }
+   const db=new DatabaseSync(path);
+   try{db.exec('BEGIN IMMEDIATE; ROLLBACK')}finally{db.close()}
+  }finally{s.close()}
+  s=new ControlStore(path,handlers);
+  try{
+   const first=s.execute(actor,req());
+   assert.equal(first.ok,true);
+   assert.equal(first.replayed===true,committed);
+   assert.equal(first.revision,1);
+   const after=snapshot();
+   assert.deepEqual(s.execute(actor,req()),{ok:true,replayed:true,result:first.result,revision:1});
+   assert.deepEqual(snapshot(),after);
+   assert.deepEqual(after.map(rows=>rows.length),[1,1,1,0]);
+   assert.equal(s.snapshot().state.workspaces.w.owner,'n2');
+   assert.equal(s.pending().length,1);
+  }finally{s.close()}
+ });
  for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
   const path=fixture(t);const init=new ControlStore(path,handlers);init.close();
   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'crash-child',path,phase],{timeout:10000});
