@@ -36,7 +36,10 @@ function tenantAllowed(candidate,tenant){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0)return {ok:false,reason:"invalid"};
+ if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
+ const ceiling=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
+ if(!ceiling||!Object.hasOwn(ceiling,"value")||!Number.isFinite(ceiling.value)||ceiling.value<0)return {ok:false,reason:"invalid"};
+ const maxLatencyMs=ceiling.value;
  const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
@@ -54,7 +57,7 @@ function recommendPlacement(work,candidates,policy){
   const id=identity.value;
   ids.add(id);inventory.push({id,n});
  }
- const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
@@ -208,6 +211,23 @@ function runEconomyTests(){
  const ownCost=Object.assign(Object.create({marginalCents:999}),b);
  check("own marginal cost takes precedence",recommendPlacement(w,[n,ownCost],p).node==="b");
  check("zero marginal cost is known",recommendPlacement(w,[n,{...b,marginalCents:0}],p).node==="b");
+ let ceilingReads=0;
+ const inheritedCeiling=Object.create({maxLatencyMs:60});
+ const accessorCeiling={};
+ Object.defineProperty(accessorCeiling,"maxLatencyMs",{get(){ceilingReads++;return 60;}});
+ const throwingCeiling={};
+ Object.defineProperty(throwingCeiling,"maxLatencyMs",{get(){throw Error("policy ceiling getter invoked");}});
+ for(const invalidPolicy of [inheritedCeiling,accessorCeiling,throwingCeiling]){
+  for(const work of [w,{...w,running:true,current:"a"}])
+   check("non-own-data policy ceiling refused",recommendPlacement(work,[n,b],invalidPolicy).reason==="invalid");
+ }
+ check("policy ceiling getter not invoked",ceilingReads===0);
+ check("own policy ceiling wins",recommendPlacement(w,[n,b],Object.assign(Object.create({maxLatencyMs:0}),p)).node==="b");
+ check("zero policy ceiling accepted",recommendPlacement(w,[{...n,latencyMs:0}],{maxLatencyMs:0}).node==="a");
+ const mutablePolicy={maxLatencyMs:60};
+ const changingPolicyCandidate={...b,latencyMs:70};
+ Object.defineProperty(changingPolicyCandidate,"ready",{get(){mutablePolicy.maxLatencyMs=100;return true;}});
+ check("policy ceiling snapshot prevents late relaxation",recommendPlacement(w,[n,changingPolicyCandidate],mutablePolicy).node==="a");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
