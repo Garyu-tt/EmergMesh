@@ -2,7 +2,7 @@ import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
+import {existsSync,mkdtempSync,mkdirSync,readFileSync,readlinkSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -1183,12 +1183,23 @@ test('CLI refuses already oversized regular evidence before opening it',t=>{
    assert.deepEqual(readFileSync(target),oversized);
    assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
   }
-  rmSync(target);mkdirSync(target);writeFileSync(trace,'');
+  rmSync(target);mkdirSync(target);const marker=join(target,'marker.txt');writeFileSync(marker,'untouched');writeFileSync(trace,'');
   const directory=invoke();assert.ifError(directory.error);assert.equal(directory.signal,null);assert.equal(directory.status,1,directory.stderr);
   assert.equal(directory.stdout,'');assert.equal(directory.stderr,'Saved lab report not accepted: expected a regular evidence file within '+limit+' bytes\n');
   assert.equal(readFileSync(trace,'utf8'),'');
   assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
+  assert.equal(readFileSync(marker,'utf8'),'untouched');
   rmSync(target,{recursive:true});
+  if(process.platform!=='win32'){
+   const referent=join(dir,'referent'),good=target===file?report:status;
+   writeFileSync(referent,good);symlinkSync(referent,target);writeFileSync(trace,'');
+   const linked=invoke();assert.ifError(linked.error);assert.equal(linked.signal,null);assert.equal(linked.status,1,linked.stderr);
+   assert.equal(linked.stdout,'');assert.equal(linked.stderr,'Saved lab report not accepted: expected a regular evidence file within '+limit+' bytes\n');
+   assert.equal(readFileSync(trace,'utf8'),'');
+   assert.equal(readlinkSync(target),referent);assert.deepEqual(readFileSync(referent),good);
+   assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
+   rmSync(target);rmSync(referent);
+  }
   writeFileSync(target,target===file?report:status);writeFileSync(trace,'');
   const retry=invoke();assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
