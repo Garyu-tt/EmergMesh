@@ -119,3 +119,16 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks plain template literal imports and requires in the static tripwire',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const fn of ['import','require'])for(const [spec,allowed] of [
+  ['../sim/model.mjs',false],['../%73im/model.mjs',false],['./helper.test.mjs?x=1',false],
+  ['../../outside.mjs',false],['./helper.mjs',true],['./%68elper.mjs?x=1',true],['node:fs',true],
+ ]){
+  f.source('core/store.mjs',fn+'('+String.fromCharCode(96)+spec+String.fromCharCode(96)+');');
+  const result=f.run();
+  if(allowed){assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/)}
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
