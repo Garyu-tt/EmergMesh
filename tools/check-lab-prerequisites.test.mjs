@@ -145,3 +145,39 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight closes the SQLite version probe on query and close faults',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-version-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'inject.mjs');
+ writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ const prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close;
+ const targets=new WeakSet(),mode=process.env.PROBE_MODE;
+ const fail=code=>{throw Object.assign(new Error('injected'),{code});};
+ DatabaseSync.prototype.prepare=function(sql){
+  if(sql!=='SELECT sqlite_version() AS version')return prepare.call(this,sql);
+  targets.add(this);
+  if(mode==='prepare')fail('TEST_PREPARE');
+  const stmt=prepare.call(this,sql);
+  if(mode==='get')return {get:()=>fail('TEST_GET')};
+  if(mode==='missing')return {get:()=>undefined};
+  return stmt;
+ };
+ DatabaseSync.prototype.close=function(){
+  const value=close.call(this);
+  if(targets.has(this)){
+   console.error('version-probe-closed');
+   if(mode==='close')fail('TEST_CLOSE');
+  }
+  return value;
+ };`);
+ const run=fixture(t,process.versions.node);
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['get','TEST_GET'],['missing','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
+  const result=run([],{...process.env,NODE_OPTIONS:'--import='+preload,PROBE_MODE:mode});
+  const checks=report(result,reason?1:0);
+  if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
+  else {assert.equal(checks.sqlite.ok,true);assert.ok(checks.sqlite.version);}
+  for(const key of ['node','git','tar'])assert.equal(checks[key].ok,true);
+  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-closed').length,1);
+ }
+});
