@@ -204,3 +204,52 @@ syncBuiltinESMExports();
   assert.deepEqual(readdirSync(temp),mode==='outside'?[]:[mode==='same-prefix'?'emergmesh-reopen-timing-foreign':'foreign']);
  }
 });
+
+test('reopen timing retains path failure when owned-directory cleanup also fails',t=>{
+ for(const afterRemoval of [false,true]){
+  const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-dual-failure-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const temp=join(root,'temp');mkdirSync(temp);
+  const preload=join(root,'dual-fault.mjs');
+  const marker=join(root,'cleanup.txt');
+  writeFileSync(preload,`
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const resolve=fs.realpathSync,remove=fs.rmSync;
+let owned;
+fs.realpathSync=Object.assign(function(path,...args){
+ const value=resolve(path,...args);
+ if(basename(String(path)).startsWith('emergmesh-reopen-timing-')){
+  owned=String(path);
+  throw Error('synthetic primary path failure');
+ }
+ return value;
+},resolve);
+fs.rmSync=function(path,...args){
+ if(String(path)!==owned)return remove(path,...args);
+ fs.appendFileSync(${JSON.stringify(marker)},'cleanup\\n');
+ if(${afterRemoval})remove(path,...args);
+ throw Error('synthetic directory cleanup failure');
+};
+syncBuiltinESMExports();
+`);
+  const env={...process.env,TMPDIR:temp,TMP:temp,TEMP:temp};
+  delete env.NODE_TEST_CONTEXT;
+  const script=fileURLToPath(new URL('./measure-offline-reopen.mjs',import.meta.url));
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(preload).href,script],{
+   env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.notEqual(result.status,0);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/AggregateError: timing fixture and cleanup failed/);
+  assert.match(result.stderr,/synthetic primary path failure/);
+  assert.match(result.stderr,/synthetic directory cleanup failure/);
+  assert.equal(readFileSync(marker,'utf8'),'cleanup\n');
+  const remaining=readdirSync(temp);
+  assert.equal(remaining.length,afterRemoval?0:1);
+  if(!afterRemoval)assert.match(remaining[0],/^emergmesh-reopen-timing-/);
+ }
+});
