@@ -9,6 +9,7 @@ function planInstall(s,m,policy,e){
  if(!validManifest(m)||!policy||!e)return deny("invalid");
  if(e.signatureVerified!==true||e.digestVerified!==true||e.metadataFresh!==true||e.publisherApproved!==true||e.artifactDigest!==m.digest)return deny("untrusted_artifact");
  if(!policy.apiVersions?.includes(m.api)||!m.permissions.every(x=>policy.allowedPermissions?.includes(x)))return deny("incompatible_or_permission");
+ if(s.modules.some(x=>x.id===m.id&&x.version===m.version&&x.digest!==m.digest))return deny("release_digest_conflict");
  if(s.modules.some(x=>x.id===m.id&&x.state==="staged"))return deny("pending");
  const prior=s.modules.filter(x=>x.id===m.id&&x.state==="active");
  if(prior.length&&m.version<=prior[0].version)return deny("version_not_forward");
@@ -75,6 +76,9 @@ function runModuleTests(){
  check("unverified restore blocks rollback",!rollback(s,"compute",{approved:true,previousArtifactVerified:true,stateRestored:false,activeOperationsSafe:true,policyRechecked:true}));
  check("verified rollback",rollback(s,"compute",{approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true}));
  check("old version not ordinary upgrade",!stage(s,m,p,e).ok);
+ const alternate="sha256:"+"b".repeat(64),before=JSON.stringify(s);
+ check("failed release cannot be rebound to another digest",stage(s,{...m,version:2,digest:alternate},p,{...e,artifactDigest:alternate}).reason==="release_digest_conflict"&&JSON.stringify(s)===before);
+ check("same verified digest may be restaged",stage(s,{...m,version:2},p,e).ok);
  check("remove dependent first",remove(s,"client",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  check("remove independent module",remove(s,"compute",{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}));
  return tests;
