@@ -71,7 +71,7 @@ function recommendPlacement(work,candidates,policy){
   const {n}=candidate;
   const latency=Object.getOwnPropertyDescriptor(n,"latencyMs");
   if(!latency||!Object.hasOwn(latency,"value")||!Number.isFinite(latency.value)||latency.value<0||latency.value>maxLatencyMs)continue;
-  if(n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]))eligible.push({...candidate,latency:latency.value});
+  if(["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].every(key=>{const d=Object.getOwnPropertyDescriptor(n,key);return d&&Object.hasOwn(d,"value")&&d.value===true})&&tenantAllowed(n,tenant)&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]))eligible.push({...candidate,latency:latency.value});
  }
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=[];
@@ -277,7 +277,7 @@ function runEconomyTests(){
  const ownId=Object.assign(Object.create({id:"a"}),b);
  check("own ID overrides inherited ID",recommendPlacement(w,[n,ownId],p).node==="b");
  const changingId={...b};
- Object.defineProperty(changingId,"ready",{get(){changingId.id="a";return true;}});
+ Object.defineProperty(changingId,"free",{get(){changingId.id="a";return b.free;}});
  check("selection returns admitted ID snapshot",recommendPlacement(w,[n,changingId],p).node==="b");
  let costReads=0;
  const inheritedCost=Object.assign(Object.create({marginalCents:100}),b);
@@ -330,6 +330,19 @@ function runEconomyTests(){
  check("equal cost uses lower admitted latency",recommendPlacement(w,[n,{...b,marginalCents:200,latencyMs:10}],p).node==="b");
  check("zero latency and limit accepted",recommendPlacement(w,[{...b,latencyMs:0}],{maxLatencyMs:0}).node==="b");
  check("latency at inclusive limit accepted",recommendPlacement(w,[{...b,latencyMs:60}],p).node==="b");
+
+ // Readiness and verification flags must be own boolean data.
+ for(const key of ["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"]){
+  for(const kind of ["inherited","accessor","throwing","missing"]){
+   let calls=0;const bad={...b};delete bad[key];
+   if(kind==="inherited")Object.setPrototypeOf(bad,{[key]:true});
+   if(kind==="accessor"||kind==="throwing")Object.defineProperty(bad,key,{get(){calls++;if(kind==="throwing")throw Error("readiness getter invoked");return true;}});
+   check("invalid readiness cannot admit "+key,recommendPlacement(w,[n,bad],p).node==="a");
+   check("invalid readiness cannot preserve "+key,recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
+   check("readiness getter not called "+key,calls===0);
+  }
+ }
+ check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
  return tests;
 }
 
