@@ -851,6 +851,35 @@ function runEconomyTests(){
   const badFloor=hiddenRecord({...w,minimum:hiddenRecord({...w.minimum,ram:"4"}),running,current:"a"});
   check("nonenumerable malformed floor fails closed",recommendPlacement(badFloor,[hiddenCandidate(n)],hiddenPolicy).reason==="invalid_floor");
  }
+
+ // Numeric evidence must not call user-supplied conversion hooks, even on fallback.
+ let conversions=0;
+ const hostileNumeric={
+  [Symbol.toPrimitive](){conversions++;throw Error("numeric coercion");},
+  valueOf(){conversions++;throw Error("numeric coercion");},
+  toString(){conversions++;throw Error("numeric coercion");}
+ };
+ for(const running of [false,true]){
+  const request={...w,running,current:"b"};
+  for(const value of [hostileNumeric,new Number(0),[0]]){
+   check("object latency limit refused without coercion",recommendPlacement(request,[n,b],{maxLatencyMs:value}).reason==="invalid");
+   const invalidLatency={...b,latencyMs:value};
+   const fallback=recommendPlacement(request,[invalidLatency,n],p);
+   check("object candidate latency requires authorized fallback",fallback.ok&&fallback.node==="a"&&fallback.requiresExecutionAuthorization===true);
+   check("object candidate latency alone refused",recommendPlacement(request,[invalidLatency],p).reason==="no_safe_capacity");
+   for(const key of ["ram","cpu","disk","gpu"]){
+    check("object resource floor refused without coercion",recommendPlacement({...request,minimum:{...w.minimum,[key]:value}},[n,b],p).reason==="invalid_floor");
+    const invalidFree={...b,free:{...b.free,[key]:value}};
+    const alternate=recommendPlacement(request,[invalidFree,n],p);
+    check("object resource capacity requires authorized fallback",alternate.ok&&alternate.node==="a"&&alternate.requiresExecutionAuthorization===true);
+    check("object resource capacity alone refused",recommendPlacement(request,[invalidFree],p).reason==="no_safe_capacity");
+   }
+   const invalidPrice={...b,marginalCents:value};
+   const priced=recommendPlacement(request,[invalidPrice,n],p);
+   check("object price cannot authorize relocation",running?priced.ok&&priced.node==="b"&&priced.reason==="preserve_healthy_session":!priced.ok&&priced.reason==="cost_unknown"&&priced.eligible.join(",")==="a,b");
+  }
+ }
+ check("numeric conversion hooks never invoked",conversions===0);
  return tests;
 }
 
