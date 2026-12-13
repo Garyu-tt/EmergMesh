@@ -72,6 +72,7 @@ function parseReport(source){
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
   // while allowing identical names in different stage or diagnostic objects.
   const objects=[];
+  let invalidHeader=false;
   for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)){
    if(token[0]==='{')objects.push(new Set());
    else if(token[0]==='}')objects.pop();
@@ -79,8 +80,15 @@ function parseReport(source){
     const key=JSON.parse(token[0]),seen=objects.at(-1);
     if(seen.has(key))throw Error('duplicate report key');
     seen.add(key);
+    // Reconcile #200's canonical root literals without a recursive reviver.
+    // The grammar was already checked by JSON.parse; inspect only numeric tokens.
+    if(objects.length===1&&(key==='schemaVersion'||key==='exitCode')){
+     const raw=/^[\x20\t\r\n]*:[\x20\t\r\n]*(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(source.slice(token.index+token[0].length));
+     if(raw&&raw[1]!== (key==='schemaVersion'?'1':'0'))invalidHeader=true;
+    }
    }
   }
+  if(invalidHeader)throw Error('invalid report header literal');
   return report;
 }
 
