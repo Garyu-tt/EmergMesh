@@ -134,6 +134,28 @@ function runEconomyTests(){
  check("custom ledger iterator not invoked",iteratorCalls===0);
  check("frozen dense array accepted",ledger(Object.freeze([...e]),"USD").knownCents===12000);
  check("empty ledger remains complete",ledger([],"USD").complete===true);
+ // Returned ledgers are independent snapshots, not mutable shared cache entries.
+ const snapshotRows=[{id:"known",category:"__proto__",currency:"USD",cents:11},
+  {id:"zero",category:"compute",currency:"USD",cents:0},
+  {id:"unknown",category:"sip",currency:"USD",cents:null}].map(Object.freeze);
+ Object.freeze(snapshotRows);
+ const firstSnapshot=ledger(snapshotRows,"USD"),secondSnapshot=ledger(snapshotRows,"USD");
+ check("independent ledger result containers",firstSnapshot!==secondSnapshot&&firstSnapshot.totals!==secondSnapshot.totals&&firstSnapshot.unknown!==secondSnapshot.unknown);
+ firstSnapshot.knownCents=0;
+ firstSnapshot.complete=true;
+ firstSnapshot.totals["__proto__"]=999;
+ firstSnapshot.totals.compute=999;
+ firstSnapshot.totals.untrusted=999;
+ firstSnapshot.unknown[0]="changed";
+ firstSnapshot.unknown.push("extra");
+ for(const fresh of [secondSnapshot,ledger(snapshotRows,"USD")]){
+  check("other snapshot preserves known and unknown evidence",fresh.ok&&fresh.knownCents===11&&fresh.complete===false&&fresh.unknown.length===1&&fresh.unknown[0]==="unknown");
+  check("other snapshot preserves exact opaque category totals",Object.getPrototypeOf(fresh.totals)===null&&Object.keys(fresh.totals).length===2&&fresh.totals["__proto__"]===11&&fresh.totals.compute===0);
+  const estimates=economics(fresh,100,2);
+  check("other snapshot still hides incomplete estimates",estimates.ok&&estimates.knownCostCents===11&&estimates.averageCostCents===null&&estimates.marginCents===null&&estimates.marginPct===null);
+ }
+ check("snapshot mutation did not change input evidence",snapshotRows[0].cents===11&&snapshotRows[1].cents===0&&snapshotRows[2].cents===null&&snapshotRows[2].id==="unknown");
+
 
  check("mixed currency blocked",!ledger(e,"EUR").ok);
 
