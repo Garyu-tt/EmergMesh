@@ -17,7 +17,7 @@ function ownData(object,key){
 }
 export function checkReport(report,expectedNode) {
  if(typeof expectedNode!=='string' || !/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(expectedNode)) throw Error('invalid trusted Node version');
- if (ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline')
+ if (ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline' || Array.isArray(report))
   throw Error('expected a version-1 synthetic offline report');
  if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
  if (ownData(report,'exitCode')!==0) throw Error('report exit code is not zero');
@@ -26,7 +26,7 @@ export function checkReport(report,expectedNode) {
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
   const entry=ownData(entries,String(index));
-  if (ownData(entry,'name')!==name || ownData(entry,'status')!=='pass')
+  if (ownData(entry,'name')!==name || ownData(entry,'status')!=='pass' || Array.isArray(entry))
    throw Error('expected passed stage: '+name);
  }
  return {ok:true,node:expectedNode,passedStages:stages.length};
@@ -80,6 +80,7 @@ function parseReport(source){
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
   // while allowing identical names in different stage or diagnostic objects.
   const objects=[];
+  let invalidHeader=false;
   for(const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)){
    if(token[0]==='{')objects.push(new Set());
    else if(token[0]==='}')objects.pop();
@@ -93,10 +94,12 @@ function parseReport(source){
     // Only root numeric headers are canonical; avoid a recursive JSON reviver.
     if(objects.length===1&&(key==='schemaVersion'||key==='exitCode')){
      const number=/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(after.slice(colon[0].length));
-     if(number&&number[0]!== (key==='schemaVersion'?'1':'0'))throw Error('invalid report header literal');
+     if(number&&number[0]!== (key==='schemaVersion'?'1':'0'))invalidHeader=true;
     }
    }
   }
+  // Duplicate-key ambiguity takes precedence over noncanonical root numbers.
+  if(invalidHeader)throw Error('invalid report header literal');
   return report;
 }
 
