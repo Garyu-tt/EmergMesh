@@ -1,4 +1,5 @@
-import {closeSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {types} from 'node:util';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -9,15 +10,24 @@ const stages=[
 ];
 const maxBytes=16_384;
 
+function ownData(object,key){
+ if(!object||typeof object!=='object'||types.isProxy(object))return undefined;
+ const descriptor=Object.getOwnPropertyDescriptor(object,key);
+ return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
+}
 export function checkReport(report,expectedNode) {
- if (!report || report.schemaVersion!==1 || report.mode!=='synthetic-offline')
+ if(typeof expectedNode!=='string'||!/^v\d+\.\d+\.\d+$/.test(expectedNode))
+  throw Error('invalid trusted Node version');
+ if (ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline')
   throw Error('expected a version-1 synthetic offline report');
- if (report.node!==expectedNode) throw Error('report Node version does not match the trusted pin');
- if (report.exitCode!==0) throw Error('report exit code is not zero');
- if (!Array.isArray(report.stages) || report.stages.length!==stages.length)
+ if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
+ if (ownData(report,'exitCode')!==0) throw Error('report exit code is not zero');
+ const entries=ownData(report,'stages');
+ if (!entries || types.isProxy(entries) || !Array.isArray(entries) || entries.length!==stages.length)
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
-  if (report.stages[index]?.name!==name || report.stages[index]?.status!=='pass')
+  const entry=ownData(entries,String(index));
+  if (ownData(entry,'name')!==name || ownData(entry,'status')!=='pass')
    throw Error('expected passed stage: '+name);
  }
  return {ok:true,node:expectedNode,passedStages:stages.length};
@@ -26,8 +36,15 @@ export function checkReport(report,expectedNode) {
 function readText(path,limit,ignoreBOM=false) {
  const stat=lstatSync(path);
  if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- const fd=openSync(path,'r');
+ // On Linux, do not follow a replacement symlink or block opening a FIFO.
+ const flags=process.platform==='linux'?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
+ const fd=openSync(path,flags);
  try {
+  const opened=fstatSync(fd);
+  const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+  if(!opened.isFile()||opened.size!==stat.size||
+     (process.platform!=='win32'&&
+      (opened.dev!==stat.dev||opened.ino!==stat.ino||!sameMetadata(stat,opened))))throw Error('evidence file changed');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
@@ -36,6 +53,11 @@ function readText(path,limit,ignoreBOM=false) {
    size+=count;
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
+  const after=fstatSync(fd);
+  const pathAfter=lstatSync(path);
+  if(size!==opened.size||!sameMetadata(opened,after)||!pathAfter.isFile()||!sameMetadata(stat,pathAfter)||
+     (process.platform!=='win32'&&(opened.dev!==pathAfter.dev||opened.ino!==pathAfter.ino)))
+   throw Error('evidence file changed');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }
