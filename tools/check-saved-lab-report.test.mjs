@@ -1473,7 +1473,7 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   for(const target of [file,side]){
    writeFileSync(preload,[
     "const fs=require('node:fs'),stat=fs.lstatSync,fstat=fs.fstatSync,open=fs.openSync,read=fs.readSync,close=fs.closeSync;const descriptors=new Map(),stats=new Map(),fstats=new Map();",
-    "const target="+JSON.stringify(target)+",paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const events=[];const mode=process.env.EMERGMESH_TEST_CLOSE_FAILURE,inject=mode!=='0',short=process.env.EMERGMESH_TEST_SHORT_READ==='1';let targetRead=false;",
+    "const target="+JSON.stringify(target)+",paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const events=[];const requested=process.env.EMERGMESH_TEST_CLOSE_FAILURE,mode=requested.replace(/^only-/,''),inject=mode!=='0'&&!requested.startsWith('only-'),short=process.env.EMERGMESH_TEST_SHORT_READ==='1';let targetRead=false;",
     "fs.lstatSync=(path,...args)=>{if(paths.includes(path)){events.push(['stat',path]);const count=(stats.get(path)||0)+1;stats.set(path,count);if(path===target&&mode==='final-lstat'&&count===2)throw Error('synthetic evidence '+mode+' failure');}return stat(path,...args);};",
     "fs.openSync=(path,...args)=>{if(paths.includes(path))events.push(['open',path]);const fd=open(path,...args);if(paths.includes(path))descriptors.set(fd,path);return fd;};",
     "fs.fstatSync=(fd,...args)=>{const path=descriptors.get(fd);if(path!==undefined){events.push(['fstat',path]);const count=(fstats.get(path)||0)+1;fstats.set(path,count);if(path===target&&((mode==='initial-fstat'&&count===1)||(mode==='final-fstat'&&count===2)))throw Error('synthetic evidence '+mode+' failure');}return fstat(fd,...args);};",
@@ -1527,7 +1527,21 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
     assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
     recover();
    }
-
+   // Isolate the primary fault: close must succeed, the peer must remain
+   // untouched after a report fault, and recovery must still work.
+   for(const phase of ['eof','read','initial-fstat','final-lstat','final-fstat']){
+    const primary=invoke('only-'+phase,'--require',preload);
+    assert.ifError(primary.error);assert.equal(primary.signal,null);assert.equal(primary.status,1,primary.stderr);
+    const diagnostic=phase==='eof'?'evidence file changed or was incompletely read':'synthetic evidence '+phase+' failure';
+    assert.equal(primary.stdout,'');assert.equal(primary.stderr.trimEnd(),'Saved lab report not accepted: '+diagnostic);
+    const full=expected([target]);
+    const fault=phase==='eof'?[['stat',target],['open',target],['fstat',target],['eof',target],['stat',target]]:
+     phase==='read'?[['stat',target],['open',target],['fstat',target],['read',target,1],['read-error',target]]:
+     phase==='initial-fstat'?full.slice(0,3):phase==='final-lstat'?full.slice(0,-2):full.slice(0,-1);
+    assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...expected(target===file?[]:[file]),...fault,['close',target]]);
+    assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+    recover();
+   }
   }
  }
 });
