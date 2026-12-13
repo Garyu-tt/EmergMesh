@@ -36,7 +36,10 @@ function tenantAllowed(candidate,tenant){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
+ if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0)return {ok:false,reason:"invalid"};
+ const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
+ if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
+ const tenant=tenantEvidence.value;
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
@@ -45,7 +48,7 @@ function recommendPlacement(work,candidates,policy){
   if(!n||typeof n.id!=="string"||!n.id||ids.has(n.id))return {ok:false,reason:"invalid_candidate_identity"};
   ids.add(n.id);
  }
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
@@ -108,6 +111,22 @@ function runEconomyTests(){
  check("candidate tenant getter never invoked",propertyGetterCalls===0);
  const ownCandidate=Object.assign(Object.create({tenants:["t2"]}),b);
  check("own tenant data takes precedence over inherited data",recommendPlacement(w,[n,ownCandidate],p).node==="b");
+ let workloadTenantReads=0;
+ const inheritedWork=Object.assign(Object.create({tenant:"t1"}),w);
+ delete inheritedWork.tenant;
+ const accessorWork={...w};
+ Object.defineProperty(accessorWork,"tenant",{get(){workloadTenantReads++;return "t1";}});
+ const throwingWork={...w};
+ Object.defineProperty(throwingWork,"tenant",{get(){throw Error("workload tenant getter invoked");}});
+ for(const bad of [inheritedWork,accessorWork,throwingWork]){
+  check("non-own-data workload tenant cannot admit",recommendPlacement(bad,[n,b],p).reason==="invalid");
+  Object.defineProperty(bad,"running",{value:true});
+  Object.defineProperty(bad,"current",{value:"b"});
+  check("non-own-data workload tenant cannot preserve",recommendPlacement(bad,[n,b],p).reason==="invalid");
+ }
+ check("workload tenant getter never invoked",workloadTenantReads===0);
+ const ownWork=Object.assign(Object.create({tenant:"t2"}),w);
+ check("own workload tenant takes precedence",recommendPlacement(ownWork,[n,b],p).node==="b");
  check("non-string workload tenant refused",recommendPlacement({...w,tenant:1},[{...n,tenants:[1]}],p).reason==="invalid");
  check("exact tenant list remains eligible",recommendPlacement(w,[{...b,tenants:["t10","t1"]}],p).node==="b");
  check("guaranteed floor before cost",recommendPlacement(w,[n,{...b,free:{...b.free,ram:1}}],p).node==="a");
