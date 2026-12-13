@@ -67,6 +67,7 @@ if(process.argv[2]==='race-child'){
    let result;
    if(mode==='finish')result=s.finishDelivery(event,'worker',identity);
    else if(mode==='finish-owner')result=s.finishDelivery(event,identity,receipt);
+   else if(mode==='finish-owner-mixed')result=s.finishDelivery(event,identity,identity==='worker'?'c'.repeat(64):receipt);
    else if(mode==='claim')result=s.reserveDelivery(event,identity);
    else result=s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
@@ -1253,6 +1254,29 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
    assert.deepEqual(restored.finishDelivery(event,'other',receipt),{ok:false,reason:'rejected'});
    assert.deepEqual(restored.pending(),[]);
+  });
+ }
+ for(const consumers of [['worker','other'],['other','worker'],['worker','worker']]){
+  test('independent receipt completion cannot combine claimant and digest authority: '+consumers.join('/'),async t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const db=inspect(t,path);
+   const rows=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table).all());
+   const before=rows();
+   const results=await race(path,'finish-owner-mixed',consumers);
+   assert.deepEqual(results,consumers.map(consumer=>({ok:false,reason:consumer==='worker'?'unverified':'rejected'})));
+   assert.deepEqual(rows(),before);
+   const restored=use(t,path);
+   assert.deepEqual(rows(),before);
+   assert.equal(restored.pending().length,1);
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(restored.finishDelivery(event,'other',receipt),{ok:false,reason:'rejected'});
+   assert.deepEqual(restored.pending(),[]);
+   assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+   const row=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id);
+   assert.deepEqual([row.consumer,row.receipt_digest],['worker',receipt]);
   });
  }
  test('independent processes acquire only one durable delivery claim',async t=>{
