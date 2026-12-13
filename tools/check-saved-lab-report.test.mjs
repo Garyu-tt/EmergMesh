@@ -765,3 +765,25 @@ test('direct validation requires a canonical trusted Node version even when repo
  assert.throws(()=>checkReport(missing,pin),/does not match/);
  assert.equal(checkReport(record(),pin).passedStages,7);
 });
+
+test('trusted Node pins reject non-ASCII digits and internal separators in direct and CLI checks',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-alphabet-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');
+ writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json');
+ for(const [version,valid] of [['２２.16.0',false],['22.١٦.0',false],['22.16.０',false],['22．16.0',false],['22.16.\u200b0',false],['22.\u00a016.0',false],['22.\n16.0',false],['+22.16.0',false],['22.16.-0',false],['22.16.0',true]]){
+  const r=record();r.node='v'+version;
+  if(valid)assert.equal(checkReport(r,r.node).passedStages,7);
+  else assert.throws(()=>checkReport(r,r.node),/invalid trusted Node version/);
+  const source=JSON.stringify(r)+'\n';writeFileSync(pinFile,version+'\n');writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[isolated,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,valid?0:1,result.stderr);
+  if(valid)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:r.node,passedStages:7});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);}
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(pinFile,'utf8'),version+'\n');
+ }
+});
