@@ -59,7 +59,7 @@ function resourceEvidence(record,field,keys){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
+ if(!work||typeof work!=="object"||Array.isArray(work)||!Array.isArray(candidates)||!policy||typeof policy!=="object"||Array.isArray(policy))return {ok:false,reason:"invalid"};
  const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
  if(!latencyLimit||!Object.hasOwn(latencyLimit,"value")||!Number.isFinite(latencyLimit.value)||latencyLimit.value<0)return {ok:false,reason:"invalid"};
  const maxLatencyMs=latencyLimit.value;
@@ -75,7 +75,7 @@ function recommendPlacement(work,candidates,policy){
   const slot=Object.getOwnPropertyDescriptor(candidates,String(i));
   if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_candidate_identity"};
   const n=slot.value;
-  if(!n)return {ok:false,reason:"invalid_candidate_identity"};
+  if(!n||typeof n!=="object"||Array.isArray(n))return {ok:false,reason:"invalid_candidate_identity"};
   const identity=Object.getOwnPropertyDescriptor(n,"id");
   if(!identity||!Object.hasOwn(identity,"value")||typeof identity.value!=="string"||!identity.value||ids.has(identity.value))return {ok:false,reason:"invalid_candidate_identity"};
   const id=identity.value;
@@ -619,6 +619,22 @@ function runEconomyTests(){
  }
  check("healthy frozen session stays",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
  check("absent current candidate allows a new authorized recommendation",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
+ // Placement envelopes must be records, not arrays or callable objects with named properties.
+ for(const make of [()=>[],()=>function(){}]){
+  const malformedWork=Object.assign(make(),w);
+  const malformedPolicy=Object.assign(make(),p);
+  const malformedCandidate=Object.assign(make(),b);
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   const badRequest=Object.assign(make(),malformedWork,{running,current:"b"});
+   check("non-record workload refused",recommendPlacement(badRequest,[n,b],p).reason==="invalid");
+   check("non-record placement policy refused",recommendPlacement(request,[n,b],malformedPolicy).reason==="invalid");
+   check("non-record candidate cannot admit or preserve",recommendPlacement(request,[n,malformedCandidate],p).reason==="invalid_candidate_identity");
+  }
+ }
+ const nullRecordPlacement=x=>Object.freeze(Object.assign(Object.create(null),x));
+ check("null-prototype placement records accepted",recommendPlacement(nullRecordPlacement(w),[nullRecordPlacement(b)],nullRecordPlacement(p)).node==="b");
+ check("null-prototype running placement records accepted",recommendPlacement(nullRecordPlacement({...w,running:true,current:"b"}),[nullRecordPlacement(b)],nullRecordPlacement(p)).reason==="preserve_healthy_session");
  // Exercise all three ranking keys together at representable boundaries.
  for(const cost of [0,Number.MAX_SAFE_INTEGER-1]){
   for(const [fast,slow] of [[0,Number.MIN_VALUE],[0.5,0.5+Number.EPSILON/2],[60,60+2**-47]]){
