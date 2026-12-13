@@ -73,7 +73,8 @@ function recommendPlacement(work,candidates,policy){
   if(!latency||!Object.hasOwn(latency,"value")||!Number.isFinite(latency.value)||latency.value<0||latency.value>maxLatencyMs)continue;
   if(["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].every(key=>{const d=Object.getOwnPropertyDescriptor(n,key);return d&&Object.hasOwn(d,"value")&&d.value===true})&&tenantAllowed(n,tenant)&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]))eligible.push({...candidate,latency:latency.value});
  }
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ const running=Object.getOwnPropertyDescriptor(work,"running"),current=Object.getOwnPropertyDescriptor(work,"current");
+ if(running&&Object.hasOwn(running,"value")&&running.value===true&&current&&Object.hasOwn(current,"value")&&typeof current.value==="string"&&eligible.some(n=>n.id===current.value))return {ok:true,node:current.value,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
@@ -343,6 +344,24 @@ function runEconomyTests(){
   }
  }
  check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
+ // Only explicit own session evidence may bypass the new-placement authorization gate.
+ for(const key of ["running","current"]){
+  for(const kind of ["inherited","accessor","throwing","missing"]){
+   let reads=0;const session={...w,running:true,current:"a"};const value=session[key];delete session[key];
+   if(kind==="inherited")Object.setPrototypeOf(session,{[key]:value});
+   if(kind==="accessor"||kind==="throwing")Object.defineProperty(session,key,{get(){reads++;if(kind==="throwing")throw Error("session getter invoked");return value;}});
+   const result=recommendPlacement(session,[n,b],p);
+   check("invalid session evidence requires new authorization "+key,result.node==="b"&&result.requiresExecutionAuthorization===true);
+   check("session getter never invoked "+key,reads===0);
+  }
+ }
+ const frozenSession=Object.freeze({...w,running:true,current:"a"});
+ check("explicit frozen session still preserved",recommendPlacement(frozenSession,[n,b],p).reason==="preserve_healthy_session");
+ let sessionReads=0;
+ const changingSession={...w,running:true};
+ Object.defineProperty(changingSession,"current",{get(){return ++sessionReads===1?"a":"unadmitted";}});
+ const safeSession=recommendPlacement(changingSession,[n,b],p);
+ check("changing current cannot return unadmitted identity",safeSession.node==="b"&&safeSession.requiresExecutionAuthorization===true&&sessionReads===0);
  return tests;
 }
 
