@@ -222,3 +222,39 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('nested acceptance runs retain independent reports and timing',()=>{
+ const outerReports=[],innerReports=[];
+ let outerCalls=0,innerCalls=0,outerTick=0,innerTick=100;
+ const outerStatus=runAcceptance({
+  now:()=>outerTick++,
+  runStage:()=>{
+   if(++outerCalls===3){
+    assert.equal(runAcceptance({
+     now:()=>innerTick+=4,
+     runStage:()=>({status:++innerCalls===2?9:0}),
+     log:()=>{},error:()=>{},report:r=>innerReports.push(r)
+    }),9);
+   }
+   return {status:0};
+  },
+  log:()=>{},error:()=>{},report:r=>outerReports.push(r)
+ });
+ assert.equal(outerStatus,0);
+ assert.equal(outerCalls,7);
+ assert.equal(innerCalls,2);
+ assert.equal(outerReports.length,1);
+ assert.equal(innerReports.length,1);
+ const [outer]=outerReports,[inner]=innerReports;
+ assert.equal(outer.exitCode,0);
+ assert.equal(inner.exitCode,9);
+ assert.deepEqual(outer.stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.deepEqual(inner.stages.map(s=>s.status),['pass','fail',...Array(5).fill('not_run')]);
+ assert.deepEqual(outer.stages.map(s=>s.durationMs),Array(7).fill(1));
+ assert.deepEqual(inner.stages.map(s=>s.durationMs),[4,4,...Array(5).fill(undefined)]);
+ assert.equal(inner.stages[1].failureKind,'exit');
+ for(const [i,stage] of outer.stages.entries()){
+  assert.notEqual(stage,inner.stages[i]);
+  assert.equal(Object.hasOwn(stage,'failureKind'),false);
+ }
+});
