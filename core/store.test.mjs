@@ -1027,6 +1027,36 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL preserves falsy restoration errors after successful or failed negotiation',t=>{
+  for(const restore of [undefined,null,false,0,-0,NaN,''])for(const fails of [false,true]){
+   const db=new DatabaseSync(fixture(t));
+   const primary=Error('injected primary failure');
+   let caught=false,restores=0,attempts=0;
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){restores++;throw restore}
+     db.exec(sql);
+    },prepare(sql){attempts++;if(fails)throw primary;return db.prepare(sql)}};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     if(fails){
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause,primary);
+      assert.equal(error.errors.length,2);
+      assert.equal(error.errors[0],primary);
+      assert.ok(Object.is(error.errors[1],restore));
+     }else assert.ok(Object.is(error,restore));
+    }
+    assert.ok(caught,'restoration failure must not be treated as success');
+    assert.equal(restores,1);
+    assert.equal(attempts,1);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,fails?'delete':'wal');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
