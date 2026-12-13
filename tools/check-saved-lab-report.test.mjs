@@ -534,3 +534,33 @@ test('CLI retains metadata and cleanup diagnostics for either evidence descripto
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+
+test('CLI retains UTF-8 decoding and descriptor cleanup diagnostics together',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-utf8-close-dual-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify({...record(),note:'placeholder'})+'\n'),status=Buffer.from('0\n');
+ const badReport=Buffer.from(report);badReport[report.indexOf('placeholder')]=255;
+ const badStatus=Buffer.from([0x30,0xff]);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side]){
+  const expectedReport=target===file?badReport:report,expectedStatus=target===side?badStatus:status;
+  writeFileSync(file,expectedReport);writeFileSync(side,expectedStatus);
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync;let watched;",
+   "const target="+JSON.stringify(target)+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');throw Error('close fault');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.match(refused.stderr.replace(/\r\n/g,'\n'),/^descriptor closed\nSaved lab report not accepted: [^\n]*UTF-8[^\n]*; evidence descriptor cleanup failed: close fault\n$/i);
+  assert.deepEqual(readFileSync(file),expectedReport);assert.deepEqual(readFileSync(side),expectedStatus);
+  writeFileSync(file,report);writeFileSync(side,status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
