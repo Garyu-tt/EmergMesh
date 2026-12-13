@@ -146,6 +146,27 @@ function runEconomyTests(){
   const summary=economics(partial,limit,1);
   check("unknown cost stays unknown "+bit,partial.ok&&!partial.complete&&partial.knownCents===limit&&partial.unknown.length===1&&partial.unknown[0]==="boundary-c"&&summary.ok&&summary.averageCostCents===null&&summary.marginCents===null&&summary.marginPct===null);
  }
+ // Order must not turn unknown costs into free costs or hide duplicate IDs.
+ const invoiceA={id:"perm-a",category:"compute",currency:"USD",cents:limit-1};
+ const invoiceB={id:"perm-b",category:"sip",currency:"USD",cents:1};
+ const invoiceC={id:"perm-c",category:"compute",currency:"USD",cents:null};
+ const invoices=[invoiceA,invoiceB,invoiceC];
+ for(const order of [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]]){
+  const rows=order.map(i=>invoices[i]);
+  const partial=ledger(rows,"USD");
+  check("permutation preserves exact partial totals "+order,partial.ok&&!partial.complete&&partial.knownCents===limit&&partial.totals.compute===limit-1&&partial.totals.sip===1&&partial.unknown.length===1&&partial.unknown[0]===invoiceC.id);
+  for(const entry of rows){
+   check("duplicate ID rejected after permutation "+order+" "+entry.id,ledger([...rows,{...entry,cents:entry.cents===null?0:null}],"USD").reason==="invalid_or_duplicate");
+  }
+ }
+ // Compare rounded average against independent integer ceiling arithmetic.
+ for(const cost of [0,1,limit-2,limit-1,limit]){
+  for(const desks of [1,2,3,7,1024,2**32,limit-1,limit]){
+   const summary=economics(ledger([{...invoiceA,cents:cost}],"USD"),null,desks);
+   const expected=Number((BigInt(cost)+BigInt(desks)-1n)/BigInt(desks));
+   check("exact ceiling average "+cost+"/"+desks,summary.ok&&summary.averageCostCents===expected&&summary.marginCents===null&&summary.marginPct===null);
+  }
+ }
  return tests;
 }
 
