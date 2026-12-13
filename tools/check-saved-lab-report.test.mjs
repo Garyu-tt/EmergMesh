@@ -1,3 +1,4 @@
+import {runInNewContext} from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -794,4 +795,25 @@ test('direct report validation refuses inherited and accessor evidence without e
  const valid=record();Object.defineProperty(valid,'diagnostics',getter('ignored'));
  assert.equal(checkReport(valid,pin).passedStages,7);
  assert.equal(calls,0);
+});
+
+test('direct validation accepts inert own evidence across realms and descriptor shapes',()=>{
+ const expected={ok:true,node:pin,passedStages:7};
+ for(const realm of ['local','foreign']){
+  for(const shape of ['ordinary','null-prototype','frozen','hidden']){
+   const source=JSON.stringify(record());
+   const r=realm==='foreign'?runInNewContext(`JSON.parse(${JSON.stringify(source)})`):JSON.parse(source);
+   const objects=[r,...r.stages];
+   if(shape==='null-prototype')for(const object of objects)Object.setPrototypeOf(object,null);
+   if(shape==='hidden')for(const object of objects)for(const key of Object.keys(object))Object.defineProperty(object,key,{enumerable:false});
+   if(shape==='frozen'){for(const object of objects)Object.freeze(object);Object.freeze(r.stages);}
+   assert.deepEqual(checkReport(r,pin),expected,`${realm}/${shape}`);
+   assert.deepEqual(checkReport(r,pin),expected,`${realm}/${shape} repeat`);
+  }
+ }
+ for(const key of ['schemaVersion','mode','node','exitCode','stages']){
+  const r=runInNewContext(`JSON.parse(${JSON.stringify(JSON.stringify(record()))})`);
+  const value=r[key];delete r[key];Object.setPrototypeOf(r,{[key]:value});
+  assert.throws(()=>checkReport(r,pin),undefined,`foreign inherited ${key}`);
+ }
 });
