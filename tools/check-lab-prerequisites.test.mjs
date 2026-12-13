@@ -187,3 +187,43 @@ const result=run(process.argv.slice(2));process.exitCode=result.status??1;
  assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+import {fileURLToPath} from 'node:url';
+
+test('SHA-256 probe failures remain phase-specific and leave no temporary repository', {skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-phase-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const script=new URL('./check-lab-prerequisites.mjs',import.meta.url);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ const run=()=>spawnSync(process.execPath,[fileURLToPath(script)],{env,encoding:'utf8',timeout:30000});
+ for(const phase of ['init','rev-parse'])for(const [failure,reason] of [
+  ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+  ['process.stdout.write("x".repeat(131072))','ENOBUFS'],
+  ['process.stderr.write("x".repeat(131072))','ENOBUFS']
+ ]){
+  writeFileSync(trace,'');
+  put('git',`
+   const fs=require('node:fs');const phase=process.argv[2];
+   fs.appendFileSync(${JSON.stringify(trace)},phase+'\\n');
+   if(phase==='--version')console.log('synthetic git version');
+   else if(phase===${JSON.stringify(phase)}){${failure}}
+   else if(phase==='rev-parse')console.log('sha256');
+  `);
+  const result=run();
+  assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,1,result.stderr);
+  const checks=JSON.parse(result.stdout).checks;
+  const prefix=phase==='init'?'sha256-init-':'sha256-format-';
+  assert.deepEqual(checks.git,{ok:false,version:'synthetic git version',reason:prefix+reason});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
+  assert.equal(readFileSync(trace,'utf8'),phase==='init'?'--version\ninit\n':'--version\ninit\nrev-parse\n');
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ put('git',`if(process.argv[2]==='--version')console.log('synthetic git version');else if(process.argv[2]==='rev-parse')console.log('sha256');`);
+ const result=run();assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+ assert.deepEqual(JSON.parse(result.stdout).checks.git,{ok:true,version:'synthetic git version'});
+ assert.deepEqual(readdirSync(scratch),[]);
+});
