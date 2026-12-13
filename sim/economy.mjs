@@ -436,6 +436,20 @@ function runEconomyTests(){
  }
  check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
 
+ // Readiness requires literal true, not a truthy or coercible own value.
+ for(const key of ["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"]){
+  for(const value of [false,undefined,null,0,1,"true",[],{},new Boolean(true),1n,Symbol("ready")]){
+   const bad={...b,[key]:value};
+   for(const running of [false,true]){
+    const request={...w,running,current:"b"};
+    const alternative=recommendPlacement(request,[n,bad],p);
+    check("non-true readiness requires authorized fallback "+key,alternative.ok&&alternative.node==="a"&&alternative.requiresExecutionAuthorization===true);
+    const alone=recommendPlacement(request,[bad],p);
+    check("non-true readiness alone queues "+key,!alone.ok&&alone.reason==="no_safe_capacity");
+   }
+  }
+ }
+ 
  // Both resource records and every dimension require own numeric data.
  for(const field of ["minimum","free"]){
   for(const key of [null,"ram","cpu","disk","gpu"]){
