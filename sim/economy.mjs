@@ -5,11 +5,13 @@ function ledger(entries,currency){
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
  for(const e of entries){
  if(!e)return {ok:false,reason:"invalid_or_duplicate"};
- const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category");
- if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||e.currency!==currency)return {ok:false,reason:"invalid_or_duplicate"};
- ids.add(id.value);if(e.cents===null){unknown.push(id.value);continue}
- if(!money(e.cents)||!Number.isSafeInteger(total+e.cents))return {ok:false,reason:"invalid_cost"};
- total+=e.cents;totals[category.value]=(totals[category.value]||0)+e.cents;
+ const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category"),entryCurrency=Object.getOwnPropertyDescriptor(e,"currency"),cost=Object.getOwnPropertyDescriptor(e,"cents");
+ if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
+ if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
+ const cents=cost.value;
+ ids.add(id.value);if(cents===null){unknown.push(id.value);continue}
+ if(!money(cents)||!Number.isSafeInteger(total+cents))return {ok:false,reason:"invalid_cost"};
+ total+=cents;totals[category.value]=(totals[category.value]||0)+cents;
  }
  return {ok:true,currency,knownCents:total,complete:unknown.length===0,unknown,totals};
 }
@@ -54,6 +56,22 @@ function runEconomyTests(){
  const literalCategory=ledger([{...e[0],category:"__proto__"},{...e[1],category:"__proto__"}],"USD");
  check("literal prototype-like category remains a data key",literalCategory.ok&&literalCategory.totals["__proto__"]===12000&&Object.getPrototypeOf(literalCategory.totals)===null);
  check("unknown cost identity stays a string",ledger([{...e[0],cents:null}],"USD").unknown[0]==="1");
+ for(const key of ["currency","cents"]){
+  const expected=key==="currency"?"invalid_or_duplicate":"invalid_cost";
+  const inherited=Object.assign(Object.create({[key]:e[0][key]}),e[0]);delete inherited[key];
+  check("inherited cost evidence refused",ledger([inherited],"USD").reason===expected);
+  const missing={...e[0]};delete missing[key];
+  check("missing cost evidence refused",ledger([missing],"USD").reason===expected);
+  for(const throws of [false,true]){
+   let calls=0;const accessor={...e[0]};
+   Object.defineProperty(accessor,key,{get(){calls++;if(throws)throw Error("unexpected getter");return calls<=3?e[0][key]:NaN;}});
+   check("cost evidence accessor refused",ledger([accessor],"USD").reason===expected);
+   check("cost evidence accessor not invoked",calls===0);
+  }
+ }
+ check("zero cost remains known",ledger([{...e[0],cents:0}],"USD").knownCents===0);
+ check("null cost remains unknown",ledger([{...e[0],cents:null}],"USD").complete===false);
+ check("unsafe total refused",ledger([{...e[0],cents:Number.MAX_SAFE_INTEGER},e[1]],"USD").reason==="invalid_cost");
  check("missing costs not zero",!ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD").complete);
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
