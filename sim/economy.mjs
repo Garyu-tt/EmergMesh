@@ -5,7 +5,7 @@ function ledger(entries,currency){
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
  for(let i=0;i<entries.length;i++){
  const slot=Object.getOwnPropertyDescriptor(entries,String(i));
- if(!slot||!Object.hasOwn(slot,"value")||!slot.value)return {ok:false,reason:"invalid_or_duplicate"};
+ if(!slot||!Object.hasOwn(slot,"value")||!slot.value||typeof slot.value!=="object"||Array.isArray(slot.value))return {ok:false,reason:"invalid_or_duplicate"};
  const e=slot.value;
  const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category"),entryCurrency=Object.getOwnPropertyDescriptor(e,"currency"),cost=Object.getOwnPropertyDescriptor(e,"cents");
  if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
@@ -19,7 +19,7 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs||typeof costs!=="object"||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ if(!costs||typeof costs!=="object"||Array.isArray(costs)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
  const fields=["ok","knownCents","complete"].map(k=>Object.getOwnPropertyDescriptor(costs,k));
  if(fields.some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false};
  const [ok,knownCents,complete]=fields.map(d=>d.value);
@@ -133,6 +133,19 @@ function runEconomyTests(){
  check("custom ledger iterator not invoked",iteratorCalls===0);
  check("frozen dense array accepted",ledger(Object.freeze([...e]),"USD").knownCents===12000);
  check("empty ledger remains complete",ledger([],"USD").complete===true);
+
+
+ // Records cannot be arrays or callable objects decorated with valid invoice fields.
+ for(const make of [()=>[],()=>function invoice(){}]){
+  const entry=Object.assign(make(),e[0]);
+  check("non-record invoice refused",ledger([entry],"USD").reason==="invalid_or_duplicate");
+  const summary=Object.assign(make(),l);
+  check("non-record ledger summary refused",economics(summary,20000,4).ok===false);
+ }
+ const nullRecord=Object.freeze(Object.assign(Object.create(null),e[0]));
+ const nullSummary=Object.freeze(Object.assign(Object.create(null),l));
+ check("frozen null-prototype invoice accepted",ledger([nullRecord],"USD").knownCents===10000);
+ check("frozen null-prototype summary accepted",economics(nullSummary,20000,4).averageCostCents===3000);
 
  check("mixed currency blocked",!ledger(e,"EUR").ok);
  for(const key of ["id","category"]){
