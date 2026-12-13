@@ -1,3 +1,4 @@
+import {types} from 'node:util';
 import {closeSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -9,15 +10,22 @@ const stages=[
 ];
 const maxBytes=16_384;
 
+function ownData(object,key){
+ if(!object||typeof object!=='object'||types.isProxy(object))return undefined;
+ const descriptor=Object.getOwnPropertyDescriptor(object,key);
+ return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
+}
 export function checkReport(report,expectedNode) {
- if (!report || report.schemaVersion!==1 || report.mode!=='synthetic-offline')
+ if (ownData(report,'schemaVersion')!==1 || ownData(report,'mode')!=='synthetic-offline')
   throw Error('expected a version-1 synthetic offline report');
- if (report.node!==expectedNode) throw Error('report Node version does not match the trusted pin');
- if (report.exitCode!==0) throw Error('report exit code is not zero');
- if (!Array.isArray(report.stages) || report.stages.length!==stages.length)
+ if (ownData(report,'node')!==expectedNode) throw Error('report Node version does not match the trusted pin');
+ if (ownData(report,'exitCode')!==0) throw Error('report exit code is not zero');
+ const entries=ownData(report,'stages');
+ if (!entries || types.isProxy(entries) || !Array.isArray(entries) || entries.length!==stages.length)
   throw Error('report does not cover exactly seven stages');
  for (const [index,name] of stages.entries()) {
-  if (report.stages[index]?.name!==name || report.stages[index]?.status!=='pass')
+  const entry=ownData(entries,String(index));
+  if (ownData(entry,'name')!==name || ownData(entry,'status')!=='pass')
    throw Error('expected passed stage: '+name);
  }
  return {ok:true,node:expectedNode,passedStages:stages.length};

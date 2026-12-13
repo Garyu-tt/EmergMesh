@@ -117,3 +117,33 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('direct report validation refuses inherited and accessor evidence without executing user code',()=>{
+ let calls=0;
+ const getter=value=>({get(){calls++;return value;},configurable:true});
+ for(const key of ['schemaVersion','mode','node','exitCode','stages']){
+  const r=record(),v=r[key];delete r[key];Object.setPrototypeOf(r,{[key]:v});
+  assert.throws(()=>checkReport(r,pin));
+  Object.defineProperty(r,key,getter(v));assert.throws(()=>checkReport(r,pin));
+ }
+ for(const key of ['name','status']){
+  const r=record(),entry=r.stages[0],v=entry[key];delete entry[key];Object.setPrototypeOf(entry,{[key]:v});
+  assert.throws(()=>checkReport(r,pin));
+  Object.defineProperty(entry,key,getter(v));assert.throws(()=>checkReport(r,pin));
+ }
+ const r=record(),entry=r.stages[0];delete r.stages[0];
+ const prototype=Object.create(Array.prototype);prototype[0]=entry;Object.setPrototypeOf(r.stages,prototype);
+ assert.throws(()=>checkReport(r,pin));
+ Object.defineProperty(r.stages,'0',getter(entry));assert.throws(()=>checkReport(r,pin));
+ for(const level of ['report','stages','entry']){
+  const candidate=record();const proxy=value=>new Proxy(value,{get(target,key){calls++;return Reflect.get(target,key);},getOwnPropertyDescriptor(target,key){calls++;return Reflect.getOwnPropertyDescriptor(target,key);}});
+  const wrap=level==='report'?proxy(candidate):candidate;
+  if(level==='stages')candidate.stages=proxy(candidate.stages);
+  if(level==='entry')candidate.stages[0]=proxy(candidate.stages[0]);
+  assert.throws(()=>checkReport(wrap,pin));
+ }
+ const revoked=Proxy.revocable(record(),{});revoked.revoke();assert.throws(()=>checkReport(revoked.proxy,pin));
+ const valid=record();Object.defineProperty(valid,'diagnostics',getter('ignored'));
+ assert.equal(checkReport(valid,pin).passedStages,7);
+ assert.equal(calls,0);
+});
