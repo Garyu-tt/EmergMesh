@@ -90,7 +90,16 @@ function recommendPlacement(work,candidates,policy){
    if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
   }
  }
- if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
+ // Running-session evidence is optional for a new workload, but never inferred from prototypes.
+ const running=Object.getOwnPropertyDescriptor(work,"running");
+ if((!running&&"running" in Object(work))||(running&&(!Object.hasOwn(running,"value")||typeof running.value!=="boolean")))return {ok:false,reason:"invalid_session"};
+ let currentId;
+ if(running?.value===true){
+  const current=Object.getOwnPropertyDescriptor(work,"current");
+  if(!current||!Object.hasOwn(current,"value")||typeof current.value!=="string"||!current.value)return {ok:false,reason:"invalid_session"};
+  currentId=current.value;
+ }
+ if(currentId!==undefined&&eligible.some(n=>n.id===currentId))return {ok:true,node:currentId,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
@@ -390,6 +399,24 @@ function runEconomyTests(){
  }
  check("latency still precedes identity",recommendPlacement(w,[{...n,id:"A",latencyMs:21},{...n,id:"z"}],p).node==="z");
  check("cost still precedes identity",recommendPlacement(w,[{...n,id:"A"},{...n,id:"z",marginalCents:199}],p).node==="z");
+ // Missing running is a new workload; ambiguous session evidence cannot authorize placement.
+ for(const key of ["running","current"]){
+  for(const kind of ["inherited","getter","throwing","wrong","empty"]){
+   let calls=0;const request={...w,running:true,current:"a"},value=request[key];delete request[key];
+   if(kind==="inherited")Object.setPrototypeOf(request,{[key]:value});
+   if(kind==="getter"||kind==="throwing")Object.defineProperty(request,key,{get(){calls++;if(kind==="throwing")throw Error("session getter invoked");return value;}});
+   if(kind==="wrong")request[key]=1;
+   if(kind==="empty")request[key]="";
+   const result=recommendPlacement(request,[n,b],p);
+   check("malformed session evidence refused "+key+"/"+kind,!result.ok&&result.reason==="invalid_session");
+   check("session getter not called "+key+"/"+kind,calls===0);
+  }
+ }
+ check("running workload needs a current identity",recommendPlacement({...w,running:true},[n,b],p).reason==="invalid_session");
+ check("new workload still uses cost",recommendPlacement(w,[n,b],p).node==="b");
+ check("explicit non-running workload still uses cost",recommendPlacement({...w,running:false,current:"a"},[n,b],p).node==="b");
+ check("healthy frozen session stays",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
+ check("absent current candidate allows a new authorized recommendation",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
  return tests;
 }
 
