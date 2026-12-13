@@ -425,6 +425,8 @@ test('live receipt status includes bytes arriving after the first complete JSON 
   [0,65537,1,transport],[2,65537,1,transport],
   [0,Buffer.from([0xc0,0xaf]),1,transport],[2,Buffer.from([0xc0,0xaf]),1,transport],
   [0,Buffer.from([0xe2,0x82]),1,transport],[2,Buffer.from([0xe2,0x82]),1,transport],
+  ...[' ','\t','\r','\r\n'].flatMap(tail=>[0,2].map(s=>[s,tail,1,noncompact])),
+  ...['\u0000','\u00a0','\ufeff','\u2028'].flatMap(tail=>[0,2].map(s=>[s,tail,1,malformed])),
  ]){
   const receipt=make();
   if(receiptStatus===2)receipt.rows.G={status:'FAIL',evidence:[]};
