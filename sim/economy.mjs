@@ -18,11 +18,23 @@ function economics(costs,revenue,activeDesks){
  return {ok:true,knownCostCents:costs.knownCents,costComplete:complete,averageCostCents:complete&&activeDesks>0?Math.ceil(costs.knownCents/activeDesks):null,marginCents:complete&&revenue!==null?revenue-costs.knownCents:null,marginPct:complete&&revenue>0?100*(revenue-costs.knownCents)/revenue:null};
 }
 
+// A tenant allowlist is dense ordinary string data, not a substring or caller method.
+function tenantAllowed(tenants,tenant){
+ if(!Array.isArray(tenants))return false;
+ let allowed=false;
+ for(let i=0;i<tenants.length;i++){
+  const entry=Object.getOwnPropertyDescriptor(tenants,String(i));
+  if(!entry||!Object.hasOwn(entry,"value")||typeof entry.value!=="string"||!entry.value)return false;
+  if(entry.value===tenant)allowed=true;
+ }
+ return allowed;
+}
+
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||!work.tenant)return {ok:false,reason:"invalid"};
+ if(!work||!Array.isArray(candidates)||!policy||!Number.isFinite(policy.maxLatencyMs)||policy.maxLatencyMs<0||typeof work.tenant!=="string"||!work.tenant)return {ok:false,reason:"invalid"};
  const keys=["ram","cpu","disk","gpu"];
  if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
- const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&n.tenants?.includes(work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=candidates.filter(n=>n&&n.id&&n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n.tenants,work.tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=eligible.filter(n=>money(n.marginalCents)).sort((a,b)=>a.marginalCents-b.marginalCents||a.latencyMs-b.latencyMs||a.id.localeCompare(b.id));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
@@ -51,6 +63,20 @@ function runEconomyTests(){
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
  check("recommendation not execution",recommendPlacement(w,[n],p).requiresExecutionAuthorization);
+ let getterCalls=0, methodCalls=0;
+ const accessor=["t1"];Object.defineProperty(accessor,0,{get(){getterCalls++;return "t1"}});
+ const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:"t1"}));
+ const overridden=["t2"];overridden.includes=()=>{methodCalls++;return true};
+ for(const [label,tenants] of [["substring","not-t1"],["object",{includes:()=>true}],["null",null],["hole",Array(1)],["inherited",inherited],["accessor",accessor],["override",overridden],["mixed",["t1",42]],["empty entry",["t1",""]]]){
+  const bad={...b,tenants};
+  check("tenant list refuses "+label,recommendPlacement(w,[bad],p).reason==="no_safe_capacity");
+  check("tenant fallback "+label,recommendPlacement(w,[n,bad],p).node==="a");
+  check("running session cannot bypass tenant "+label,recommendPlacement({...w,running:true,current:"b"},[n,bad],p).node==="a");
+ }
+ check("no tenant getter or includes calls",getterCalls===0&&methodCalls===0);
+ check("frozen exact tenant list accepted",recommendPlacement(w,[{...b,tenants:Object.freeze(["t2","t1"])}],p).node==="b");
+ for(const tenant of [1,true,{},["t1"],""])
+  check("invalid workload tenant rejected",recommendPlacement({...w,tenant},[n],p).reason==="invalid");
  return tests;
 }
 
