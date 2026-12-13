@@ -41,7 +41,15 @@ function recommendPlacement(work,candidates,policy){
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
  const keys=["ram","cpu","disk","gpu"];
- if(!keys.every(k=>Number.isFinite(work.minimum?.[k])&&work.minimum[k]>=0))return {ok:false,reason:"invalid_floor"};
+ // Snapshot the requested resource floor before evaluating any candidates.
+ const floorEvidence=Object.getOwnPropertyDescriptor(work,"minimum");
+ if(!floorEvidence||!Object.hasOwn(floorEvidence,"value")||!floorEvidence.value||typeof floorEvidence.value!=="object")return {ok:false,reason:"invalid_floor"};
+ const minimum=Object.create(null);
+ for(const k of keys){
+  const field=Object.getOwnPropertyDescriptor(floorEvidence.value,k);
+  if(!field||!Object.hasOwn(field,"value")||!Number.isFinite(field.value)||field.value<0)return {ok:false,reason:"invalid_floor"};
+  minimum[k]=field.value;
+ }
  // A placement identity must identify exactly one candidate, including ineligible ones.
  const ids=new Set(), inventory=[];
  for(let i=0;i<candidates.length;i++){
@@ -54,7 +62,7 @@ function recommendPlacement(work,candidates,policy){
   const id=identity.value;
   ids.add(id);inventory.push({id,n});
  }
- const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=work.minimum[k]));
+ const eligible=inventory.filter(({n})=>n.ready===true&&n.fresh===true&&n.policyVerified===true&&tenantAllowed(n,tenant)&&n.reserveVerified===true&&n.recoveryVerified===true&&n.compatible===true&&Number.isFinite(n.latencyMs)&&n.latencyMs>=0&&n.latencyMs<=policy.maxLatencyMs&&keys.every(k=>Number.isFinite(n.free?.[k])&&n.free[k]>=minimum[k]));
  if(work.running===true&&eligible.some(n=>n.id===work.current))return {ok:true,node:work.current,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
@@ -208,6 +216,33 @@ function runEconomyTests(){
  const ownCost=Object.assign(Object.create({marginalCents:999}),b);
  check("own marginal cost takes precedence",recommendPlacement(w,[n,ownCost],p).node==="b");
  check("zero marginal cost is known",recommendPlacement(w,[n,{...b,marginalCents:0}],p).node==="b");
+ let floorReads=0;
+ const inheritedFloor=Object.assign(Object.create({minimum:w.minimum}),w);
+ delete inheritedFloor.minimum;
+ const accessorFloor={...w};
+ Object.defineProperty(accessorFloor,"minimum",{get(){floorReads++;return w.minimum;}});
+ const throwingFloor={...w};
+ Object.defineProperty(throwingFloor,"minimum",{get(){throw Error("floor getter invoked");}});
+ for(const invalid of [inheritedFloor,accessorFloor,throwingFloor]){
+  check("non-own workload floor refused",recommendPlacement(invalid,[n,b],p).reason==="invalid_floor");
+ }
+ for(const key of ["ram","cpu","disk","gpu"]){
+  const inherited=Object.assign(Object.create({[key]:w.minimum[key]}),w.minimum);
+  delete inherited[key];
+  const accessor={...w.minimum};
+  Object.defineProperty(accessor,key,{get(){floorReads++;return w.minimum[key];}});
+  const throwing={...w.minimum};
+  Object.defineProperty(throwing,key,{get(){throw Error("floor field getter invoked");}});
+  for(const minimum of [inherited,accessor,throwing]){
+   check("non-own floor field refused",recommendPlacement({...w,minimum,running:true,current:"b"},[n,b],p).reason==="invalid_floor");
+  }
+ }
+ check("floor getters never invoked",floorReads===0);
+ check("frozen own floor accepted",recommendPlacement({...w,minimum:Object.freeze({...w.minimum})},[n,b],p).node==="b");
+ const mutableWork={...w,minimum:{...w.minimum}};
+ const mutator={...b,free:{...b.free,ram:1}};
+ Object.defineProperty(mutator,"ready",{get(){mutableWork.minimum.ram=0;return true;}});
+ check("candidate cannot lower captured floor",recommendPlacement(mutableWork,[n,mutator],p).node==="a");
  check("empty inventory still queues",recommendPlacement(w,[],p).reason==="no_safe_capacity");
  return tests;
 }
