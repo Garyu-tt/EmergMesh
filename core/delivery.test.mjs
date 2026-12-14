@@ -88,3 +88,27 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('equal verified digests do not couple two independently reserved events',t=>{
+ const db=fixture(t);
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const records=[[event,'worker'],[second,'other']];
+ const observed=[];
+ const check=e=>{observed.push(e);return e.digest===digest};
+ for(const [item,owner] of records)assert.deepEqual(reserveDelivery(db,check,item,owner),{ok:true,state:'reserved'});
+ const rows=()=>db.prepare('SELECT o.id,o.delivered,r.consumer,r.receipt_digest FROM outbox o JOIN delivery_receipts r ON o.id=r.id ORDER BY o.id').all().map(r=>[r.id,r.delivered,r.consumer,r.receipt_digest]);
+ assert.deepEqual(rows(),[['first',0,'worker',null],['second',0,'other',null]]);
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:false});
+ const half=[['first',1,'worker',digest],['second',0,'other',null]];
+ assert.deepEqual(rows(),half);
+ assert.deepEqual(finishDelivery(db,check,second,'worker',digest),rejected);
+ assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(rows(),half);
+ assert.deepEqual(finishDelivery(db,check,second,'other',digest),{ok:true,replayed:false});
+ const both=[['first',1,'worker',digest],['second',1,'other',digest]];
+ assert.deepEqual(rows(),both);
+ for(const [item,owner] of records)assert.deepEqual(finishDelivery(db,check,item,owner,digest),{ok:true,replayed:true});
+ assert.deepEqual(rows(),both);
+ assert.deepEqual(observed,[{...event,consumer:'worker',digest},{...event,consumer:'worker',digest},{...second,consumer:'other',digest},{...event,consumer:'worker',digest},{...second,consumer:'other',digest}]);
+ assert.equal(db.isTransaction,false);
+});
