@@ -48,7 +48,7 @@ function requestPower(s,subject,r,env){
  if(matches.length>1)return deny("request_conflict");
  const previous=matches[0];
  if(previous)return previous.tenant===subject.tenant&&previous.subject===subject.id&&previous.workspace===w.id&&previous.action===r.action&&previous.owner===w.owner&&previous.epoch===w.epoch&&["queued","reconcile_required","succeeded","failed","already_satisfied"].includes(previous.status)?{ok:true,replayed:true,status:previous.status}:deny("request_conflict");
- if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(env.transferPending!==undefined&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
+ if(env.localAvailable!==true||env.policyFresh!==true||env.storageAvailable!==true||env.owner!==w.owner||env.epoch!==w.epoch||w.exclusive!==true||(Object.hasOwn(env,"transferPending")&&env.transferPending!==false)||env.bootGuardValid!==true)return deny("ownership_or_health");
  if(!["pinned","movable"].includes(w.mode)||!["running","stopped"].includes(w.status))return deny("placement_state");
  if(w.mode==="movable"&&r.action!=="shutdown"&&env.currentOwnerGrant!==true)return deny("owner_grant_required");
  if(s.requests.some(q=>q.workspace===w.id&&!["succeeded","failed","already_satisfied"].includes(q.status)))return deny("busy");
@@ -432,6 +432,18 @@ function runPowerTests(){
  const inert=powerState(),inertActor=Object.freeze(Object.assign(Object.create(null),u)),inertRequest=Object.freeze({...r});
  check("frozen own power inputs admitted",requestPower(inert,inertActor,inertRequest,e).status==="queued");
  check("frozen own power inputs replayed",requestPower(inert,inertActor,inertRequest,e).replayed===true);
+
+ // Integrate #616 with inert environment snapshots: omission differs from
+ // explicit undefined, even on no-op admission; historical replay is unchanged.
+ for(const action of ["start","shutdown","restart","force_restart"]){
+  const state=powerState(),req={...r,action,confirmed:true},before=JSON.stringify(state);
+  const malformed=Object.freeze(Object.assign(Object.create(null),e,{transferPending:undefined}));
+  check("undefined transfer refused "+action,requestPower(state,u,req,malformed).reason==="ownership_or_health"&&JSON.stringify(state)===before);
+  check("explicit no transfer accepted "+action,requestPower(state,u,req,{...e,transferPending:false}).ok);
+  const accepted=JSON.stringify(state);
+  check("historical replay unchanged "+action,requestPower(state,u,req,malformed).replayed===true&&JSON.stringify(state)===accepted);
+  check("omitted transfer remains compatible "+action,requestPower(powerState(),u,req,e).ok);
+ }
  tests.push(...environmentRegression());
  return tests;
 }
