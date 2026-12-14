@@ -369,3 +369,63 @@ test('reopen timing population preserves arbitrary dual failures at each stage',
   assert.equal(caught,true);assert.equal(closes,1);assert.throws(()=>db.prepare('SELECT 1'));
  }
 });
+
+test('reopen timing retains nested failures across handle and directory cleanup',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-nested-failures-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const temp=join(root,'temp');mkdirSync(temp);
+ const runner=join(root,'runner.mjs');
+ const entry=new URL('./measure-offline-reopen.mjs',import.meta.url).href;
+ const store=new URL('../core/store.mjs',import.meta.url).href;
+ writeFileSync(runner,`
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+import {ControlStore} from ${JSON.stringify(store)};
+const close=ControlStore.prototype.close,execute=ControlStore.prototype.execute,snapshot=ControlStore.prototype.snapshot;
+const remove=fs.rmSync;
+let target,stage,primary,handleError,directoryError,closed,removed;
+ControlStore.prototype.execute=function(...args){
+ if(stage==='execute'){target=this;throw primary;}
+ return execute.apply(this,args);
+};
+ControlStore.prototype.snapshot=function(...args){
+ if(stage==='snapshot'){target=this;throw primary;}
+ return snapshot.apply(this,args);
+};
+ControlStore.prototype.close=function(...args){
+ const result=close.apply(this,args);
+ if(this===target){closed++;throw handleError;}
+ return result;
+};
+fs.rmSync=function(path,...args){
+ const result=remove(path,...args);
+ if(basename(String(path)).startsWith('emergmesh-reopen-timing-')){removed++;throw directoryError;}
+ return result;
+};
+syncBuiltinESMExports();
+let index=0;
+for(stage of ['execute','snapshot'])for(const value of [Error('primary'),undefined]){
+ target=undefined;closed=0;removed=0;primary=value;handleError=Error('handle close');directoryError=Error('directory cleanup');
+ let caught=false;
+ try {await import(${JSON.stringify(entry)}+'?nested='+index++);}
+ catch(error){
+  caught=true;assert.ok(error instanceof AggregateError);assert.equal(error.errors.length,2);
+  const [inner,outerCleanup]=error.errors;
+  assert.equal(error.cause,inner);assert.equal(outerCleanup,directoryError);
+  assert.ok(inner instanceof AggregateError);assert.equal(inner.errors.length,2);
+  assert.ok(Object.is(inner.cause,primary));assert.ok(Object.is(inner.errors[0],primary));
+  assert.equal(inner.errors[1],handleError);
+ }
+ assert.equal(caught,true);assert.ok(target);assert.equal(closed,1);assert.equal(removed,1);
+}
+assert.equal(index,4);
+`);
+ const env={...process.env,TMPDIR:temp,TMP:temp,TEMP:temp};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,[runner],{env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true});
+ assert.ifError(result.error);assert.equal(result.signal,null);
+ assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'');
+ assert.deepEqual(readdirSync(temp),[]);
+});
