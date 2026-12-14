@@ -416,3 +416,24 @@ test('inherited Node test filters cannot suppress mandatory acceptance tests',t=
   }
  }
 });
+
+test('gate strips worker protocol and options without mutating parent environment',()=>{
+ const keys=['NODE_OPTIONS','NODE_TEST_CONTEXT','EMERGMESH_GATE_ENV_TEST'];
+ const related=key=>keys.includes(key.toUpperCase());
+ const saved=Object.entries(process.env).filter(([key])=>related(key));
+ try{
+  for(const [key] of saved)delete process.env[key];
+  process.env.NoDe_OpTiOnS='--test-only';
+  process.env.NoDe_TeSt_CoNtExT='child-v8';
+  process.env.EMERGMESH_GATE_ENV_TEST='keep me';
+  const before=Object.entries(process.env).filter(([key])=>related(key));
+  const result=spawnGate(['-e',`console.log(JSON.stringify(Object.entries(process.env).filter(([key])=>${JSON.stringify(keys)}.includes(key.toUpperCase()))))`],'pipe',5000);
+  assert.ifError(result.error);
+  assert.equal(result.status,0,String(result.stderr));
+  assert.deepEqual(JSON.parse(String(result.stdout)),[['EMERGMESH_GATE_ENV_TEST','keep me']]);
+  assert.deepEqual(Object.entries(process.env).filter(([key])=>related(key)),before);
+ }finally{
+  for(const key of Object.keys(process.env))if(related(key))delete process.env[key];
+  for(const [key,value] of saved)process.env[key]=value;
+ }
+});
