@@ -430,3 +430,28 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('rejected asynchronous identity verification is isolated from other requests and retry',async t=>{
+ const {api,grants,counts,close,reopen}=setup(t);
+ let rejectIdentity;
+ grants.set(ctxA,new Promise((resolve,reject)=>{rejectIdentity=reject}));
+ const request=freeze('a','rejected-verification');
+ const pending=api.handle(ctxA,request);
+ try{
+  assert.deepEqual(await api.handle(ctxB,get('b')),
+   {ok:true,workspace:{workspaceId:'b',epoch:7,active:true}});
+  assert.deepEqual(counts(),[0,0]);
+ }finally{rejectIdentity(Error('verifier offline'))}
+ assert.deepEqual(await pending,denial);
+ grants.set(ctxA,{then(){throw Error('broken identity thenable')}});
+ assert.deepEqual(await api.handle(ctxA,request),denial);
+ assert.deepEqual(counts(),[0,0]);
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await api.handle(ctxA,get()),
+  {ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,get()),
+  {ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.deepEqual(counts(),[0,0]);
+});
