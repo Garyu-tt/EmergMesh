@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -144,4 +144,29 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
  }
+});
+
+test('real SHA-256 probe does not alter a caller SHA-1 repository on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-git-probe-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const caller=join(root,'caller.git'),scratch=join(root,'scratch');
+ mkdirSync(scratch);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const env={...clean,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(root,'absent-config')};
+ const git=(args)=>{
+  const result=spawnSync('git',args,{env,cwd:root,encoding:'utf8',timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr);
+  return result.stdout.trim();
+ };
+ git(['init','--bare','--object-format=sha1','--template=',caller]);
+ const snapshot=()=>Object.fromEntries(['config','HEAD'].map(name=>[name,readFileSync(join(caller,name),'utf8')]));
+ const before=snapshot();
+ const checks=report(fixture(t,process.versions.node)([],{
+  ...env,TMPDIR:scratch,GIT_DIR:caller,GIT_DEFAULT_HASH:'sha1',GIT_WORK_TREE:root
+ }),0);
+ assert.equal(checks.git.ok,true);
+ assert.equal(git(['--git-dir',caller,'rev-parse','--show-object-format']),'sha1');
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(readdirSync(scratch),[]);
 });
