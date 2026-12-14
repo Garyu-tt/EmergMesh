@@ -259,3 +259,28 @@ test('reservation refuses a silently suppressed receipt insert and permits retry
  assert.deepEqual(snapshot().receipts,[Object.assign(Object.create(null),{id:'first',consumer:'worker',receipt_digest:digest}),...before.receipts]);
  db.exec('BEGIN IMMEDIATE; ROLLBACK');
 });
+
+for(const [name,mutation] of [
+ ['deleted',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+ ['reassigned',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+ ['NUL suffix',"UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id"],
+ ['completed',`UPDATE delivery_receipts SET receipt_digest='${digest}' WHERE id=NEW.id`],
+ ['delivered',"UPDATE outbox SET delivered=1 WHERE id=NEW.id"],
+ ['changed identity',"UPDATE outbox SET tenant='wrong' WHERE id=NEW.id"]
+])test(`reservation rolls back ${name} trigger after INSERT`,t=>{
+ const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const before=snapshot();
+ db.exec(`CREATE TRIGGER corrupt_reservation AFTER INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN ${mutation}; END`);
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/);
+ assert.deepEqual(snapshot(),before);
+ assert.equal(db.isTransaction,false);
+ db.exec('DROP TRIGGER corrupt_reservation');
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot()[0][1],before[0][1]);
+ assert.deepEqual(snapshot()[1][1],before[1][0]);
+});
