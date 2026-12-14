@@ -237,7 +237,7 @@ test('POSIX descriptor identity is checked independently of size and timestamps'
   "const fs=require('node:fs');const open=fs.openSync,fstat=fs.fstatSync;let watched;",
   "const target="+JSON.stringify(file)+",replacement="+JSON.stringify(replacement)+";",
   "fs.openSync=(path,...args)=>{if(path===target){watched=open(replacement,...args);return watched;}return open(path,...args);};",
-  "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===watched){const original=fs.lstatSync(target);stat.mtimeMs=original.mtimeMs;stat.ctimeMs=original.ctimeMs;}return stat;};",
+  "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===watched){const original=fs.lstatSync(target,{bigint:true});stat.mtimeNs=original.mtimeNs;stat.ctimeNs=original.ctimeNs;}return stat;};",
   "require('node:module').syncBuiltinESMExports();",
  ].join('\n'));
  const result=spawnSync(process.execPath,['--require',preload,cli,file],{encoding:'utf8',timeout:5000});
@@ -494,4 +494,32 @@ test('saved report CLI invoked through a script symlink still validates evidence
  writeFileSync(importer,"import './alias.mjs'; console.log('import only');\n");
  const imported=run(importer,file);
  assert.equal(imported.status,0);assert.equal(imported.stdout.trim(),'import only');assert.equal(imported.stderr,'');
+});
+
+test('CLI detects nanosecond-only metadata changes in either evidence file',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-nanos-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=JSON.stringify(record())+'\n',status='0\n';
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+ for(const target of [file,side])for(const field of ['mtimeNs','ctimeNs'])for(const phase of ['open','read','path']){
+  // Keep real file identity and bytes; inject a one-nanosecond delta only in the selected metadata observation.
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync;",
+   "const target="+JSON.stringify(target)+",field="+JSON.stringify(field)+",phase="+JSON.stringify(phase)+";",
+   "let watched,descriptorChecks=0,pathChecks=0;",
+   "const changed=s=>{if(typeof s[field]==='bigint')s[field]+=1n;return s;};",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{const s=fstat(fd,...args);if(fd===watched){descriptorChecks++;if((phase==='open'&&descriptorChecks===1)||(phase==='read'&&descriptorChecks===2))return changed(s);}return s;};",
+   "fs.lstatSync=(path,...args)=>{const s=lstat(path,...args);if(path===target&&++pathChecks===2&&phase==='path')return changed(s);return s;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);
+  assert.equal(refused.status,1,target+' '+field+' '+phase+': '+refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,/evidence file changed/);
+  assert.equal(readFileSync(file,'utf8'),report);assert.equal(readFileSync(side,'utf8'),status);
+ }
 });
