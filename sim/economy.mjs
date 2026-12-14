@@ -649,6 +649,29 @@ function runEconomyTests(){
    check("combined readiness gates without fallback",JSON.stringify(recommendPlacement(request,[candidate],p))===JSON.stringify(loneExpected));
   }
  }
+
+ // Compare cost and latency priorities jointly at safe-integer and fractional boundaries.
+ {
+  const ids=["A","z","é"];
+  const orders=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+  const costBase=Number.MAX_SAFE_INTEGER-2;
+  const latencyBase=0.5;
+  const step=Number.EPSILON/2;
+  const ranks=[[0,0,0],[0,0,1],[0,1,0],[1,0,0],[2,1,0],[0,2,1]];
+  for(const costs of ranks)for(const delays of ranks){
+   const candidates=ids.map((id,i)=>({...n,id,marginalCents:costBase+costs[i],latencyMs:latencyBase+step*delays[i]}));
+   // Integer rank oracle: cost dominates delay, and delay dominates ordinal ID.
+   const scores=ids.map((id,i)=>costs[i]*9+delays[i]*3+i);
+   const winner=ids[scores.indexOf(Math.min(...scores))];
+   for(const order of orders){
+    const inventory=order.map(i=>candidates[i]);
+    const result=recommendPlacement(w,inventory,{...p,maxLatencyMs:1});
+    check("joint cost/latency/identity ranking",result.ok&&result.node===winner&&result.requiresExecutionAuthorization===true);
+    const session=recommendPlacement({...w,running:true,current:"é"},inventory,{...p,maxLatencyMs:1});
+    check("healthy session precedes combined ranking",session.ok&&session.node==="é"&&session.reason==="preserve_healthy_session"&&!Object.hasOwn(session,"requiresExecutionAuthorization"));
+   }
+  }
+ }
  return tests;
 }
 
