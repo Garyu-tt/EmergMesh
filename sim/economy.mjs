@@ -478,6 +478,36 @@ function runEconomyTests(){
   const below=recommendPlacement(exactFloor,[{...exactFree,free:{...exactFree.free,[key]:0.5-Number.EPSILON}}],p);
   check("fractional capacity just below floor queues "+key,!below.ok&&below.reason==="no_safe_capacity");
  }
+
+ // Exercise simultaneous floor failures, with known/unknown backup economics.
+ {
+  const dims=["ram","cpu","disk","gpu"];
+  const minimum={ram:4,cpu:2,disk:10,gpu:1};
+  const request={...w,minimum};
+  for(let mask=0;mask<16;mask++){
+   const free=Object.fromEntries(dims.map((dim,index)=>[dim,minimum[dim]-((mask>>index)&1)]));
+   const current={...b,free,marginalCents:0};
+   for(const price of [200,null]){
+    const backup={...n,free:{...minimum},marginalCents:price};
+    for(const running of [false,true])for(const order of [[current,backup],[backup,current]]){
+     const result=recommendPlacement({...request,running,current:"b"},order,p);
+     let expected;
+     if(mask===0&&running)expected={ok:true,node:"b",reason:"preserve_healthy_session"};
+     else if(price===null)expected={ok:false,reason:"cost_unknown",eligible:mask===0?["a","b"]:["a"]};
+     else expected={ok:true,node:mask===0?"b":"a",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+     check("resource mask, backup cost and running authority agree "+mask+"/"+price+"/"+running,
+      JSON.stringify(result)===JSON.stringify(expected));
+    }
+   }
+   for(const running of [false,true]){
+    const result=recommendPlacement({...request,running,current:"b"},[current],p);
+    check("resource mask without backup "+mask+"/"+running,mask===0?
+     result.ok&&result.node==="b"&&(running?!Object.hasOwn(result,"requiresExecutionAuthorization"):result.requiresExecutionAuthorization===true):
+     !result.ok&&result.reason==="no_safe_capacity");
+   }
+  }
+ }
+
  // Tie-break by exact UTF-16 code units, independent of input order and locale.
  const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
  for(const a of tied)for(const b of tied)if(a!==b){
