@@ -256,3 +256,28 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('all production roots report every reserved directory edge and allow near names',t=>{
+ const f=fixture(t);
+ const roots=['core','domain','adapters','api','ui'];
+ const reserved=['SiM','LaB','FiXtUrEs','TeStS','LeGaCy'];
+ for(const name of reserved){
+  f.dir('shared/'+name);f.source('shared/'+name+'/model.mjs');
+  f.dir('shared/'+name+'-safe');f.source('shared/'+name+'-safe/model.mjs');
+ }
+ for(const root of roots){
+  f.dir(root);
+  f.source(root+'/entry.mjs',reserved.map(name=>`import '../shared/${name}/model.mjs';`).join('\n'));
+ }
+ const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+ assert.doesNotMatch(bad.stdout,/Architecture tripwire:/);
+ for(const root of roots)for(const name of reserved){
+  const edge=join(root,'entry.mjs')+' -> ../shared/'+name+'/model.mjs';
+  assert.ok(bad.stderr.includes(edge),edge+' missing from '+bad.stderr);
+ }
+ for(const root of roots){
+  f.source(root+'/entry.mjs',reserved.map(name=>`import '../shared/${name}-safe/model.mjs';`).join('\n'));
+ }
+ const good=f.run();assert.equal(good.status,0,good.stderr);
+ assert.match(good.stdout,/5 production source files checked/);
+});
