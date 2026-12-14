@@ -222,3 +222,30 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('nested acceptance report does not overwrite the outer report or leak failure state',()=>{
+ let outer,inner,outerCalls=0,innerCalls=0;
+ const quiet={log:()=>{},error:()=>{}};
+ const outerStatus=runAcceptance({...quiet,now:()=>0,
+  runStage:()=>{
+   if(++outerCalls===4){
+    const innerStatus=runAcceptance({...quiet,now:()=>10,
+     runStage:()=>++innerCalls===2?{status:9}:{status:0},report:r=>{inner=r}});
+    assert.equal(innerStatus,9);
+   }
+   return {status:0};
+  },report:r=>{outer=r}
+ });
+ assert.equal(outerStatus,0);
+ assert.equal(outerCalls,7);
+ assert.equal(innerCalls,2);
+ assert.equal(outer.exitCode,0);
+ assert.equal(inner.exitCode,9);
+ assert.deepEqual(outer.stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.deepEqual(inner.stages.map(s=>s.status),['pass','fail',...Array(5).fill('not_run')]);
+ assert.equal(inner.stages[1].failureKind,'exit');
+ assert.ok(outer.stages.every(s=>s.durationMs===0&&!Object.hasOwn(s,'failureKind')));
+ assert.ok(inner.stages.slice(2).every(s=>!Object.hasOwn(s,'durationMs')));
+ assert.notEqual(outer.stages,inner.stages);
+ assert.ok(outer.stages.every((s,i)=>s!==inner.stages[i]));
+});
