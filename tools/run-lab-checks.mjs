@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {statSync} from 'node:fs';
+import {statSync,realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -60,7 +60,15 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
  return finish(0);
 }
 
-if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
+function isMain(){
+ if(!process.argv[1])return false;
+ if(pathToFileURL(resolve(process.argv[1])).href===import.meta.url)return true;
+ // Node resolves a symlinked entry point before assigning import.meta.url.
+ // An alias must not silently skip every acceptance gate.
+ try{return pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url}catch{return false}
+}
+
+if(isMain()){
  const args=process.argv.slice(2);
  if(!args.length){
   process.exitCode=runAcceptance();
