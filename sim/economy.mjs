@@ -529,6 +529,26 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+ // Reconcile known totals and unknown identities for mixed categories and orderings.
+ function verifyLedgerIdentity(check,ledger){
+ const labels=["__proto__","constructor","toString","compute"];
+ for(const category of labels)for(const other of labels)for(const first of [null,0,1])for(const second of [null,0,1]){
+  const a={id:"invoice-a",category,currency:"USD",cents:first};
+  const b={id:"invoice-b",category:other,currency:"USD",cents:second};
+  for(const entries of [[a,b],[b,a]]){
+   const result=ledger(entries,"USD");
+   const known=entries.filter(x=>x.cents!==null);
+   const unknown=entries.filter(x=>x.cents===null).map(x=>x.id);
+   const expected=Object.create(null);
+   for(const entry of known)expected[entry.category]=(expected[entry.category]||0)+entry.cents;
+   check("known and unknown partition preserved",result.ok&&result.knownCents===(first??0)+(second??0)&&result.complete===(unknown.length===0)&&JSON.stringify(result.unknown)===JSON.stringify(unknown));
+   check("category totals have exact own keys",Object.getPrototypeOf(result.totals)===null&&Object.keys(result.totals).length===Object.keys(expected).length&&Object.keys(expected).every(k=>Object.hasOwn(result.totals,k)&&result.totals[k]===expected[k]));
+   const duplicate=ledger(entries.map(x=>({...x,id:"same"})),"USD");
+   check("duplicate invoice refused even across unknown costs and categories",!duplicate.ok&&duplicate.reason==="invalid_or_duplicate");
+  }
+ }
+}
+ verifyLedgerIdentity(check,ledger);
  return tests;
 }
 
