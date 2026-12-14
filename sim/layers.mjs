@@ -240,6 +240,25 @@ function runLayerTests(){
  }
  const cleanFrozenRetry=restorePlan(frozenSpec,frozenTarget,frozenProof);
  check("frozen clean retry after late descriptor denial",JSON.stringify(cleanFrozenRetry)===JSON.stringify(frozenPlan));
+ // Compare every manifest order and cache subset against exact integer arithmetic.
+ const boundaryObjects=[
+  {digest:"large-a",bytes:Number.MAX_SAFE_INTEGER-1},
+  {digest:"large-b",bytes:Number.MAX_SAFE_INTEGER},
+  {digest:"one",bytes:1},{digest:"zero",bytes:0}
+ ];
+ function* orders(items){
+  if(!items.length){yield [];return;}
+  for(let i=0;i<items.length;i++)for(const rest of orders(items.filter((_,j)=>j!==i)))yield [items[i],...rest];
+ }
+ for(const objects of orders(boundaryObjects))for(let mask=0;mask<16;mask++){
+  const cached=objects.filter((_,i)=>mask&(1<<i)).map(o=>o.digest);
+  const remaining=objects.filter((_,i)=>!(mask&(1<<i)));
+  const total=remaining.reduce((sum,o)=>sum+BigInt(o.bytes),0n);
+  const result=restorePlan({...s,objects},{...t,verifiedObjects:cached},p);
+  const expected=total>BigInt(Number.MAX_SAFE_INTEGER)?{ok:false,reason:"invalid_object"}:
+   {ok:true,missing:remaining.map(o=>o.digest),bytes:Number(total),mode:"cold_restore",ramSessionPreserved:false};
+  check("exact transfer bound "+tests.length,JSON.stringify(result)===JSON.stringify(expected));
+ }
  return tests;
 }
 
