@@ -580,6 +580,22 @@ if(process.argv[2]==='race-child'){
    }
   }finally{failVerification=false}
   assert.equal(verificationCalls,2);
+  // Fault the second completion write after the receipt digest has changed.
+  // FAIL retains preceding statement effects; IGNORE returns zero changes.
+  // Neither failure may commit part of the recovered image's delivery.
+  const injector=new DatabaseSync(recoveryPath);
+  try{
+   for(const mode of ['FAIL','IGNORE']){
+    const raise=mode==='FAIL'?"RAISE(FAIL,'injected restored outbox failure')":"RAISE(IGNORE)";
+    injector.exec(`CREATE TRIGGER restored_outbox_failure BEFORE UPDATE OF delivered ON outbox BEGIN SELECT ${raise}; END`);
+    try{
+     assert.throws(()=>restored.finishDelivery(event,'worker',receipt),mode==='FAIL'?/injected restored outbox failure/:/outbox_receipt_invariant/);
+     assert.deepEqual(durableRows(image),beforeRows);
+     assert.deepEqual(durableRows(db),completedRows);
+     assert.deepEqual(restored.pending(),[event]);
+    }finally{injector.exec('DROP TRIGGER restored_outbox_failure')}
+   }
+  }finally{injector.close()}
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(durableRows(image),completedRows);
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
