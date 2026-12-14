@@ -25,7 +25,7 @@ export function createProfileView(scope) {
       if (closed) return 'closed';
       if (!record(message,['version',...keys,'revision','settings']) ||
           message.version !== 1 || !keys.every(k=>message[k] === bound[k]) ||
-          !Number.isSafeInteger(message.revision) || message.revision < 0 ||
+          !Number.isSafeInteger(message.revision) || message.revision < 0 || Object.is(message.revision,-0) ||
           !record(message.settings,fields) ||
           !fields.slice(0,3).every(k=>typeof message.settings[k] === 'boolean') ||
           !fields.slice(3).every(k=>token(message.settings[k]))) return 'invalid';
