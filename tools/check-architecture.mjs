@@ -27,7 +27,10 @@ const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u
 const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})['"]([^'"]+)['"]`,'g');
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
- count++;const source=readFileSync(path,'utf8');
+ count++;const bytes=readFileSync(path);
+ let source;
+ try{source=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}
+ catch(error){throw Error('invalid UTF-8 production source: '+path,{cause:error})}
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
  for(const match of source.matchAll(dependencyPattern)){
   const spec=match[1];
