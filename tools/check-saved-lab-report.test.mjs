@@ -900,3 +900,47 @@ test('direct validation rejects negative zero but accepts canonical positive zer
   assert.equal(checkReport({...record(),exitCode},pin).passedStages,7);
  }
 });
+
+test('known stage diagnostics remain fail-closed after report reader integration',()=>{
+ let calls=0;
+ for(let i=0;i<7;i++){
+  for(const [key,values] of [
+   ['failureKind',['timeout','exit','launch','signal',null,undefined]],
+   ['durationMs',[-0,-1,0.5,'1',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+   ['timeoutMs',[0,-0,-1,0.5,'60000',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+  ]){
+   for(const value of values){const r=record();r.stages[i][key]=value;assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);}
+   const r=record();Object.defineProperty(r.stages[i],key,{get(){calls++;return 1;}});
+   assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+  }
+  const r=record(),entry=r.stages[i];delete entry.durationMs;delete entry.timeoutMs;
+  Object.setPrototypeOf(entry,{get failureKind(){calls++;return 'timeout';},get durationMs(){calls++;return -1;}});
+  Object.defineProperty(entry,'futureDiagnostic',{get(){calls++;return 'ignored';}});
+  assert.equal(checkReport(r,pin).passedStages,7);
+  Object.defineProperty(entry,'durationMs',{value:0});entry.timeoutMs=Number.MAX_SAFE_INTEGER;
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(calls,0);
+});
+
+test('CLI refuses contradictory known stage diagnostics without rewriting evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-stage-diagnostics-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ for(const [key,value] of [['failureKind','timeout'],['durationMs',-1],['timeoutMs',0],['durationMs',null]]){
+  for(let i=0;i<7;i++){
+   const r=record();r.stages[i][key]=value;
+   const source=JSON.stringify(r)+'\n';writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+   assert.match(result.stderr,/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+ const r=record();delete r.stages[0].durationMs;delete r.stages[0].timeoutMs;
+ r.stages[1].futureDiagnostic={failureKind:'timeout'};
+ writeFileSync(file,JSON.stringify(r));
+ const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).processExitVerified,true);
+});
