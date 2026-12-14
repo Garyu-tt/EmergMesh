@@ -160,3 +160,29 @@ test('canonically equivalent Unicode identities remain distinct throughout deliv
  assert.deepEqual(snapshot().slice(2).map(r=>[r.id,r.delivered,r.consumer,r.receipt_digest]),[[first.id,1,owner,digest],[second.id,0,other,null]]);
  assert.deepEqual(finishDelivery(db,verify,second,other,digest),{ok:true,replayed:false});
 });
+
+test('throwing verifier rolls back delivery and permits a verified retry',t=>{
+ const db=fixture(t),consumer='worker';
+ const failure=new Error('synthetic verifier failure');
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const snapshot=()=>({receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all()});
+ const before=snapshot();
+ let calls=0;
+ assert.throws(()=>finishDelivery(db,e=>{
+  calls++;
+  assert.deepEqual(e,{...event,consumer,digest});
+  assert.equal(Object.isFrozen(e),true);
+  throw failure;
+ },event,consumer,digest),e=>e===failure);
+ assert.equal(calls,1);
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const completed=snapshot();
+ assert.equal(completed.receipts[0].receipt_digest,digest);
+ assert.equal(completed.outbox[0].delivered,1);
+ assert.deepEqual(completed.outbox[1],before.outbox[1]);
+ assert.throws(()=>finishDelivery(db,()=>{throw failure},event,consumer,digest),e=>e===failure);
+ assert.deepEqual(snapshot(),completed);
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+});
