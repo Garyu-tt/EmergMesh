@@ -240,3 +240,45 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('rejects escaped dependency literals without interpreting JavaScript escapes',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const bad=[
+  "import '../\\u0073im/model.mjs';",
+  'import x from "\\x2e\\x2e/sim/model.mjs";',
+  "export {x} from '../\\u{73}im/model.mjs';",
+  'import /* comment */ ("../s\\u0069m/model.mjs");',
+  "require('../s\\x69m/model.mjs');",
+  "import '../s\\\nim/model.mjs';",
+  'import "./helper\\u002emjs";',
+  "import './a\\'b.mjs';",
+  "import 'node:\\u0066s';",
+ ];
+ for(const code of bad){
+  f.source('core/store.mjs',code);rejected(f.run(),/escaped dependency literal/);
+ }
+ for(const code of ["import './helper.mjs';", "import './%68elper.mjs?cache=1#v';", "import 'node:fs';", "import /* comment */('./helper.mjs');", "import \"./a'b.mjs\";", `import './a"b.mjs';`]){
+  f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
+
+test('keeps the matching quote and complete Unicode path when scanning literals',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper.mjs');
+ for(const [quote,other] of [["'",'"'],['"',"'"]]){
+  for(const form of [s=>'import '+s,s=>'import /*a*/('+s+')',s=>'require /*b*/('+s+')',s=>'export * from '+s]){
+   for(const separator of [other,'\u2028','\u2029']){
+    const badSpec='./prefix'+separator+'/sim/model.mjs';
+    f.source('core/store.mjs',form(quote+badSpec+quote)+';');
+    const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+    assert.ok(bad.stderr.includes(' -> '+badSpec),bad.stderr);
+    assert.doesNotMatch(bad.stdout,/Architecture tripwire:/);
+    f.source('core/store.mjs',form(quote+'./prefix'+separator+'/ordinary/model.mjs'+quote)+';');
+    const good=f.run();assert.equal(good.status,0,good.stderr);
+   }
+  }
+ }
+ f.source('core/store.mjs',"import '../s\\\r\nim/model.mjs';");
+ rejected(f.run(),/escaped dependency literal/);
+ f.source('core/store.mjs',"import './helper.mjs';");
+ const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+});
