@@ -222,3 +222,27 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('gate adapter arguments and returned reports cannot alter subsequent runs',()=>{
+ const collect=({mutate=false}={})=>{
+  const calls=[];let report;
+  const status=runAcceptance({now:()=>0,log:()=>{},error:()=>{},
+   runStage:(args,timeout)=>{
+    calls.push({args:[...args],timeout});
+    if(mutate)args.splice(0,args.length,'unexpected-fixture.mjs');
+    return {status:0};
+   },report:value=>{report=value}
+  });
+  assert.equal(status,0);
+  assert.equal(calls.length,7);
+  return {calls,report};
+ };
+ const baseline=collect();
+ const changed=collect({mutate:true});
+ assert.deepEqual(changed,baseline);
+ changed.report.stages[0].name='modified';
+ changed.report.stages[3].timeoutMs=1;
+ changed.report.stages.splice(1);
+ changed.report.exitCode=99;
+ assert.deepEqual(collect(),baseline);
+});
