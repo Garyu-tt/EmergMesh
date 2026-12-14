@@ -186,3 +186,57 @@ test('POSIX refuses FIFO and symlink substitution at open for both saved inputs'
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+test('CLI rejects late descriptor or path metadata changes without losing evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-late-stat-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ // Only the second stat for the chosen input changes; initial metadata and bytes are real.
+ writeFileSync(preload,[
+ "import fs from 'node:fs';",
+ "import {syncBuiltinESMExports} from 'node:module';",
+ "const open=fs.openSync,lstat=fs.lstatSync,fstat=fs.fstatSync;",
+ "let targetFd=-1,pathCalls=0,fdCalls=0;",
+ "const change=stat=>{stat[process.env.EM_TEST_FIELD]+=1;return stat};",
+ "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===process.env.EM_TEST_PATH)targetFd=fd;return fd};",
+ "fs.lstatSync=(path,...args)=>{const stat=lstat(path,...args);if(path===process.env.EM_TEST_PATH&&++pathCalls===2&&process.env.EM_TEST_STAT==='path')return change(stat);return stat};",
+ "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===targetFd&&++fdCalls===2&&process.env.EM_TEST_STAT==='descriptor')return change(stat);return stat};",
+ "syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(path,kind,field)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_STAT:kind,EM_TEST_FIELD:field}
+ });
+ for(const path of [file,side])for(const kind of ['path','descriptor'])for(const field of ['size','mtimeMs','ctimeMs','dev','ino']){
+  const result=invoke(path,kind,field);
+  assert.ifError(result.error);assert.equal(result.status,1,`${kind}/${field}: ${result.stderr}`);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/changed or was incompletely read/);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke('','','');assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
+
+
+test('CLI validates deeply nested diagnostics without recursive traversal',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-depth-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record());
+ for(const [open,close,depth] of [['[',']',7000],['{"child":','}',1400]]){
+  for(const [leaf,pass] of [['{"key":1}',true],['{"key":1,"k\\u0065y":2}',false]]){
+   const source=base.slice(0,-1)+',"diagnostics":'+open.repeat(depth)+leaf+close.repeat(depth)+'}\n';
+   assert.ok(Buffer.byteLength(source)<=16_384);
+   assert.doesNotThrow(()=>JSON.parse(source));
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,pass?0:1,result.stderr);
+   if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
