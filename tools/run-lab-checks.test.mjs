@@ -293,3 +293,36 @@ test('final receipt gate reports both suites and fails when both fail',t=>{
   else{assert.match(result.stderr,/PASS: all 7 offline gates/);assert.ok(!Object.hasOwn(report.stages.at(-1),'failureKind'));}
  }
 });
+
+test('a late recovery failure prevents either receipt suite from executing',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh receipt skipped '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'// successful fixture\n');
+ }
+ for(const path of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs'])
+  writeFileSync(join(root,path),'console.error("receipt-executed-marker");\n');
+ writeFileSync(join(root,'tools/verify-lab-recovery.mjs'),'console.error("recovery-failure-marker"); process.exitCode=9;\n');
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,[runner,'--report'],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+ assert.ifError(result.error);
+ assert.equal(result.signal,null);
+ assert.equal(result.status,9);
+ assert.equal(result.stdout.trim().split(/\r?\n/).length,1);
+ const report=JSON.parse(result.stdout);
+ assert.equal(report.exitCode,9);
+ assert.deepEqual(report.stages.map(stage=>stage.status),[...Array(5).fill('pass'),'fail','not_run']);
+ assert.equal(report.stages[5].failureKind,'exit');
+ assert.equal(report.stages[6].name,'candidate evidence');
+ assert.ok(!Object.hasOwn(report.stages[6],'durationMs'));
+ assert.match(result.stderr,/recovery-failure-marker/);
+ assert.doesNotMatch(result.stderr,/receipt-executed-marker|Checking candidate evidence|PASS: all/);
+});
