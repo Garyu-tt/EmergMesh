@@ -117,7 +117,7 @@ function runModuleTests(){
  check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
- tests.push(...pendingRollbackTests());
+ tests.push(...pendingRollbackTests(),...rollbackDependencyTests());
  return tests;
 }
 
@@ -137,6 +137,34 @@ function pendingRollbackTests(){const s=createRegistry(),tests=[],check=(n,b)=>{
  check("unrelated stage preserved",activate(s,other.id,1,a));
  check("fresh recovery required",!stage(s,{...m,version:3},p,{...e,backupVerified:false}).ok);
  check("fresh stage allowed",stage(s,{...m,version:3},p,e).ok&&activate(s,m.id,3,a));
+ return tests;
+}
+
+function rollbackDependencyTests(){
+ const tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
+ const digest="sha256:"+"c".repeat(64),m={id:"compute",version:1,api:1,digest,provides:["base"],requires:[],permissions:[]},p={apiVersions:[1],allowedPermissions:[]},e={signatureVerified:true,digestVerified:true,metadataFresh:true,publisherApproved:true,artifactDigest:digest,backupVerified:true,rollbackVerified:true},a={approved:true,digest,healthVerified:true,canaryVerified:true,policyRechecked:true,dependenciesRechecked:true,activeOperationsSafe:true},r={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true},exit={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ for(const missingPrior of [false,true]){
+  const s=createRegistry();
+  const install=x=>stage(s,x,p,e).ok&&activate(s,x.id,x.version,a);
+  const provider={...m,id:"provider",provides:["dependency"]};
+  if(missingPrior)check("install prior dependency",install(provider));
+  check("install rollback source",install({...m,requires:missingPrior?["dependency"]:[]}));
+  check("activate replacement",install({...m,version:2,provides:["base","extra"]}));
+  if(missingPrior)check("retire prior dependency",remove(s,provider.id,exit));
+  else check("install current dependent",install({...m,id:"consumer",provides:["consumer"],requires:["extra"]}));
+  check("stage replacement",stage(s,{...m,version:3,provides:["base","extra"]},p,e).ok);
+  check("stage unrelated release",stage(s,{...m,id:"unrelated",provides:["other"]},p,e).ok);
+  const before=JSON.stringify(s);
+  check("dependency denial leaves complete registry unchanged "+missingPrior,!rollback(s,m.id,r)&&JSON.stringify(s)===before);
+  check("restore capability",install({...m,id:"alternate",provides:[missingPrior?"dependency":"extra"]}));
+  check("rollback after dependency recovery",rollback(s,m.id,r));
+  check("exact active release",s.modules.filter(x=>x.id===m.id&&x.state==="active").map(x=>x.version).join(",")==="1");
+  check("pending stage retired",s.modules.find(x=>x.id===m.id&&x.version===3).state==="retired");
+  check("unrelated staged release intact",s.modules.find(x=>x.id==="unrelated").state==="staged");
+  const after=JSON.stringify(s);
+  check("retired stage cannot activate",!activate(s,m.id,3,a)&&JSON.stringify(s)===after);
+  check("journal records one rollback",s.journal.filter(x=>x.id===m.id&&x.event==="rollback").length===1);
+ }
  return tests;
 }
 
