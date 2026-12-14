@@ -196,6 +196,25 @@ function runEconomyTests(){
    check("incomplete costs retain known cents but hide estimates",partial.ok&&partial.knownCostCents===cents&&partial.averageCostCents===null&&partial.marginCents===null&&partial.marginPct===null);
   }
  }
+ // Numeric arguments are exact nonnegative safe integers; null is revenue-only.
+ let numericCoercions=0;
+ const coercible={valueOf(){numericCoercions++;return 1},toString(){numericCoercions++;return "1"}};
+ const invalidNumbers=[undefined,false,true,"0","1",-1,0.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,1n,Symbol("number"),[],{},coercible];
+ for(const value of invalidNumbers){
+  for(const complete of [false,true]){
+   const summary={...l,complete};
+   check("invalid revenue refused independently of completeness",economics(summary,value,4).ok===false);
+   check("invalid desk count refused independently of completeness",economics(summary,20000,value).ok===false);
+   check("invalid known cost refused independently of completeness",economics({...summary,knownCents:value},20000,4).ok===false);
+  }
+ }
+ check("null desk count is invalid",economics(l,20000,null).ok===false);
+ check("null known cost is invalid",economics({...l,knownCents:null},20000,4).ok===false);
+ check("numeric inputs are not coerced",numericCoercions===0);
+ check("missing revenue preserves known cost",economics(l,null,4).ok&&economics(l,null,4).averageCostCents===3000&&economics(l,null,4).marginCents===null&&economics(l,null,4).marginPct===null);
+ check("zero revenue is known but has no percentage",economics(l,0,4).ok&&economics(l,0,4).marginCents===-12000&&economics(l,0,4).marginPct===null);
+ check("zero desks do not hide known margin",economics(l,20000,0).ok&&economics(l,20000,0).averageCostCents===null&&economics(l,20000,0).marginCents===8000);
+
  // Summary accepts only explicit own data from the ledger; never read ordinary getters.
  let summaryReads=0;
  for(const key of ["ok","knownCents","complete"]){
