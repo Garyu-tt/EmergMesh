@@ -205,3 +205,16 @@ test('checks absolute CommonJS paths literally as well as ESM URLs',t=>{
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('literal dynamic imports and re-exports obey the same URL boundary',t=>{
+ const f=fixture(t);f.dir('core');
+ const forms=[spec=>`import( '${spec}' );`,spec=>`export * from '${spec}';`,spec=>`export {ok} from '${spec}';`];
+ for(const form of forms){
+  for(const spec of ['../%73im/model.mjs','./helper.test.mjs?cache=1','./helper%2espec.mjs#v']){
+   f.source('core/store.mjs',form(spec));
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  f.source('core/store.mjs',form('./%68elper.mjs?cache=1#v'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
