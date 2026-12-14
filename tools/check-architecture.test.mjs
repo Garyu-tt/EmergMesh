@@ -67,3 +67,27 @@ test('allows ordinary production ESM URLs with encoded names and suffixes',t=>{
  f.source('core/store.mjs',"import './%68elper.mjs?cache=1#v';");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('decodes ESM path escapes once without inventing forbidden targets',t=>{
+ const f=fixture(t);const core=f.dir('core');
+ for(const [name,marker] of [['%73im','literal-dir'],['sim','forbidden-dir'],['%2e%2e','literal-dots']]){
+  f.dir(`core/${name}`);f.source(`core/${name}/value.mjs`,`export const marker=${JSON.stringify(marker)};`);
+ }
+ f.source('core/helper%2etest.mjs','export const marker="literal-file";');
+ f.source('core/helper.test.mjs','export const marker="forbidden-file";');
+ for(const [path,marker,allowed] of [
+  ['./%2573im/value.mjs','literal-dir',true],['./%73im/value.mjs','forbidden-dir',false],
+  ['./%252e%252e/value.mjs','literal-dots',true],
+  ['./helper%252etest.mjs','literal-file',true],['./helper%2etest.mjs','forbidden-file',false]
+ ]){
+  for(const suffix of ['', '?cache=1#v']){
+   const spec=path+suffix;
+   f.source('core/store.mjs',`const {marker}=await import('${spec}'); console.log(marker);`);
+   const native=spawnSync(process.execPath,[join(core,'store.mjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(native.error);assert.equal(native.status,0,native.stderr);assert.equal(native.stdout.trim(),marker);
+   const result=f.run();
+   if(allowed)assert.equal(result.status,0,result.stderr);
+   else {rejected(result,/Forbidden production dependencies/);assert.ok(result.stderr.includes(spec));}
+  }
+ }
+});
