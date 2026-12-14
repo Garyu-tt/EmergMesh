@@ -171,3 +171,80 @@ test('preflight fails closed when only tar fails after Git capability succeeds',
   assert.equal(checks.sqlite.ok,true);
  }
 });
+
+
+test('preflight isolates a stalled tar version probe',{skip:process.platform!=='linux'},t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-tar-stall-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git version");else if(process.argv[2]==="rev-parse")console.log("sha256");');
+ const run=fixture(t,process.versions.node),env={...process.env,PATH:bin};
+ const started=join(bin,'started'),terminated=join(bin,'term');
+ for(const [body,reason] of [
+  [`const {writeFileSync}=require('node:fs');process.on('SIGTERM',()=>writeFileSync(${JSON.stringify(terminated)},''));writeFileSync(${JSON.stringify(started)},'');console.log('synthetic tar version');setTimeout(()=>{},8000);`,'ETIMEDOUT'],
+  ['console.log("synthetic tar version");console.error("normal warning")',null]
+ ]){
+  put('tar',body);
+  const checks=report(run([],env),reason?1:0);
+  assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
+  assert.deepEqual(checks.tar,reason?{ok:false,reason}:{ok:true,version:'synthetic tar version'});
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  if(reason==='ETIMEDOUT'){
+   assert.equal(existsSync(started),true);
+   assert.equal(existsSync(terminated),false);
+  }
+ }
+});
+
+test('preflight retains independent capability evidence when the Node pin fails',{skip:process.platform!=='linux'},t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-pin-probe-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('git',`const assert=require('node:assert/strict');
+ const args=process.argv.slice(2);
+ if(args[0]==='--version'){assert.deepEqual(args,['--version']);console.log('synthetic git version')}
+ else if(args[0]==='init'){assert.deepEqual(args,['init','--bare','--object-format=sha256','--template=','.'])}
+ else {assert.deepEqual(args,['rev-parse','--show-object-format']);console.log('sha256')}`);
+ const actual=process.versions.node;
+ const env={...process.env,PATH:bin};
+ for(const [pin,node] of [
+  [undefined,{ok:false,actual,reason:'pin-unreadable'}],
+  ['invalid',{ok:false,actual,reason:'pin-invalid'}],
+  ['0.0.0',{ok:false,actual,required:'0.0.0'}],
+  [actual,{ok:true,actual,required:actual}]
+ ]){
+  const run=fixture(t,pin);
+  for(const tarOK of [true,false]){
+   put('tar',`require('node:assert/strict').deepEqual(process.argv.slice(2),['--version']);console.log('synthetic tar version');process.exitCode=${tarOK?0:7}`);
+   const checks=report(run([],env),node.ok&&tarOK?0:1);
+   assert.deepEqual(checks.node,node);
+   assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
+   assert.deepEqual(checks.tar,tarOK?{ok:true,version:'synthetic tar version'}:{ok:false,reason:'exit-7'});
+   assert.equal(checks.sqlite.ok,true);
+  }
+ }
+});
+
+test('preflight enforces the inclusive byte budget across version stdout and stderr',{skip:process.platform!=='linux'},t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-version-budget-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ const run=fixture(t,process.versions.node),env={...process.env,PATH:bin};
+ const gitPhase='if(process.argv[2]!=="--version"){if(process.argv[2]==="rev-parse")console.log("sha256");process.exit(0);}';
+ for(const command of ['git','tar'])for(const stream of ['stdout','stderr'])for(const size of [65535,65536,65537]){
+  put('git',gitPhase+'console.log("version");');
+  put('tar','console.log("version");');
+  const prefix=stream==='stdout'?'version\n':'';
+  const remaining=size-8;
+  const output=(stream==='stderr'?'console.log("version");':'')+
+   `process.${stream}.write(${JSON.stringify(prefix)}+"é".repeat(${Math.floor(remaining/2)})+"x".repeat(${remaining%2}));`;
+  put(command,(command==='git'?gitPhase:'')+output);
+  const exceeded=size>65536;
+  const checks=report(run([],env),exceeded?1:0);
+  assert.deepEqual(checks[command],exceeded?{ok:false,reason:'ENOBUFS'}:{ok:true,version:'version'});
+  assert.deepEqual(checks[command==='git'?'tar':'git'],{ok:true,version:'version'});
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+ }
+});
