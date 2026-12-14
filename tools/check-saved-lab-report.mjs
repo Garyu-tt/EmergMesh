@@ -1,4 +1,4 @@
-import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -94,7 +94,15 @@ function parseReport(source){
   return report;
 }
 
-if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
+function isMain(){
+ if(!process.argv[1])return false;
+ if(pathToFileURL(resolve(process.argv[1])).href===import.meta.url)return true;
+ // Node normally resolves the main script symlink before assigning import.meta.url.
+ try{return pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url}
+ catch{return false}
+}
+
+if(isMain()){
  const [path,statusPath,...extra]=process.argv.slice(2);
  if(!path||extra.length){
   console.error('Usage: node tools/check-saved-lab-report.mjs <gates.json> [exit-code.txt]');
