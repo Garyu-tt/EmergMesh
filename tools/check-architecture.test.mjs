@@ -462,3 +462,32 @@ test('canonical and lexical dependency restrictions remain independent',t=>{
   }
  }
 });
+
+test('unresolved alias targets retain lexical restrictions and recover on creation',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-alias-missing-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const dir of ['core','tools','sim','aliases'])mkdirSync(join(root,dir));
+ const checker=join(root,'tools','check-architecture.mjs'),entry=join(root,'core','entry.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ const kind=process.platform==='win32'?'junction':'dir';
+ for(const dir of ['core','sim'])symlinkSync(join(root,dir),join(root,'aliases',dir==='core'?'safe':'hidden'),kind);
+ symlinkSync(join(root,'core'),join(root,'TeStS'),kind);
+ const check=(alias,allowed)=>{
+  for(const spec of ['../'+alias+'/pending/helper.mjs',pathToFileURL(join(root,alias,'pending','helper.mjs')).href+'?v=1']){
+   writeFileSync(entry,`import '${spec}';`);
+   const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);assert.equal(result.status,allowed?0:1,spec+'\n'+result.stdout+result.stderr);
+   if(!allowed){assert.match(result.stderr,/Forbidden production dependencies/);assert.equal(result.stdout,'');}
+  }
+ };
+ for(const state of ['missing','not-directory','directory']){
+  for(const dir of ['core','sim']){
+   const path=join(root,dir,'pending');
+   if(state==='not-directory')writeFileSync(path,'not a directory');
+   if(state==='directory'){rmSync(path);mkdirSync(path);writeFileSync(join(path,'helper.mjs'),'export const ok=true;');}
+  }
+  check('aliases/safe',true);
+  check('aliases/hidden',state!=='directory');
+  check('TeStS',false);
+ }
+});
