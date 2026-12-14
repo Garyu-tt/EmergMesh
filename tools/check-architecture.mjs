@@ -48,6 +48,13 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   // CommonJS absolute paths are literal too, including # and ? on POSIX.
   const targets=(relativeSpec||literalAbsolute)?[relative(root,resolve(dirname(path),spec))]:[];
   try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
+  // Existing literal targets can traverse aliases outside the scanned roots.
+  // Check canonical paths too; missing targets retain the lexical policy.
+  for(const target of [...targets]){
+   try{targets.push(relative(canonicalRoot,realpathSync.native(resolve(root,target))))}catch(error){
+    if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')throw error;
+   }
+  }
   // Resolve literal CommonJS entry points without loading the module.
   if(commonJS&&(/^\.\.?(?:\/|$)/.test(spec)||literalAbsolute)){
    try{targets.push(relative(canonicalRoot,realpathSync.native(createRequire(path).resolve(spec))))}catch(error){
