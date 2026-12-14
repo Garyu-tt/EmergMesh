@@ -167,6 +167,36 @@ function runEconomyTests(){
  check("zero cost remains known",ledger([{...e[0],cents:0}],"USD").knownCents===0);
  check("null cost remains unknown",ledger([{...e[0],cents:null}],"USD").complete===false);
  check("unsafe total refused",ledger([{...e[0],cents:Number.MAX_SAFE_INTEGER},e[1]],"USD").reason==="invalid_cost");
+
+ // Invoice identity is global, even across categories and known/unknown costs.
+ for(const first of [null,0,1])for(const second of [null,0,1]){
+  const a={id:"same",category:"compute",currency:"USD",cents:first};
+  const b={id:"same",category:"license",currency:"USD",cents:second};
+  for(const order of [[a,b],[b,a]]){
+   const result=ledger(order,"USD");
+   check("duplicate invoice across categories and cost states",!result.ok&&result.reason==="invalid_or_duplicate"&&!Object.hasOwn(result,"totals"));
+  }
+ }
+ // Literal category names, zero cost and unknown-only categories must remain distinct.
+ const mixed=[
+  {id:"k1",category:"constructor",currency:"USD",cents:Number.MAX_SAFE_INTEGER-1},
+  {id:"k2",category:"constructor",currency:"USD",cents:1},
+  {id:"zero",category:"toString",currency:"USD",cents:0},
+  {id:"u1",category:"__proto__",currency:"USD",cents:null},
+  {id:"u2",category:"constructor",currency:"USD",cents:null}
+ ];
+ function* ledgerOrders(items){
+  if(!items.length){yield [];return;}
+  for(let i=0;i<items.length;i++)
+   for(const rest of ledgerOrders(items.filter((_,j)=>j!==i)))yield [items[i],...rest];
+ }
+ for(const order of ledgerOrders(mixed)){
+  const summary=ledger(order,"USD");
+  check("mixed ledger preserves exact known category totals",summary.ok&&summary.knownCents===Number.MAX_SAFE_INTEGER&&summary.totals.constructor===Number.MAX_SAFE_INTEGER&&summary.totals.toString===0&&Object.getPrototypeOf(summary.totals)===null&&Object.keys(summary.totals).length===2);
+  check("unknown-only category is not a zero-cost category",!summary.complete&&!Object.hasOwn(summary.totals,"__proto__")&&JSON.stringify(summary.unknown)===JSON.stringify(order.filter(e=>e.cents===null).map(e=>e.id)));
+  const derived=economics(summary,Number.MAX_SAFE_INTEGER,1);
+  check("mixed ledger cannot authorize complete economics",derived.ok&&derived.knownCostCents===Number.MAX_SAFE_INTEGER&&derived.costComplete===false&&derived.averageCostCents===null&&derived.marginCents===null&&derived.marginPct===null);
+ }
  check("missing costs not zero",!ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD").complete);
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
@@ -478,6 +508,61 @@ function runEconomyTests(){
   const below=recommendPlacement(exactFloor,[{...exactFree,free:{...exactFree.free,[key]:0.5-Number.EPSILON}}],p);
   check("fractional capacity just below floor queues "+key,!below.ok&&below.reason==="no_safe_capacity");
  }
+
+ // Exercise simultaneous floor failures, with known/unknown backup economics.
+ {
+  const dims=["ram","cpu","disk","gpu"];
+  const minimum={ram:4,cpu:2,disk:10,gpu:1};
+  const request={...w,minimum};
+  for(let mask=0;mask<16;mask++){
+   const free=Object.fromEntries(dims.map((dim,index)=>[dim,minimum[dim]-((mask>>index)&1)]));
+   const current={...b,free,marginalCents:0};
+   for(const price of [200,null]){
+    const backup={...n,free:{...minimum},marginalCents:price};
+    for(const running of [false,true])for(const order of [[current,backup],[backup,current]]){
+     const result=recommendPlacement({...request,running,current:"b"},order,p);
+     let expected;
+     if(mask===0&&running)expected={ok:true,node:"b",reason:"preserve_healthy_session"};
+     else if(price===null)expected={ok:false,reason:"cost_unknown",eligible:mask===0?["a","b"]:["a"]};
+     else expected={ok:true,node:mask===0?"b":"a",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+     check("resource mask, backup cost and running authority agree "+mask+"/"+price+"/"+running,
+      JSON.stringify(result)===JSON.stringify(expected));
+    }
+   }
+   for(const running of [false,true]){
+    const result=recommendPlacement({...request,running,current:"b"},[current],p);
+    check("resource mask without backup "+mask+"/"+running,mask===0?
+     result.ok&&result.node==="b"&&(running?!Object.hasOwn(result,"requiresExecutionAuthorization"):result.requiresExecutionAuthorization===true):
+     !result.ok&&result.reason==="no_safe_capacity");
+   }
+  }
+ }
+
+ // Subnormal quantities and zero are distinct finite capacity evidence.
+ // Check exact/adjacent representable values independently on every dimension.
+ const tiny=Number.MIN_VALUE;
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const floor of [0,tiny,2*tiny,3*tiny]){
+   for(const capacity of [0,tiny,2*tiny,3*tiny,4*tiny]){
+    const request={...w,minimum:{...w.minimum,[key]:floor}};
+    const primary={...b,free:{...b.free,[key]:capacity},marginalCents:0};
+    const alternate={...n,free:{...n.free,[key]:4*tiny}};
+    // The oracle operates on integer multiples of the minimum subnormal.
+    const fits=capacity/tiny>=floor/tiny;
+    for(const running of [false,true]){
+     const work={...request,running,current:"b"};
+     for(const inventory of [[primary,alternate],[alternate,primary]]){
+      const result=recommendPlacement(work,inventory,p);
+      check("subnormal resource fallback "+key,result.ok&&result.node===(fits?"b":"a")&&
+       result.reason===(fits&&running?"preserve_healthy_session":"lowest_known_marginal_cost")&&
+       (fits&&running?!Object.hasOwn(result,"requiresExecutionAuthorization"):result.requiresExecutionAuthorization===true));
+     }
+     const only=recommendPlacement(work,[primary],p);
+     check("subnormal resource single candidate "+key,fits?only.ok&&only.node==="b":!only.ok&&only.reason==="no_safe_capacity");
+    }
+   }
+  }
+ }
  // Tie-break by exact UTF-16 code units, independent of input order and locale.
  const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
  for(const a of tied)for(const b of tied)if(a!==b){
@@ -528,6 +613,21 @@ function runEconomyTests(){
   check("unknown cost report is ordinal for every permutation",JSON.stringify(recommendPlacement(w,order,p))===JSON.stringify(expectedUnknown));
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
+ }
+ // Cross-product: safe placement requires every readiness gate, even with a cheaper candidate.
+ const readinessKeys=["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"];
+ for(let mask=0;mask<64;mask++){
+  const candidate={...b};
+  readinessKeys.forEach((key,i)=>{candidate[key]=Boolean(mask&(1<<i))});
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   const safe=mask===63;
+   const expected=safe?(running?{ok:true,node:"b",reason:"preserve_healthy_session"}:{ok:true,node:"b",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true}):{ok:true,node:"a",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+   for(const order of [[n,candidate],[candidate,n]])
+    check("combined readiness gates select only authorized candidate",JSON.stringify(recommendPlacement(request,order,p))===JSON.stringify(expected));
+   const loneExpected=safe?expected:{ok:false,reason:"no_safe_capacity"};
+   check("combined readiness gates without fallback",JSON.stringify(recommendPlacement(request,[candidate],p))===JSON.stringify(loneExpected));
+  }
  }
  return tests;
 }
