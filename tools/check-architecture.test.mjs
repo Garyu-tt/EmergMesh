@@ -411,3 +411,31 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('canonical ESM directory aliases survive encoded URL and import syntax variations',t=>{
+ const outer=mkdtempSync(join(tmpdir(),'emergmesh-esm-alias-'));
+ t.after(()=>rmSync(outer,{recursive:true,force:true}));
+ const root=join(outer,'repo'),core=join(root,'core'),tools=join(root,'tools');
+ const sim=join(root,'sim'),outside=join(outer,'outside');
+ for(const dir of [core,tools,sim,outside])mkdirSync(dir,{recursive:true});
+ const checker=join(tools,'check-architecture.mjs'),entry=join(core,'entry.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ for(const [dir,marker] of [[core,'safe'],[sim,'sim'],[outside,'outside']]){
+  writeFileSync(join(dir,'helper.mjs'),`export const marker='${marker}';`);
+  symlinkSync(dir,join(root,marker+'-alias'),process.platform==='win32'?'junction':'dir');
+ }
+ const forms=[spec=>`export {marker} from '${spec}';`,
+  spec=>`export const {marker}=await import('${spec}');`,
+  spec=>'export const {marker}=await import(`'+spec+'`);'];
+ for(const marker of ['safe','sim','outside'])for(const absolute of [false,true])for(const form of forms){
+  const name=marker+'-alias';
+  const encoded='%'+name.charCodeAt(0).toString(16)+name.slice(1);
+  const spec=(absolute?pathToFileURL(join(root,name,'helper.mjs')).href.replace('/'+name+'/','/'+encoded+'/'):'../'+encoded+'/helper.mjs')+'?q=1#f';
+  writeFileSync(entry,form(spec));
+  const actual=spawnSync(process.execPath,['--input-type=module','-e',`console.log((await import(${JSON.stringify(pathToFileURL(entry).href)})).marker);`],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout.trim(),marker);
+  const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);assert.equal(result.status,marker==='safe'?0:1,spec+'\n'+result.stdout+result.stderr);
+  if(marker!=='safe')assert.match(result.stderr,/Forbidden production dependencies/);
+ }
+});
