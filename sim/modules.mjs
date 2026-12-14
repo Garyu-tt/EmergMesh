@@ -118,6 +118,7 @@ function runModuleTests(){
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
  tests.push(...pendingRollbackTests(),...rollbackDependencyTests());
+ tests.push(...stagedManifestSnapshotTests());
  return tests;
 }
 
@@ -129,6 +130,16 @@ function pendingRollbackTests(){const s=createRegistry(),tests=[],check=(n,b)=>{
  const other={...m,id:"other",provides:["other"]};
  check("unrelated stage",stage(s,other,p,e).ok);
  const before=JSON.stringify(s);
+ // All recovery/exit proof fields must be literal true; every denial preserves the entire registry.
+ for(const [operation,proof] of [[rollback,r],[remove,{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}]]){
+  for(const field of Object.keys(proof)){
+   for(const value of [undefined,null,false,0,1,"true","false",[],{}]){
+    check("strict "+operation.name+" "+field+" "+String(value),!operation(s,m.id,{...proof,[field]:value})&&JSON.stringify(s)===before);
+   }
+   const missing={...proof};delete missing[field];
+   check("missing "+operation.name+" "+field,!operation(s,m.id,missing)&&JSON.stringify(s)===before);
+  }
+ }
  check("denied rollback preserves stages",!rollback(s,m.id,{...r,stateRestored:false})&&JSON.stringify(s)===before);
  check("verified rollback",rollback(s,m.id,r));
  check("pending stage invalidated",s.modules.find(x=>x.id===m.id&&x.version===3).state==="retired");
@@ -159,6 +170,25 @@ function rollbackDependencyTests(){const tests=[],check=(n,b)=>{if(!b)throw Erro
   else check(kind+" remove dependent",remove(s,dependent.id,exit));
   check(kind+" rollback now succeeds",rollback(s,m.id,r));
   check(kind+" stage now retired",s.modules.find(x=>x.id===m.id&&x.version===3).state==="retired");
+ }
+ return tests;
+}
+
+function stagedManifestSnapshotTests(){
+ const tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
+ const digest="sha256:"+"c".repeat(64),p={apiVersions:[1],allowedPermissions:["vm.start"]},e={signatureVerified:true,digestVerified:true,metadataFresh:true,publisherApproved:true,artifactDigest:digest,backupVerified:true,rollbackVerified:true},a={approved:true,digest,healthVerified:true,canaryVerified:true,policyRechecked:true,dependenciesRechecked:true,activeOperationsSafe:true};
+ const provider={id:"provider",version:1,api:1,digest,provides:["network"],requires:[],permissions:[]};
+ for(const field of ["provides","requires","permissions"]){
+  const s=createRegistry(),m={id:"client",version:1,api:1,digest,provides:["desktop"],requires:["network"],permissions:["vm.start"]};
+  check(field+" provider active",stage(s,provider,p,e).ok&&activate(s,provider.id,1,a));
+  check(field+" client staged",stage(s,m,p,e).ok);
+  const before=JSON.stringify(s),original=[...m[field]];
+  m[field].splice(0,m[field].length,"unapproved");
+  check(field+" caller mutation leaves registry and journal unchanged",JSON.stringify(s)===before);
+  check(field+" original staged release activates",activate(s,"client",1,a));
+  check(field+" active release retains approved values",JSON.stringify(s.modules.find(x=>x.id==="client")[field])===JSON.stringify(original));
+  const active=JSON.stringify(s);
+  check(field+" mutated caller cannot rebind release",!stage(s,m,p,e).ok&&JSON.stringify(s)===active);
  }
  return tests;
 }
