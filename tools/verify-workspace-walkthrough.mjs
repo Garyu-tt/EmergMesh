@@ -37,11 +37,16 @@ function journalEvidence(database) {
   assert.equal(operations.length,expected.length);
   assert.equal(outbox.length,expected.length);
   assert.equal(receipts,0);
-  assert.notEqual(operations[0].id,operations[1].id);
+  // Fixed SHA-256 vectors for JSON [1,"red","operator-red",requestId].
+  // Do not import the gateway's ID generator into its independent oracle.
+  const expectedIds = [
+   '1cf1bf716d6d4933dd0b130cff83aa19b4f79f3fcdf8cd1d54fe84c426decde2',
+   '814fc0c13c005194bf268dd29eb04fe87347ca7eb406d28315bd1f3d745eb28c',
+  ];
   for (const [index,kind] of expected.entries()) {
    const op = operations[index];
-   assert.deepEqual({...op},{id:op.id,tenant:'red',actor:'operator-red',kind,revision:index+1});
-   assert.deepEqual({...outbox[index]},{id:op.id,tenant:'red',kind,revision:index+1,delivered:0});
+   assert.deepEqual({...op},{id:expectedIds[index],tenant:'red',actor:'operator-red',kind,revision:index+1});
+   assert.deepEqual({...outbox[index]},{id:expectedIds[index],tenant:'red',kind,revision:index+1,delivered:0});
   }
   return {revision,operations:operations.length,pendingOutbox:outbox.length,receipts};
  } finally {db.close()}
