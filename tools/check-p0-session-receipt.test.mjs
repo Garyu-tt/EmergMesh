@@ -432,3 +432,54 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('compact receipt member order is not a hidden schema requirement',()=>{
+ const reverse=o=>Object.fromEntries(Object.entries(o).reverse());
+ for(const required of [false,true]){
+  const [r]=receiptWithRow(required?'SIP':'F');
+  const original=JSON.stringify(r);
+  const reversed=reverse(r);
+  reversed.rows=reverse(r.rows);
+  for(const name of Object.keys(reversed.rows)){
+   const row=reverse(reversed.rows[name]);
+   row.evidence=row.evidence.map(reverse);
+   reversed.rows[name]=row;
+  }
+  reversed.sip=reverse(r.sip);
+  if(required)reversed.sip.evidence=reversed.sip.evidence.map(reverse);
+  assert.notEqual(JSON.stringify(reversed),original);
+  assert.deepEqual(check(reversed),check(r));
+  assert.equal(check(reversed).allRowsReportedPass,true);
+  for(const key of ['0','4294967294','__proto__']){
+   const bad={...reversed,[key]:'unexpected'};
+   assert.deepEqual(check(bad),{consistent:false,allRowsReportedPass:false,errors:['invalid receipt fields']});
+  }
+ }
+});
+
+test('receipt identifier aliases still obey cross-row observation time consistency',()=>{
+ for(const required of [false,true]){
+  const names=required?rowNames:rowNames.filter(name=>name!=='SIP');
+  const fields=['candidate','environment','workspace','session','authorizationRef','operator','reviewer'];
+  if(!required)fields.push('scopeApprovalRef');
+  for(const field of fields)for(let i=0;i<names.length;i++)for(let j=i+1;j<names.length;j++){
+   for(const reverse of [false,true])for(const status of ['PASS','FAIL']){
+    const [r]=required?receiptWithRow('SIP'):[make()];
+    const row=name=>name==='SIP'?r.sip:r.rows[name];
+    const first=row(names[i]),second=row(names[j]);
+    const ref=field==='scopeApprovalRef'?r.sip.scopeApprovalRef:r[field];
+    const start=reverse?r.end:r.start,end=reverse?r.start:r.end;
+    const item={...first.evidence[0],ref,observedAt:start};
+    first.evidence=[{...item}];
+    second.status=status;
+    second.evidence=[{...item}];
+    const good={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+    assert.deepEqual(check(r),good);
+    second.evidence[0].observedAt=end;
+    assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[names[j]+': conflicting observation time for evidence ref']});
+    second.evidence[0].observedAt=start;
+    assert.deepEqual(check(r),good);
+   }
+  }
+ }
+});
