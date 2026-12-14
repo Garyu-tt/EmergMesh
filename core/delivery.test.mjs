@@ -88,3 +88,25 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+for(const [fault,expected] of [
+ ["RAISE(ABORT,'first_write_failed')",/first_write_failed/],
+ ['RAISE(IGNORE)',/outbox_receipt_invariant/]
+])test('receipt first-write failure does not attempt delivery or poison retry: '+fault,t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const before=snapshot();
+ db.exec(`CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE OF receipt_digest ON delivery_receipts
+ BEGIN SELECT ${fault}; END;
+ CREATE TEMP TRIGGER forbid_delivery BEFORE UPDATE OF delivered ON outbox
+ BEGIN SELECT RAISE(ABORT,'unexpected_second_write'); END;`);
+ assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),expected);
+ assert.deepEqual(snapshot(),before);
+ assert.equal(db.isTransaction,false);
+ db.exec('DROP TRIGGER fail_receipt; DROP TRIGGER forbid_delivery');
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(r=>[r.id,r.delivered]),[['first',1],['second',0]]);
+ assert.equal(db.prepare('SELECT receipt_digest FROM delivery_receipts').get().receipt_digest,digest);
+});
