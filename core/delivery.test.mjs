@@ -88,3 +88,34 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('each delivery identity field must be an own enumerable data property in every phase',t=>{
+ const db=fixture(t),bad=[];let reads=0;
+ for(const key of Object.keys(event)){
+  for(const proto of [null,Object.prototype]){
+   const record=()=>Object.assign(Object.create(proto),event);
+   const hidden=record();Object.defineProperty(hidden,key,{enumerable:false});bad.push(hidden);
+   const getter=record();Object.defineProperty(getter,key,{get(){reads++;return event[key]},enumerable:true});bad.push(getter);
+   const setter=record();Object.defineProperty(setter,key,{set(){reads++},enumerable:true});bad.push(setter);
+   const missing=record();delete missing[key];missing.other=event[key];bad.push(missing);
+  }
+ }
+ const noSQL=new Proxy({}, {get(){throw Error('unexpected SQL access')}});
+ const noVerify=()=>{throw Error('unexpected verifier')};
+ const snapshot=()=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const refuse=()=>{
+  const before=snapshot();
+  for(const input of bad)for(const target of [noSQL,db]){
+   assert.deepEqual(reserveDelivery(target,noVerify,input,'worker'),rejected);
+   assert.deepEqual(finishDelivery(target,noVerify,input,'worker',digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);assert.equal(reads,0);
+ };
+ const good=Object.freeze(Object.assign(Object.create(null),event));
+ refuse();
+ assert.deepEqual(reserveDelivery(db,verify,good,'worker'),{ok:true,state:'reserved'});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,good,'worker',digest),{ok:true,replayed:false});
+ refuse();
+ assert.deepEqual(finishDelivery(db,verify,good,'worker',digest),{ok:true,replayed:true});
+});
