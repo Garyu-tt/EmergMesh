@@ -256,3 +256,21 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+
+test('rejects malformed UTF-8 source without confusing a genuine replacement character',t=>{
+ const f=fixture(t);f.dir('core');
+ const path='core/store.mjs';
+ for(const bytes of [[0x80],[0xc0,0xaf],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80],[0xe2,0x82]]){
+  f.source(path,Buffer.concat([Buffer.from('// '),Buffer.from(bytes),Buffer.from('\nexport const ok=true;')]));
+  const result=f.run();rejected(result,/invalid UTF-8 production source/);
+  assert.equal(result.stdout,'');
+  f.source(path,'\uFEFF// café 😀 \uFFFD\nexport const ok=true;');
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/1 production source files checked/);
+ }
+ f.source(path,'// \uFFFD\nexport const ok=true;');
+ const valid=f.run();assert.equal(valid.status,0,valid.stderr);
+ f.source(path,"\uFEFFimport '../sim/model.mjs';");
+ rejected(f.run(),/Forbidden production dependencies/);
+});
