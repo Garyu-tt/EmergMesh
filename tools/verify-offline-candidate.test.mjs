@@ -196,3 +196,27 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
 });
+
+test('requires the exact flat candidate manifest field set for both Git object formats',t=>{
+ for(const format of ['sha1','sha256']){
+  const f=fixture(t,format),original=readFileSync(f.manifest);
+  // A matching archive and trusted arguments must not rescue malformed metadata.
+  const bad=[];
+  for(const field of Object.keys(f.m)){
+   const missing={...f.m};delete missing[field];
+   bad.push(missing,{...missing,unexpected:f.m[field]});
+  }
+  bad.push({...f.m,unexpected:null},{...f.m,['__proto__']:null},
+   Object.values(f.m),null,42,JSON.stringify(f.m));
+  for(const manifest of bad){
+   const encoded=JSON.stringify(manifest);
+   writeFileSync(f.manifest,encoded);
+   f.refuse(f.run(),/manifest mismatch/);
+   assert.equal(readFileSync(f.manifest,'utf8'),encoded);
+   assert.deepEqual(readFileSync(f.archive),f.bytes);
+  }
+  writeFileSync(f.manifest,original);
+  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ }
+});
