@@ -434,6 +434,19 @@ function runEconomyTests(){
    check("readiness getter not called "+key,calls===0);
   }
  }
+ // Only literal true is readiness evidence, even when a non-boolean value is truthy.
+ for(const key of ["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"]){
+  for(const value of [false,0,1,-1,"true","false",null,undefined,NaN,Infinity,1n,{},[],Symbol("ready"),new Boolean(true)]){
+   const invalid={...b,[key]:value};
+   for(const running of [false,true]){
+    const request={...w,running,current:"b"};
+    const fallback=recommendPlacement(request,[n,invalid],p);
+    check("non-true readiness cannot admit or preserve "+key,fallback.ok&&fallback.node==="a"&&fallback.reason==="lowest_known_marginal_cost"&&fallback.requiresExecutionAuthorization===true);
+    const refused=recommendPlacement(request,[invalid],p);
+    check("non-true readiness alone queues "+key,!refused.ok&&refused.reason==="no_safe_capacity");
+   }
+  }
+ }
  check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
 
  // Both resource records and every dimension require own numeric data.
