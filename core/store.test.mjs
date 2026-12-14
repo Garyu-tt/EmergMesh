@@ -78,7 +78,7 @@ if(process.argv[2]==='race-child'){
  const s=new ControlStore(process.argv[3],{...handlers,verifyReceipt:e=>{verifyCalls++;return handlers.verifyReceipt(e)}});
  try{
   const claim=s.reserveDelivery(event,'other-worker');
-  const finish=s.finishDelivery(event,'other-worker',receipt);
+  const finish=s.finishDelivery(event,'other-worker',process.argv[4]??receipt);
   console.log(JSON.stringify({claim,finish,pending:s.pending(),verifyCalls}));
  }finally{s.close()}
 }else if(process.argv[2]==='open-child'){
@@ -496,6 +496,24 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(reopened.pending(),[]);
   assert.deepEqual(reopened.snapshot(),snapshot);
+  // Even after completion, a fresh peer must not replay or distinguish
+  // a matching digest from a different valid digest. Check before and after
+  // each independent process, without a subsequent owner write masking it.
+  const completedBefore=new DatabaseSync(path,{readOnly:true});
+  let completedRows;
+  try{completedRows=durableRows(completedBefore)}finally{completedBefore.close()}
+  for(const digest of [receipt,'b'.repeat(64)]){
+   const completedPeer=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reconcile-other-child',path,digest],{
+    encoding:'utf8',timeout:10000,windowsHide:true,
+   });
+   assert.ifError(completedPeer.error);
+   assert.equal(completedPeer.status,0,completedPeer.stderr);
+   assert.deepEqual(JSON.parse(completedPeer.stdout),{
+    claim:{ok:true,state:'delivered'},finish:{ok:false,reason:'rejected'},pending:[],verifyCalls:0,
+   });
+   const afterCompletedPeer=new DatabaseSync(path,{readOnly:true});
+   try{assert.deepEqual(durableRows(afterCompletedPeer),completedRows)}finally{afterCompletedPeer.close()}
+  }
   const db=inspect(t,path);
   assert.deepEqual(db.prepare('SELECT id,tenant,actor,kind,revision FROM operations').all().map(row=>({...row})),[{...event,actor:'admin'}]);
   assert.deepEqual(db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox').all().map(row=>({...row})),[{...event,delivered:1}]);
