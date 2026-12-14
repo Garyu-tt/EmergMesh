@@ -88,3 +88,72 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+// Different operations must serialize against the same durable claim, even
+// when the reserve caller is not the owner. No transport is involved.
+test('independent reserve and finish workers preserve one durable receipt',async t=>{
+ const {Worker}=await import('node:worker_threads');
+ const {once}=await import('node:events');
+ const {mkdtempSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-mixed-delivery-'));
+ try {
+  for(const journal of ['DELETE','WAL'])for(const claimed of [false,true]){
+   const path=join(root,`${journal}-${claimed}.sqlite`);
+   const db=new DatabaseSync(path);
+   const workers=[];
+   const consumer='worker',reserver=claimed?'other':consumer;
+   try {
+    assert.equal(db.prepare(`PRAGMA journal_mode=${journal}`).get().journal_mode,journal.toLowerCase());
+    db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+    db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+    if(claimed)assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+    const start=new SharedArrayBuffer(4);
+    const code=`const {parentPort,workerData:d}=require('node:worker_threads');
+     (async()=>{
+      const {DatabaseSync}=await import('node:sqlite');
+      const {reserveDelivery,finishDelivery}=await import(d.module);
+      const db=new DatabaseSync(d.path);
+      let calls=0,result;
+      try {
+       db.exec('PRAGMA busy_timeout=5000');
+       parentPort.postMessage('ready');
+       if(Atomics.wait(new Int32Array(d.start),0,0,10000)==='timed-out')throw Error('start timeout');
+       const verify=()=>{calls++;return true};
+       result=d.mode==='reserve'?reserveDelivery(db,verify,d.event,d.consumer):finishDelivery(db,verify,d.event,d.consumer,d.digest);
+      }finally{db.close()}
+      parentPort.postMessage({result,calls});
+     })().catch(error=>{throw error});`;
+    for(const [mode,identity] of [['reserve',reserver],['finish',consumer]]){
+     workers.push(new Worker(code,{eval:true,workerData:{mode,consumer:identity,path,start,event,digest,module:new URL('./delivery.mjs',import.meta.url).href}}));
+    }
+    const ready=await Promise.all(workers.map(w=>once(w,'message')));
+    assert.deepEqual(ready,[['ready'],['ready']]);
+    const results=Promise.all(workers.map(w=>once(w,'message')));
+    Atomics.store(new Int32Array(start),0,1);
+    Atomics.notify(new Int32Array(start),0);
+    const [[reserve],[finish]]=await results;
+    assert.equal(reserve.calls,0);
+    const committed=finish.result.ok;
+    if(claimed){
+     assert.ok(['reconcile','delivered'].includes(reserve.result.state));
+     assert.equal(reserve.result.ok,true);
+     assert.equal(committed,true);
+    }else assert.deepEqual(reserve.result,{ok:true,state:'reserved'});
+    assert.deepEqual(finish.result,committed?{ok:true,replayed:false}:rejected);
+    assert.equal(finish.calls,committed?1:0);
+    const rows=()=>db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts ORDER BY id').all().map(r=>({...r}));
+    assert.deepEqual(rows(),[{id:event.id,consumer,receipt_digest:committed?digest:null}]);
+    assert.deepEqual(db.prepare('SELECT delivered FROM outbox ORDER BY revision').all().map(r=>r.delivered),[Number(committed),0]);
+    assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:committed});
+    assert.deepEqual(rows(),[{id:event.id,consumer,receipt_digest:digest}]);
+    assert.deepEqual(reserveDelivery(db,verify,event,reserver),{ok:true,state:'delivered'});
+    assert.deepEqual(db.prepare('SELECT delivered FROM outbox ORDER BY revision').all().map(r=>r.delivered),[1,0]);
+   }finally{
+    await Promise.all(workers.map(w=>w.terminate()));
+    db.close();
+   }
+  }
+ }finally{rmSync(root,{recursive:true,force:true})}
+});
