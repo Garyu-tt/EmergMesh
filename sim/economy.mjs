@@ -975,6 +975,27 @@ function runEconomyTests(){
   check("resource subset oracle for single node",fits?alone.ok&&alone.node==="b":!alone.ok&&alone.reason==="no_safe_capacity");
  }
 
+ // Every readiness combination must agree with the six-bit admission oracle.
+ // A cheap but unsafe node must neither admit a new workload nor preserve an old one.
+ const gates=["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"];
+ for(let mask=0;mask<64;mask++){
+  const preferred=Object.freeze({...b,marginalCents:0,...Object.fromEntries(gates.map((key,i)=>[key,Boolean(mask&(1<<i))]))});
+  const fallback=Object.freeze({...n,marginalCents:1});
+  const safe=mask===63;
+  for(const order of [[preferred,fallback],[fallback,preferred]]){
+   const placed=recommendPlacement(w,order,p);
+   check("readiness mask new workload "+mask,placed.ok&&placed.node===(safe?"b":"a")&&placed.reason==="lowest_known_marginal_cost"&&placed.requiresExecutionAuthorization===true);
+   const running=recommendPlacement({...w,running:true,current:"b"},order,p);
+   check("readiness mask running workload "+mask,running.ok&&running.node===(safe?"b":"a")&&running.reason===(safe?"preserve_healthy_session":"lowest_known_marginal_cost")&&(safe?!Object.hasOwn(running,"requiresExecutionAuthorization"):running.requiresExecutionAuthorization===true));
+   const unknown=recommendPlacement(w,order.map(x=>x===preferred?Object.freeze({...preferred,marginalCents:null}):x),p);
+   check("readiness mask unknown price "+mask,safe?!unknown.ok&&unknown.reason==="cost_unknown"&&unknown.eligible.join(",")==="a,b":unknown.ok&&unknown.node==="a"&&unknown.requiresExecutionAuthorization===true);
+  }
+  for(const running of [false,true]){
+   const alone=recommendPlacement({...w,running,current:"b"},[preferred],p);
+   check("readiness mask no alternative "+mask,safe?alone.ok&&alone.node==="b"&&alone.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"):!alone.ok&&alone.reason==="no_safe_capacity");
+  }
+ }
+
  return tests;
 }
 
