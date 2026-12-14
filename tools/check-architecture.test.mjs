@@ -411,3 +411,27 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('canonical target lookup only tolerates missing paths', {skip:process.platform==='win32'}, t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-canonical-errors-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),core=join(root,'core');
+ mkdirSync(tools);mkdirSync(core);
+ const checker=join(tools,'check-architecture.mjs'),entry=join(core,'entry.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ writeFileSync(join(root,'plain'),'not a directory');
+ symlinkSync('loop',join(root,'loop'));
+ for(const [target,allowed] of [['missing/child.mjs',true],['plain/child.mjs',true],['loop/child.mjs',false]]){
+  for(const spec of ['../'+target,pathToFileURL(join(root,target)).href]){
+   writeFileSync(entry,"import '"+spec+"';");
+   const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);
+   assert.equal(result.status,allowed?0:1,spec+'\n'+result.stdout+result.stderr);
+   if(allowed)assert.match(result.stdout,/Architecture tripwire:/);
+   else{assert.equal(result.stdout,'');assert.match(result.stderr,/ELOOP/);}
+  }
+ }
+ writeFileSync(entry,"export const ok=true;");
+ const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+ assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+});
