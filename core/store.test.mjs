@@ -533,7 +533,13 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   // Source delivery is complete; the earlier image still needs reconciliation.
-  const restored=use(t,recoveryPath);
+  const verificationFailure=Error('injected restored receipt verifier failure');
+  let failVerification=false,verificationCalls=0;
+  const restored=new ControlStore(recoveryPath,{...handlers,verifyReceipt:e=>{
+   if(failVerification){verificationCalls++;throw verificationFailure}
+   return handlers.verifyReceipt(e);
+  }});
+  cleanup.get(t).push(restored);
   assert.deepEqual(restored.snapshot(),snapshot);
   assert.deepEqual(restored.pending(),[event]);
   const image=inspect(t,recoveryPath);
@@ -562,6 +568,18 @@ if(process.argv[2]==='race-child'){
   checkImage(null,0);
   assert.deepEqual(durableRows(image),beforeRows);
   assert.deepEqual(restored.pending(),[event]);
+  // Two callback failures must roll back, not consume the claim or leave the
+  // recovered connection inside a transaction. The original image stays intact.
+  failVerification=true;
+  try{
+   for(let attempt=0;attempt<2;attempt++){
+    assert.throws(()=>restored.finishDelivery(event,'worker',receipt),e=>e===verificationFailure);
+    assert.deepEqual(durableRows(image),beforeRows);
+    assert.deepEqual(durableRows(db),completedRows);
+    assert.deepEqual(restored.pending(),[event]);
+   }
+  }finally{failVerification=false}
+  assert.equal(verificationCalls,2);
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(durableRows(image),completedRows);
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
