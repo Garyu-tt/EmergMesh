@@ -118,6 +118,7 @@ function runModuleTests(){
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
  tests.push(...pendingRollbackTests());
+ tests.push(...rollbackDependencyTests());
  return tests;
 }
 
@@ -137,6 +138,31 @@ function pendingRollbackTests(){const s=createRegistry(),tests=[],check=(n,b)=>{
  check("unrelated stage preserved",activate(s,other.id,1,a));
  check("fresh recovery required",!stage(s,{...m,version:3},p,{...e,backupVerified:false}).ok);
  check("fresh stage allowed",stage(s,{...m,version:3},p,e).ok&&activate(s,m.id,3,a));
+ return tests;
+}
+
+function rollbackDependencyTests(){
+ const tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
+ const digest="sha256:"+"a".repeat(64),p={apiVersions:[1],allowedPermissions:[]},e={signatureVerified:true,digestVerified:true,metadataFresh:true,publisherApproved:true,artifactDigest:digest,backupVerified:true,rollbackVerified:true},a={approved:true,digest,healthVerified:true,canaryVerified:true,policyRechecked:true,dependenciesRechecked:true,activeOperationsSafe:true},r={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true},exit={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ const manifest=(id,provides,requires=[])=>({id,version:1,api:1,digest,provides,requires,permissions:[]});
+ for(const missingPrior of [true,false]){
+  const s=createRegistry(),provider=manifest("provider",["old.dep"]),client=manifest("client",["client.cap"],["new.cap"]);
+  const old=manifest("compute",["old.cap"],missingPrior?["old.dep"]:[]);
+  const current={...old,version:2,provides:["new.cap"],requires:[]};
+  const pending={...current,version:3},other=manifest("other",["other.cap"]);
+  const install=m=>stage(s,m,p,e).ok&&activate(s,m.id,m.version,a);
+  check("dependency rollback provider "+missingPrior,install(provider));
+  check("dependency rollback initial "+missingPrior,install(old));
+  check("dependency rollback upgrade "+missingPrior,install(current));
+  check("dependency rollback pending "+missingPrior,stage(s,pending,p,e).ok&&stage(s,other,p,e).ok);
+  check("dependency rollback blocker "+missingPrior,missingPrior?remove(s,provider.id,exit):install(client));
+  const snapshot=JSON.stringify(s);
+  check("dependency rollback atomic denial "+missingPrior,!rollback(s,old.id,r)&&JSON.stringify(s)===snapshot);
+  check("dependency rollback clear blocker "+missingPrior,missingPrior?install(provider):remove(s,client.id,exit));
+  check("dependency rollback succeeds "+missingPrior,rollback(s,old.id,r));
+  check("dependency rollback retires only affected stage "+missingPrior,s.modules.find(x=>x.id===old.id&&x.version===3).state==="retired"&&s.modules.find(x=>x.id===other.id).state==="staged"&&s.modules.find(x=>x.id===old.id&&x.state==="active").version===1);
+  check("dependency rollback other stage usable "+missingPrior,activate(s,other.id,1,a));
+ }
  return tests;
 }
 
