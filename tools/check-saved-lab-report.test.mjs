@@ -261,3 +261,34 @@ test('CLI closes either evidence descriptor when a final metadata check throws',
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+test('CLI closes a nonregular opened evidence descriptor without reading it',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-nonregular-handle-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),marker=join(dir,'trace');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side]){
+  writeFileSync(marker,'');
+  // Keep real descriptor identity and metadata; isolate the file-type guard.
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const {openSync,fstatSync,readSync,closeSync}=fs;",
+   "const target="+JSON.stringify(target)+",marker="+JSON.stringify(marker)+";let fd=-1,first=true;",
+   "const trace=s=>fs.appendFileSync(marker,s+'\\n');",
+   "fs.openSync=(path,...args)=>{const n=openSync(path,...args);if(path===target){fd=n;trace('open')}return n};",
+   "fs.fstatSync=(n,...args)=>{const s=fstatSync(n,...args);if(n===fd&&first){first=false;s.isFile=()=>false;trace('nonregular')}return s};",
+   "fs.readSync=(n,...args)=>{if(n===fd)trace('read');return readSync(n,...args)};",
+   "fs.closeSync=n=>{closeSync(n);if(n===fd){fd=-1;trace('close')}};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,/evidence file changed before reading/);
+  assert.equal(readFileSync(marker,'utf8'),'open\nnonregular\nclose\n');
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
