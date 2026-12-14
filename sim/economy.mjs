@@ -607,6 +607,18 @@ function runEconomyTests(){
   check("primitive minimum refused",recommendPlacement({...w,minimum:value},[b],p).reason==="invalid_floor");
   check("primitive free refused",recommendPlacement(w,[{...b,free:value}],p).reason==="no_safe_capacity");
  }
+ // Accounting labels are opaque strings: no trimming, case folding or Unicode normalization.
+ const opaqueLabels=["A","a"," A","A ","é","e\u0301","x\u0000y","xy","__proto__","constructor"];
+ const opaqueInvoices=opaqueLabels.map((id,i)=>Object.freeze({id,category:id,currency:"USD",cents:i+1}));
+ for(const order of [opaqueInvoices,[...opaqueInvoices].reverse()]){
+  const result=ledger(order,"USD");
+  check("opaque invoice identities remain distinct",result.ok&&result.complete&&result.knownCents===55);
+  check("opaque category identities remain distinct",result.ok&&Object.keys(result.totals).length===opaqueLabels.length);
+  for(let i=0;i<opaqueLabels.length;i++)
+   check("literal opaque category sum",Object.hasOwn(result.totals,opaqueLabels[i])&&result.totals[opaqueLabels[i]]===i+1);
+  for(const invoice of order)
+   check("exact opaque duplicate rejected",ledger([...order,{...invoice,category:"different",cents:null}],"USD").reason==="invalid_or_duplicate");
+ }
  return tests;
 }
 
