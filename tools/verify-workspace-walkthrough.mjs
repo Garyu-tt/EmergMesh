@@ -171,6 +171,7 @@ async function walkthrough() {
   gateway = openWorkspaceGateway(database,{verifyPrincipal});
   const thawReplay = await gateway.handle(red,thaw);
   assert.deepEqual(thawReplay,{ok:true,replayed:true,workspace:thawed});
+  const beforeThawRevocation = durableSnapshot(database);
   // Revoking only thaw must deny both replay and fresh thaw while read/freeze
   // remain authorized. Restoring the grant must not create a second write.
   principals.set(red,authorizedRed);
@@ -192,6 +193,7 @@ async function walkthrough() {
   gateway.close();
   gateway = undefined;
   const beforeRestart = durableSnapshot(database);
+  assert.deepEqual(beforeRestart,beforeThawRevocation,'thaw revocation and replay must preserve durable rows');
   const restartedProcess = freshProcessReplay(dir,replay,thawReplay,{ok:true,workspace:thawed});
   assert.deepEqual(durableSnapshot(database),beforeRestart,'fresh process replay must preserve durable rows');
   const journal = journalEvidence(database);
