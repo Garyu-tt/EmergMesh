@@ -205,3 +205,37 @@ test('checks absolute CommonJS paths literally as well as ESM URLs',t=>{
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('rejects nested live and dangling file links before name filtering, then recovers',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-file-links-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const dir of ['tools','core/nested','outside'])mkdirSync(join(root,dir),{recursive:true});
+ const script=join(root,'tools/check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),script);
+ writeFileSync(join(root,'core/store.mjs'),'export const ok=true;');
+ const target=join(root,'outside/target.mjs');
+ const run=()=>{
+  const result=spawnSync(process.execPath,[script],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);
+  return result;
+ };
+ const healthy=()=>{
+  const result=run();assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/1 production source files checked/);
+ };
+ healthy();
+ for(const name of ['link.mjs','link.TEST.MJS','notes.txt']){
+  const path=join(root,'core/nested',name);
+  writeFileSync(target,'export const target=true;');
+  symlinkSync('../../outside/target.mjs',path,'file');
+  for(const state of ['live','dangling']){
+   if(state==='dangling')rmSync(target);
+   assert.ok(lstatSync(path).isSymbolicLink());
+   const result=run();
+   assert.equal(result.status,1,`${name} ${state}: ${result.stdout}${result.stderr}`);
+   assert.match(result.stderr,/symlink in production tree/);
+   assert.equal(result.stdout,'');
+  }
+  rmSync(path);healthy();
+ }
+});
