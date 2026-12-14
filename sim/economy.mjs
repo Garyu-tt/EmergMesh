@@ -423,6 +423,18 @@ function runEconomyTests(){
   }
  }
 
+ // Near-zero and adjacent binary64 latency values must still order equal-price candidates.
+ for(const [low,high] of [[0,Number.MIN_VALUE],[Number.MIN_VALUE,2*Number.MIN_VALUE],[0.5,0.5+Number.EPSILON/2],[60-2**-47,60]]){
+  const fast={...n,id:"z",latencyMs:low},slow={...n,id:"A",latencyMs:high};
+  for(const candidates of [[fast,slow],[slow,fast]]){
+   const policy={maxLatencyMs:high};
+   const expected={ok:true,node:"z",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+   check("adjacent latency outranks ordinal identity",JSON.stringify(recommendPlacement(w,candidates,policy))===JSON.stringify(expected));
+   check("invalidated current falls back to faster node",JSON.stringify(recommendPlacement({...w,running:true,current:"absent"},candidates,policy))===JSON.stringify(expected));
+   check("healthy slower session remains preserved",recommendPlacement({...w,running:true,current:"A"},candidates,policy).reason==="preserve_healthy_session");
+  }
+ }
+
  // Readiness and verification flags must be own boolean data.
  for(const key of ["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"]){
   for(const kind of ["inherited","accessor","throwing","missing"]){
