@@ -462,3 +462,27 @@ test('canonical and lexical dependency restrictions remain independent',t=>{
   }
  }
 });
+
+test('checks literal CommonJS package imports using the actual require condition',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.cjs','module.exports=42;');
+ f.source('sim/model.cjs','module.exports=43;');
+ f.source('package.json',JSON.stringify({imports:{
+  '#safe':'./core/helper.cjs','#bad':'./sim/model.cjs',
+  '#pattern/*':'./sim/*.cjs',
+  '#conditional':{require:'./sim/model.cjs',default:'./core/helper.cjs'}
+ }}));
+ for(const [spec,allowed] of [['#safe',true],['#bad',false],['#pattern/model',false],['#conditional',false]]){
+  for(const quote of ["'",'"',String.fromCharCode(96)]){
+   f.source('core/entry.cjs','console.log(require('+quote+spec+quote+'));');
+   const actual=spawnSync(process.execPath,[join(f.root,'core','entry.cjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   assert.equal(actual.stdout.trim(),allowed?'42':'43');
+   const result=f.run();
+   if(allowed)assert.equal(result.status,0,result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+ f.source('core/entry.cjs',"require('#undefined');");
+ const unresolved=f.run();assert.equal(unresolved.status,0,unresolved.stderr);
+});

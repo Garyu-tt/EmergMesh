@@ -1,7 +1,7 @@
 import {readdirSync,readFileSync,lstatSync,realpathSync} from 'node:fs';
 import {resolve,relative,dirname,sep,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {createRequire} from 'node:module';
+import {createRequire,isBuiltin} from 'node:module';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const canonicalRoot=realpathSync.native(root);
@@ -43,11 +43,12 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   const commonJS=match[0].startsWith('require');
   const literalAbsolute=commonJS&&isAbsolute(spec);
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/')||literalAbsolute;
-  if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
+  const packageImport=commonJS&&spec.startsWith('#');
+  if(!relativeSpec&&!fileSpec&&!absoluteSpec&&!packageImport)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
   // CommonJS absolute paths are literal too, including # and ? on POSIX.
   const targets=(relativeSpec||literalAbsolute)?[relative(root,resolve(dirname(path),spec))]:[];
-  try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
+  if(!packageImport)try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
   // Existing literal targets can traverse aliases outside the scanned roots.
   // Check canonical paths too; missing targets retain the lexical policy.
   for(const target of [...targets]){
@@ -56,9 +57,12 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
    }
   }
   // Resolve literal CommonJS entry points without loading the module.
-  if(commonJS&&(/^\.\.?(?:\/|$)/.test(spec)||literalAbsolute)){
-   try{targets.push(relative(canonicalRoot,realpathSync.native(createRequire(path).resolve(spec))))}catch(error){
-    if(error.code!=='MODULE_NOT_FOUND')throw error;
+  if(commonJS&&(packageImport||/^\.\.?(?:\/|$)/.test(spec)||literalAbsolute)){
+   try{
+    const resolved=createRequire(path).resolve(spec);
+    if(!isBuiltin(resolved))targets.push(relative(canonicalRoot,realpathSync.native(resolved)));
+   }catch(error){
+    if(error.code!=='MODULE_NOT_FOUND'&&!(packageImport&&error.code==='ERR_PACKAGE_IMPORT_NOT_DEFINED'))throw error;
    }
   }
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
