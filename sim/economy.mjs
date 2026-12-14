@@ -478,6 +478,33 @@ function runEconomyTests(){
   const below=recommendPlacement(exactFloor,[{...exactFree,free:{...exactFree.free,[key]:0.5-Number.EPSILON}}],p);
   check("fractional capacity just below floor queues "+key,!below.ok&&below.reason==="no_safe_capacity");
  }
+
+ // Resource comparisons must preserve extreme finite values without rounding or coercion.
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const [floor,below,above] of [
+   [Number.MIN_VALUE,0,2*Number.MIN_VALUE],
+   [2**-1022,2**-1022-Number.MIN_VALUE,2**-1022+Number.MIN_VALUE],
+   [2**53,2**53-1,2**53+2],
+   [Number.MAX_VALUE-2**971,Number.MAX_VALUE-2**972,Number.MAX_VALUE]
+  ]){
+   for(const running of [false,true]){
+    const request={...w,running,current:"b",minimum:{...w.minimum,[key]:floor}};
+    const candidate=value=>({...b,free:{...b.free,[key]:value}});
+    const alternative={...n,free:{...n.free,[key]:above}};
+    for(const value of [floor,above]){
+     const result=recommendPlacement(request,[alternative,candidate(value)],p);
+     check("extreme finite capacity admitted "+key,result.ok&&result.node==="b"&&
+       result.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost")&&
+       (running?!Object.hasOwn(result,"requiresExecutionAuthorization"):result.requiresExecutionAuthorization===true));
+    }
+    const rejected=recommendPlacement(request,[candidate(below)],p);
+    check("adjacent insufficient capacity refused "+key,!rejected.ok&&rejected.reason==="no_safe_capacity");
+    const fallback=recommendPlacement(request,[alternative,candidate(below)],p);
+    check("adjacent insufficient capacity falls back "+key,fallback.ok&&fallback.node==="a"&&fallback.requiresExecutionAuthorization===true);
+   }
+  }
+ }
+
  // Tie-break by exact UTF-16 code units, independent of input order and locale.
  const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
  for(const a of tied)for(const b of tied)if(a!==b){
