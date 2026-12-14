@@ -240,3 +240,19 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+
+test('checks line-comment boundaries for every JavaScript line terminator',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/model.mjs');
+ for(const end of ['\r','\n','\r\n','\u2028','\u2029'])for(const form of [
+  s=>'import // a'+end+" '"+s+"';",
+  s=>'import // a'+end+"(// b"+end+"'"+s+"');",
+  s=>'require // a'+end+"(// b"+end+"'"+s+"');",
+  s=>'export * from // a'+end+" '"+s+"';"
+ ]){
+  f.source('core/store.mjs',form('../sim/model.mjs'));
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',form('./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
