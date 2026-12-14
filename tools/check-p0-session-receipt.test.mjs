@@ -458,3 +458,24 @@ test('duplicate member aliases at every receipt nesting level fail closed before
   }
  }
 });
+
+test('every ASCII code point obeys the identifier alphabet in both positions',()=>{
+ const lettersAndDigits=c=>(c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122);
+ const fields=['environment','workspace','session','authorizationRef','operator','reviewer','evidenceRef','scopeApprovalRef'];
+ for(const key of fields)for(const leading of [true,false])for(let c=0;c<128;c++){
+  const r=make(),ch=String.fromCharCode(c),value=leading?ch+'a':'a'+ch;
+  const expected=lettersAndDigits(c)||(!leading&&[45,46,95].includes(c));
+  if(key==='evidenceRef')r.rows.F.evidence[0].ref=value;
+  else if(key==='scopeApprovalRef')r.sip.scopeApprovalRef=value;
+  else{
+   r[key]=value;
+   if(['environment','workspace','session'].includes(key)){
+    for(const row of Object.values(r.rows))for(const item of row.evidence)item[key]=value;
+   }
+  }
+  const result=check(r),label=key+' '+leading+' '+c;
+  assert.equal(result.consistent,expected,label);
+  assert.equal(result.allRowsReportedPass,expected,label);
+  if(!expected)assert.ok(result.errors.length>0,label);
+ }
+});
