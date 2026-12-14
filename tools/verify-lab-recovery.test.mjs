@@ -285,3 +285,87 @@ test('reopen timing fixture population preserves both errors and closes exactly 
   }else if(caught)assert.ok(Object.is(actual,fail?primary:cleanup));
  }
 });
+
+test('reopen timing retains primitive directory failures and cleanup identity',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-primitive-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const temp=join(root,'temp');mkdirSync(temp);
+ const runner=join(root,'runner.mjs');
+ const entry=new URL('./measure-offline-reopen.mjs',import.meta.url).href;
+ writeFileSync(runner,`
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const values=[undefined,null,false,0,-0,NaN,'',Symbol('failure')];
+const resolve=fs.realpathSync,remove=fs.rmSync;
+let primary,cleanup,dual,owned,calls;
+fs.realpathSync=Object.assign(function(path,...args){
+ const result=resolve(path,...args);
+ if(basename(String(path)).startsWith('emergmesh-reopen-timing-')){
+  owned=String(path);throw primary;
+ }
+ return result;
+},resolve);
+fs.rmSync=function(path,...args){
+ if(String(path)!==owned)return remove(path,...args);
+ calls++;remove(path,...args);
+ if(dual)throw cleanup;
+};
+syncBuiltinESMExports();
+let index=0;
+for(primary of values)for(const secondary of [false,true])for(cleanup of secondary?values:[undefined]){
+ dual=secondary;owned=undefined;calls=0;
+ let caught=false;
+ try {await import(${JSON.stringify(entry)}+'?case='+index++);}
+ catch(error){
+  caught=true;
+  if(dual){
+   assert.ok(error instanceof AggregateError);
+   assert.equal(error.errors.length,2);
+   assert.ok(Object.is(error.errors[0],primary));
+   assert.ok(Object.is(error.errors[1],cleanup));
+   assert.ok(Object.hasOwn(error,'cause'));
+   assert.ok(Object.is(error.cause,primary));
+  }else assert.ok(Object.is(error,primary));
+ }
+ assert.equal(caught,true);assert.equal(calls,1);assert.ok(owned);
+ assert.equal(fs.existsSync(owned),false);
+}
+assert.equal(index,72);
+`);
+ const env={...process.env,TMPDIR:temp,TMP:temp,TEMP:temp};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,[runner],{env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true});
+ assert.ifError(result.error);assert.equal(result.signal,null);
+ assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'');
+ assert.deepEqual(readdirSync(temp),[]);
+});
+
+test('reopen timing population preserves arbitrary dual failures at each stage',async()=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const source=readFileSync(new URL('./measure-offline-reopen.mjs',import.meta.url),'utf8');
+ const begin=source.indexOf(' const fixture=new ControlStore(path,');
+ const end=source.indexOf(' const databaseBytes=',begin);
+ assert.ok(begin>=0&&end>begin);
+ const run=new Function('ControlStore','path','fixtureHandlers','events','actor','kind','reserved','delivered','consumer','digestFor','assert',source.slice(begin,end));
+ const values=[undefined,null,false,0,-0,NaN,'',Symbol('failure')];
+ for(const stage of ['execute','reserveDelivery','finishDelivery'])for(const primary of values)for(const cleanup of values){
+  let db,closes=0,caught=false;
+  class ControlStore {
+   constructor(){db=new DatabaseSync(':memory:');}
+   execute(){if(stage==='execute')throw primary;return {ok:true,revision:1};}
+   reserveDelivery(){if(stage==='reserveDelivery')throw primary;return {ok:true,state:'reserved'};}
+   finishDelivery(){if(stage==='finishDelivery')throw primary;return {ok:true,replayed:false};}
+   close(){closes++;db.close();throw cleanup;}
+  }
+  const event={id:'a',revision:1};
+  try {run(ControlStore,'',{},[event],{},'x',[event],[event],'x',()=>'',assert);}
+  catch(error){
+   caught=true;assert.ok(error instanceof AggregateError);assert.equal(error.errors.length,2);
+   assert.ok(Object.is(error.errors[0],primary));assert.ok(Object.is(error.errors[1],cleanup));
+   assert.ok(Object.is(error.cause,primary));
+  }
+  assert.equal(caught,true);assert.equal(closes,1);assert.throws(()=>db.prepare('SELECT 1'));
+ }
+});
