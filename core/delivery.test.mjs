@@ -88,3 +88,32 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('delivery rejects mismatched reservation evidence before calling verifier',t=>{
+ const db=fixture(t),consumer='worker';
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const snapshot=()=>({outbox:db.prepare('SELECT * FROM outbox ORDER BY id').all(),receipts:db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()});
+ let calls=0;
+ const check=()=>{calls++;return true};
+ const refuse=(record,claimant)=>{
+  const before=snapshot(),priorCalls=calls;
+  assert.deepEqual(finishDelivery(db,check,record,claimant,digest),rejected);
+  assert.equal(calls,priorCalls);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+ };
+ refuse(event,consumer);
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,second,'other-worker'),{ok:true,state:'reserved'});
+ for(const replayed of [false,true]){
+  refuse(event,'other-worker');
+  refuse({...event,tenant:'t2'},consumer);
+  refuse({...event,kind:'other-kind'},consumer);
+  refuse({...event,revision:2},consumer);
+  refuse(second,consumer);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed});
+ }
+ assert.equal(calls,2);
+ assert.deepEqual(snapshot().receipts.map(r=>[r.id,r.consumer,r.receipt_digest]),[['first',consumer,digest],['second','other-worker',null]]);
+ assert.deepEqual(snapshot().outbox.map(r=>[r.id,r.delivered]),[['first',1],['second',0]]);
+});
