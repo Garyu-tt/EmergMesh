@@ -860,6 +860,49 @@ function runEconomyTests(){
   check("unrelated placement metadata is ignored",result.ok&&result.node===(running?"a":"b")&&result.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
  }
  check("unrelated metadata was never evaluated",unrelatedReads===0);
+
+ // Mixed inventories: compare placement with an independent finite fixture oracle.
+ // Each node has an explicit eligibility bit; alternate failure reasons and shuffle order.
+ let mixSeed=0x7f413ab1;
+ const nextMix=()=>{mixSeed=(Math.imul(mixSeed,1664525)+1013904223)>>>0;return mixSeed;};
+ for(let trial=0;trial<32;trial++){
+  const fixture=Array.from({length:7},(_,i)=>{
+   const safe=(nextMix()>>>28)%3!==0;
+   const price=(nextMix()>>>28)%5;
+   const latency=(nextMix()>>>28)%4;
+   const node={...n,id:"mix-"+i,latencyMs:latency,marginalCents:price===4?null:price};
+   if(!safe){
+    switch(i%4){
+     case 0:node.ready=false;break;
+     case 1:node.tenants=["other"];break;
+     case 2:node.free={...node.free,ram:0};break;
+     default:node.latencyMs=61;
+    }
+   }
+   return {safe,price:node.marginalCents,latency,node:Object.freeze(node)};
+  });
+  const safeRows=fixture.filter(row=>row.safe);
+  for(const current of [null,...fixture.map(row=>row.node.id),"missing"]){
+   const request={...w,running:current!==null,current};
+   const preserved=safeRows.find(row=>row.node.id===current);
+   let expected;
+   if(preserved)expected={ok:true,node:current,reason:"preserve_healthy_session"};
+   else if(!safeRows.length)expected={ok:false,reason:"no_safe_capacity"};
+   else if(safeRows.some(row=>row.price===null))
+    expected={ok:false,reason:"cost_unknown",eligible:safeRows.map(row=>row.node.id)};
+   else{
+    let best=safeRows[0];
+    for(const row of safeRows)
+     if(row.price<best.price||(row.price===best.price&&row.latency<best.latency))best=row;
+    expected={ok:true,node:best.node.id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+   }
+   const nodes=fixture.map(row=>row.node);
+   for(const order of [nodes,[...nodes].reverse(),[...nodes.slice(3),...nodes.slice(0,3)]]){
+    const result=recommendPlacement(request,Object.freeze(order),p);
+    check("mixed inventory agrees with independent decision oracle",JSON.stringify(result)===JSON.stringify(expected));
+   }
+  }
+ }
  return tests;
 }
 
