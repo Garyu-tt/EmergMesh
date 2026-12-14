@@ -157,6 +157,10 @@ function pendingRollbackTests(){const s=createRegistry(),tests=[],check=(n,b)=>{
  check("unrelated stage",stage(s,other,p,e).ok);
  const before=JSON.stringify(s);
  check("denied rollback preserves stages",!rollback(s,m.id,{...r,stateRestored:false})&&JSON.stringify(s)===before);
+ for(const field of Object.keys(r))for(const value of [undefined,null,false,0,1,"true",[],{}]){
+  check("rollback rejects nonliteral proof "+field+" "+String(value),!rollback(s,m.id,{...r,[field]:value})&&JSON.stringify(s)===before);
+ }
+ check("rollback rejects missing proof",!rollback(s,m.id,undefined)&&JSON.stringify(s)===before);
  check("verified rollback",rollback(s,m.id,r));
  check("pending stage invalidated",s.modules.find(x=>x.id===m.id&&x.version===3).state==="retired");
  const after=JSON.stringify(s);
