@@ -1027,6 +1027,39 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL retains two independently falsy failures in their original order',t=>{
+  const values=[undefined,null,false,0,-0,NaN,''];
+  for(const phase of ['setup','prepare','get'])for(const primary of values)for(const restore of values){
+   const db=new DatabaseSync(':memory:');
+   const calls=[];let attempts=0,gets=0;
+   const clock=t.mock.method(performance,'now',()=>0);
+   try{
+    const wrapped={exec(sql){
+     calls.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000')throw restore;
+     if(phase==='setup')throw primary;
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');attempts++;
+     if(phase==='prepare')throw primary;
+     return {get(){gets++;throw primary}};
+    }};
+    assert.throws(()=>requireWal(wrapped),error=>{
+     assert.ok(error instanceof AggregateError);
+     assert.ok(Object.hasOwn(error,'cause'));
+     assert.ok(Object.is(error.cause,primary));
+     assert.equal(error.errors.length,2);
+     assert.ok(Object.is(error.errors[0],primary));
+     assert.ok(Object.is(error.errors[1],restore));
+     return true;
+    });
+    assert.deepEqual(calls,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+    assert.equal(attempts,phase==='setup'?0:1);
+    assert.equal(gets,phase==='get'?1:0);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   }finally{clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
