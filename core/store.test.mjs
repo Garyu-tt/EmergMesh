@@ -465,7 +465,8 @@ if(process.argv[2]==='race-child'){
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t),recoveryPath=path+".offline";
   const initial=new ControlStore(path,handlers);
-  let event,snapshot;
+  let event,snapshot,beforeRows;
+  const durableRows=db=>Object.fromEntries(['control_state','operations','outbox','delivery_receipts'].map(table=>[table,db.prepare('SELECT * FROM '+table+' ORDER BY id').all().map(row=>({...row}))]));
   try{
    assert.equal(initial.execute(actor,req()).revision,1);
    [event]=initial.pending();
@@ -493,6 +494,7 @@ if(process.argv[2]==='race-child'){
    assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
    // Capture an independent recovery image while the reader still holds
    // its lock and WAL negotiation has already timed out.
+   beforeRows=durableRows(reader);
    const backup=new DatabaseSync(path,{readOnly:true});
    try{backup.prepare('VACUUM INTO ?').run(recoveryPath)}finally{backup.close()}
    reader.exec('ROLLBACK');
@@ -519,6 +521,11 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.pending(),[]);
   assert.deepEqual(reopened.snapshot(),snapshot);
   const db=inspect(t,path);
+  const completedRows={...beforeRows,
+   outbox:beforeRows.outbox.map(row=>row.id===event.id?{...row,delivered:1}:row),
+   delivery_receipts:beforeRows.delivery_receipts.map(row=>row.id===event.id?{...row,receipt_digest:receipt}:row),
+  };
+  assert.deepEqual(durableRows(db),completedRows);
   assert.deepEqual(db.prepare('SELECT id,tenant,actor,kind,revision FROM operations').all().map(row=>({...row})),[{...event,actor:'admin'}]);
   assert.deepEqual(db.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox').all().map(row=>({...row})),[{...event,delivered:1}]);
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
@@ -536,16 +543,23 @@ if(process.argv[2]==='race-child'){
    assert.equal(image.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   };
   checkImage(null,0);
+  assert.deepEqual(durableRows(image),beforeRows);
   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(durableRows(image),beforeRows);
   assert.deepEqual(restored.finishDelivery(event,'other-worker',receipt),{ok:false,reason:'rejected'});
   checkImage(null,0);
+  assert.deepEqual(durableRows(image),beforeRows);
   assert.deepEqual(restored.pending(),[event]);
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(durableRows(image),completedRows);
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(durableRows(image),completedRows);
   assert.deepEqual(restored.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(durableRows(image),completedRows);
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
   checkImage(receipt,1);
+  assert.deepEqual(durableRows(db),completedRows);
   assert.equal(image.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
  });
