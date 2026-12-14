@@ -220,3 +220,26 @@ test('CLI rejects late descriptor or path metadata changes without losing eviden
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+
+test('CLI validates deeply nested diagnostics without recursive traversal',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-depth-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record());
+ for(const [open,close,depth] of [['[',']',7000],['{"child":','}',1400]]){
+  for(const [leaf,pass] of [['{"key":1}',true],['{"key":1,"k\\u0065y":2}',false]]){
+   const source=base.slice(0,-1)+',"diagnostics":'+open.repeat(depth)+leaf+close.repeat(depth)+'}\n';
+   assert.ok(Buffer.byteLength(source)<=16_384);
+   assert.doesNotThrow(()=>JSON.parse(source));
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,pass?0:1,result.stderr);
+   if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
