@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,unlinkSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -118,4 +118,46 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/store.JS',"module.exports=1;");
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
+
+// The tree policy applies to all directory entries before source filtering,
+// even when an entry is dangling or its name resembles an excluded test.
+test('production tree rejects file links before extension and test filtering',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-file-links-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const dir of ['tools','core/nested','sim'])mkdirSync(join(root,dir),{recursive:true});
+ const script=join(root,'tools/check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),script);
+ writeFileSync(join(root,'core/nested/store.mjs'),'export const ok=true;');
+ const target=join(root,'sim/model.mjs');
+ writeFileSync(target,'export const synthetic=true;');
+ const run=()=>{
+  const result=spawnSync(process.execPath,[script],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);return result;
+ };
+ const clean=()=>{
+  const result=run();assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/1 production source files checked/);
+ };
+ clean();
+ for(const name of ['linked.mjs','linked.test.mjs','linked.SPEC.JS','linked.txt']){
+  const link=join(root,'core/nested',name);
+  try{symlinkSync(target,link,'file')}catch(e){
+   if(process.platform==='win32'&&e.code==='EPERM'){t.skip('Windows file symlink privilege unavailable');return}
+   throw e;
+  }
+  try{
+   for(const dangling of [false,true]){
+    if(dangling)unlinkSync(target);
+    const result=run();
+    assert.equal(result.status,1,`${name}, dangling=${dangling}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr,/symlink in production tree:/);
+    assert.ok(result.stderr.includes(link),result.stderr);
+   }
+  }finally{
+   unlinkSync(link);
+   writeFileSync(target,'export const synthetic=true;');
+  }
+  clean();
+ }
 });
