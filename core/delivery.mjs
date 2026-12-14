@@ -47,6 +47,9 @@ export function reserveDelivery(db,verify,event,consumer){
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
   if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
    throw Error('outbox_receipt_invariant');
+  const stored=eventRow(db,snapshot);
+  const claim=db.prepare('SELECT 1 AS ok FROM delivery_receipts WHERE id=? AND consumer=? AND receipt_digest IS NULL').get(e.id,consumer);
+  if(stored?.delivered!==0||!claim)throw Error('outbox_receipt_invariant');
   return {ok:true,state:'reserved'};
  });
 }
