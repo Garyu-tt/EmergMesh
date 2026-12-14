@@ -529,6 +529,22 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+ // Complementary partial capacities on different nodes cannot be pooled for one workload.
+ {
+  const dimensions=["ram","cpu","disk","gpu"],minimum={ram:4,cpu:2,disk:10,gpu:1};
+  const request={...w,minimum};
+  const full={...n,id:"full",free:{...minimum},marginalCents:300};
+  for(let mask=1;mask<15;mask++){
+   const left={...n,id:"left",marginalCents:0,free:Object.fromEntries(dimensions.map((key,i)=>[key,mask&(1<<i)?minimum[key]:0]))};
+   const right={...n,id:"right",marginalCents:null,free:Object.fromEntries(dimensions.map((key,i)=>[key,mask&(1<<i)?0:minimum[key]]))};
+   for(const order of [[left,right],[right,left]])for(const work of [request,{...request,running:true,current:"left"},{...request,running:true,current:"right"}]){
+    const refused=recommendPlacement(work,order,p);
+    check("complementary partial nodes cannot admit or preserve",!refused.ok&&refused.reason==="no_safe_capacity");
+    const fallback=recommendPlacement(work,[...order,full],p);
+    check("complete node alone is eligible and requires authorization",fallback.ok&&fallback.node==="full"&&fallback.reason==="lowest_known_marginal_cost"&&fallback.requiresExecutionAuthorization===true);
+   }
+  }
+ }
  return tests;
 }
 
