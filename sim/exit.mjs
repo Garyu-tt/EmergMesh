@@ -382,6 +382,32 @@ function runExitTests(){
    }
   }
  }
+ // Even a late malformed record must outrank all structural graph defects,
+ // without executing caller hooks. Exercise every insertion point.
+ {
+  const base=[{id:"root",requires:[]},{id:"root",requires:[]},
+   {id:"missing",requires:["absent"]},{id:"cycle",requires:["cycle"]}];
+  let calls=0;
+  const trap=()=>{calls++;throw Error("mixed graph evidence hook invoked")};
+  const accessor=Object.defineProperty({id:"bad"},"requires",{get:trap});
+  const arrayAccessor=Object.defineProperty(["root"],0,{get:trap});
+  const revoked=Proxy.revocable({id:"bad",requires:[]},{});revoked.revoke();
+  const malformed=[accessor,{id:"bad",requires:arrayAccessor},
+   new Proxy({id:"bad",requires:[]},{get:trap,getOwnPropertyDescriptor:trap}),
+   {id:"bad",requires:new Proxy(["root"],{get:trap,getOwnPropertyDescriptor:trap})},
+   revoked.proxy,{id:"bad",requires:Array(1)},Object.create({id:"bad",requires:[]})];
+  for(const bad of malformed){
+   for(let i=0;i<=base.length;i++){
+    const graph=base.slice();graph.splice(i,0,bad);
+    for(const input of [graph,graph.slice().reverse()]){
+     check("malformed evidence precedes structural defects",JSON.stringify(recoveryOrder(Object.freeze(input)))===JSON.stringify({ok:false,reason:"invalid"})&&calls===0);
+    }
+   }
+  }
+  const hidden=Object.create(null);
+  Object.defineProperties(hidden,{id:{value:"root"},requires:{value:Object.freeze([])}});
+  check("nonenumerable own graph fields remain valid",JSON.stringify(recoveryOrder([Object.freeze(hidden)]))===JSON.stringify({ok:true,order:["root"]}));
+ }
  return tests;
 }
 
