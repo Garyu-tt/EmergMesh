@@ -7,6 +7,7 @@ function ledger(entries,currency){
  const slot=Object.getOwnPropertyDescriptor(entries,String(i));
  if(!slot||!Object.hasOwn(slot,"value")||!slot.value)return {ok:false,reason:"invalid_or_duplicate"};
  const e=slot.value;
+ if(typeof e!=="object"||Array.isArray(e))return {ok:false,reason:"invalid_or_duplicate"};
  const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category"),entryCurrency=Object.getOwnPropertyDescriptor(e,"currency"),cost=Object.getOwnPropertyDescriptor(e,"cents");
  if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
@@ -19,7 +20,7 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs||typeof costs!=="object"||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ if(!costs||typeof costs!=="object"||Array.isArray(costs)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
  const fields=["ok","knownCents","complete"].map(k=>Object.getOwnPropertyDescriptor(costs,k));
  if(fields.some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false};
  const [ok,knownCents,complete]=fields.map(d=>d.value);
@@ -133,6 +134,16 @@ function runEconomyTests(){
  check("custom ledger iterator not invoked",iteratorCalls===0);
  check("frozen dense array accepted",ledger(Object.freeze([...e]),"USD").knownCents===12000);
  check("empty ledger remains complete",ledger([],"USD").complete===true);
+ // Invoice and summary evidence are records, never decorated arrays or functions.
+ for(const make of [()=>[],()=>function invoice(){},()=>Object.create(null),()=>({})]){
+  const invoice=Object.freeze(Object.assign(make(),e[0]));
+  const summary=Object.freeze(Object.assign(make(),l));
+  const isRecord=typeof invoice==="object"&&!Array.isArray(invoice);
+  check("invoice container must be a record",isRecord?ledger([invoice],"USD").knownCents===10000:ledger([invoice],"USD").reason==="invalid_or_duplicate");
+  check("unknown invoice still requires record",isRecord?ledger([Object.assign(make(),e[0],{cents:null})],"USD").complete===false:ledger([Object.assign(make(),e[0],{cents:null})],"USD").reason==="invalid_or_duplicate");
+  check("summary container must be a record",isRecord?economics(summary,20000,4).marginCents===8000:economics(summary,20000,4).ok===false);
+ }
+
 
  check("mixed currency blocked",!ledger(e,"EUR").ok);
  for(const key of ["id","category"]){
