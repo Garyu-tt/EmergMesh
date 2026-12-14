@@ -189,3 +189,27 @@ const result=run(process.argv.slice(2));process.exitCode=result.status??1;
  assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('Git preflight isolates object storage and injected config from the caller',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-env-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),scratch=join(root,'scratch'),objects=join(root,'objects');
+ for(const dir of [tools,scratch,objects])mkdirSync(dir);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node+'\n');
+ const config=join(root,'bad-system-config'),sentinel=join(objects,'sentinel');
+ writeFileSync(config,'[unterminated\n');writeFileSync(sentinel,'untouched');
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ for(const poison of [{GIT_CONFIG_PARAMETERS:'not a quoted parameter'},
+  {GIT_CONFIG_SYSTEM:config,GIT_CONFIG_NOSYSTEM:'0'},
+  {GIT_OBJECT_DIRECTORY:objects,GIT_COMMON_DIR:join(root,'nonexistent-common')}]){
+  const result=spawnSync(process.execPath,[script],{cwd:root,env:{...clean,TMPDIR:scratch,...poison},encoding:'utf8',timeout:30000});
+  assert.ifError(result.error);assert.equal(result.status,0,result.stderr+result.stdout);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.ok,true);assert.equal(report.checks.git.ok,true);
+  assert.equal(report.checks.sqlite.ok,true);assert.equal(report.checks.tar.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);assert.deepEqual(readdirSync(objects),['sentinel']);
+  assert.equal(readFileSync(sentinel,'utf8'),'untouched');assert.equal(readFileSync(config,'utf8'),'[unterminated\n');
+ }
+});
