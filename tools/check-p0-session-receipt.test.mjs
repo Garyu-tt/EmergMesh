@@ -453,3 +453,35 @@ test('receipt identifiers enforce ASCII character classes at each token position
   }
  }
 });
+
+test('UTC observation chronology crosses month, year and Gregorian century boundaries',()=>{
+ const windows=[
+  ['1899-12-31T23:59:59.999Z','1900-01-01T00:00:00.001Z','1900-01-01T00:00:00.000Z'],
+  ['1900-02-28T23:59:59.999Z','1900-03-01T00:00:00.001Z','1900-03-01T00:00:00.000Z'],
+  ['2000-02-28T23:59:59.999Z','2000-03-01T00:00:00.001Z','2000-02-29T12:00:00.000Z'],
+  ['2099-12-31T23:59:59.999Z','2100-01-01T00:00:00.001Z','2100-01-01T00:00:00.000Z'],
+  ['2100-02-28T23:59:59.999Z','2100-03-01T00:00:00.001Z','2100-03-01T00:00:00.000Z'],
+ ];
+ for(const [start,end,middle] of windows)for(const name of rowNames){
+  const [r]=receiptWithRow('SIP');
+  const target=name==='SIP'?r.sip:r.rows[name];
+  r.start=start;r.end=end;
+  for(const gate of [...Object.values(r.rows),r.sip])gate.evidence[0].observedAt=start;
+  for(const stamp of [start,middle,end]){
+   target.evidence[0].observedAt=stamp;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name+' '+stamp);
+  }
+  for(const stamp of [new Date(Date.parse(start)-1).toISOString(),new Date(Date.parse(end)+1).toISOString()]){
+   target.evidence[0].observedAt=stamp;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']},name+' '+stamp);
+  }
+ }
+ for(const year of ['1900','2100'])for(const name of rowNames){
+  const [r]=receiptWithRow('SIP');
+  r.start=year+'-02-28T00:00:00.000Z';r.end=year+'-03-02T00:00:00.000Z';
+  for(const gate of [...Object.values(r.rows),r.sip])gate.evidence[0].observedAt=r.start;
+  const target=name==='SIP'?r.sip:r.rows[name];
+  target.evidence[0].observedAt=year+'-02-29T12:00:00.000Z';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']},name+' '+year);
+ }
+});
