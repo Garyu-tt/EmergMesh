@@ -430,3 +430,31 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('a rejected delayed verifier cannot disclose a concurrently committed replay',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ const principal=who('red','a');
+ const request=freeze('a','rejected-delayed-replay');
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ let rejectIdentity,entered=false;
+ const gate=new Promise((resolve,reject)=>{rejectIdentity=reject});
+ grants.set(ctxA,{then(resolve,reject){entered=true;gate.then(resolve,reject)}});
+ grants.set(viewer,principal);
+ const pending=api.handle(ctxA,request);
+ try{
+  await Promise.resolve();
+  assert.equal(entered,true);
+  assert.deepEqual(await second.handle(viewer,request),{ok:true,replayed:false,workspace:frozen});
+ }finally{rejectIdentity(Error('identity unavailable'))}
+ assert.deepEqual(await pending,denial);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(api);close(second);
+ const restored=reopen();
+ grants.set(ctxA,principal);
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
