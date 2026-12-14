@@ -540,8 +540,13 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(restored.finishDelivery(event,'other-worker',receipt),{ok:false,reason:'rejected'});
   checkImage(null,0);
   assert.deepEqual(restored.pending(),[event]);
+  // A syntactically valid but unverified digest must not finalize the image.
+  assert.deepEqual(restored.finishDelivery(event,'worker','c'.repeat(64)),{ok:false,reason:'unverified'});
+  checkImage(null,0);
+  assert.deepEqual(restored.pending(),[event]);
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(restored.finishDelivery(event,'worker','c'.repeat(64)),{ok:false,reason:'unverified'});
   assert.deepEqual(restored.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
