@@ -425,3 +425,20 @@ test('checks bare dot CommonJS directory entry points',t=>{
   }
  }
 });
+
+test('checks missing absolute CommonJS targets literally on POSIX',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);
+ for(const marker of ['#','?']){
+  const parent='core/literal'+marker+'dir';
+  f.dir(parent+'/sim');f.dir(parent+'/ordinary');
+  for(const [suffix,allowed] of [['sim/model.cjs',false],['ordinary/model.test.cjs',false],['ordinary/model.cjs',true]]){
+   const name=parent+'/'+suffix,spec=join(f.root,name);
+   for(const expr of [`require(${JSON.stringify(spec)})`,`require.resolve(${JSON.stringify(spec)})`,`require(\`${spec}\`)`]){
+    f.source('core/entry.cjs',expr+';');
+    const result=f.run();
+    if(allowed)assert.equal(result.status,0,result.stderr);
+    else rejected(result,/Forbidden production dependencies/);
+   }
+  }
+ }
+});
