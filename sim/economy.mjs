@@ -840,6 +840,23 @@ function runEconomyTests(){
   const result=recommendPlacement(request,hiddenNodes,hiddenPolicy);
   check("hidden inventory and tenant slots remain valid",result.ok&&result.node==="b"&&result.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
  }
+ // Validate the entire inventory before retaining a current session or quoting a cost.
+ // A duplicate in an ineligible record is still an ambiguous identity.
+ for(const running of [false,true]){
+  for(const ready of [false,true]){
+   for(const price of [null,0,Number.MAX_SAFE_INTEGER]){
+    const duplicate={...b,ready,marginalCents:price};
+    const rows=[n,b,duplicate];
+    for(let i=0;i<3;i++)for(let j=0;j<3;j++)if(i!==j){
+     const order=Object.freeze([rows[i],rows[j],rows[3-i-j]].map(row=>Object.freeze({...row})));
+     for(const current of ["a","b","absent"]){
+      const result=recommendPlacement({...w,running,current},order,p);
+      check("ambiguous inventory outranks session and price",JSON.stringify(result)===JSON.stringify({ok:false,reason:"invalid_candidate_identity"}));
+     }
+    }
+   }
+  }
+ }
  return tests;
 }
 
