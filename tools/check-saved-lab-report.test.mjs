@@ -117,3 +117,28 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('only the canonical order of seven passed gates is accepted',()=>{
+ const r=record();
+ const canonical=r.stages.map(s=>s.name);
+ function* permutations(items){
+  if(items.length===0){yield [];return;}
+  for(let i=0;i<items.length;i++){
+   for(const tail of permutations(items.filter((_,j)=>j!==i)))yield [items[i],...tail];
+  }
+ }
+ let accepted=0, refused=0;
+ for(const order of permutations(r.stages)){
+  const candidate={...r,stages:order};
+  if(order.every((s,i)=>s.name===canonical[i])){
+   assert.deepEqual(checkReport(candidate,pin),{ok:true,node:pin,passedStages:7});
+   accepted++;
+  }else{
+   assert.throws(()=>checkReport(candidate,pin),/expected passed stage/);
+   refused++;
+  }
+ }
+ assert.equal(accepted,1);
+ assert.equal(refused,5039);
+ assert.deepEqual(r.stages.map(s=>s.name),canonical);
+});
