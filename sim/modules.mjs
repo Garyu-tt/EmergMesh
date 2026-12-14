@@ -129,6 +129,16 @@ function pendingRollbackTests(){const s=createRegistry(),tests=[],check=(n,b)=>{
  const other={...m,id:"other",provides:["other"]};
  check("unrelated stage",stage(s,other,p,e).ok);
  const before=JSON.stringify(s);
+ // All recovery/exit proof fields must be literal true; every denial preserves the entire registry.
+ for(const [operation,proof] of [[rollback,r],[remove,{approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true}]]){
+  for(const field of Object.keys(proof)){
+   for(const value of [undefined,null,false,0,1,"true","false",[],{}]){
+    check("strict "+operation.name+" "+field+" "+String(value),!operation(s,m.id,{...proof,[field]:value})&&JSON.stringify(s)===before);
+   }
+   const missing={...proof};delete missing[field];
+   check("missing "+operation.name+" "+field,!operation(s,m.id,missing)&&JSON.stringify(s)===before);
+  }
+ }
  check("denied rollback preserves stages",!rollback(s,m.id,{...r,stateRestored:false})&&JSON.stringify(s)===before);
  check("verified rollback",rollback(s,m.id,r));
  check("pending stage invalidated",s.modules.find(x=>x.id===m.id&&x.version===3).state==="retired");
