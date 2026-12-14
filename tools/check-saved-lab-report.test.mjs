@@ -199,10 +199,13 @@ test('CLI rejects late descriptor or path metadata changes without losing eviden
  "import {syncBuiltinESMExports} from 'node:module';",
  "const open=fs.openSync,lstat=fs.lstatSync,fstat=fs.fstatSync;",
  "let targetFd=-1,pathCalls=0,fdCalls=0;",
- "const change=stat=>{stat[process.env.EM_TEST_FIELD]+=1;return stat};",
+ // Windows inode numbers may exceed Number.MAX_SAFE_INTEGER: adding one can be a no-op.
+ "const field=process.env.EM_TEST_FIELD;",
+ "const sample=stat=>{if(field==='ino')stat.ino=2**60;return stat};",
+ "const change=stat=>{stat[field]=stat[field]===0?1:0;return stat};",
  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===process.env.EM_TEST_PATH)targetFd=fd;return fd};",
- "fs.lstatSync=(path,...args)=>{const stat=lstat(path,...args);if(path===process.env.EM_TEST_PATH&&++pathCalls===2&&process.env.EM_TEST_STAT==='path')return change(stat);return stat};",
- "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===targetFd&&++fdCalls===2&&process.env.EM_TEST_STAT==='descriptor')return change(stat);return stat};",
+ "fs.lstatSync=(path,...args)=>{const stat=lstat(path,...args);if(path===process.env.EM_TEST_PATH){sample(stat);if(++pathCalls===2&&process.env.EM_TEST_STAT==='path')return change(stat)}return stat};",
+ "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===targetFd){sample(stat);if(++fdCalls===2&&process.env.EM_TEST_STAT==='descriptor')return change(stat)}return stat};",
  "syncBuiltinESMExports();",
  ].join('\n'));
  const invoke=(path,kind,field)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
