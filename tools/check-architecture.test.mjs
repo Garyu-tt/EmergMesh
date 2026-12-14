@@ -462,3 +462,31 @@ test('canonical and lexical dependency restrictions remain independent',t=>{
   }
  }
 });
+
+test('resolved CommonJS package mains check canonical aliases and recover after repair',t=>{
+ const parent=mkdtempSync(join(tmpdir(),'emergmesh-cjs-package-'));
+ t.after(()=>rmSync(parent,{recursive:true,force:true}));
+ const root=join(parent,'repo'),outside=join(parent,'repo-other');
+ for(const dir of ['core','sim','tools','packages/choice'])mkdirSync(join(root,dir),{recursive:true});
+ mkdirSync(outside);
+ const checker=join(root,'tools','check-architecture.mjs'),entry=join(root,'core','entry.cjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ for(const [dir,value] of [[join(root,'core'),42],[join(root,'sim'),43],[outside,44]])
+  writeFileSync(join(dir,'helper.js'),`module.exports=${value};`);
+ writeFileSync(join(root,'packages','choice','package.json'),JSON.stringify({main:'../../alias/helper'}));
+ const alias=join(root,'alias');
+ const kind=process.platform==='win32'?'junction':'dir';
+ for(const [target,value,allowed] of [[join(root,'sim'),43,false],[outside,44,false],[join(root,'core'),42,true]]){
+  symlinkSync(target,alias,kind);
+  for(const spec of ['../packages/choice','../alias/helper']){
+   writeFileSync(entry,`console.log(require('${spec}'));`);
+   const actual=spawnSync(process.execPath,[entry],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   assert.equal(actual.stdout.trim(),String(value));
+   const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);assert.equal(result.status,allowed?0:1,spec+'\n'+result.stdout+result.stderr);
+   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+  }
+  rmSync(alias);
+ }
+});
