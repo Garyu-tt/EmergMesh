@@ -303,3 +303,40 @@ test('linked CLI preserves receipt preflight and successful retry',{skip:process
  assert.equal(retry.status,0);
  assert.deepEqual(JSON.parse(retry.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('inherited NODE_OPTIONS cannot filter away a failing gate',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh gate options '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'// disposable gate fixture\n');
+ }
+ const target=join(root,'tools','check-architecture.test.mjs');
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ for(const key of Object.keys(env))if(key.toUpperCase()==='NODE_OPTIONS')delete env[key];
+ for(const options of ['', '--test-name-pattern=never-matches', '--test-skip-pattern=.*']){
+  writeFileSync(target,'import test from "node:test"; test("required gate",()=>{throw Error("required failure")});\n');
+  const invoke=()=>spawnSync(process.execPath,[runner,'--report'],{cwd:root,env:{...env,NODE_OPTIONS:options},encoding:'utf8',timeout:30_000,windowsHide:true});
+  const result=invoke();
+  assert.ifError(result.error);
+  assert.equal(result.status,1,options);
+  const report=JSON.parse(result.stdout);
+  assert.deepEqual(report.stages.map(s=>s.status),['pass','fail',...Array(5).fill('not_run')]);
+  assert.equal(report.stages[1].failureKind,'exit');
+  assert.match(result.stderr,/required failure/);
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  writeFileSync(target,'import test from "node:test"; test("required gate",()=>{console.log("required ran")});\n');
+  const retry=invoke();
+  assert.ifError(retry.error);
+  assert.equal(retry.status,0,options);
+  assert.match(retry.stderr,/required ran/);
+  assert.deepEqual(JSON.parse(retry.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
+ }
+});
