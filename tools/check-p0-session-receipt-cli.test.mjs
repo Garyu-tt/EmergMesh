@@ -489,3 +489,26 @@ fs.readSync=function(fd,buffer,offset,length,position){
   }
  }
 });
+
+test('stdin transport failure takes precedence at exact UTF-8 byte boundaries',()=>{
+ const receipt=make();
+ for(const glyph of ['é','€','😀']){
+  receipt.operator='operator-'+glyph;
+  const input=Buffer.from(JSON.stringify(receipt));
+  const start=input.indexOf(Buffer.from(glyph)),width=Buffer.byteLength(glyph);
+  assert.ok(start>=0);
+  for(const stop of [null,...Array.from({length:width+1},(_,i)=>start+i),input.length]){
+   const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const original=fs.readSync;let total=0;const stop=${stop};
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return original.apply(this,arguments);
+ if(stop!==null&&total===stop)throw Error('PRIVATE-SYNTHETIC-READ-FAILURE');
+ const n=original.call(this,fd,buffer,offset,Math.min(length,7,stop===null?length:stop-total),position);
+ total+=n;return n;
+};syncBuiltinESMExports();`;
+   const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,1);assert.equal(p.stderr,'');
+   assert.equal(p.stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:[stop===null?'invalid operator':'unreadable, invalid UTF-8 or oversized receipt']})+'\n');
+  }
+ }
+});
