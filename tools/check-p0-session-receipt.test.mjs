@@ -838,3 +838,28 @@ test('receipt identifier aliases still obey cross-row observation time consisten
   }
  }
 });
+
+test('every JSON gate order retains canonical conflict diagnostics and recovery',()=>{
+ const permutations=items=>items.length===0?[[]]:items.flatMap((item,i)=>
+  permutations(items.filter((_,j)=>j!==i)).map(rest=>[item,...rest]));
+ const orders=permutations(['F','T','M','G','Recovery']);
+ assert.equal(orders.length,120);
+ for(const order of orders)for(const required of [false,true])for(const status of ['PASS','FAIL'])for(const field of ['candidate','environment','workspace','session','authorizationRef','operator','reviewer',...(!required?['scopeApprovalRef']:[])]){
+  const r=make();
+  const ref=field==='scopeApprovalRef'?r.sip.scopeApprovalRef:r[field];
+  const item={...r.rows.F.evidence[0],ref};
+  r.rows.T.evidence=[{...item,observedAt:r.end}];
+  r.rows.F.evidence=[{...item}];
+  r.rows.Recovery.evidence=[{...item,observedAt:r.end}];
+  r.rows.Recovery.status=status;
+  if(required)r.sip={required:true,status:'PASS',evidence:[{...item,observedAt:r.end}]};
+  r.rows=Object.fromEntries(order.map(name=>[name,r.rows[name]]));
+  const errors=['T: conflicting observation time for evidence ref','Recovery: conflicting observation time for evidence ref'];
+  if(required)errors.push('SIP: conflicting observation time for evidence ref');
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors},order.join(','));
+  r.rows.T.evidence[0].observedAt=r.start;
+  r.rows.Recovery.evidence[0].observedAt=r.start;
+  if(required)r.sip.evidence[0].observedAt=r.start;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
