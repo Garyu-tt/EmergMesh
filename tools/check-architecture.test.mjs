@@ -161,3 +161,30 @@ test('classifies live Unix sockets by root and source filename, with clean retry
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('production suffix inventory agrees for regular files and FIFOs',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-suffix-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ mkdirSync(join(root,'tools'));mkdirSync(join(root,'core'));
+ const script=join(root,'tools','check-architecture.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),script);
+ writeFileSync(join(root,'core','baseline.mjs'),'export const ok=true;');
+ const run=()=>{const r=spawnSync(process.execPath,[script],{encoding:'utf8',timeout:10000});assert.ifError(r.error);return r};
+ for(const prefix of ['','c','m'])for(const stem of ['js','ts','jsx','tsx']){
+  const suffix=(prefix+stem).toUpperCase();
+  for(const [name,source] of [[`module.${suffix}`,true],[`module.TEST.${suffix}`,false],[`module.SpEc.${suffix}`,false],[`module.${suffix}.bak`,false]]){
+   const path=join(root,'core',name);
+   writeFileSync(path,'export const ok=true;');
+   const regular=run();assert.equal(regular.status,0,regular.stderr);assert.match(regular.stdout,new RegExp(`\\b${source?2:1} production source files checked`),name);
+   rmSync(path);
+   const fifo=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:5000});assert.ifError(fifo.error);assert.equal(fifo.status,0,fifo.stderr);
+   try{
+    const special=run();assert.equal(special.status,source?1:0,name+' '+special.stderr);
+    if(source)assert.match(special.stderr,/nonregular production source/);
+    else assert.match(special.stdout,/\b1 production source files checked/);
+    assert.ok(lstatSync(path).isFIFO(),name);
+   }finally{rmSync(path)}
+  }
+ }
+ const retry=run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/\b1 production source files checked/);
+});
