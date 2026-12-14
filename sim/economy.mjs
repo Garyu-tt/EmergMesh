@@ -672,6 +672,31 @@ function runEconomyTests(){
    }
   }
  }
+
+ // Independent three-node oracle: eligible membership, unknown price and
+ // session authority must agree even when two alternative nodes compete.
+ {
+  const permutations=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+  const ids=["z","A","é"], prices=[20,10,0];
+  // Each node is either unsafe, eligible but unpriced, or eligible and priced.
+  for(let a=0;a<3;a++)for(let b=0;b<3;b++)for(let c=0;c<3;c++){
+   const states=[a,b,c];
+   const candidates=ids.map((id,i)=>({...n,id,ready:states[i]!==0,marginalCents:states[i]===2?prices[i]:null}));
+   const eligible=ids.filter((_,i)=>states[i]!==0).sort();
+   for(const current of [null,...ids,"absent"]){
+    let expected;
+    if(current!==null&&eligible.includes(current))expected={ok:true,node:current,reason:"preserve_healthy_session"};
+    else if(eligible.length===0)expected={ok:false,reason:"no_safe_capacity"};
+    else if(states.includes(1))expected={ok:false,reason:"cost_unknown",eligible};
+    else expected={ok:true,node:ids[states.lastIndexOf(2)],reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+    const request=current===null?w:{...w,running:true,current};
+    for(const order of permutations){
+     const result=recommendPlacement(request,order.map(i=>candidates[i]),p);
+     check("three-node admission, unknown price and session authority "+states.join("")+"/"+current,JSON.stringify(result)===JSON.stringify(expected));
+    }
+   }
+  }
+ }
  return tests;
 }
 
