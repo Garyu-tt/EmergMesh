@@ -186,3 +186,33 @@ test('POSIX refuses FIFO and symlink substitution at open for both saved inputs'
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+test('CLI rejects late descriptor or path metadata changes without losing evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-late-stat-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ // Only the second stat for the chosen input changes; initial metadata and bytes are real.
+ writeFileSync(preload,[
+ "import fs from 'node:fs';",
+ "import {syncBuiltinESMExports} from 'node:module';",
+ "const open=fs.openSync,lstat=fs.lstatSync,fstat=fs.fstatSync;",
+ "let targetFd=-1,pathCalls=0,fdCalls=0;",
+ "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===process.env.EM_TEST_PATH)targetFd=fd;return fd};",
+ "fs.lstatSync=(path,...args)=>{const stat=lstat(path,...args);if(path===process.env.EM_TEST_PATH&&++pathCalls===2&&process.env.EM_TEST_STAT==='path')stat.mtimeMs+=1000;return stat};",
+ "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===targetFd&&++fdCalls===2&&process.env.EM_TEST_STAT==='descriptor')stat.mtimeMs+=1000;return stat};",
+ "syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(path,kind)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_STAT:kind}
+ });
+ for(const path of [file,side])for(const kind of ['path','descriptor']){
+  const result=invoke(path,kind);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/changed or was incompletely read/);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke('','');assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
