@@ -362,3 +362,26 @@ test('checks resolved bare-dot and extensionless CommonJS entries with strict UT
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('checks canonical CommonJS directory aliases without executing resolved modules',t=>{
+ const f=fixture(t);f.dir('core/package');f.dir('support');f.dir('sim');
+ const payload="throw Error('module must not execute');";
+ f.source('support/index.cjs',payload);f.source('sim/index.cjs',payload);
+ f.source('support/package.json',JSON.stringify({main:'index.cjs'}));
+ f.source('sim/package.json',JSON.stringify({main:'index.cjs'}));
+ f.source('core/package/package.json',JSON.stringify({main:'../../alias/index.cjs'}));
+ const entry=join(f.root,'core','entry.cjs');
+ for(const target of ['support','sim','support']){
+  f.link(target,'alias');
+  for(const spec of ['../alias','./package',join(f.root,'alias').replaceAll('\\','/')]){
+   f.source('core/entry.cjs','require('+JSON.stringify(spec)+');');
+   const actual=spawnSync(process.execPath,['-e',"const fs=require('node:fs');const assert=require('node:assert/strict');const r=require('node:module').createRequire(process.argv[1]);assert.equal(fs.realpathSync.native(r.resolve(process.argv[2])),fs.realpathSync.native(process.argv[3]));",entry,spec,join(f.root,target,'index.cjs')],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   const result=f.run();
+   assert.doesNotMatch(result.stderr,/module must not execute/);
+   if(target==='support')assert.equal(result.status,0,result.stderr);
+   else{rejected(result,/Forbidden production dependencies/);assert.equal(result.stdout,'');assert.ok(result.stderr.includes(spec));}
+  }
+  rmSync(join(f.root,'alias'),{recursive:true,force:true});
+ }
+});
