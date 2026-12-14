@@ -199,9 +199,24 @@ test('checks absolute CommonJS paths literally as well as ESM URLs',t=>{
  for(const [name,allowed] of paths){
   f.source(name);
   const spec=join(f.root,name).replaceAll('\\','/');
-  f.source('core/store.cjs',`require('${spec}');`);
+  for(const quote of ["'",String.fromCharCode(96)]){
+   f.source('core/store.cjs','require('+quote+spec+quote+');');
+   const result=f.run();
+   if(allowed)assert.equal(result.status,0,result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+});
+
+test('checks plain template literal imports and requires in the static tripwire',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const fn of ['import','require'])for(const [spec,allowed] of [
+  ['../sim/model.mjs',false],['../%73im/model.mjs',false],['./helper.test.mjs?x=1',false],
+  ['../../outside.mjs',false],['./helper.mjs',true],['./%68elper.mjs?x=1',true],['node:fs',true],
+ ]){
+  f.source('core/store.mjs',fn+'('+String.fromCharCode(96)+spec+String.fromCharCode(96)+');');
   const result=f.run();
-  if(allowed)assert.equal(result.status,0,result.stderr);
+  if(allowed){assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/)}
   else rejected(result,/Forbidden production dependencies/);
  }
 });
