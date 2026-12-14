@@ -638,6 +638,28 @@ function runEconomyTests(){
   check("primitive minimum refused",recommendPlacement({...w,minimum:value},[b],p).reason==="invalid_floor");
   check("primitive free refused",recommendPlacement(w,[{...b,free:value}],p).reason==="no_safe_capacity");
  }
+
+ // Results are caller-owned snapshots: mutating one report cannot alter later
+ // accounting or placement decisions, even for the same frozen input objects.
+ {
+  const rows=Object.freeze([Object.freeze({id:"known",category:"__proto__",currency:"USD",cents:7}),Object.freeze({id:"missing",category:"constructor",currency:"USD",cents:null})]);
+  const first=ledger(rows,"USD"),parallel=ledger(rows,"USD");
+  first.unknown[0]="tampered";first.unknown.push("injected");first.totals["__proto__"]=999;first.totals.extra=1;first.knownCents=999;first.complete=true;
+  for(const result of [parallel,ledger(rows,"USD")]){
+   check("ledger snapshot unknown IDs are isolated",result.unknown.length===1&&result.unknown[0]==="missing");
+   check("ledger snapshot categories are isolated",Object.getPrototypeOf(result.totals)===null&&Object.keys(result.totals).length===1&&result.totals["__proto__"]===7);
+   check("ledger snapshot known cost is isolated",result.knownCents===7&&result.complete===false);
+   const summary=economics(result,20,1);
+   check("ledger snapshot still hides incomplete estimates",summary.ok&&summary.averageCostCents===null&&summary.marginCents===null&&summary.marginPct===null);
+  }
+  const request=Object.freeze({...w,running:false});
+  const inventory=Object.freeze([Object.freeze({...n}),Object.freeze({...b,marginalCents:null})]);
+  const refusal=recommendPlacement(request,inventory,p),other=recommendPlacement(request,inventory,p);
+  refusal.eligible.splice(0,2,"injected");refusal.ok=true;
+  for(const result of [other,recommendPlacement(request,inventory,p)]){
+   check("placement refusal IDs are isolated",result.ok===false&&result.reason==="cost_unknown"&&result.eligible.join(",")==="a,b");
+  }
+ }
  return tests;
 }
 
