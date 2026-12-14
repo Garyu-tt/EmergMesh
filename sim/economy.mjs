@@ -27,7 +27,7 @@ function money(v){return Number.isSafeInteger(v)&&v>=0}
 
 function ledgerImpl(entries,currency){
  if(!evidenceArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
- const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
+ const ids=new Set(), totals=Object.create(null),unknown=[],snapshot=[];let total=0;
  const length=evidenceLength(entries);
  for(let i=0;i<length;i++){
  const slot=evidenceDescriptor(entries,String(i));
@@ -37,9 +37,21 @@ function ledgerImpl(entries,currency){
  if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
  const cents=cost.value;
+ snapshot.push({e,values:[id.value,category.value,entryCurrency.value,cents]});
  ids.add(id.value);if(cents===null){unknown.push(id.value);continue}
  if(!money(cents)||!Number.isSafeInteger(total+cents))return {ok:false,reason:"invalid_cost"};
  total+=cents;totals[category.value]=(totals[category.value]||0)+cents;
+ }
+ if(evidenceLength(entries)!==length)throw new EvidenceInspectionError("array length changed");
+ for(let i=0;i<length;i++){
+  const slot=evidenceDescriptor(entries,String(i)), captured=snapshot[i];
+  if(!slot||!Object.hasOwn(slot,"value")||slot.value!==captured.e)
+   throw new EvidenceInspectionError("invoice slot changed");
+  for(const [j,key] of ["id","category","currency","cents"].entries()){
+   const field=evidenceDescriptor(captured.e,key);
+   if(!field||!Object.hasOwn(field,"value")||field.value!==captured.values[j])
+    throw new EvidenceInspectionError("invoice evidence changed");
+  }
  }
  if(evidenceLength(entries)!==length)throw new EvidenceInspectionError("array length changed");
  return {ok:true,currency,knownCents:total,complete:unknown.length===0,unknown,totals};
@@ -861,6 +873,22 @@ function runEconomyTests(){
   }});
   check("same-length inventory drift refuses session preservation",!recommendPlacement(session,inventory,p).ok);
   check("stable frozen inventory still recommends",recommendPlacement(w,Object.freeze([n,b]),p).ok);
+ }
+ // Revalidation catches an invoice replaced or modified during inspection of a later invoice.
+ {
+  for(const change of ["replace","swap","id","category","currency","cents"]){
+   const first={...e[0]}, second={...e[1]}, invoices=[first];
+   invoices.push(new Proxy(second,{getOwnPropertyDescriptor(target,key){
+    if(key==="cents"){
+     if(change==="replace")invoices[0]={...first,cents:99};
+     else if(change==="swap")[invoices[0],invoices[1]]=[invoices[1],invoices[0]];
+     else first[change]=change==="cents"?99:"changed";
+    }
+    return Reflect.getOwnPropertyDescriptor(target,key);
+   }}));
+   check("ledger refuses observable invoice drift "+change,!ledger(invoices,"USD").ok);
+  }
+  check("stable frozen invoices remain valid",ledger(Object.freeze(e.map(x=>Object.freeze({...x}))),"USD").knownCents===12000);
  }
  return tests;
 }
