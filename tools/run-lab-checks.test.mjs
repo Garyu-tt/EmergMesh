@@ -222,3 +222,30 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('stage argument mutation cannot change the gate list on a subsequent run',()=>{
+ const snapshot=()=>{
+  const calls=[];
+  assert.equal(runAcceptance({runStage:(args,timeout)=>{
+   calls.push({args:[...args],timeout});return {status:0};
+  },log:()=>{}}),0);
+  return calls;
+ };
+ const expected=snapshot();
+ for(const failedIndex of [-1,0,1,2,3,4,5,6]){
+  let calls=0;
+  const retained=[];
+  const status=runAcceptance({runStage:(args,timeout)=>{
+   const index=calls++;
+   assert.deepEqual({args:[...args],timeout},expected[index]);
+   retained.push(args);
+   args.splice(0,args.length,'synthetic mutation');
+   return {status:index===failedIndex?7:0};
+  },log:()=>{},error:()=>{}});
+  assert.equal(status,failedIndex===-1?0:7);
+  assert.equal(calls,failedIndex===-1?7:failedIndex+1);
+  // A callback may retain its private argument array even after the run returns.
+  for(const args of retained)args.push('late synthetic mutation');
+  assert.deepEqual(snapshot(),expected);
+ }
+});
