@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -223,4 +223,39 @@ test('preflight rejects extra tar output and a replaced output directory',{skip:
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
  }
+});
+
+test('preflight refuses signaled or oversized tar round-trip stages even after valid output',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-stage-errors-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin+':'+process.env.PATH,TMPDIR:scratch};
+ const create='fs.copyFileSync(path.join(args[3],args[4]),args[1])';
+ const extract="fs.copyFileSync(args[1],path.join(args[3],'fixture.bin'))";
+ for(const stage of ['create','extract']){
+  for(const [fault,reason] of [
+   ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+   ['process.stderr.write("x".repeat(131072))','ENOBUFS']
+  ]){
+   writeFileSync(trace,'');
+   const action=stage==='create'?create:extract;
+   const body=fakeTar.replace(action+';',`{${action};${fault}}`)
+    .replace('assert.equal(process.env.TAR_OPTIONS,undefined);',
+     `assert.equal(process.env.TAR_OPTIONS,undefined);fs.appendFileSync(${JSON.stringify(trace)},args[0]+'\\n');`);
+   writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+   const checks=report(run([],env),1);
+   assert.deepEqual(checks.tar,{ok:false,version:'synthetic tar version',reason:`archive-${stage}-${reason}`});
+   assert.equal(checks.git.ok,true);
+   assert.equal(checks.node.ok,true);
+   assert.equal(checks.sqlite.ok,true);
+   assert.equal(readFileSync(trace,'utf8'),stage==='create'?'--version\n-cf\n':'--version\n-cf\n-xf\n');
+   assert.deepEqual(readdirSync(scratch),[]);
+  }
+ }
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\n${fakeTar}\n`,{mode:0o700});
+ const checks=report(run([],env),0);
+ assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+ assert.deepEqual(readdirSync(scratch),[]);
 });
