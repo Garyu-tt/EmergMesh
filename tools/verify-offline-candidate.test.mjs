@@ -196,3 +196,31 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
 });
+
+// The probe is a real subprocess with the production capture options intact.
+// Excess whitespace on stdout or warnings on stderr must not become evidence.
+for (const format of ['sha1','sha256']) test('bounds embedded Git probe output for '+format,t=>{
+ const f=fixture(t,format),original=readFileSync(f.manifest);
+ const preload=join(f.dir,'probe-output.mjs');
+ writeFileSync(preload,`import cp from 'node:child_process';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+const run=cp.execFileSync;
+cp.execFileSync=(file,args,options)=>{
+ assert.equal(file,'git');assert.deepEqual(args,['get-tar-commit-id']);
+ const code='process.stdout.write('+JSON.stringify(${JSON.stringify(f.commit+'\n')})+');'+
+  (process.env.EM_PROBE_STREAM==='stdout'?'process.stdout.write(" ".repeat(8192));':'process.stderr.write("x".repeat(8192));');
+ return run(process.execPath,['-e',code],options);
+};
+syncBuiltinESMExports();
+`);
+ for(const stream of ['stdout','stderr']){
+  const result=f.run(undefined,undefined,{env:{...process.env,EM_PROBE_STREAM:stream},args:['--import',pathToFileURL(preload).href]});
+  f.refuse(result,/embedded Git probe output exceeds limit/);
+  assert.ok(result.stderr.length<1024,'do not echo overflowing probe output');
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+  assert.deepEqual(readFileSync(f.manifest),original);
+ }
+ const recovered=f.run();assert.ifError(recovered.error);assert.equal(recovered.status,0,recovered.stderr);
+ assert.deepEqual(JSON.parse(recovered.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
