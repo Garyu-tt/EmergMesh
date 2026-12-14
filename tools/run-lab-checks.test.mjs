@@ -480,3 +480,34 @@ test('reopen retains invalid end-clock diagnostics when cleanup also throws',()=
   assert.deepEqual([reads,opens,closes,inspections],[2,1,1,0]);
  }
 });
+
+test('reopen timing never coerces clock objects and preserves representable intervals',()=>{
+ for(const phase of ['start','end']){
+  let coercions=0,reads=0,opens=0,closes=0,inspections=0;
+  const value={ [Symbol.toPrimitive](){coercions++;return 2;} };
+  const invalid=[value,new Number(2),null,true,[]];
+  for(const bad of invalid){
+   reads=opens=closes=inspections=0;
+   assert.throws(()=>withTimedReopen(()=>{
+    opens++;return {close(){closes++;}};
+   },()=>{inspections++;},()=>{
+    reads++;return phase==='start'||reads===2?bad:1;
+   }),/invalid monotonic reopen clock/);
+   assert.deepEqual([reads,opens,closes,inspections,coercions],phase==='start'?[1,0,0,0,0]:[2,1,1,0,0]);
+  }
+ }
+ for(const [start,end,elapsed] of [
+  [0,Number.MIN_VALUE,Number.MIN_VALUE],
+  [1,1+Number.EPSILON,Number.EPSILON],
+  [Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER+1,1],
+  [Number.MAX_VALUE,Number.MAX_VALUE,0],
+  [0,Number.MAX_VALUE,Number.MAX_VALUE]
+ ]){
+  const calls=[],result={elapsed};
+  const store={close(){calls.push('close');}};
+  assert.equal(withTimedReopen(()=>{calls.push('open');return store;},(actual,ms)=>{
+   calls.push('inspect');assert.equal(actual,store);assert.equal(ms,elapsed);return result;
+  },()=>{calls.push('clock');return calls.length===1?start:end;}),result);
+  assert.deepEqual(calls,['clock','open','clock','inspect','close']);
+ }
+});
