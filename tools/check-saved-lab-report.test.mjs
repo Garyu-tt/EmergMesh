@@ -1531,3 +1531,42 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   }
  }
 });
+
+test('CLI refuses isolated final pathname type and identity contradictions for either evidence file',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-final-path-type-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'trace.json');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const mode of ['type','identity']){
+  const run=inject=>{
+   rmSync(trace,{force:true});
+   writeFileSync(preload,`const fs=require('node:fs');
+    const {lstatSync,openSync,closeSync,writeFileSync}=fs;
+    const target=${JSON.stringify(target)},trace=${JSON.stringify(trace)},mode=${JSON.stringify(mode)},inject=${inject};
+    let checks=0,fd=-1;const events=[];
+    fs.lstatSync=(path,...args)=>{
+     const stat=lstatSync(path,...args);
+     if(path===target){checks++;events.push('stat'+checks);
+      if(checks===2&&inject){
+       if(mode==='type')Object.defineProperty(stat,'isFile',{value:()=>false});
+       else stat.ino=stat.ino===0?1:0;
+       events.push(mode);
+      }
+     }return stat;
+    };
+    fs.openSync=(path,...args)=>{const value=openSync(path,...args);if(path===target){fd=value;events.push('open')}return value};
+    fs.closeSync=value=>{closeSync(value);if(value===fd){fd=-1;events.push('close');writeFileSync(trace,JSON.stringify(events))}};
+    require('node:module').syncBuiltinESMExports();`);
+   const result=invoke();assert.ifError(result.error);assert.equal(result.signal,null);
+   assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),['stat1','open','stat2',...(inject?[mode]:[]),'close']);
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+   return result;
+  };
+  const refused=run(true);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,/evidence file changed or was incompletely read/);
+  const recovered=run(false);assert.equal(recovered.status,0,recovered.stderr);
+  assert.deepEqual(JSON.parse(recovered.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
