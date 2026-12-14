@@ -36,6 +36,25 @@ function runPowerTests(){
  const u2={...u,id:"u2",tenant:"t2"},r2={id:"c",workspace:"w2",action:"restart"},e2={...e,owner:"n2"};
  check("movable restart requires grant",!requestPower(s,u2,r2,e2).ok);
  check("movable restart with grant",requestPower(s,u2,r2,{...e2,currentOwnerGrant:true}).ok);
+ // Already-satisfied commands are inert, but still require current authority.
+ for(const [workspace,status,action] of [['w1','running','start'],['w1','stopped','shutdown'],['w2','running','start'],['w2','stopped','shutdown']]){
+  const lab=powerState(),w=lab.workspaces.find(x=>x.id===workspace);
+  w.status=status;
+  const subject={...u,id:w.assigned[0],tenant:w.tenant};
+  const command={id:'already',workspace,action};
+  const env={...e,owner:w.owner,epoch:w.epoch,currentOwnerGrant:true};
+  const original=JSON.stringify(lab);
+  const expect=(name,who,context,ok,detail)=>{
+   const result=requestPower(lab,who,command,context);
+   check(`${workspace} ${action} ${name}`,JSON.stringify(result)===JSON.stringify(ok?{ok:true,status:detail}:{ok:false,reason:detail})&&JSON.stringify(lab)===original);
+  };
+  expect('authorized no-op',subject,env,true,'already_satisfied');
+  expect('wrong tenant',{...subject,tenant:'foreign'},env,false,'not_authorized');
+  expect('no capability',{...subject,capabilities:[]},env,false,'not_authorized');
+  for(const [key,value] of [['localAvailable',false],['policyFresh',false],['storageAvailable',false],['owner','other'],['epoch',0],['transferPending',true],['bootGuardValid',false]])
+   expect(`invalid ${key}`,subject,{...env,[key]:value},false,'ownership_or_health');
+  if(workspace==='w2')expect('no owner grant',subject,{...env,currentOwnerGrant:false},action==='shutdown',action==='shutdown'?'already_satisfied':'owner_grant_required');
+ }
  return tests;
 }
 
