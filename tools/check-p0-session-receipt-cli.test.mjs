@@ -459,3 +459,39 @@ fs.readSync=function(fd,buffer,offset,length,position){
   }
  }
 });
+
+test('full-capacity receipt CLI preserves late cross-row conflict and privacy',()=>{
+ for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const candidate='a'.repeat(40),environment='e'.repeat(128),workspace='ws-1',session='run-1';
+  const start='2026-01-01T00:00:00.000Z',end='2026-01-01T00:01:00.000Z';
+  const observedAt=reverse?end:start;
+  const row=()=>({status:'PASS',evidence:Array.from({length:32},()=>({ref:'r',candidate,environment,workspace,session,observedAt}))});
+  const rows=Object.fromEntries(['F','T','M','G','Recovery'].map(g=>[g,row()]));
+  const sip={required:true,...row(),status};
+  const receipt={schemaVersion:1,candidate,environment,workspace,session,start,end,authorizationRef:'synthetic-auth',operator:'operator-1',reviewer:'reviewer-2',rows,sip};
+  const first=rows.F.evidence[0],last=sip.evidence[31];
+  first.ref=last.ref='private-synthetic-shared-observation';
+  let budget=65536-Buffer.byteLength(JSON.stringify(receipt));
+  assert.ok(budget>=0);
+  for(const r of [...Object.values(rows),sip])for(const item of r.evidence){
+   if(item===first||item===last)continue;
+   const n=Math.min(budget,127);item.ref+='x'.repeat(n);budget-=n;
+  }
+  assert.equal(budget,0);
+  const verify=(expected,errors)=>{
+   const json=JSON.stringify(receipt);
+   assert.equal(Buffer.byteLength(json),65536);
+   const p=spawnSync(process.execPath,[cli],{input:json,encoding:'utf8',timeout:5000});
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,expected);
+   assert.equal(p.stderr,'');
+   assert.equal(p.stdout,JSON.stringify({consistent:expected!==1,allRowsReportedPass:expected===0,errors})+'\n');
+   assert.ok(!p.stdout.includes(first.ref));
+  };
+  const valid=status==='PASS'?0:2;
+  verify(valid,[]);
+  last.observedAt=reverse?start:end;
+  verify(1,['SIP: conflicting observation time for evidence ref']);
+  last.observedAt=observedAt;
+  verify(valid,[]);
+ }
+});
