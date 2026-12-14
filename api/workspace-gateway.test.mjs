@@ -430,3 +430,24 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('operation identity keeps delimiter-bearing actor and request tuple boundaries across reopen',async t=>{
+ for(const separator of ['.','-','_'])await t.test('separator '+separator,async t=>{
+  const {api,close,reopen,grants,counts,outboxKinds}=setup(t);
+  grants.set(ctxA,{...who('red','a'),id:'alpha'+separator+'beta'});
+  grants.set(viewer,{...who('red','c'),id:'alpha'});
+  const first=freeze('a','gamma'),second=freeze('c','beta'+separator+'gamma');
+  // These tuples would collide if their fields were simply joined by a delimiter.
+  const a={workspaceId:'a',epoch:8,active:false},c={workspaceId:'c',epoch:8,active:false};
+  assert.deepEqual(await api.handle(ctxA,first),{ok:true,replayed:false,workspace:a});
+  assert.deepEqual(await api.handle(viewer,second),{ok:true,replayed:false,workspace:c});
+  assert.deepEqual(counts(),[2,2]);
+  close(api);const restored=reopen();
+  assert.deepEqual(await restored.handle(ctxA,first),{ok:true,replayed:true,workspace:a});
+  assert.deepEqual(await restored.handle(viewer,second),{ok:true,replayed:true,workspace:c});
+  assert.deepEqual(await restored.handle(ctxA,get('c')),denial);
+  assert.deepEqual(await restored.handle(viewer,get('a')),denial);
+  assert.deepEqual(counts(),[2,2]);
+  assert.deepEqual(outboxKinds(),[F,F]);
+ });
+});
