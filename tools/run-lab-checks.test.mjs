@@ -222,3 +222,34 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('gate isolates inherited Node options and worker context together',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-gate-environment-'));
+ const keys=['NODE_OPTIONS','NODE_TEST_CONTEXT'];
+ const saved=keys.map(key=>process.env[key]);
+ const restore=()=>keys.forEach((key,index)=>{
+  if(saved[index]===undefined)delete process.env[key];
+  else process.env[key]=saved[index];
+ });
+ t.after(()=>{restore();rmSync(dir,{recursive:true,force:true});});
+ const bad=join(dir,'bad.test.mjs'),good=join(dir,'good.test.mjs');
+ writeFileSync(bad,'import test from "node:test";test("required failure",()=>{throw Error("gate sentinel")});');
+ writeFileSync(good,'import test from "node:test";test("required success",()=>{console.log("gate ran")});');
+ for(const options of ['', '--test-name-pattern=never-matches','--test-skip-pattern=.*']){
+  for(const context of [undefined,'child','child-v8']){
+   process.env.NODE_OPTIONS=options;
+   if(context===undefined)delete process.env.NODE_TEST_CONTEXT;
+   else process.env.NODE_TEST_CONTEXT=context;
+   const failure=spawnGate(['--test',bad],'pipe',10_000);
+   assert.ifError(failure.error);
+   assert.equal(failure.status,1,JSON.stringify({options,context}));
+   assert.match(String(failure.stdout),/gate sentinel/);
+   const success=spawnGate(['--test',good],'pipe',10_000);
+   assert.ifError(success.error);
+   assert.equal(success.status,0);
+   assert.match(String(success.stdout),/gate ran/);
+   assert.equal(process.env.NODE_OPTIONS,options);
+   assert.equal(process.env.NODE_TEST_CONTEXT,context);
+  }
+ }
+});
