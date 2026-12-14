@@ -151,6 +151,25 @@ function runEconomyTests(){
  const literalCategory=ledger([{...e[0],category:"__proto__"},{...e[1],category:"__proto__"}],"USD");
  check("literal prototype-like category remains a data key",literalCategory.ok&&literalCategory.totals["__proto__"]===12000&&Object.getPrototypeOf(literalCategory.totals)===null);
  check("unknown cost identity stays a string",ledger([{...e[0],cents:null}],"USD").unknown[0]==="1");
+ // Duplicate invoice IDs are global across categories, including unknown-cost entries.
+ for(const first of [null,0,1,Number.MAX_SAFE_INTEGER]){
+  for(const second of [null,0,1,Number.MAX_SAFE_INTEGER]){
+   for(const category of ["compute","sip","__proto__"]){
+    const a={...e[0],id:"shared",cents:first};
+    const b={...e[0],id:"shared",category,cents:second};
+    const duplicate=ledger([a,b],"USD");
+    check("duplicate invoice refused regardless of cost or category",!duplicate.ok&&duplicate.reason==="invalid_or_duplicate");
+    const distinct=ledger([a,{...b,id:"distinct"}],"USD");
+    const sum=BigInt(first??0)+BigInt(second??0);
+    if(sum>BigInt(Number.MAX_SAFE_INTEGER)){
+     check("distinct invoices still enforce total safety",!distinct.ok&&distinct.reason==="invalid_cost");
+    }else{
+     const unknown=[...(first===null?["shared"]:[]),...(second===null?["distinct"]:[])];
+     check("distinct invoices remain independent",distinct.ok&&distinct.knownCents===Number(sum)&&distinct.complete===(unknown.length===0)&&JSON.stringify(distinct.unknown)===JSON.stringify(unknown));
+    }
+   }
+  }
+ }
  for(const key of ["currency","cents"]){
   const expected=key==="currency"?"invalid_or_duplicate":"invalid_cost";
   const inherited=Object.assign(Object.create({[key]:e[0][key]}),e[0]);delete inherited[key];
