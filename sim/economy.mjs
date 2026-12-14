@@ -529,6 +529,21 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+ // Cross-product: safe placement requires every readiness gate, even with a cheaper candidate.
+ const readinessKeys=["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"];
+ for(let mask=0;mask<64;mask++){
+  const candidate={...b};
+  readinessKeys.forEach((key,i)=>{candidate[key]=Boolean(mask&(1<<i))});
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   const safe=mask===63;
+   const expected=safe?(running?{ok:true,node:"b",reason:"preserve_healthy_session"}:{ok:true,node:"b",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true}):{ok:true,node:"a",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+   for(const order of [[n,candidate],[candidate,n]])
+    check("combined readiness gates select only authorized candidate",JSON.stringify(recommendPlacement(request,order,p))===JSON.stringify(expected));
+   const loneExpected=safe?expected:{ok:false,reason:"no_safe_capacity"};
+   check("combined readiness gates without fallback",JSON.stringify(recommendPlacement(request,[candidate],p))===JSON.stringify(loneExpected));
+  }
+ }
  return tests;
 }
 
