@@ -47,15 +47,34 @@ test('candidate evidence timeout still fails closed with its longer finite budge
  assert.equal(report.stages[6].failureKind,'timeout');
 });
 
-test('timed out gate is forcibly terminated even if it ignores SIGTERM',()=>{
- // The child exits by itself eventually, so a regression cannot hang this test forever.
- const result=spawnGate(['-e','process.on("SIGTERM",()=>{}); console.log("ready"); setTimeout(()=>{},3500)'],'pipe',1500);
- assert.equal(result.error?.code,'ETIMEDOUT');
- assert.equal(result.status,null);
- if(process.platform!=='win32'){
-  assert.equal(result.signal,'SIGKILL');
-  assert.match(String(result.stdout),/ready/);
- }
+test('timed out gate is forcibly terminated, reports failure and permits retry',()=>{
+ // Self-exit bounds the negative control even if the kill signal regresses.
+ const child="process.on('SIGTERM',()=>{}); console.log('READY'); setTimeout(()=>process.exit(0),3000);";
+ let report,calls=0;
+ const errors=[];
+ const status=runAcceptance({
+  runStage:()=>{
+   calls++;
+   const result=spawnGate(['-e',child],'pipe',1000);
+   assert.equal(result.error?.code,'ETIMEDOUT');
+   if(process.platform!=='win32'){
+    assert.equal(result.signal,'SIGKILL');
+    assert.match(String(result.stdout),/READY/);
+   }
+   assert.equal(result.status,null);
+   return result;
+  },log:()=>{},error:x=>errors.push(x),report:x=>{report=x}
+ });
+ assert.equal(status,1);
+ assert.equal(calls,1);
+ assert.equal(report.exitCode,1);
+ assert.equal(report.stages[0].failureKind,'timeout');
+ assert.deepEqual(report.stages.map(s=>s.status),['fail',...Array(6).fill('not_run')]);
+ assert.match(errors[0],/^FAILED: architecture/);
+ let retry;
+ assert.equal(runAcceptance({runStage:()=>spawnGate(['-e','process.exit(0)'],'pipe',1000),log:()=>{},report:x=>{retry=x}}),0);
+ assert.deepEqual(retry.stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.equal(report.stages[0].status,'fail');
 });
 
 test('storage timeout still fails closed and leaves remaining gates not run',()=>{
