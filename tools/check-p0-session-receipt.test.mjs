@@ -432,3 +432,27 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('each conflicting reference is reported without replacing its original observation',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL']){
+  const [r,row]=receiptWithRow(name);
+  row.status=status;
+  const item=row.evidence[0];
+  for(const [first,second] of [[r.start,r.end],[r.end,r.start]]){
+   row.evidence=[
+    {...item,ref:'reference-A',observedAt:first},
+    {...item,ref:'reference-B',observedAt:first},
+    {...item,ref:'reference-A',observedAt:second},
+    {...item,ref:'reference-B',observedAt:second},
+    {...item,ref:'reference-A',observedAt:first},
+    {...item,ref:'reference-B',observedAt:first}
+   ];
+   const message=name+': conflicting observation time for evidence ref';
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[message,message]});
+   row.evidence[2].observedAt=first;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[message]});
+   row.evidence[3].observedAt=first;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
