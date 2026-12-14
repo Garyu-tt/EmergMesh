@@ -130,12 +130,14 @@ function recommendPlacementImpl(work,candidates,policy){
   if(!current||!Object.hasOwn(current,"value")||typeof current.value!=="string"||!current.value)return {ok:false,reason:"invalid_session"};
   currentId=current.value;
  }
+ if(evidenceLength(candidates)!==length)throw new EvidenceInspectionError("array length changed");
  if(currentId!==undefined&&eligible.some(n=>n.id===currentId))return {ok:true,node:currentId,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=evidenceDescriptor(candidate.n,"marginalCents");
   if(cost&&Object.hasOwn(cost,"value")&&money(cost.value))known.push({...candidate,cost:cost.value});
  }
+ if(evidenceLength(candidates)!==length)throw new EvidenceInspectionError("array length changed");
  known.sort((a,b)=>a.cost-b.cost||a.latency-b.latency||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
@@ -792,6 +794,31 @@ function runEconomyTests(){
   check("changing tenant length refuses",!recommendPlacement(w,[{...n,tenants:changing(["t1"])}],p).ok);
   check("transparent array proxy preserves ledger",ledger(new Proxy(e,{}),"USD").knownCents===12000);
   check("transparent array proxy preserves placement",recommendPlacement(w,new Proxy([n,b],{}),p).ok);
+ }
+
+ // A candidate's reflection hooks can modify the inventory after identity capture.
+ {
+  for(const field of ["latencyMs","ready","free","marginalCents"]){
+   for(const direction of ["grow","shrink"]){
+    const inventory=[];
+    const candidate=new Proxy(n,{getOwnPropertyDescriptor(target,key){
+     if(key===field){
+      if(direction==="grow")inventory.push({...b,id:n.id});
+      else inventory.pop();
+     }
+     return Reflect.getOwnPropertyDescriptor(target,key);
+    }});
+    inventory.push(candidate,b);
+    check("late inventory mutation refuses placement",!recommendPlacement(w,inventory,p).ok);
+   }
+  }
+  const inventory=[n,b];
+  const session=new Proxy({...w,running:true,current:n.id},{getOwnPropertyDescriptor(target,key){
+   if(key==="current")inventory.pop();
+   return Reflect.getOwnPropertyDescriptor(target,key);
+  }});
+  check("late inventory mutation refuses healthy-session preservation",!recommendPlacement(session,inventory,p).ok);
+  check("stable inventory still recommends",recommendPlacement(w,[n,b],p).ok);
  }
  return tests;
 }
