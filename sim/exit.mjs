@@ -382,6 +382,26 @@ function runExitTests(){
    }
   }
  }
+ // IDs are opaque strings; sorting uses the default UTF-16 code-unit order.
+ // Canonically equivalent spellings, whitespace, NUL and case are distinct.
+ const roots=[" A","A","a","a\u0000","e\u0301","\u00e9","\u{10000}","\ue000"];
+ const leaves=roots.map((_,i)=>"0child"+i);
+ const opaqueGraph=[...roots.map(id=>({id,requires:[]})),
+  ...leaves.map((id,i)=>({id,requires:[roots[i],roots[i]]})),
+  {id:"!final",requires:leaves.slice().reverse()}];
+ for(const row of opaqueGraph){Object.freeze(row.requires);Object.freeze(row)}
+ const opaqueExpected={ok:true,order:[...roots,...leaves,"!final"]};
+ for(let offset=0;offset<opaqueGraph.length;offset++){
+  const rotated=opaqueGraph.slice(offset).concat(opaqueGraph.slice(0,offset));
+  for(const input of [rotated,rotated.slice().reverse()])
+   check("opaque recovery IDs ordered "+offset,JSON.stringify(recoveryOrder(Object.freeze(input)))===JSON.stringify(opaqueExpected));
+ }
+ for(const id of roots){
+  const missing=Object.freeze(opaqueGraph.filter(row=>row.id!==id));
+  check("opaque missing dependency "+JSON.stringify(id),JSON.stringify(recoveryOrder(missing))===JSON.stringify({ok:false,reason:"missing_dependency"}));
+  const duplicate=Object.freeze([...opaqueGraph,{id,requires:[]}]);
+  check("opaque duplicate identity "+JSON.stringify(id),JSON.stringify(recoveryOrder(duplicate))===JSON.stringify({ok:false,reason:"duplicate"}));
+ }
  return tests;
 }
 
