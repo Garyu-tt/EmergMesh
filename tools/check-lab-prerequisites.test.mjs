@@ -168,3 +168,32 @@ test('preflight fails closed when only tar fails after Git capability succeeds',
   assert.equal(checks.sqlite.ok,true);
  }
 });
+
+test('preflight retains independent capability evidence when the Node pin fails',{skip:process.platform!=='linux'},t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-pin-probe-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('git',`const assert=require('node:assert/strict');
+ const args=process.argv.slice(2);
+ if(args[0]==='--version'){assert.deepEqual(args,['--version']);console.log('synthetic git version')}
+ else if(args[0]==='init'){assert.deepEqual(args,['init','--bare','--object-format=sha256','--template=','.'])}
+ else {assert.deepEqual(args,['rev-parse','--show-object-format']);console.log('sha256')}`);
+ const actual=process.versions.node;
+ const env={...process.env,PATH:bin};
+ for(const [pin,node] of [
+  [undefined,{ok:false,actual,reason:'pin-unreadable'}],
+  ['invalid',{ok:false,actual,reason:'pin-invalid'}],
+  ['0.0.0',{ok:false,actual,required:'0.0.0'}],
+  [actual,{ok:true,actual,required:actual}]
+ ]){
+  const run=fixture(t,pin);
+  for(const tarOK of [true,false]){
+   put('tar',`require('node:assert/strict').deepEqual(process.argv.slice(2),['--version']);console.log('synthetic tar version');process.exitCode=${tarOK?0:7}`);
+   const checks=report(run([],env),node.ok&&tarOK?0:1);
+   assert.deepEqual(checks.node,node);
+   assert.deepEqual(checks.git,{ok:true,version:'synthetic git version'});
+   assert.deepEqual(checks.tar,tarOK?{ok:true,version:'synthetic tar version'}:{ok:false,reason:'exit-7'});
+   assert.equal(checks.sqlite.ok,true);
+  }
+ }
+});
