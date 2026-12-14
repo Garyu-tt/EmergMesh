@@ -173,3 +173,19 @@ syncBuiltinESMExports();
  assert.equal(readFileSync(file+'.previous','utf8'),valid);
  assert.equal(existsSync(file+'.replacement'),false);
 });
+
+test('passed stages cannot contain contradictory failure metadata',()=>{
+ for(let index=0;index<7;index++){
+  for(const value of ['timeout','launch','signal','exit',null,undefined]){
+   const r=record();r.stages[index].failureKind=value;
+   assert.throws(()=>checkReport(r,pin),/passed stage contains failure metadata/);
+  }
+  const r=record();let reads=0;
+  Object.defineProperty(r.stages[index],'failureKind',{get(){reads++;throw Error('unexpected getter')}});
+  assert.throws(()=>checkReport(r,pin),/passed stage contains failure metadata/);
+  assert.equal(reads,0);
+  const control=record();
+  control.stages[index].diagnostics={failureKind:'historical'};
+  assert.equal(checkReport(control,pin).passedStages,7);
+ }
+});
