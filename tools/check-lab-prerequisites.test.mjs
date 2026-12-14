@@ -382,3 +382,34 @@ test('Git preflight retains caller-relative PATH lookup after changing cwd',{ski
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('dual-format Git probe ignores ancestor discovery and fallback home config',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-dual-discovery-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const caller=join(root,'caller'),scratch=join(caller,'scratch'),home=join(root,'home'),bin=join(root,'bin'),setup=join(root,'setup'),tools=join(root,'tools');
+ for(const dir of [caller,scratch,home,bin,setup,tools])mkdirSync(dir);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
+ const found=spawnSync('sh',['-c','command -v git'],{encoding:'utf8'});
+ assert.equal(found.status,0);const git=found.stdout.trim();assert.ok(git.startsWith('/'));
+ const init=spawnSync(git,['init','--quiet','--template=',caller],{cwd:setup,env:{...clean,HOME:setup,XDG_CONFIG_HOME:setup,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(setup,'no-config')},encoding:'utf8'});
+ assert.equal(init.status,0,init.stderr);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ const local=join(caller,'.git','config'),global=join(home,'.gitconfig');
+ const original=readFileSync(local,'utf8'),bad='[unterminated\n';
+ // Model a Git build that ignores the explicit global config override and
+ // reads configuration during version discovery; all actual commands use Git.
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\nconst {spawnSync}=require('node:child_process');\nconst env={...process.env};delete env.GIT_CONFIG_GLOBAL;\nconst run=args=>spawnSync(${JSON.stringify(git)},args,{env,stdio:'inherit'});\nif(process.argv[2]==='--version'){const result=spawnSync(${JSON.stringify(git)},['config','--list'],{env,stdio:'ignore'});if(result.status!==0)process.exit(result.status??1);}\nconst result=run(process.argv.slice(2));process.exitCode=result.status??1;\n`,{mode:0o700});
+ for(const [ancestor,homeConfig] of [[original,''],[bad,''],[original,bad],[bad,bad]]){
+  writeFileSync(local,ancestor);writeFileSync(global,homeConfig);
+  const result=spawnSync(process.execPath,[script],{cwd:caller,env:{...clean,PATH:bin+':'+process.env.PATH,TMPDIR:scratch,HOME:home,XDG_CONFIG_HOME:home},encoding:'utf8',timeout:30_000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  const checks=JSON.parse(result.stdout).checks;
+  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+  assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);
+  assert.equal(readFileSync(local,'utf8'),ancestor);assert.equal(readFileSync(global,'utf8'),homeConfig);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
