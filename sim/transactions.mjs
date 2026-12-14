@@ -1,8 +1,11 @@
+import {isProxy} from "node:util/types";
+
 function createStore(initial){return {revision:0, state:JSON.parse(canonical(initial)), operations:[],outbox:[]}}
 
 function copy(value){return JSON.parse(JSON.stringify(value))}
 
 function canonical(v){
+ if(isProxy(v))throw Error("non_json_value");
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
  if(Array.isArray(v)){
@@ -40,7 +43,7 @@ function prepare(store,req,apply){
  // Snapshot the required own data fields once, without evaluating accessors.
  let fields;
  try{
-  if(!req||typeof req!=="object")return {ok:false,reason:"invalid"};
+  if(!req||typeof req!=="object"||isProxy(req))return {ok:false,reason:"invalid"};
   fields=Object.create(null);
   for(const key of ["id","tenant","actor","kind","expectedRevision","args"]){
    const entry=Object.getOwnPropertyDescriptor(req,key);
@@ -56,7 +59,7 @@ function prepare(store,req,apply){
  if(expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const baseRevision=store.revision;
  const state=copy(store.state);let output,detachedState;
- try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};const status=Object.getOwnPropertyDescriptor(output,"ok");if(!status||!Object.hasOwn(status,"value")||status.value!==true)return {ok:false,reason:"rejected"};output=JSON.parse(canonical(output));detachedState=JSON.parse(canonical(state))}catch{return {ok:false,reason:"transition_failed"}}
+ try{output=apply(state,args);if(!output)return {ok:false,reason:"rejected"};if(isProxy(output))throw Error("non_json_value");const status=Object.getOwnPropertyDescriptor(output,"ok");if(!status||!Object.hasOwn(status,"value")||status.value!==true)return {ok:false,reason:"rejected"};output=JSON.parse(canonical(output));detachedState=JSON.parse(canonical(state))}catch{return {ok:false,reason:"transition_failed"}}
  return freezePlan({ok:true,baseRevision,id,fingerprint,tenant,kind,state:detachedState,result:output})
 }
 
@@ -84,7 +87,7 @@ function consume(inbox,event){
  // Bind receipt identity to the validated own data fields, never to getters.
  let fields;
  try{
-  if(!event||typeof event!=="object"||Array.isArray(event))return false;
+  if(!event||typeof event!=="object"||isProxy(event)||Array.isArray(event))return false;
   fields=Object.create(null);
   for(const key of ["id","tenant","kind","revision"]){
    const entry=Object.getOwnPropertyDescriptor(event,key);
@@ -484,6 +487,46 @@ function runFaultTests(){
  const invalidArray=Object.assign([], {id:"array-receipt",tenant:"t1",kind:"move",revision:1});
  check("array with named receipt fields rejected",!consume(opaque,invalidArray)&&opaque.length===identities.length);
  }
+
+{
+ // Simulator inputs are inert JSON data: proxies must never execute traps,
+ // including on the historical replay path or within transition results.
+ const store=createStore({counter:0}),req=request("proxy-boundary","test",{value:1},0);
+ const receipt={id:"proxy-event",tenant:"t1",kind:"test",revision:1},inbox=[];
+ let traps=0,calls=0;
+ const handler={get(target,key,receiver){traps++;return Reflect.get(target,key,receiver)},
+  ownKeys(target){traps++;return Reflect.ownKeys(target)},
+  getOwnPropertyDescriptor(target,key){traps++;return Reflect.getOwnPropertyDescriptor(target,key)},
+  getPrototypeOf(target){traps++;return Reflect.getPrototypeOf(target)}};
+ const variants=target=>{const revoked=Proxy.revocable(target,handler);revoked.revoke();return [new Proxy(target,handler),revoked.proxy]};
+ const bump=(state,args)=>{calls++;state.counter+=args.value;return {ok:true,count:state.counter}};
+ for(const proxy of variants({counter:0})){
+  let failed=false;try{createStore(proxy)}catch{failed=true}
+  check("proxy initial state refused before traps",failed&&traps===0);
+ }
+ function refuse(){
+  const before=JSON.stringify(store),priorCalls=calls,receipts=JSON.stringify(inbox);
+  for(const proxy of variants(req))check("proxy request refused "+store.revision,prepare(store,proxy,bump).reason==="invalid"&&traps===0);
+  for(const target of [{value:1},[1]])for(const proxy of variants(target)){
+   for(const args of [proxy,{value:1,nested:proxy}])check("proxy argument refused "+store.revision,prepare(store,{...req,args},bump).reason==="invalid_payload"&&traps===0);
+  }
+  for(const proxy of variants(receipt))check("proxy receipt refused "+store.revision,!consume(inbox,proxy)&&traps===0);
+  check("proxy refusals preserve exact state "+store.revision,JSON.stringify(store)===before&&JSON.stringify(inbox)===receipts&&calls===priorCalls);
+ }
+ refuse();
+ for(const proxy of variants({ok:true,count:1})){
+  const before=JSON.stringify(store);
+  check("proxy transition result refused",prepare(store,req,state=>{state.counter++;return proxy}).reason==="transition_failed"&&traps===0&&JSON.stringify(store)===before);
+ }
+ for(const proxy of variants({value:1})){
+  const before=JSON.stringify(store);
+  check("proxy transition state refused",prepare(store,req,state=>{state.nested=proxy;return {ok:true}}).reason==="transition_failed"&&traps===0&&JSON.stringify(store)===before);
+ }
+ check("ordinary request commits after refusal",commit(store,prepare(store,req,bump)).ok&&calls===1&&store.state.counter===1);
+ check("ordinary receipt accepted after refusal",consume(inbox,receipt)&&inbox.length===1);
+ refuse();
+ check("ordinary request and receipt replay without mutation",prepare(store,req,bump).replayed&&calls===1&&consume(inbox,receipt)&&inbox.length===1&&traps===0);
+}
  return tests;
 }
 
