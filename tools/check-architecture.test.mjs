@@ -344,3 +344,21 @@ test('rejects malformed UTF-8 source without confusing a genuine replacement cha
  f.source(path,"\uFEFFimport '../sim/model.mjs';");
  rejected(f.run(),/Forbidden production dependencies/);
 });
+
+test('checks all reserved path segments across quoted and plain template dependencies',t=>{
+ const f=fixture(t);f.dir('core');
+ const tick=String.fromCharCode(96);
+ const forms=[s=>"import '"+s+"';",s=>"require('"+s+"');",s=>'import('+tick+s+tick+');',s=>'require('+tick+s+tick+');'];
+ for(const name of ['sim','lab','fixtures','tests','legacy'])for(const segment of [name,name.toUpperCase()]){
+  for(const form of forms){
+   const forbidden='./nested/'+segment+'/helper.mjs';
+   f.source('core/store.mjs',form(forbidden));
+   const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+   assert.ok(bad.stderr.includes(' -> '+forbidden),bad.stderr);
+   assert.equal(bad.stdout,'');
+   f.source('core/store.mjs',form('./nested/'+segment+'-ordinary/helper.mjs'));
+   const good=f.run();assert.equal(good.status,0,good.stderr);
+   assert.match(good.stdout,/1 production source files checked/);
+  }
+ }
+});
