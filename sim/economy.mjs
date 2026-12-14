@@ -1,13 +1,29 @@
+// Reflection on a revoked or throwing proxy is not usable evidence.
+// Only inspection failures are converted to refusals; implementation errors
+// outside these inspection calls still propagate for debugging.
+class EvidenceInspectionError extends Error {}
+function inspectEvidence(read){
+ try{return read()}catch{throw new EvidenceInspectionError("uninspectable evidence")}
+}
+function evidenceDescriptor(record,key){return inspectEvidence(()=>Object.getOwnPropertyDescriptor(record,key))}
+function evidenceArray(value){return inspectEvidence(()=>Array.isArray(value))}
+function refuseInspection(run,refusal){
+ try{return run()}catch(error){if(error instanceof EvidenceInspectionError)return refusal;throw error}
+}
+function ledger(entries,currency){return refuseInspection(()=>ledgerImpl(entries,currency),{ok:false,reason:"invalid"})}
+function economics(costs,revenue,activeDesks){return refuseInspection(()=>economicsImpl(costs,revenue,activeDesks),{ok:false})}
+function recommendPlacement(work,candidates,policy){return refuseInspection(()=>recommendPlacementImpl(work,candidates,policy),{ok:false,reason:"invalid"})}
+
 function money(v){return Number.isSafeInteger(v)&&v>=0}
 
-function ledger(entries,currency){
- if(!Array.isArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
+function ledgerImpl(entries,currency){
+ if(!evidenceArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
- for(let i=0;i<entries.length;i++){
- const slot=Object.getOwnPropertyDescriptor(entries,String(i));
+ for(let i=0;i<inspectEvidence(()=>entries.length);i++){
+ const slot=evidenceDescriptor(entries,String(i));
  if(!slot||!Object.hasOwn(slot,"value")||!slot.value)return {ok:false,reason:"invalid_or_duplicate"};
  const e=slot.value;
- const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category"),entryCurrency=Object.getOwnPropertyDescriptor(e,"currency"),cost=Object.getOwnPropertyDescriptor(e,"cents");
+ const id=evidenceDescriptor(e,"id"),category=evidenceDescriptor(e,"category"),entryCurrency=evidenceDescriptor(e,"currency"),cost=evidenceDescriptor(e,"cents");
  if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
  const cents=cost.value;
@@ -18,9 +34,9 @@ function ledger(entries,currency){
  return {ok:true,currency,knownCents:total,complete:unknown.length===0,unknown,totals};
 }
 
-function economics(costs,revenue,activeDesks){
+function economicsImpl(costs,revenue,activeDesks){
  if(!costs||typeof costs!=="object"||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
- const fields=["ok","knownCents","complete"].map(k=>Object.getOwnPropertyDescriptor(costs,k));
+ const fields=["ok","knownCents","complete"].map(k=>evidenceDescriptor(costs,k));
  if(fields.some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false};
  const [ok,knownCents,complete]=fields.map(d=>d.value);
  if(ok!==true||!money(knownCents)||typeof complete!=="boolean")return {ok:false};
@@ -29,13 +45,13 @@ function economics(costs,revenue,activeDesks){
 
 // Tenant membership is dense own string evidence, not a sparse or inherited list.
 function tenantAllowed(candidate,tenant){
- const evidence=Object.getOwnPropertyDescriptor(candidate,"tenants");
+ const evidence=evidenceDescriptor(candidate,"tenants");
  if(!evidence||!Object.hasOwn(evidence,"value"))return false;
  const tenants=evidence.value;
- if(!Array.isArray(tenants))return false;
+ if(!evidenceArray(tenants))return false;
  let matched=false;
- for(let i=0;i<tenants.length;i++){
-  const slot=Object.getOwnPropertyDescriptor(tenants,i);
+ for(let i=0;i<inspectEvidence(()=>tenants.length);i++){
+  const slot=evidenceDescriptor(tenants,i);
   if(!slot||!Object.hasOwn(slot,"value"))return false;
   const value=slot.value;
   if(typeof value!=="string"||!value)return false;
@@ -46,23 +62,23 @@ function tenantAllowed(candidate,tenant){
 
 // Read each resource dimension once from own data, without invoking accessors.
 function resourceEvidence(record,field,keys){
- const d=Object.getOwnPropertyDescriptor(record,field);
+ const d=evidenceDescriptor(record,field);
  if(!d||!Object.hasOwn(d,"value")||!d.value||typeof d.value!=="object")return null;
  const values=[];
  for(const k of keys){
-  const v=Object.getOwnPropertyDescriptor(d.value,k);
+  const v=evidenceDescriptor(d.value,k);
   if(!v||!Object.hasOwn(v,"value")||!Number.isFinite(v.value)||v.value<0)return null;
   values.push(v.value);
  }
  return values;
 }
 
-function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
- const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
+function recommendPlacementImpl(work,candidates,policy){
+ if(!work||!evidenceArray(candidates)||!policy)return {ok:false,reason:"invalid"};
+ const latencyLimit=evidenceDescriptor(policy,"maxLatencyMs");
  if(!latencyLimit||!Object.hasOwn(latencyLimit,"value")||!Number.isFinite(latencyLimit.value)||latencyLimit.value<0)return {ok:false,reason:"invalid"};
  const maxLatencyMs=latencyLimit.value;
- const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
+ const tenantEvidence=evidenceDescriptor(work,"tenant");
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
  const keys=["ram","cpu","disk","gpu"];
@@ -70,12 +86,12 @@ function recommendPlacement(work,candidates,policy){
  if(!minimum)return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
  const ids=new Set(), inventory=[];
- for(let i=0;i<candidates.length;i++){
-  const slot=Object.getOwnPropertyDescriptor(candidates,String(i));
+ for(let i=0;i<inspectEvidence(()=>candidates.length);i++){
+  const slot=evidenceDescriptor(candidates,String(i));
   if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_candidate_identity"};
   const n=slot.value;
   if(!n)return {ok:false,reason:"invalid_candidate_identity"};
-  const identity=Object.getOwnPropertyDescriptor(n,"id");
+  const identity=evidenceDescriptor(n,"id");
   if(!identity||!Object.hasOwn(identity,"value")||typeof identity.value!=="string"||!identity.value||ids.has(identity.value))return {ok:false,reason:"invalid_candidate_identity"};
   const id=identity.value;
   ids.add(id);inventory.push({id,n});
@@ -83,26 +99,26 @@ function recommendPlacement(work,candidates,policy){
  const eligible=[];
  for(const candidate of inventory){
   const {n}=candidate;
-  const latency=Object.getOwnPropertyDescriptor(n,"latencyMs");
+  const latency=evidenceDescriptor(n,"latencyMs");
   if(!latency||!Object.hasOwn(latency,"value")||!Number.isFinite(latency.value)||latency.value<0||latency.value>maxLatencyMs)continue;
-  if(["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].every(key=>{const d=Object.getOwnPropertyDescriptor(n,key);return d&&Object.hasOwn(d,"value")&&d.value===true})&&tenantAllowed(n,tenant) ){
+  if(["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].every(key=>{const d=evidenceDescriptor(n,key);return d&&Object.hasOwn(d,"value")&&d.value===true})&&tenantAllowed(n,tenant) ){
    const free=resourceEvidence(n,"free",keys);
    if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
   }
  }
  // Running-session evidence is optional for a new workload, but never inferred from prototypes.
- const running=Object.getOwnPropertyDescriptor(work,"running");
- if((!running&&"running" in Object(work))||(running&&(!Object.hasOwn(running,"value")||typeof running.value!=="boolean")))return {ok:false,reason:"invalid_session"};
+ const running=evidenceDescriptor(work,"running");
+ if((!running&&inspectEvidence(()=>"running" in Object(work)))||(running&&(!Object.hasOwn(running,"value")||typeof running.value!=="boolean")))return {ok:false,reason:"invalid_session"};
  let currentId;
  if(running?.value===true){
-  const current=Object.getOwnPropertyDescriptor(work,"current");
+  const current=evidenceDescriptor(work,"current");
   if(!current||!Object.hasOwn(current,"value")||typeof current.value!=="string"||!current.value)return {ok:false,reason:"invalid_session"};
   currentId=current.value;
  }
  if(currentId!==undefined&&eligible.some(n=>n.id===currentId))return {ok:true,node:currentId,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
-  const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
+  const cost=evidenceDescriptor(candidate.n,"marginalCents");
   if(cost&&Object.hasOwn(cost,"value")&&money(cost.value))known.push({...candidate,cost:cost.value});
  }
  known.sort((a,b)=>a.cost-b.cost||a.latency-b.latency||(a.id<b.id?-1:a.id>b.id?1:0));
@@ -715,6 +731,34 @@ function runEconomyTests(){
      check("tenant and latency independently gate priced and running candidates",JSON.stringify(recommendPlacement(work,order,p))===JSON.stringify(expected));
    }
   }
+ }
+
+ // Failed reflection must refuse the entire decision rather than escape or
+ // authorize fallback based on an incomplete inventory.
+ {
+  const revoked=value=>{const p=Proxy.revocable(value,{});p.revoke();return p.proxy};
+  const badDescriptor=value=>new Proxy(value,{getOwnPropertyDescriptor(){throw Error("descriptor trap")}});
+  const badLength=value=>new Proxy(value,{get(target,key,receiver){if(key==="length")throw Error("length trap");return Reflect.get(target,key,receiver)}});
+  for(const entries of [revoked([]),badLength([...e]),[revoked(e[0])],[badDescriptor(e[0])],badDescriptor([...e])]){
+   check("uninspectable ledger refuses without partial totals",JSON.stringify(ledger(entries,"USD"))===JSON.stringify({ok:false,reason:"invalid"}));
+  }
+  for(const summary of [revoked(l),badDescriptor(l)]){
+   check("uninspectable summary refuses derived amounts",JSON.stringify(economics(summary,1,1))===JSON.stringify({ok:false}));
+  }
+  const requestWithoutRunning={...w};delete requestWithoutRunning.running;
+  const badSession=new Proxy(requestWithoutRunning,{has(){throw Error("has trap")}});
+  for(const [work,nodes,policy] of [
+   [revoked(w),[n,b],p],[badDescriptor(w),[n,b],p],[badSession,[n,b],p],
+   [w,revoked([]),p],[w,badLength([n,b]),p],[w,badDescriptor([n,b]),p],
+   [w,[n,revoked(b)],p],[w,[n,badDescriptor(b)],p],
+   [w,[n,{...b,tenants:revoked(["t1"])}],p],[w,[n,{...b,tenants:badLength(["t1"])}],p],
+   [w,[n,{...b,free:badDescriptor(b.free)}],p],[{...w,minimum:badDescriptor(w.minimum)},[n,b],p],
+   [w,[n,b],revoked(p)],[w,[n,b],badDescriptor(p)]
+  ]){
+   check("uninspectable placement refuses without authority",JSON.stringify(recommendPlacement(work,nodes,policy))===JSON.stringify({ok:false,reason:"invalid"}));
+  }
+  check("valid ledger recovers after reflection refusal",ledger(e,"USD").knownCents===12000);
+  check("valid placement recovers after reflection refusal",recommendPlacement(w,[n,b],p).ok);
  }
  return tests;
 }
