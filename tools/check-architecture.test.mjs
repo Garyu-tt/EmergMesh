@@ -295,3 +295,18 @@ test('rejects escaped dependency literals without interpreting JavaScript escape
   f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('refuses escaped dependency line continuations including Windows CRLF',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const template of [
+  s=>"import '"+s+"';",s=>'export {x} from "'+s+'";',
+  s=>"import /* comment */ ('"+s+"');",s=>'require("'+s+'");'
+ ]){
+  for(const newline of ['\r\n','\r','\n','\u2028','\u2029']){
+   f.source('core/store.mjs',template('../s\\'+newline+'im/model.mjs'));
+   rejected(f.run(),/escaped dependency literal/);
+  }
+  f.source('core/store.mjs',template('./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
