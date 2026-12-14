@@ -135,6 +135,27 @@ function runEconomyTests(){
  check("empty ledger remains complete",ledger([],"USD").complete===true);
 
  check("mixed currency blocked",!ledger(e,"EUR").ok);
+
+ // Currency is an exact three-uppercase-ASCII-letter label, not coercible evidence.
+ for(const currency of ["usd","Usd","US","USDD"," USD","USD ","USD\n","USD\r","USD\u0000","ＵＳＤ","UЅD","US1",null,undefined,0,true,["USD"],new String("USD"),Symbol("USD")]){
+  const entry={...e[0],currency};
+  check("malformed currency refused even for empty ledger",ledger([],currency).reason==="invalid");
+  check("matching malformed currency cannot validate a ledger",ledger([entry],currency).reason==="invalid");
+  check("malformed entry currency cannot join valid ledger",ledger([entry],"USD").reason==="invalid_or_duplicate");
+ }
+ for(const currency of ["USD","EUR","JPY","AAA","ZZZ"]){
+  const entry={...e[0],currency};
+  const result=ledger([entry],currency);
+  check("exact uppercase ASCII currency accepted",result.ok&&result.currency===currency&&result.knownCents===entry.cents);
+  const wrong=currency==="USD"?"EUR":"USD";
+  check("distinct valid currency cannot be mixed",ledger([entry],wrong).reason==="invalid_or_duplicate");
+ }
+ let currencyCoercions=0;
+ const coercibleCurrency={toString(){currencyCoercions++;return "USD";},valueOf(){currencyCoercions++;return "USD";}};
+ check("coercible ledger currency refused",ledger([],coercibleCurrency).reason==="invalid");
+ check("coercible entry currency refused",ledger([{...e[0],currency:coercibleCurrency}],"USD").reason==="invalid_or_duplicate");
+ check("currency conversion hooks never called",currencyCoercions===0);
+
  for(const key of ["id","category"]){
   for(const value of [1,true,{},["compute"],Symbol("value"),""]){
    check("non-string or empty accounting label refused",ledger([{...e[0],[key]:value}],"USD").reason==="invalid_or_duplicate");
@@ -151,6 +172,25 @@ function runEconomyTests(){
  const literalCategory=ledger([{...e[0],category:"__proto__"},{...e[1],category:"__proto__"}],"USD");
  check("literal prototype-like category remains a data key",literalCategory.ok&&literalCategory.totals["__proto__"]===12000&&Object.getPrototypeOf(literalCategory.totals)===null);
  check("unknown cost identity stays a string",ledger([{...e[0],cents:null}],"USD").unknown[0]==="1");
+ // Duplicate invoice IDs are global across categories, including unknown-cost entries.
+ for(const first of [null,0,1,Number.MAX_SAFE_INTEGER]){
+  for(const second of [null,0,1,Number.MAX_SAFE_INTEGER]){
+   for(const category of ["compute","sip","__proto__"]){
+    const a={...e[0],id:"shared",cents:first};
+    const b={...e[0],id:"shared",category,cents:second};
+    const duplicate=ledger([a,b],"USD");
+    check("duplicate invoice refused regardless of cost or category",!duplicate.ok&&duplicate.reason==="invalid_or_duplicate");
+    const distinct=ledger([a,{...b,id:"distinct"}],"USD");
+    const sum=BigInt(first??0)+BigInt(second??0);
+    if(sum>BigInt(Number.MAX_SAFE_INTEGER)){
+     check("distinct invoices still enforce total safety",!distinct.ok&&distinct.reason==="invalid_cost");
+    }else{
+     const unknown=[...(first===null?["shared"]:[]),...(second===null?["distinct"]:[])];
+     check("distinct invoices remain independent",distinct.ok&&distinct.knownCents===Number(sum)&&distinct.complete===(unknown.length===0)&&JSON.stringify(distinct.unknown)===JSON.stringify(unknown));
+    }
+   }
+  }
+ }
  for(const key of ["currency","cents"]){
   const expected=key==="currency"?"invalid_or_duplicate":"invalid_cost";
   const inherited=Object.assign(Object.create({[key]:e[0][key]}),e[0]);delete inherited[key];
@@ -432,6 +472,19 @@ function runEconomyTests(){
    check("invalid readiness cannot admit "+key,recommendPlacement(w,[n,bad],p).node==="a");
    check("invalid readiness cannot preserve "+key,recommendPlacement({...w,running:true,current:"b"},[bad],p).reason==="no_safe_capacity");
    check("readiness getter not called "+key,calls===0);
+  }
+ }
+ // Truthy non-booleans are not readiness evidence, even on a current session.
+ for(const key of ["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"]){
+  for(const value of [false,0,1,"true","false",[],{},new Boolean(true),null,undefined,1n,Symbol("ready")]){
+   const bad={...b,[key]:value};
+   for(const running of [false,true]){
+    const request={...w,running,current:"b"};
+    const alternate=recommendPlacement(request,[bad,n],p);
+    check("nonboolean or false readiness requires authorized fallback "+key,alternate.ok&&alternate.node==="a"&&alternate.requiresExecutionAuthorization===true);
+    const alone=recommendPlacement(request,[bad],p);
+    check("nonboolean or false readiness alone queues "+key,!alone.ok&&alone.reason==="no_safe_capacity");
+   }
   }
  }
  check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
