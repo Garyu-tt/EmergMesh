@@ -150,6 +150,24 @@ function runEconomyTests(){
  check("unknown invoice identity is validated",ledger([{...e[0],id:1,cents:null}],"USD").reason==="invalid_or_duplicate");
  const literalCategory=ledger([{...e[0],category:"__proto__"},{...e[1],category:"__proto__"}],"USD");
  check("literal prototype-like category remains a data key",literalCategory.ok&&literalCategory.totals["__proto__"]===12000&&Object.getPrototypeOf(literalCategory.totals)===null);
+ // Literal categories are data keys, not inherited object properties or normalized labels.
+ const categoryKeys=["__proto__","constructor","prototype","toString","hasOwnProperty","valueOf","A","a","é","e\u0301","0","01"];
+ for(const reverse of [false,true]){
+  const categoryEntries=categoryKeys.flatMap((category,i)=>[
+   {id:"cat-known-"+i,category,currency:"USD",cents:i+1},
+   {id:"cat-zero-"+i,category,currency:"USD",cents:0},
+   {id:"cat-unknown-"+i,category,currency:"USD",cents:null}
+  ]);
+  categoryEntries.push({id:"cat-only-unknown",category:"unknown-only",currency:"USD",cents:null});
+  if(reverse)categoryEntries.reverse();
+  const result=ledger(categoryEntries,"USD");
+  check("literal category totals remain isolated",result.ok&&!result.complete&&result.knownCents===78&&Object.getPrototypeOf(result.totals)===null&&Object.keys(result.totals).length===categoryKeys.length);
+  for(const [i,key] of categoryKeys.entries()){
+   check("literal category retains exact total",Object.hasOwn(result.totals,key)&&result.totals[key]===i+1);
+  }
+  check("unknown-only category does not become zero",!Object.hasOwn(result.totals,"unknown-only"));
+  check("every unknown invoice retains input order",JSON.stringify(result.unknown)===JSON.stringify(categoryEntries.filter(x=>x.cents===null).map(x=>x.id)));
+ }
  check("unknown cost identity stays a string",ledger([{...e[0],cents:null}],"USD").unknown[0]==="1");
  for(const key of ["currency","cents"]){
   const expected=key==="currency"?"invalid_or_duplicate":"invalid_cost";
