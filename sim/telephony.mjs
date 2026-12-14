@@ -172,4 +172,4 @@ function runSipTests(){
  return tests
 }
 
-export {createSip,addAccount,observationData,observe,health,reconcile,revoke,runSipTests};
+export {createSip,accountData,addAccount,observationData,observe,health,reconcile,revoke,runSipTests};
