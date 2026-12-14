@@ -512,7 +512,8 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(observed.pending,[{...event}]);
   const reopened=use(t,path);
   assert.deepEqual(reopened.snapshot(),snapshot);
-  assert.equal(reopened.execute(actor,req()).replayed,true);
+  const commandReplay=reopened.execute(actor,req());
+  assert.deepEqual(commandReplay,{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1});
   assert.deepEqual(reopened.snapshot(),snapshot);
   assert.deepEqual(reopened.pending(),[event]);
   assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
@@ -544,6 +545,17 @@ if(process.argv[2]==='race-child'){
   };
   checkImage(null,0);
   assert.deepEqual(durableRows(image),beforeRows);
+  const checkCommandReplay=expectedRows=>{
+   assert.deepEqual(restored.execute(actor,req()),commandReplay);
+   assert.deepEqual(durableRows(image),expectedRows);
+   const conflicting=req();conflicting.args.target='n3';
+   assert.deepEqual(restored.execute(actor,conflicting),{ok:false,reason:'id_conflict'});
+   assert.deepEqual(durableRows(image),expectedRows);
+   assert.deepEqual(restored.execute(actor,req('new-command')),{ok:false,reason:'revision_conflict'});
+   assert.deepEqual(durableRows(image),expectedRows);
+   assert.deepEqual(restored.snapshot(),snapshot);
+  };
+  checkCommandReplay(beforeRows);
   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
   assert.deepEqual(durableRows(image),beforeRows);
   assert.deepEqual(restored.finishDelivery(event,'other-worker',receipt),{ok:false,reason:'rejected'});
@@ -559,6 +571,7 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
   checkImage(receipt,1);
+  checkCommandReplay(completedRows);
   assert.deepEqual(durableRows(db),completedRows);
   assert.equal(image.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
