@@ -432,3 +432,40 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('conflicting observations never replace the first timestamp for the same reference',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const [r,row]=receiptWithRow(name);
+  row.status=status;
+  const first=reverse?r.end:r.start,other=reverse?r.start:r.end;
+  const item={...row.evidence[0],observedAt:first};
+  row.evidence=[item,{...item,observedAt:other},{...item,observedAt:other},{...item}];
+  const diagnostic=name+': conflicting observation time for evidence ref';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic,diagnostic]});
+  row.evidence[1].observedAt=first;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[diagnostic]});
+  row.evidence[2].observedAt=first;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
+
+test('malformed evidence shapes cannot seed or conflict with valid observation references',()=>{
+ for(const malformedName of rowNames)for(const validName of rowNames){
+  if(malformedName===validName)continue;
+  for(const malformed of ['extra field','missing binding','invalid ref'])for(const status of ['PASS','FAIL']){
+   const [r]=receiptWithRow('SIP');
+   const row=name=>name==='SIP'?r.sip:r.rows[name];
+   const bad=row(malformedName),valid=row(validName);
+   const item={...valid.evidence[0],ref:'shared-malformed-evidence'};
+   bad.evidence=[{...item,observedAt:r.end}];
+   valid.status=status;
+   valid.evidence=[{...item,observedAt:r.start}];
+   if(malformed==='extra field')bad.evidence[0].unexpected=true;
+   else if(malformed==='missing binding')delete bad.evidence[0].session;
+   else bad.evidence[0].ref='invalid ref';
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[malformedName+': invalid evidence fields']});
+   bad.evidence=[{...item,observedAt:r.start}];
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  }
+ }
+});
