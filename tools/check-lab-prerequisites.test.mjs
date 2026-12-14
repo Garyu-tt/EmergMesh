@@ -145,3 +145,25 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('real Git capability probe ignores caller repository and malformed injected config on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-git-isolation-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),caller=join(root,'caller.git');
+ mkdirSync(scratch);
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const run=fixture(t,process.versions.node);
+ const cases=[
+  {GIT_DIR:caller},
+  {GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid-key',GIT_CONFIG_VALUE_0:'bad'},
+  {GIT_DEFAULT_HASH:'invalid-hash'},
+  {GIT_DIR:caller,GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid-key',GIT_CONFIG_VALUE_0:'bad',GIT_DEFAULT_HASH:'invalid-hash'}
+ ];
+ for(const injected of cases){
+  const checks=report(run([],{...env,...injected,TMPDIR:scratch}),0);
+  assert.match(checks.git.version,/^git version /);
+  assert.equal(checks.git.ok,true);
+  assert.equal(existsSync(caller),false);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
