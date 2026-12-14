@@ -344,3 +344,18 @@ test('rejects malformed UTF-8 source without confusing a genuine replacement cha
  f.source(path,"\uFEFFimport '../sim/model.mjs';");
  rejected(f.run(),/Forbidden production dependencies/);
 });
+
+
+test('scans raw Unicode line and paragraph separators inside quoted dependency literals',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ for(const separator of [String.fromCodePoint(0x2028),String.fromCodePoint(0x2029)]){
+  const name='helper'+separator+'.mjs';
+  f.source('core/'+name);f.source('sim/'+name);
+  for(const quote of ["'",'"'])for(const form of [s=>'import '+s,s=>'import('+s+')',s=>'require('+s+')',s=>'export * from '+s]){
+   f.source('core/store.mjs',form(quote+'../sim/'+name+quote)+';');
+   rejected(f.run(),/Forbidden production dependencies/);
+   f.source('core/store.mjs',form(quote+'./'+name+quote)+';');
+   const result=f.run();assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
