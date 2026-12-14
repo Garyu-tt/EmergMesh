@@ -432,3 +432,33 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('Gregorian century rollovers and canonical UTC dates bind every required gate',()=>{
+ const windows=[
+  ['1899-12-31T23:59:59.999Z','1900-01-01T00:00:00.001Z','1900-01-01T00:00:00.000Z'],
+  ['1900-02-28T23:59:59.999Z','1900-03-01T00:00:00.001Z','1900-03-01T00:00:00.000Z'],
+  ['2000-02-28T23:59:59.999Z','2000-03-01T00:00:00.001Z','2000-02-29T12:00:00.000Z'],
+  ['2100-02-28T23:59:59.999Z','2100-03-01T00:00:00.001Z','2100-03-01T00:00:00.000Z'],
+  ['2099-12-31T23:59:59.999Z','2100-01-01T00:00:00.001Z','2100-01-01T00:00:00.000Z']
+ ];
+ for(const [start,end,inside] of windows)for(const name of rowNames){
+  const [r]=receiptWithRow('SIP');
+  r.start=start;r.end=end;
+  for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=start;
+  const row=name==='SIP'?r.sip:r.rows[name];
+  for(const observedAt of [start,inside,end]){
+   row.evidence[0].observedAt=observedAt;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name+' '+observedAt);
+  }
+ }
+ for(const invalid of ['1900-02-29T00:00:00.000Z','2100-02-29T00:00:00.000Z']){
+  for(const name of rowNames){
+   const [r]=receiptWithRow('SIP');
+   r.start='1800-01-01T00:00:00.000Z';r.end='2200-01-01T00:00:00.000Z';
+   for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=r.start;
+   const row=name==='SIP'?r.sip:r.rows[name];
+   row.evidence[0].observedAt=invalid;
+   assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']},name+' '+invalid);
+  }
+ }
+});
