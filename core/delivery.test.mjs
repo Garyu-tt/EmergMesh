@@ -88,3 +88,49 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+// FAIL preserves prior statement effects; the transaction must undo them too.
+for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','delivered']]){
+ test(`delivery rolls back trigger side effects on ${table} FAIL`,t=>{
+  const db=fixture(t),consumer='worker';
+  const second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+  const before=snapshot();
+  db.exec(`CREATE TEMP TRIGGER fail_delivery BEFORE UPDATE OF ${column} ON ${table} WHEN OLD.id='first' BEGIN
+   UPDATE delivery_receipts SET consumer='unexpected' WHERE id='second';
+   SELECT RAISE(FAIL,'injected delivery failure'); END`);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/injected delivery failure/);
+  assert.deepEqual(snapshot(),before);
+  db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  db.exec('DROP TRIGGER fail_delivery');
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const completed=snapshot();
+  assert.deepEqual(completed[0][1],before[0][1]);
+  assert.deepEqual(completed[1][1],before[1][1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(),completed);
+ });
+}
+
+test('receipt replay verifies attempted digest before revealing match or conflict',t=>{
+ const db=fixture(t),consumer='worker',other='b'.repeat(64);
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+ const before=snapshot();
+ for(const attempted of [digest,other])for(const verified of [false,true]){
+  let calls=0;
+  const result=finishDelivery(db,e=>{
+   calls++;
+   assert.deepEqual(e,{...event,consumer,digest:attempted});
+   assert.equal(Object.isFrozen(e),true);
+   return verified;
+  },event,consumer,attempted);
+  assert.deepEqual(result,!verified?{ok:false,reason:'unverified'}:attempted===digest?{ok:true,replayed:true}:{ok:false,reason:'receipt_conflict'});
+  assert.equal(calls,1);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+ }
+});
