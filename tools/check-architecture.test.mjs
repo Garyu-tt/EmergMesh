@@ -429,17 +429,25 @@ test('checks bare dot CommonJS directory entry points',t=>{
  const f=fixture(t);f.dir('core');f.dir('sim');
  f.source('core/helper.cjs','module.exports=42;');
  f.source('sim/hidden.cjs','module.exports=42;');
- for(const allowed of [true,false])for(const spec of ['.','..']){
-  const pkg=spec==='.'?'core/package.json':'package.json';
-  const main=spec==='.'?(allowed?'helper.cjs':'../sim/hidden.cjs'):(allowed?'core/helper.cjs':'sim/hidden.cjs');
-  f.source(pkg,JSON.stringify({main}));
-  for(const expr of ['require("'+spec+'")','require.resolve("'+spec+'")','require(`'+spec+'`)']){
-   f.source('core/entry.cjs',expr+';');
-   const actual=spawnSync(process.execPath,[join(f.root,'core','entry.cjs')],{encoding:'utf8',timeout:10000});
-   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
-   const result=f.run();
-   if(allowed)assert.equal(result.status,0,result.stderr);
-   else rejected(result,/Forbidden production dependencies/);
+ const cases=[];
+ for(const spec of ['.','..'])for(const expr of ['require("'+spec+'")','require.resolve("'+spec+'")','require(`'+spec+'`)']){
+  const name='entry-'+cases.length+'.cjs';
+  f.source('core/'+name,expr+';');
+  cases.push({name,spec});
+ }
+ // One real loader process per phase, retaining all six independent source files.
+ f.source('tools/driver.cjs',cases.map(({name})=>'require("../core/'+name+'");').join('\n'));
+ for(const allowed of [true,false]){
+  f.source('core/package.json',JSON.stringify({main:allowed?'helper.cjs':'../sim/hidden.cjs'}));
+  f.source('package.json',JSON.stringify({main:allowed?'core/helper.cjs':'sim/hidden.cjs'}));
+  const actual=spawnSync(process.execPath,[join(f.root,'tools','driver.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else {
+   rejected(result,/Forbidden production dependencies/);
+   const diagnostics=result.stderr.split(/\r?\n/).filter(line=>/^core[\\/]entry-\d+\.cjs -> /.test(line));
+   assert.deepEqual(diagnostics.sort(),cases.map(({name,spec})=>join('core',name)+' -> '+spec).sort());
   }
  }
 });
