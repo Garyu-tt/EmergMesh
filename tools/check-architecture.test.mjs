@@ -240,3 +240,26 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('preserves decoded and literal path checks across every line comment terminator',t=>{
+ const f=fixture(t);f.dir('core/hash#dir/sim');f.dir('core/hash#dir/ordinary');
+ f.source('core/hash#dir/sim/helper.cjs');f.source('core/hash#dir/ordinary/helper.cjs');
+ f.source('core/helper.mjs');f.source('core/helper.test.mjs');
+ const absolute=name=>join(f.root,name).replaceAll('\\','/');
+ for(const eol of ['\n','\r','\r\n','\u2028','\u2029']){
+  const gap=`/***/ // boundary${eol} /* next */ `;
+  const cases=[
+   [spec=>`import${gap}(${gap}'${spec}');`,'./helper%2etest.mjs#v','./%68elper.mjs#v'],
+   [spec=>`export * from${gap}'${spec}';`,pathToFileURL(join(f.root,'core','helper.test.mjs')).href+'?v=1',pathToFileURL(join(f.root,'core','helper.mjs')).href+'?v=1'],
+   [spec=>`require${gap}(${gap}'${spec}');`,absolute('core/hash#dir/sim/helper.cjs'),absolute('core/hash#dir/ordinary/helper.cjs')],
+  ];
+  for(const [form,denied,allowed] of cases){
+   f.source('core/store.mjs',form(denied));
+   const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+   assert.ok(bad.stderr.includes(' -> '+denied),bad.stderr);
+   assert.doesNotMatch(bad.stdout,/Architecture tripwire:/);
+   f.source('core/store.mjs',form(allowed));
+   const good=f.run();assert.equal(good.status,0,good.stderr);assert.match(good.stdout,/4 production source files checked/);
+  }
+ }
+});
