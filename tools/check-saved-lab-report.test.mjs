@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -115,5 +115,38 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   }
   assert.deepEqual(readFileSync(file),Buffer.from(source));
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
+
+test('CLI uses the verifier-local Node pin and refuses missing or malformed pins',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-pin-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const trusted=join(dir,'trusted'),tools=join(trusted,'tools'),caller=join(dir,'caller');
+ mkdirSync(tools,{recursive:true});mkdirSync(caller);
+ const copy=join(tools,'check-saved-lab-report.mjs'),localPin=join(trusted,'.node-version'),decoy=join(caller,'.node-version');
+ const file=join(caller,'gates.json'),side=join(caller,'exit-code.txt');
+ writeFileSync(copy,readFileSync(cli));writeFileSync(decoy,'0.0.0\n');
+ const good=JSON.stringify(record())+'\n';
+ const wrong=JSON.stringify({...record(),node:'v0.0.0'})+'\n';
+ writeFileSync(side,'0\n');
+ const invoke=()=>spawnSync(process.execPath,[copy,file,side],{cwd:caller,encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const [pinText,report,error] of [
+  [pin.slice(1)+'\n',good,null],
+  [pin.slice(1)+'\n',wrong,/does not match the trusted pin/],
+  [null,wrong,/ENOENT/],
+  ['',good,/invalid trusted Node pin/],
+  ['v'+pin.slice(1)+'\n',good,/invalid trusted Node pin/],
+  [pin.slice(1)+'\nextra',good,/invalid trusted Node pin/],
+  [pin.slice(1)+'\r\n',good,null],
+ ]){
+  if(pinText===null)rmSync(localPin,{force:true});else writeFileSync(localPin,pinText);
+  writeFileSync(file,report);
+  const result=invoke();assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,error?1:0,result.stderr);
+  if(error){assert.equal(result.stdout,'');assert.match(result.stderr,error);}
+  else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),report);assert.equal(readFileSync(side,'utf8'),'0\n');
+  assert.equal(readFileSync(decoy,'utf8'),'0.0.0\n');
+  if(pinText===null)assert.equal(existsSync(localPin),false);else assert.equal(readFileSync(localPin,'utf8'),pinText);
  }
 });
