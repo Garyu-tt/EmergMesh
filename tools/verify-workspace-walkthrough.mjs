@@ -49,29 +49,39 @@ function journalEvidence(database) {
 
 // Run only under the parent-created disposable lab directory. Fresh module
 // loading and a new opaque principal token rule out reusing an in-process cache.
-async function replayWorker(moduleUrl) {
+async function replayWorker(moduleUrl, snapshot) {
  const {openWorkspaceGateway}=await import(moduleUrl);
+ const {default:assert}=await import('node:assert/strict');
  const token=Object.freeze({});
  const kinds=['workspace.get','workspace.freeze','workspace.thaw'];
  const authorized={id:'operator-red',tenant:'red',grants:kinds.map(kind=>({kind,workspaceId:'lab-red'}))};
  let principal=authorized;
+ const baseline=snapshot('workspace.sqlite');
+ const unchanged=()=>assert.deepEqual(snapshot('workspace.sqlite'),baseline,'fresh process operation must preserve durable rows');
  const gateway=openWorkspaceGateway('workspace.sqlite',{verifyPrincipal:ctx=>ctx===token?principal:undefined});
  let evidence;
  try {
+  unchanged();
+  const attempt=async request=>{
+   const response=await gateway.handle(token,request);
+   unchanged();
+   return response;
+  };
   const common={version:1,workspaceId:'lab-red'};
   const freezeRequest={...common,kind:kinds[1],requestId:'lab-freeze',expectedEpoch:1};
   const thawRequest={...common,kind:kinds[2],requestId:'lab-thaw',expectedEpoch:2};
   const refusals=[];
   for(const identity of [{...authorized,grants:[]},{...authorized,tenant:'blue'},{...authorized,id:'other-red'}]){
    principal=identity;
-   refusals.push([await gateway.handle(token,freezeRequest),await gateway.handle(token,thawRequest)]);
+   refusals.push([await attempt(freezeRequest),await attempt(thawRequest)]);
   }
   principal=authorized;
-  const freeze=await gateway.handle(token,freezeRequest);
-  const thaw=await gateway.handle(token,thawRequest);
-  const current=await gateway.handle(token,{...common,kind:kinds[0]});
+  const freeze=await attempt(freezeRequest);
+  const thaw=await attempt(thawRequest);
+  const current=await attempt({...common,kind:kinds[0]});
   evidence={pid:process.pid,refusals,freeze,thaw,current};
  } finally {gateway.close()}
+ unchanged();
  console.log(JSON.stringify(evidence));
 }
 
@@ -80,7 +90,7 @@ function freshProcessReplay(dir,freeze,thaw,current) {
  const env={...process.env};
  delete env.NODE_TEST_CONTEXT;
  const result=spawnSync(process.execPath,[
-  '--input-type=module','--eval','await ('+replayWorker+')(process.argv[1])',moduleUrl,
+  '--input-type=module','--eval',"import {DatabaseSync} from 'node:sqlite'; await ("+replayWorker+')(process.argv[1],('+durableSnapshot+'))',moduleUrl,
  ],{cwd:dir,env,encoding:'utf8',windowsHide:true,timeout:15000,killSignal:'SIGKILL',maxBuffer:65536});
  assert.ifError(result.error);
  assert.equal(result.signal,null);
