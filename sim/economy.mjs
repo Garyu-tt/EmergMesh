@@ -454,6 +454,26 @@ function runEconomyTests(){
   const below=recommendPlacement(exactFloor,[{...exactFree,free:{...exactFree.free,[key]:0.5-Number.EPSILON}}],p);
   check("fractional capacity just below floor queues "+key,!below.ok&&below.reason==="no_safe_capacity");
  }
+ // Safety admission must precede cost accounting even for a running workload.
+ const gateFailures=[
+  ...["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].map(key=>({[key]:false})),
+  {tenants:["other"]},{latencyMs:p.maxLatencyMs+1},
+  ...["ram","cpu","disk","gpu"].map(key=>({free:{...b.free,[key]:-1}}))
+ ];
+ for(const [i,gate] of gateFailures.entries()){
+  const bad={...b,...gate,marginalCents:null}, unknown={...n,id:"c",marginalCents:null};
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   for(const pair of [[n,bad],[bad,n]]){
+    const result=recommendPlacement(request,pair,p);
+    check("unsafe unknown price cannot prevent authorized fallback "+i,result.ok&&result.node==="a"&&result.reason==="lowest_known_marginal_cost"&&result.requiresExecutionAuthorization===true);
+   }
+   for(const order of [[n,bad,unknown],[unknown,n,bad],[bad,unknown,n]]){
+    const result=recommendPlacement(request,order,p);
+    check("only eligible unknown price prevents recommendation "+i,!result.ok&&result.reason==="cost_unknown"&&JSON.stringify(result.eligible)===JSON.stringify(["a","c"]));
+   }
+  }
+ }
  // Tie-break by exact UTF-16 code units, independent of input order and locale.
  const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
  for(const a of tied)for(const b of tied)if(a!==b){
