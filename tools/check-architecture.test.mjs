@@ -138,3 +138,26 @@ test('rejects nonregular production source entries without reading them', {skip:
  fifo('core/notes.txt');fifo('core/helper.TEST.MJS');
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/1 production source files checked/);
 });
+
+test('classifies live Unix sockets by root and source filename, with clean retry',{skip:process.platform==='win32'},async t=>{
+ const {createServer}=await import('node:net');
+ const f=fixture(t);f.dir('core/nested');f.source('core/store.mjs');
+ for(const [name,reason] of [
+  ['api',/non-directory in production tree/],
+  ['core/nested/module.mjs',/nonregular production source/],
+  ['core/nested/module.TSX',/nonregular production source/],
+  ['core/nested/module.TEST.mjs',null],
+  ['core/nested/notes.txt',null]
+ ]){
+  const path=join(f.root,name),server=createServer();
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(path,resolve)});
+  try{
+   const result=f.run();
+   if(reason)rejected(result,reason);
+   else{assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/1 production source files checked/)}
+   assert.ok(lstatSync(path).isSocket());
+  }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()))}
+  rmSync(path,{force:true});
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
