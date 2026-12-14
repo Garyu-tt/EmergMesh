@@ -118,23 +118,22 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
  }
 });
 
-test('CLI rejects replacement of a regular report between lstat and open',t=>{
+for (const target of ['report','sidecar']) test('CLI rejects replacement of '+target+' between lstat and open',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-report-replace-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
- const file=join(dir,'gates.json'),replacement=join(dir,'replacement.json'),preload=join(dir,'replace.cjs');
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),replacement=join(dir,'replacement'),preload=join(dir,'replace.cjs');
  const valid=JSON.stringify(record())+'\n';
- // A different size ensures detection even on Windows, where inode identity
- // from path and handle stat is not reliably comparable.
- writeFileSync(file,'invalid');
- writeFileSync(replacement,valid);
- const control=spawnSync(process.execPath,[cli,replacement],{encoding:'utf8',windowsHide:true,timeout:5000});
- assert.ifError(control.error);
- assert.equal(control.status,0,control.stderr);
- assert.equal(JSON.parse(control.stdout).ok,true);
+ const targetPath=target==='report'?file:side;
+ const good=target==='report'?valid:'0\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,args,{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.equal(invoke(cli,file,side).status,0);
+ // Different sizes also exercise the Windows fallback, which cannot rely on inode identity.
+ writeFileSync(targetPath,'invalid');writeFileSync(replacement,good);
  writeFileSync(preload,`const fs=require('node:fs');
  const original=fs.openSync;
  fs.openSync=(path,...args)=>{
-  if(path===${JSON.stringify(file)}){
+  if(path===${JSON.stringify(targetPath)}){
    fs.renameSync(path,path+'.old');
    fs.renameSync(${JSON.stringify(replacement)},path);
   }
@@ -142,11 +141,11 @@ test('CLI rejects replacement of a regular report between lstat and open',t=>{
  };
  require('node:module').syncBuiltinESMExports();
  `);
- const result=spawnSync(process.execPath,['--require',preload,cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const result=invoke('--require',preload,cli,file,side);
  assert.ifError(result.error);
  assert.equal(result.status,1,result.stderr);
  assert.equal(result.stdout,'');
  assert.match(result.stderr,/evidence file changed/);
- assert.equal(readFileSync(file,'utf8'),valid);
- assert.equal(readFileSync(file+'.old','utf8'),'invalid');
+ assert.equal(readFileSync(targetPath,'utf8'),good);
+ assert.equal(readFileSync(targetPath+'.old','utf8'),'invalid');
 });
