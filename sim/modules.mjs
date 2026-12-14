@@ -118,6 +118,7 @@ function runModuleTests(){
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
  tests.push(...pendingRollbackTests());
+ tests.push(...activationLiveGraphTests());
  return tests;
 }
 
@@ -137,6 +138,30 @@ function pendingRollbackTests(){const s=createRegistry(),tests=[],check=(n,b)=>{
  check("unrelated stage preserved",activate(s,other.id,1,a));
  check("fresh recovery required",!stage(s,{...m,version:3},p,{...e,backupVerified:false}).ok);
  check("fresh stage allowed",stage(s,{...m,version:3},p,e).ok&&activate(s,m.id,3,a));
+ return tests;
+}
+
+
+function activationLiveGraphTests(){
+ const s=createRegistry(),tests=[],check=(n,b)=>{if(!b)throw Error(n);tests.push(n)};
+ const digest="sha256:"+"a".repeat(64),m={id:"compute",version:1,api:1,digest,provides:["old"],requires:[],permissions:[]};
+ const p={apiVersions:[1],allowedPermissions:[]},e={signatureVerified:true,digestVerified:true,metadataFresh:true,publisherApproved:true,artifactDigest:digest,backupVerified:true,rollbackVerified:true};
+ const a={approved:true,digest,healthVerified:true,canaryVerified:true,policyRechecked:true,dependenciesRechecked:true,activeOperationsSafe:true},x={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ const install=record=>stage(s,record,p,e).ok&&activate(s,record.id,record.version,a);
+ const provider={...m,id:"provider",provides:["network"]},client={...m,id:"client",provides:["client"],requires:["old"]};
+ check("live graph install current",install(m));
+ check("live graph install provider",install(provider));
+ check("live graph stage upgrade",stage(s,{...m,version:2,provides:["new"],requires:["network"]},p,e).ok);
+ check("live graph remove provider",remove(s,provider.id,x));
+ let before=JSON.stringify(s);
+ check("activation refuses disappeared dependency",!activate(s,m.id,2,a)&&JSON.stringify(s)===before);
+ check("live graph restore provider",install({...provider,version:2}));
+ check("live graph add dependent after staging",install(client));
+ before=JSON.stringify(s);
+ check("activation refuses newly dependent client",!activate(s,m.id,2,a)&&JSON.stringify(s)===before);
+ check("live graph install alternate provider",install({...m,id:"alternate"}));
+ check("activation succeeds after both blockers clear",activate(s,m.id,2,a));
+ check("activation commits once",s.journal.filter(j=>j.event==="active"&&j.id===m.id&&j.version===2).length===1);
  return tests;
 }
 
