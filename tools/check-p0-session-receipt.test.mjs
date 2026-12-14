@@ -432,3 +432,25 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('receipt wire representation rejects alternate JSON spellings at every nesting level',()=>{
+ const r=make(),json=JSON.stringify(r);
+ const variants=[
+  ['version decimal',json.replace('"schemaVersion":1','"schemaVersion":1.0')],
+  ['version exponent',json.replace('"schemaVersion":1','"schemaVersion":1e0')],
+  ['escaped envelope key',json.replace('"schemaVersion"','"schema\\u0056ersion"')],
+  ['escaped gate key',json.replace('"Recovery"','"Recov\\u0065ry"')],
+  ['escaped status',json.replace('"PASS"','"P\\u0041SS"')],
+  ['escaped evidence ref',json.replace('"synthetic-F"','"synthetic-\\u0046"')],
+  ['duplicate evidence key',json.replace('"ref":"synthetic-F"','"ref":"synthetic-F","ref":"synthetic-F"')],
+  ['duplicate scope key',json.replace('"required":false','"required":false,"required":false')],
+  ['interior whitespace',json.replace('"rows":{','"rows": {')],
+  ['trailing newline',json+'\n']
+ ];
+ assert.deepEqual(checkSessionReceipt(json),{consistent:true,allRowsReportedPass:true,errors:[]});
+ for(const [label,wire] of variants){
+  assert.notEqual(wire,json,label);
+  assert.deepEqual(JSON.parse(wire),r,label);
+  assert.deepEqual(checkSessionReceipt(wire),{consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']},label);
+ }
+});
