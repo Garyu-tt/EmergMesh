@@ -168,3 +168,26 @@ test('preflight fails closed when only tar fails after Git capability succeeds',
   assert.equal(checks.sqlite.ok,true);
  }
 });
+
+test('preflight enforces the inclusive byte budget across version stdout and stderr',{skip:process.platform!=='linux'},t=>{
+ const bin=mkdtempSync(join(tmpdir(),'emergmesh-version-budget-'));
+ t.after(()=>rmSync(bin,{recursive:true,force:true}));
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ const run=fixture(t,process.versions.node),env={...process.env,PATH:bin};
+ const gitPhase='if(process.argv[2]!=="--version"){if(process.argv[2]==="rev-parse")console.log("sha256");process.exit(0);}';
+ for(const command of ['git','tar'])for(const stream of ['stdout','stderr'])for(const size of [65535,65536,65537]){
+  put('git',gitPhase+'console.log("version");');
+  put('tar','console.log("version");');
+  const prefix=stream==='stdout'?'version\n':'';
+  const remaining=size-8;
+  const output=(stream==='stderr'?'console.log("version");':'')+
+   `process.${stream}.write(${JSON.stringify(prefix)}+"é".repeat(${Math.floor(remaining/2)})+"x".repeat(${remaining%2}));`;
+  put(command,(command==='git'?gitPhase:'')+output);
+  const exceeded=size>65536;
+  const checks=report(run([],env),exceeded?1:0);
+  assert.deepEqual(checks[command],exceeded?{ok:false,reason:'ENOBUFS'}:{ok:true,version:'version'});
+  assert.deepEqual(checks[command==='git'?'tar':'git'],{ok:true,version:'version'});
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+ }
+});
