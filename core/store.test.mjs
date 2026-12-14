@@ -672,6 +672,33 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL retry recomputes the deadline after an early wait return',t=>{
+  for(const wake of ['ok','not-equal']){
+   for(const succeed of [true,false]){
+    let now=0,attempts=0;const waits=[],timeouts=[];
+    const errors=[1,2,3].map(n=>Object.assign(Error('busy '+n),{code:'ERR_SQLITE_ERROR',errcode:5}));
+    const db={exec(sql){timeouts.push(sql)},prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     return {get(){attempts++;if(attempts===1){now=4985;throw errors[0]}
+      if(attempts===2)throw errors[1];
+      if(succeed)return {journal_mode:'wal'};
+      now=5000;throw errors[2];
+     }};
+    }};
+    const clock=t.mock.method(performance,'now',()=>now);
+    const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+     waits.push(ms);now+=waits.length===1?3:4;return wake;
+    });
+    try{
+     if(succeed)requireWal(db);
+     else assert.throws(()=>requireWal(db),e=>e===errors[2]);
+     assert.equal(attempts,3);
+     assert.deepEqual(waits,[15,12]);
+     assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=12','PRAGMA busy_timeout=8','PRAGMA busy_timeout=5000']);
+    }finally{wait.mock.restore();clock.mock.restore()}
+   }
+  }
+ });
  test('WAL retry does not start a new handshake after the deadline',t=>{
   for(const overshoot of [-1,0,1,100]){
    let now=0,attempts=0;const timeouts=[];
