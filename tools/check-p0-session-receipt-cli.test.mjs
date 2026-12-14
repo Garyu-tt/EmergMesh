@@ -358,3 +358,34 @@ test('rebind every evidence item even within one gate',()=>{
   }
  }
 });
+
+test('stdin regular files use the inherited position and real read failures fail closed',async()=>{
+ const {mkdtempSync,writeFileSync,openSync,readSync,closeSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const dir=mkdtempSync(join(tmpdir(),'receipt-fd-'));
+ try{
+  const path=join(dir,'receipt.json');
+  const prefix=Buffer.from('not a receipt: ');
+  const json=JSON.stringify(make());
+  const runFd=(fd,status,errors)=>{
+   const p=spawnSync(process.execPath,[cli],{stdio:[fd,'pipe','pipe'],encoding:'utf8',timeout:5000});
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);assert.equal(p.stderr,'');
+   assert.equal(p.stdout,JSON.stringify({consistent:status===0,allRowsReportedPass:status===0,errors})+'\n');
+  };
+  writeFileSync(path,Buffer.concat([prefix,Buffer.from(json)]));
+  for(const offset of [0,prefix.length]){
+   const fd=openSync(path,'r');
+   try{
+    if(offset)assert.equal(readSync(fd,Buffer.alloc(offset),0,offset,null),offset);
+    runFd(fd,offset?0:1,offset?[]:['invalid or excessively nested JSON']);
+   }finally{closeSync(fd);}
+  }
+  // Linux permits a directory descriptor to be opened but read(2) fails.
+  if(process.platform==='linux'){
+   const fd=openSync(dir,'r');
+   try{runFd(fd,1,['unreadable, invalid UTF-8 or oversized receipt']);}
+   finally{closeSync(fd);}
+  }
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
