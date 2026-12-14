@@ -19,7 +19,13 @@ const stages=[
 // Keep a finite budget for each gate; only storage and gateway gets extra time.
 // A synchronous spawn otherwise waits indefinitely when a child ignores SIGTERM.
 // Force termination of the direct child on timeout; this is not process-tree cleanup.
-export const spawnGate=(args,stdio,timeout)=>spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
+// Ambient Node test filters can silently skip mandatory tests while returning 0.
+// Isolate child Node options and the inherited node:test worker protocol.
+export const spawnGate=(args,stdio,timeout)=>{
+ const env={...process.env};
+ for(const key of Object.keys(env))if(['NODE_OPTIONS','NODE_TEST_CONTEXT'].includes(key.toUpperCase()))delete env[key];
+ return spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true,env});
+};
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
