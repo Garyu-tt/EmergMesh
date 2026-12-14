@@ -171,6 +171,21 @@ function runEconomyTests(){
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
  check("zero desks no division",economics(l,20000,0).averageCostCents===null);
+ // Monetary inputs are integer cents, whereas the desk count is an integer quantity.
+ const invalidNumeric=[undefined,false,true,"0",0.5,-1,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,0n,{},Symbol("amount")];
+ for(const value of invalidNumeric){
+  const invoice=ledger([{...e[0],cents:value}],"USD");
+  check("invalid invoice amount is not unknown",!invoice.ok&&invoice.reason==="invalid_cost");
+  check("invalid known cents refused",economics({...l,knownCents:value},20000,4).ok===false);
+  check("invalid revenue refused",economics(l,value,4).ok===false);
+  check("invalid desk count refused",economics(l,20000,value).ok===false);
+ }
+ check("null known cents refused",economics({...l,knownCents:null},20000,4).ok===false);
+ check("null desk count refused",economics(l,20000,null).ok===false);
+ const zero=ledger([{...e[0],cents:0}],"USD");
+ check("zero ledger and zero revenue are known",zero.ok&&zero.complete&&economics(zero,0,1).averageCostCents===0&&economics(zero,0,1).marginCents===0);
+ check("unknown revenue hides only margin",economics(zero,null,1).averageCostCents===0&&economics(zero,null,1).marginCents===null&&economics(zero,null,1).marginPct===null);
+
  // Compare integer-cent results against exact BigInt arithmetic, including near multiples.
  const maxCents=Number.MAX_SAFE_INTEGER;
  for(const desks of [1,2,3,7,31,1024,65537,2**32,2**52,maxCents]){
