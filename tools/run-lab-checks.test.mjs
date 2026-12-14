@@ -377,3 +377,42 @@ test('CLI reports a real standalone gate signal and stops subsequent gates',{ski
  assert.equal(retry.status,0);
  assert.deepEqual(JSON.parse(retry.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
 });
+
+test('inherited Node test filters cannot suppress mandatory acceptance tests',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh node options '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'// successful fixture\n');
+ }
+ const target=join(root,'tools/check-architecture.test.mjs');
+ for(const options of ['--test-only','--test-name-pattern=never-match','--test-skip-pattern=mandatory']){
+  const env={...process.env};
+  for(const key of Object.keys(env))if(['NODE_OPTIONS','NODE_TEST_CONTEXT'].includes(key.toUpperCase()))delete env[key];
+  env.NODE_OPTIONS=options;
+  for(const fail of [true,false]){
+   writeFileSync(target,`import test from 'node:test';\ntest('mandatory',()=>{console.log('mandatory-executed-marker');${fail?'throw Error("mandatory-failure-marker");':''}});\n`);
+   const result=spawnSync(process.execPath,[runner,'--report'],{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true});
+   assert.ifError(result.error);
+   assert.equal(result.signal,null);
+   assert.equal(result.status,fail?1:0,options);
+   assert.equal(result.stdout.trim().split(/\r?\n/).length,1);
+   const report=JSON.parse(result.stdout);
+   assert.equal(report.exitCode,result.status);
+   assert.match(result.stderr,/mandatory-executed-marker/);
+   assert.doesNotMatch(result.stdout,/mandatory-executed-marker/);
+   if(fail){
+    assert.deepEqual(report.stages.map(s=>s.status),['pass','fail',...Array(5).fill('not_run')]);
+    assert.equal(report.stages[1].failureKind,'exit');
+    assert.match(result.stderr,/mandatory-failure-marker/);
+    assert.doesNotMatch(result.stderr,/Checking simulation|PASS: all/);
+   }else assert.deepEqual(report.stages.map(s=>s.status),Array(7).fill('pass'));
+  }
+ }
+});
