@@ -425,3 +425,19 @@ test('checks bare dot CommonJS directory entry points',t=>{
   }
  }
 });
+
+test('optional literal dependency calls retain the ordinary path policy',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('sim/model.mjs');
+ const methods=['require?.','require?.resolve','require.resolve?.','require?.resolve?.',
+  "require?.['resolve']","require['resolve']?.",'import.meta.resolve?.','import.meta?.resolve',
+  "import.meta?.['resolve']","import.meta['resolve']?.",'require','require.resolve','import.meta.resolve','import'];
+ for(const fn of methods)for(const gap of ['', ' /* gap */ '])
+ for(const quote of ["'",'"',String.fromCharCode(96)])
+ for(const spec of ['../sim/model.mjs','./helper.mjs']){
+  f.source('core/store.mjs',fn+gap+'('+gap+'('+quote+spec+quote+'));');
+  const result=f.run();
+  if(spec.startsWith('../'))rejected(result,/Forbidden production dependencies/);
+  else assert.equal(result.status,0,result.stderr);
+ }
+});
