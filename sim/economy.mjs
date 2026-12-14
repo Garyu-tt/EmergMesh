@@ -638,6 +638,57 @@ function runEconomyTests(){
   check("primitive minimum refused",recommendPlacement({...w,minimum:value},[b],p).reason==="invalid_floor");
   check("primitive free refused",recommendPlacement(w,[{...b,free:value}],p).reason==="no_safe_capacity");
  }
+ {
+ // Literal categories are data keys, not inherited object properties or normalized labels.
+ const categoryKeys=["__proto__","constructor","prototype","toString","hasOwnProperty","valueOf","A","a","é","e\u0301","0","01"];
+ for(const reverse of [false,true]){
+  const categoryEntries=categoryKeys.flatMap((category,i)=>[
+   {id:"cat-known-"+i,category,currency:"USD",cents:i+1},
+   {id:"cat-zero-"+i,category,currency:"USD",cents:0},
+   {id:"cat-unknown-"+i,category,currency:"USD",cents:null}
+  ]);
+  categoryEntries.push({id:"cat-only-unknown",category:"unknown-only",currency:"USD",cents:null});
+  if(reverse)categoryEntries.reverse();
+  const result=ledger(categoryEntries,"USD");
+  check("literal category totals remain isolated",result.ok&&!result.complete&&result.knownCents===78&&Object.getPrototypeOf(result.totals)===null&&Object.keys(result.totals).length===categoryKeys.length);
+  for(const [i,key] of categoryKeys.entries()){
+   check("literal category retains exact total",Object.hasOwn(result.totals,key)&&result.totals[key]===i+1);
+  }
+  check("unknown-only category does not become zero",!Object.hasOwn(result.totals,"unknown-only"));
+  check("every unknown invoice retains input order",JSON.stringify(result.unknown)===JSON.stringify(categoryEntries.filter(x=>x.cents===null).map(x=>x.id)));
+ }
+ }
+ {
+ // Invoice identity is global, even across categories and known/unknown costs.
+ for(const first of [null,0,1])for(const second of [null,0,1]){
+  const a={id:"same",category:"compute",currency:"USD",cents:first};
+  const b={id:"same",category:"license",currency:"USD",cents:second};
+  for(const order of [[a,b],[b,a]]){
+   const result=ledger(order,"USD");
+   check("duplicate invoice across categories and cost states",!result.ok&&result.reason==="invalid_or_duplicate"&&!Object.hasOwn(result,"totals"));
+  }
+ }
+ // Literal category names, zero cost and unknown-only categories must remain distinct.
+ const mixed=[
+  {id:"k1",category:"constructor",currency:"USD",cents:Number.MAX_SAFE_INTEGER-1},
+  {id:"k2",category:"constructor",currency:"USD",cents:1},
+  {id:"zero",category:"toString",currency:"USD",cents:0},
+  {id:"u1",category:"__proto__",currency:"USD",cents:null},
+  {id:"u2",category:"constructor",currency:"USD",cents:null}
+ ];
+ function* ledgerOrders(items){
+  if(!items.length){yield [];return;}
+  for(let i=0;i<items.length;i++)
+   for(const rest of ledgerOrders(items.filter((_,j)=>j!==i)))yield [items[i],...rest];
+ }
+ for(const order of ledgerOrders(mixed)){
+  const summary=ledger(order,"USD");
+  check("mixed ledger preserves exact known category totals",summary.ok&&summary.knownCents===Number.MAX_SAFE_INTEGER&&summary.totals.constructor===Number.MAX_SAFE_INTEGER&&summary.totals.toString===0&&Object.getPrototypeOf(summary.totals)===null&&Object.keys(summary.totals).length===2);
+  check("unknown-only category is not a zero-cost category",!summary.complete&&!Object.hasOwn(summary.totals,"__proto__")&&JSON.stringify(summary.unknown)===JSON.stringify(order.filter(e=>e.cents===null).map(e=>e.id)));
+  const derived=economics(summary,Number.MAX_SAFE_INTEGER,1);
+  check("mixed ledger cannot authorize complete economics",derived.ok&&derived.knownCostCents===Number.MAX_SAFE_INTEGER&&derived.costComplete===false&&derived.averageCostCents===null&&derived.marginCents===null&&derived.marginPct===null);
+ }
+ }
  return tests;
 }
 
