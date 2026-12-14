@@ -30,7 +30,11 @@ export const spawnGate=(args,stdio,timeout)=>{
    }
   }catch(error){return {status:null,error};}
  }
- return spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
+ // NODE_OPTIONS can filter all tests away (or preload code) while Node exits 0.
+ // Gates use the explicit argument list, not caller-provided Node options.
+ const env={...process.env};
+ for(const key of Object.keys(env))if(key.toUpperCase()==='NODE_OPTIONS')delete env[key];
+ return spawnSync(process.execPath,args,{cwd:root,env,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
 };
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
