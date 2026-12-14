@@ -344,3 +344,16 @@ test('rejects malformed UTF-8 source without confusing a genuine replacement cha
  f.source(path,"\uFEFFimport '../sim/model.mjs';");
  rejected(f.run(),/Forbidden production dependencies/);
 });
+
+test('checks template dependencies across all JavaScript comment line terminators',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/model.mjs');
+ const tick=String.fromCharCode(96);
+ for(const end of ['\r','\n','\r\n','\u2028','\u2029'])for(const fn of ['import','require']){
+  for(const [spec,reason] of [['../sim/model.mjs',/Forbidden production dependencies/],['../%73im/model.mjs',/Forbidden production dependencies/],['../s\\'+end+'im/model.mjs',/escaped dependency literal/],['./helper.mjs',null]]){
+   f.source('core/store.mjs',fn+' // a'+end+'(// b'+end+tick+spec+tick+');');
+   const result=f.run();
+   if(reason)rejected(result,reason);
+   else {assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);}
+  }
+ }
+});
