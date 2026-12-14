@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import test from 'node:test';
@@ -295,4 +295,41 @@ require('node:module').syncBuiltinESMExports();
  assert.match(result.stderr,/ETIMEDOUT/);
  assert.equal(readFileSync(started,'utf8'),'started');
  assert.deepEqual(readdirSync(root).sort(),[...before,'started'].sort());
+});
+
+for (const format of ['sha1','sha256']) test(`export keeps caller-relative Git PATH (${format})`, {skip:process.platform!=='linux'}, t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-export-path-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'repo'),caller=join(root,'caller'),bin=join(caller,'bin');
+ const script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(join(repo,'tools'),{recursive:true}); mkdirSync(bin,{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const gitExe=execFileSync('/bin/sh',['-c','command -v git'],{env,encoding:'utf8'}).trim();
+ const git=(...args)=>execFileSync(gitExe,args,{cwd:repo,env,encoding:'utf8'}).trim();
+ git('init','-q','--object-format='+format);git('config','user.name','Fixture');
+ git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');
+ writeFileSync(join(repo,'tracked.txt'),'synthetic fixture\n');git('add','tracked.txt');git('commit','-qm','fixture');
+ const commit=git('rev-parse','HEAD');
+ const log=join(root,'git.log');
+ const wrapper='#!/bin/sh\nprintf "%s\\n" "$PWD" >> "$FIXTURE_LOG"\nexec "$FIXTURE_GIT" "$@"\n';
+ writeFileSync(join(bin,'git'),wrapper,{mode:0o755});
+ writeFileSync(join(caller,'git'),wrapper,{mode:0o755});
+ // A symlink followed by .. must retain the kernel's path traversal semantics.
+ const other=join(root,'other');mkdirSync(join(other,'child'),{recursive:true});
+ writeFileSync(join(other,'git'),wrapper,{mode:0o755});symlinkSync(join(other,'child'),join(caller,'link'));
+ let expected;
+ for(const path of [bin,'bin','', 'missing:bin','link/..']){
+  writeFileSync(log,'');
+  const result=spawnSync(process.execPath,[script,commit],{cwd:caller,encoding:'utf8',timeout:15000,
+   env:{...env,PATH:path,FIXTURE_GIT:gitExe,FIXTURE_LOG:log,TMPDIR:root,TEMP:root,TMP:root}});
+  assert.ifError(result.error);assert.equal(result.status,0,`${JSON.stringify(path)}: ${result.stderr}`);
+  const evidence=JSON.parse(result.stdout);
+  assert.equal(evidence.commit,commit);
+  expected??=evidence.sha256;assert.equal(evidence.sha256,expected);
+  const calls=readFileSync(log,'utf8').trim().split('\n');
+  assert.equal(calls.length,8);assert.ok(calls.includes(repo));assert.ok(calls.includes(evidence.directory));
+  assert.equal(readFileSync(join(repo,'tracked.txt'),'utf8'),'synthetic fixture\n');
+  rmSync(evidence.directory,{recursive:true,force:true});
+ }
 });
