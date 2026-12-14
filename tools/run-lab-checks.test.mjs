@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,firstCode}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -150,7 +150,8 @@ function cliFixture(t,{fail=false}={}){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path==='tools/check-architecture.mjs'&&fail
+   const code=path==='tools/check-architecture.mjs'&&firstCode!==undefined?firstCode:
+    path==='tools/check-architecture.mjs'&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
    writeFileSync(target,code);
@@ -221,4 +222,18 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('CLI report isolates valid-looking child evidence from the actual parent outcome',t=>{
+ let childReport;
+ runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>{childReport=r}});
+ const forged=JSON.stringify(childReport);
+ const run=cliFixture(t,{firstCode:`console.log(${JSON.stringify(forged)}); console.error(${JSON.stringify(forged)}); process.exitCode=7;\n`});
+ const result=run('--report');
+ assert.equal(result.status,7);
+ const report=parseSingleReport(result);
+ assert.deepEqual(report.stages.map(s=>s.status),['fail',...Array(6).fill('not_run')]);
+ assert.equal(report.stages[0].failureKind,'exit');
+ assert.equal(result.stderr.split(/\r?\n/).filter(line=>line===forged).length,2);
+ assert.doesNotMatch(result.stderr,/Checking architecture regressions|PASS: all/);
 });
