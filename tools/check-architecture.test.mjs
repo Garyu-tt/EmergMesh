@@ -486,3 +486,23 @@ test('checks literal CommonJS package imports using the actual require condition
  f.source('core/entry.cjs',"require('#undefined');");
  const unresolved=f.run();assert.equal(unresolved.status,0,unresolved.stderr);
 });
+
+test('CommonJS package imports use the importing package scope without executing modules',t=>{
+ const f=fixture(t);f.dir('core/nested');f.dir('sim');f.dir('aliases');
+ f.source('core/helper.cjs','throw Error("must not execute target");');
+ f.source('sim/helper.cjs','throw Error("must not execute forbidden target");');
+ f.link('sim','aliases/hidden');
+ f.source('package.json',JSON.stringify({imports:{'#dep':'./aliases/hidden/helper.cjs'}}));
+ f.source('core/nested/package.json',JSON.stringify({imports:{'#dep':'./helper.cjs'}}));
+ f.source('core/nested/helper.cjs','throw Error("must not execute nested target");');
+ f.source('core/nested/entry.cjs',"require('#dep');");
+ let r=f.run();assert.equal(r.status,0,r.stderr);
+ f.source('core/entry.cjs',"require('#dep');");
+ rejected(f.run(),/Forbidden production dependencies/);
+ f.source('package.json',JSON.stringify({imports:{'#dep':'./core/helper.cjs'}}));
+ r=f.run();assert.equal(r.status,0,r.stderr);
+ f.source('core/nested/package.json',JSON.stringify({imports:{'#dep':'../helper.cjs'}}));
+ rejected(f.run(),/ERR_INVALID_PACKAGE_TARGET/);
+ f.source('core/nested/package.json',JSON.stringify({imports:{'#dep':'./helper.cjs'}}));
+ r=f.run();assert.equal(r.status,0,r.stderr);
+});
