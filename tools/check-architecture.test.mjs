@@ -256,3 +256,20 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks URL-normalized encoded parent segments without confusing internal targets',t=>{
+ const f=fixture(t);f.dir('core/nested');f.source('core/helper.mjs');
+ for(const parent of ['%2e%2e','.%2E','%2E.']){
+  for(const form of [s=>`import '${s}';`,s=>`export * from '${s}';`,s=>`import('${s}');`]){
+   const badSpec='./'+parent+'/'+parent+'/'+parent+'/outside.mjs?x=1#v';
+   f.source('core/nested/store.mjs',form(badSpec));
+   const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+   assert.ok(bad.stderr.includes(' -> '+badSpec),bad.stderr);
+   assert.doesNotMatch(bad.stdout,/Architecture tripwire:/);
+   const goodSpec='./'+parent+'/helper.mjs?x=1#v';
+   f.source('core/nested/store.mjs',form(goodSpec));
+   const good=f.run();assert.equal(good.status,0,good.stderr);
+   assert.match(good.stdout,/2 production source files checked/);
+  }
+ }
+});
