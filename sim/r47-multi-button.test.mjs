@@ -55,3 +55,21 @@ test('missing, invalid and accessor slots are refused even off the active button
     }
   }
 });
+
+test('all transitions ignore throwing caller method and constructor getters',()=>{
+  for(const key of ['slice','map','some','constructor',Symbol.iterator]){
+    for(const overBar of [false,true]){
+      for(let mask=0;mask<243;mask++){
+        const values=[null,'bar','guest'];
+        const clean=Array.from({length:5},(_,i)=>values[Math.floor(mask/3**i)%3]);
+        const owners=clean.slice();
+        Object.defineProperty(owners,key,{get(){throw Error('caller hook invoked')}});
+        Object.freeze(owners);
+        for(let i=0;i<5;i++)for(const event of ['down','up']){
+          assert.deepEqual(routeButtons(owners,event,i,overBar),routeButtons(clean,event,i,overBar));
+        }
+        assert.deepEqual(routeButtons(owners,'cancel-all',null,overBar),routeButtons(clean,'cancel-all',null,overBar));
+      }
+    }
+  }
+});
