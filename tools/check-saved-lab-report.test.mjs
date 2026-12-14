@@ -194,8 +194,16 @@ test('CLI validates deeply nested diagnostics without recursive traversal',t=>{
  const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
  writeFileSync(side,'0\n');
  const base=JSON.stringify(record());
+ const cases=[
+  ['{"key":1}',true],['{"key":1,"k\\u0065y":2}',false],
+  ['{"key":1,"nested":{"key":2},"next":[{"key":3},{"key":4}]}',true],
+  ['{"key":1,"nested":{"other":2},"k\\u0065y":3}',false],
+  ['{"key":1,"nested":{"key":2,"k\\u0065y":3}}',false],
+  ['{"key":1,"nested":{"other":2},"other":3}',true],
+  ['{"key":1,"text":'+JSON.stringify('"key":9, { } \\')+'}',true],
+ ];
  for(const [open,close,depth] of [['[',']',7000],['{"child":','}',1400]]){
-  for(const [leaf,pass] of [['{"key":1}',true],['{"key":1,"k\\u0065y":2}',false]]){
+  for(const [leaf,pass] of cases){
    const source=base.slice(0,-1)+',"diagnostics":'+open.repeat(depth)+leaf+close.repeat(depth)+'}\n';
    assert.ok(Buffer.byteLength(source)<=16_384);
    assert.doesNotThrow(()=>JSON.parse(source));
