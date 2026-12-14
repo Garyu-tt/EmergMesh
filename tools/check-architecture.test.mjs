@@ -205,3 +205,20 @@ test('checks absolute CommonJS paths literally as well as ESM URLs',t=>{
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('checks dynamic imports and re-exports with decoded URL targets',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');
+ f.source('core/helper.mjs');f.source('core/helper.test.mjs');
+ const forms=[spec=>`export * from '${spec}';`,spec=>`export {ok} from "${spec}";`,spec=>`import(\n '${spec}'\n);`];
+ const forbidden=['../%73im/model.mjs?x=1','./helper%2etest.mjs#v',pathToFileURL(join(f.root,'sim','model.mjs')).href+'#v'];
+ for(const form of forms){
+  for(const spec of forbidden){
+   f.source('core/store.mjs',form(spec));
+   const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+   assert.ok(bad.stderr.includes(' -> '+spec),bad.stderr);
+   assert.doesNotMatch(bad.stdout,/Architecture tripwire:/);
+   f.source('core/store.mjs',form('./%68elper.mjs?x=1#v'));
+   const good=f.run();assert.equal(good.status,0,good.stderr);assert.match(good.stdout,/2 production source files checked/);
+  }
+ }
+});
