@@ -1569,3 +1569,64 @@ test('CLI traces pre-descriptor faults and immediately retries with the same obs
   assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...expected(file),...expected(side)]);
  }
 });
+
+test('required report containers reject live and revoked proxies without invoking traps',()=>{
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected proxy trap');};
+ const handler={get:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap,ownKeys:trap,has:trap};
+ for(const kind of ['transparent','trapped','revoked']){
+  const wrap=value=>{
+   if(kind==='transparent')return new Proxy(value,{});
+   if(kind==='trapped')return new Proxy(value,handler);
+   const revoked=Proxy.revocable(value,handler);revoked.revoke();return revoked.proxy;
+  };
+  assert.throws(()=>checkReport(wrap(record()),pin),/expected a version-1/);
+  const array=record();array.stages=wrap(array.stages);
+  assert.throws(()=>checkReport(array,pin),/exactly seven stages/);
+  for(let i=0;i<7;i++){
+   const r=record();r.stages[i]=wrap(r.stages[i]);
+   assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  }
+  assert.equal(calls,0,kind);
+  assert.deepEqual(checkReport(record(),pin),{ok:true,node:pin,passedStages:7});
+ }
+});
+
+test('CLI refuses isolated final pathname type and identity contradictions for either evidence file',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-final-path-type-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'trace.json');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const mode of ['type','identity']){
+  const run=inject=>{
+   rmSync(trace,{force:true});
+   writeFileSync(preload,`const fs=require('node:fs');
+    const {lstatSync,openSync,closeSync,writeFileSync}=fs;
+    const target=${JSON.stringify(target)},trace=${JSON.stringify(trace)},mode=${JSON.stringify(mode)},inject=${inject};
+    let checks=0,fd=-1;const events=[];
+    fs.lstatSync=(path,...args)=>{
+     const stat=lstatSync(path,...args);
+     if(path===target){checks++;events.push('stat'+checks);
+      if(checks===2&&inject){
+       if(mode==='type')Object.defineProperty(stat,'isFile',{value:()=>false});
+       else stat.ino=stat.ino===0?1:0;
+       events.push(mode);
+      }
+     }return stat;
+    };
+    fs.openSync=(path,...args)=>{const value=openSync(path,...args);if(path===target){fd=value;events.push('open')}return value};
+    fs.closeSync=value=>{closeSync(value);if(value===fd){fd=-1;events.push('close');writeFileSync(trace,JSON.stringify(events))}};
+    require('node:module').syncBuiltinESMExports();`);
+   const result=invoke();assert.ifError(result.error);assert.equal(result.signal,null);
+   assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),['stat1','open','stat2',...(inject?[mode]:[]),'close']);
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+   return result;
+  };
+  const refused=run(true);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,/evidence file changed or was incompletely read/);
+  const recovered=run(false);assert.equal(recovered.status,0,recovered.stderr);
+  assert.deepEqual(JSON.parse(recovered.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
