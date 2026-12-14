@@ -271,33 +271,51 @@ test('scans parenthesized literal dependency arguments with lexical gaps',t=>{
  }
 });
 
+function checkLiteralMatrix(f,cases){
+ const expected=[];
+ for(const [i,{code,spec,blocked}] of cases.entries()){
+  const path=join('core',`matrix-${i}.mjs`);
+  if(blocked)expected.push(path+' -> '+(spec.includes('\\')?'escaped dependency literal':spec));
+  else f.source(path,code);
+ }
+ const allowed=f.run();assert.equal(allowed.status,0,allowed.stderr);
+ assert.match(allowed.stdout,new RegExp(`${cases.length-expected.length+1} production source files checked`));
+ for(const [i,{code,blocked}] of cases.entries())if(blocked)f.source(join('core',`matrix-${i}.mjs`),code);
+ const result=f.run();assert.equal(result.status,1,result.stdout+result.stderr);
+ const lines=result.stderr.split(/\r?\n/),start=lines.indexOf('Error: Forbidden production dependencies:');
+ assert.notEqual(start,-1,result.stderr);
+ const end=lines.findIndex((line,i)=>i>start&&/^\s+at /.test(line));
+ assert.ok(end>start,result.stderr);
+ assert.deepEqual(lines.slice(start+1,end).sort(),expected.sort());
+}
+
 test('module resolution retains literal gap, parentheses and template policy',t=>{
  const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const cases=[];
  for(const parts of [['require','resolve'],['import','meta','resolve']])
  for(const gap of ['', ' /* gap */ ', ' // gap\n '])for(const depth of [1,3])
  for(const quote of ["'",'"',String.fromCharCode(96)]){
   const method=parts.join(gap+'.'+gap);
   for(const [spec,blocked] of [['../sim/model.mjs',true],['../%73im/model.mjs',true],['./helper.test.mjs',true],['../../outside.mjs',true],[String.raw`./hel\x70er.mjs`,true],['./helper.mjs',false],['node:path',false]]){
-   f.source('core/store.mjs',method+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth)+';');
-   const result=f.run();
-   if(blocked)rejected(result,/Forbidden production dependencies/);
-   else assert.equal(result.status,0,result.stderr);
+   cases.push({code:method+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth)+';',spec,blocked});
   }
  }
+ assert.equal(cases.length,252);
+ checkLiteralMatrix(f,cases);
 });
 
 test('bracketed literal resolver names retain dependency policy',t=>{
  const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const cases=[];
  for(const obj of ['require','import.meta'])
  for(const gap of ['', ' /*gap*/ ', ' // gap\n '])
  for(const propQuote of ["'",'"',String.fromCharCode(96)])
  for(const argQuote of ["'",'"',String.fromCharCode(96)])
  for(const [spec,blocked] of [['../sim/model.mjs',true],['../%73im/model.mjs',true],['./helper.test.mjs',true],['./helper.mjs',false],['node:path',false]]){
-  f.source('core/store.mjs',obj+gap+'['+gap+propQuote+'resolve'+propQuote+gap+']'+gap+'('+argQuote+spec+argQuote+');');
-  const result=f.run();
-  if(blocked)rejected(result,/Forbidden production dependencies/);
-  else assert.equal(result.status,0,result.stderr);
+  cases.push({code:obj+gap+'['+gap+propQuote+'resolve'+propQuote+gap+']'+gap+'('+argQuote+spec+argQuote+');',spec,blocked});
  }
+ assert.equal(cases.length,270);
+ checkLiteralMatrix(f,cases);
 });
 
 test('literal dependencies check existing canonical targets outside scanned roots',t=>{
