@@ -996,6 +996,24 @@ function runEconomyTests(){
   }
  }
 
+ // Tenant membership is determined by dense own slots, not caller-supplied array methods.
+ for(const member of [false,true])for(const hook of ["includes","some","every","filter",Symbol.iterator]){
+  let calls=0;
+  const tenants=[member?"t1":"t2"];
+  Object.defineProperty(tenants,hook,{get(){calls++;throw Error("tenant array hook invoked");}});
+  Object.freeze(tenants);
+  for(const running of [false,true]){
+   const work={...w,running,current:"b"};
+   const candidate={...b,tenants};
+   const result=recommendPlacement(work,[n,candidate],p);
+   check("tenant array hooks do not decide placement",result.ok&&result.node===(member?"b":"a")&&result.reason===(member&&running?"preserve_healthy_session":"lowest_known_marginal_cost"));
+   const alone=recommendPlacement(work,[candidate],p);
+   check("tenant array hooks cannot confer membership",member?alone.ok&&alone.node==="b":!alone.ok&&alone.reason==="no_safe_capacity");
+  }
+  check("tenant array hook never read",calls===0);
+ }
+
+
  return tests;
 }
 
