@@ -459,3 +459,59 @@ fs.readSync=function(fd,buffer,offset,length,position){
   }
  }
 });
+
+test('live exact-cap receipt must probe for overflow even before producer EOF',async()=>{
+ const {spawn}=await import('node:child_process');
+ const receipt=make();
+ receipt.environment='e'.repeat(40);receipt.workspace='w'.repeat(40);receipt.session='s'.repeat(40);
+ receipt.sip={required:true,status:'PASS',evidence:[]};
+ const rows=[...Object.values(receipt.rows),receipt.sip];
+ for(const [g,row] of rows.entries())row.evidence=Array.from({length:32},(_,i)=>({
+  ref:`r${g}-${i}`,candidate:receipt.candidate,environment:receipt.environment,
+  workspace:receipt.workspace,session:receipt.session,observedAt:receipt.start
+ }));
+ let remaining=65536-Buffer.byteLength(JSON.stringify(receipt));
+ assert.ok(remaining>=0);
+ for(const row of rows.flatMap(row=>row.evidence)){
+  const extra=Math.min(remaining,128-row.ref.length);
+  row.ref+='_'.repeat(extra);remaining-=extra;
+ }
+ assert.equal(remaining,0);
+ for(const receiptStatus of [0,2])for(const tail of [null,Buffer.from(' '),Buffer.from([0xc0])]){
+  receipt.rows.G.status=receiptStatus===0?'PASS':'FAIL';
+  const input=Buffer.from(JSON.stringify(receipt));
+  assert.equal(input.length,65536);
+  const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;let total=0,notified=false;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ if(total===65536&&!notified){notified=true;process.send('cap-probe');}
+ const n=read.call(this,fd,buffer,offset,length,position);total+=n;return n;
+};syncBuiltinESMExports();`;
+  const child=spawn(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{stdio:['pipe','pipe','pipe','ipc']});
+  let stdout='',stderr='',probe=false,timer;
+  child.stdout.setEncoding('utf8').on('data',chunk=>stdout+=chunk);
+  child.stderr.setEncoding('utf8').on('data',chunk=>stderr+=chunk);
+  try{
+   const closed=new Promise((resolve,reject)=>{
+    child.once('error',reject);child.stdin.once('error',reject);
+    child.once('message',message=>{
+     if(message!=='cap-probe'||stdout){reject(Error('unexpected output before cap probe'));return;}
+     probe=true;
+     // An overflow byte must be sufficient for refusal; leave the pipe open.
+     if(tail===null)child.stdin.end();else child.stdin.write(tail);
+    });
+    child.once('close',(code,signal)=>resolve({code,signal}));
+    timer=setTimeout(()=>reject(Error('reader did not complete cap handshake')),5000);
+   });
+   child.stdin.write(input);
+   const status=tail===null?receiptStatus:1;
+   assert.deepEqual(await closed,{code:status,signal:null});
+   assert.equal(probe,true);assert.equal(stderr,'');
+   assert.equal(stdout,JSON.stringify({consistent:status!==1,allRowsReportedPass:status===0,errors:tail===null?[]:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
+  }finally{
+   clearTimeout(timer);child.stdin.destroy();
+   if(child.exitCode===null&&child.signalCode===null)child.kill();
+  }
+ }
+});
