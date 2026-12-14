@@ -187,3 +187,26 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
 });
+
+test('embedded Git probe strips inherited Git configuration but retains unrelated environment',t=>{
+ const f=fixture(t),preload=join(f.dir,'git-env-check.mjs');
+ writeFileSync(preload,`import cp from 'node:child_process';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+const run=cp.execFileSync;
+cp.execFileSync=(file,args,options)=>{
+ assert.equal(file,'git');assert.deepEqual(args,['get-tar-commit-id']);
+ assert.equal(process.env.GIT_CONFIG_COUNT,'invalid');
+ assert.equal(process.env.EM_PROBE_SENTINEL,'preserve');
+ assert.deepEqual(Object.keys(options.env).filter(key=>/^GIT_/i.test(key)),[]);
+ assert.equal(options.env.EM_PROBE_SENTINEL,'preserve');
+ return run(file,args,options);
+};
+syncBuiltinESMExports();
+`);
+ const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key))),GIT_CONFIG_COUNT:'invalid',GiT_CANDIDATE_SENTINEL:'remove',EM_PROBE_SENTINEL:'preserve'};
+ const before=readFileSync(f.manifest),r=f.run(undefined,undefined,{env,args:['--import',pathToFileURL(preload).href]});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.manifest),before);assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
