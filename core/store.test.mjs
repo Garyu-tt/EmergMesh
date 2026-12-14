@@ -1243,7 +1243,9 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(receiptRows(db),expected);
   });
  }
- for(const digests of [[receipt,'c'.repeat(64)],['c'.repeat(64),receipt],['c'.repeat(64),'c'.repeat(64)]]){
+ const otherReceipt='b'.repeat(64),unverifiedReceipt='c'.repeat(64);
+ for(const digests of [[receipt,unverifiedReceipt],[unverifiedReceipt,receipt],
+  [otherReceipt,unverifiedReceipt],[unverifiedReceipt,otherReceipt],[unverifiedReceipt,unverifiedReceipt]]){
   test('independent receipt completions refuse unverified digests '+digests.map(d=>d[0]).join(''),async t=>{
    const path=fixture(t),s=new ControlStore(path,handlers);
    try{
@@ -1252,13 +1254,14 @@ if(process.argv[2]==='race-child'){
    }finally{s.close()}
    const db=inspect(t,path),before=receiptRows(db);
    const results=await race(path,'finish',digests);
-   assert.deepEqual(results,digests.map(d=>d===receipt?{ok:true,replayed:false}:{ok:false,reason:'unverified'}));
-   const committed=digests.includes(receipt);
-   const completed=completedRows(before,receipt);
+   const winningDigest=digests.find(d=>d===receipt||d===otherReceipt);
+   assert.deepEqual(results,digests.map(d=>d===winningDigest?{ok:true,replayed:false}:{ok:false,reason:'unverified'}));
+   const committed=winningDigest!==undefined, retryDigest=winningDigest??receipt;
+   const completed=completedRows(before,retryDigest);
    assert.deepEqual(receiptRows(db),committed?completed:before);
    const restored=use(t,path);
    assert.equal(restored.pending().length,committed?0:1);
-   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
+   assert.deepEqual(restored.finishDelivery(event,'worker',retryDigest),{ok:true,replayed:committed});
    assert.deepEqual(restored.pending(),[]);
    assert.deepEqual(receiptRows(db),completed);
   });
