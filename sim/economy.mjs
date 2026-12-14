@@ -29,13 +29,13 @@ function economics(costs,revenue,activeDesks){
 
 // Tenant membership is dense own string evidence, not a sparse or inherited list.
 function tenantAllowed(candidate,tenant){
- const evidence=Object.getOwnPropertyDescriptor(candidate,"tenants");
+ const evidence=placementDescriptor(candidate,"tenants");
  if(!evidence||!Object.hasOwn(evidence,"value"))return false;
  const tenants=evidence.value;
- if(!Array.isArray(tenants))return false;
+ if(!placementRead(()=>Array.isArray(tenants)))return false;
  let matched=false;
- for(let i=0;i<tenants.length;i++){
-  const slot=Object.getOwnPropertyDescriptor(tenants,i);
+ for(let i=0;i<placementRead(()=>tenants.length);i++){
+  const slot=placementDescriptor(tenants,i);
   if(!slot||!Object.hasOwn(slot,"value"))return false;
   const value=slot.value;
   if(typeof value!=="string"||!value)return false;
@@ -46,23 +46,35 @@ function tenantAllowed(candidate,tenant){
 
 // Read each resource dimension once from own data, without invoking accessors.
 function resourceEvidence(record,field,keys){
- const d=Object.getOwnPropertyDescriptor(record,field);
+ const d=placementDescriptor(record,field);
  if(!d||!Object.hasOwn(d,"value")||!d.value||typeof d.value!=="object")return null;
  const values=[];
  for(const k of keys){
-  const v=Object.getOwnPropertyDescriptor(d.value,k);
+  const v=placementDescriptor(d.value,k);
   if(!v||!Object.hasOwn(v,"value")||!Number.isFinite(v.value)||v.value<0)return null;
   values.push(v.value);
  }
  return values;
 }
 
+// Exceptional reflective reads are malformed evidence, not a placement decision.
+const placementReadFailure=Symbol("placement evidence unavailable");
+function placementRead(read){
+ try{return read()}catch{throw placementReadFailure}
+}
+function placementDescriptor(record,key){
+ return placementRead(()=>Object.getOwnPropertyDescriptor(record,key));
+}
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
- const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
+ try{return evaluatePlacement(work,candidates,policy)}
+ catch(error){if(error===placementReadFailure)return {ok:false,reason:"invalid"};throw error}
+}
+function evaluatePlacement(work,candidates,policy){
+ if(!work||!placementRead(()=>Array.isArray(candidates))||!policy)return {ok:false,reason:"invalid"};
+ const latencyLimit=placementDescriptor(policy,"maxLatencyMs");
  if(!latencyLimit||!Object.hasOwn(latencyLimit,"value")||!Number.isFinite(latencyLimit.value)||latencyLimit.value<0)return {ok:false,reason:"invalid"};
  const maxLatencyMs=latencyLimit.value;
- const tenantEvidence=Object.getOwnPropertyDescriptor(work,"tenant");
+ const tenantEvidence=placementDescriptor(work,"tenant");
  if(!tenantEvidence||!Object.hasOwn(tenantEvidence,"value")||typeof tenantEvidence.value!=="string"||!tenantEvidence.value)return {ok:false,reason:"invalid"};
  const tenant=tenantEvidence.value;
  const keys=["ram","cpu","disk","gpu"];
@@ -70,12 +82,12 @@ function recommendPlacement(work,candidates,policy){
  if(!minimum)return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
  const ids=new Set(), inventory=[];
- for(let i=0;i<candidates.length;i++){
-  const slot=Object.getOwnPropertyDescriptor(candidates,String(i));
+ for(let i=0;i<placementRead(()=>candidates.length);i++){
+  const slot=placementDescriptor(candidates,String(i));
   if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_candidate_identity"};
   const n=slot.value;
   if(!n)return {ok:false,reason:"invalid_candidate_identity"};
-  const identity=Object.getOwnPropertyDescriptor(n,"id");
+  const identity=placementDescriptor(n,"id");
   if(!identity||!Object.hasOwn(identity,"value")||typeof identity.value!=="string"||!identity.value||ids.has(identity.value))return {ok:false,reason:"invalid_candidate_identity"};
   const id=identity.value;
   ids.add(id);inventory.push({id,n});
@@ -83,26 +95,26 @@ function recommendPlacement(work,candidates,policy){
  const eligible=[];
  for(const candidate of inventory){
   const {n}=candidate;
-  const latency=Object.getOwnPropertyDescriptor(n,"latencyMs");
+  const latency=placementDescriptor(n,"latencyMs");
   if(!latency||!Object.hasOwn(latency,"value")||!Number.isFinite(latency.value)||latency.value<0||latency.value>maxLatencyMs)continue;
-  if(["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].every(key=>{const d=Object.getOwnPropertyDescriptor(n,key);return d&&Object.hasOwn(d,"value")&&d.value===true})&&tenantAllowed(n,tenant) ){
+  if(["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].every(key=>{const d=placementDescriptor(n,key);return d&&Object.hasOwn(d,"value")&&d.value===true})&&tenantAllowed(n,tenant) ){
    const free=resourceEvidence(n,"free",keys);
    if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
   }
  }
  // Running-session evidence is optional for a new workload, but never inferred from prototypes.
- const running=Object.getOwnPropertyDescriptor(work,"running");
- if((!running&&"running" in Object(work))||(running&&(!Object.hasOwn(running,"value")||typeof running.value!=="boolean")))return {ok:false,reason:"invalid_session"};
+ const running=placementDescriptor(work,"running");
+ if((!running&&placementRead(()=>"running" in Object(work)))||(running&&(!Object.hasOwn(running,"value")||typeof running.value!=="boolean")))return {ok:false,reason:"invalid_session"};
  let currentId;
  if(running?.value===true){
-  const current=Object.getOwnPropertyDescriptor(work,"current");
+  const current=placementDescriptor(work,"current");
   if(!current||!Object.hasOwn(current,"value")||typeof current.value!=="string"||!current.value)return {ok:false,reason:"invalid_session"};
   currentId=current.value;
  }
  if(currentId!==undefined&&eligible.some(n=>n.id===currentId))return {ok:true,node:currentId,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
-  const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
+  const cost=placementDescriptor(candidate.n,"marginalCents");
   if(cost&&Object.hasOwn(cost,"value")&&money(cost.value))known.push({...candidate,cost:cost.value});
  }
  known.sort((a,b)=>a.cost-b.cost||a.latency-b.latency||(a.id<b.id?-1:a.id>b.id?1:0));
@@ -529,6 +541,31 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+ // A failed reflective evidence read must refuse the entire recommendation.
+ // This does not certify arbitrary nonthrowing proxies as trusted evidence.
+ const unavailable=target=>new Proxy(target,{getOwnPropertyDescriptor(){throw Error("unavailable evidence")}});
+ const revoked=target=>{const p=Proxy.revocable(target,{});p.revoke();return p.proxy};
+ for(const bad of [unavailable,revoked]){
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   for(const [work,inventory,policy] of [
+    [bad(request),[n,b],p],[request,bad([n,b]),p],[request,[n,b],bad(p)],
+    [request,[n,bad(b)],p],[request,[n,{...b,free:bad(b.free)}],p],
+    [request,[n,{...b,tenants:bad(b.tenants)}],p],
+    [{...request,minimum:bad(w.minimum)},[n,b],p]
+   ]){
+    const result=recommendPlacement(work,inventory,policy);
+    check("unavailable reflective placement evidence refuses",!result.ok&&result.reason==="invalid");
+   }
+  }
+ }
+ const brokenInventory=new Proxy([n,b],{get(target,key,receiver){if(key==="length")throw Error("length unavailable");return Reflect.get(target,key,receiver)}});
+ check("unavailable candidate length refuses",recommendPlacement(w,brokenInventory,p).reason==="invalid");
+ const brokenTenants=new Proxy(["t1"],{get(target,key,receiver){if(key==="length")throw Error("length unavailable");return Reflect.get(target,key,receiver)}});
+ check("unavailable tenant length refuses",recommendPlacement(w,[n,{...b,tenants:brokenTenants}],p).reason==="invalid");
+ const brokenPrototype=Object.assign(Object.create(new Proxy({},{has(){throw Error("session unavailable")}})),w);
+ check("unavailable inherited session check refuses",recommendPlacement(brokenPrototype,[n,b],p).reason==="invalid");
+ check("ordinary placement survives exceptional inputs",recommendPlacement(w,[n,b],p).node==="b");
  return tests;
 }
 
