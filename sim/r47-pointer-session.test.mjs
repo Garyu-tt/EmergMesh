@@ -565,3 +565,32 @@ test('fresh event kinds ignore irrelevant accessor fields', () => {
   assert.equal(state.closed,true);
   assert.deepEqual(state.owners,Array(5).fill(null));
 });
+
+test('pointer events accept immutable non-enumerable own data fields', () => {
+  for (const prototype of [null,Object.prototype]) {
+    let state = createPointerSession('active',7);
+    const cases = [
+      ['down',{button:0,overBar:true},[{button:0,target:'bar',event:'down'}]],
+      ['down',{button:1,overBar:false},[{button:1,target:'guest',event:'down'}]],
+      ['up',{button:0,overBar:false},[{button:0,target:'bar',event:'up'}]],
+      ['snapshot',{mask:0},[{button:1,target:'guest',event:'up'}]],
+      ['down',{button:2,overBar:false},[{button:2,target:'guest',event:'down'}]],
+      ['cancel-all',{button:null,overBar:false},[{button:2,target:'guest',event:'up'}]]
+    ];
+    for (const [sequence,[kind,fields,actions]] of cases.entries()) {
+      const event = Object.create(prototype);
+      for (const [key,value] of Object.entries({token:'active',pointerId:7,sequence,kind,...fields})) {
+        Object.defineProperty(event,key,{value});
+      }
+      Object.freeze(event);
+      assert.deepEqual(Object.keys(event),[]);
+      const result = advancePointerSession(state,event);
+      assert.deepEqual(result.actions,actions);
+      assert.equal(result.state.lastSequence,sequence);
+      assert.equal(state.lastSequence,sequence-1);
+      state = result.state;
+    }
+    assert.equal(state.closed,true);
+    assert.deepEqual(state.owners,Array(5).fill(null));
+  }
+});
