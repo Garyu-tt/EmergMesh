@@ -425,3 +425,18 @@ test('checks bare dot CommonJS directory entry points',t=>{
   }
  }
 });
+
+test('checks missing absolute CommonJS targets as literal paths',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);f.dir('core');
+ // None of the targets exist: require.resolve cannot supply the missing
+ // lexical path, and URL decoding either changes the path or throws.
+ for(const call of ['require','require.resolve',"require['resolve']"])
+ for(const prefix of ['hash#dir','query?dir','raw%zzdir','encoded%2fdir'])
+ for(const [name,allowed] of [['sim/future.cjs',false],['ordinary/future.test.cjs',false],['ordinary/future.cjs',true]]){
+  const spec=join(f.root,'core',prefix,name);
+  f.source('core/store.cjs',call+"('"+spec+"');");
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
