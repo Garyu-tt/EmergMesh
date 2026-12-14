@@ -382,3 +382,30 @@ test('Git preflight retains caller-relative PATH lookup after changing cwd',{ski
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git preflight preserves mixed PATH precedence and empty components on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-mixed-path-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'real bin'),bad=join(root,'bad'),scratch=join(root,'scratch'),tools=join(root,'tools');
+ for(const dir of [bin,bad,scratch,tools])mkdirSync(dir);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ for(const command of ['git','tar']){
+  const found=spawnSync('sh',['-c','command -v '+command],{encoding:'utf8'});
+  assert.equal(found.status,0);const executable=found.stdout.trim();assert.ok(executable.startsWith('/'));
+  symlinkSync(executable,join(bin,command));symlinkSync(executable,join(root,command));
+  writeFileSync(join(bad,command),'#!/bin/sh\nexit 37\n',{mode:0o700});
+ }
+ for(const [path,ok] of [['missing:real bin:'+bad,true],['missing:'+bad+':real bin',false],
+  [':'+bad,true],[bad+':',false],['missing::'+bad,true],['missing:'+bad+':',false],
+  [bin+':bad',true],['bad:'+bin,false]]){
+  const result=spawnSync(process.execPath,[script],{cwd:root,env:{...process.env,PATH:path,TMPDIR:scratch},encoding:'utf8',timeout:30_000});
+  const checks=report(result,ok?0:1);
+  for(const command of ['git','tar']){
+   if(ok){assert.equal(checks[command].ok,true);assert.ok(checks[command].version);}
+   else assert.deepEqual(checks[command],{ok:false,reason:'exit-37'});
+  }
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
