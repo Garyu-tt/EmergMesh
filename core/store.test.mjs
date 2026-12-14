@@ -821,7 +821,9 @@ if(process.argv[2]==='race-child'){
  test('WAL retries only errors with both exact SQLite BUSY fields',t=>{
   for(const fields of [{code:'OTHER',errcode:5},{errcode:5},
    {code:'ERR_SQLITE_ERROR',errcode:'5'},{code:'ERR_SQLITE_ERROR'},
-   {code:'ERR_SQLITE_ERROR',errcode:6}])for(const afterBusy of [false,true])for(const phase of ['prepare','get']){
+   {code:'ERR_SQLITE_ERROR',errcode:6},
+   {code:'ERR_SQLITE_ERROR',errcode:261},{code:'ERR_SQLITE_ERROR',errcode:517},
+   {code:'ERR_SQLITE_ERROR',errcode:773}])for(const afterBusy of [false,true])for(const phase of ['prepare','get']){
    const db=new DatabaseSync(':memory:');
    const failure=Object.assign(Error('not an exact SQLite BUSY'),fields);
    const busy=Object.assign(Error('real BUSY shape'),{code:'ERR_SQLITE_ERROR',errcode:5});
