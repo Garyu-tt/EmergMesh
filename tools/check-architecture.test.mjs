@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,lstatSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -118,4 +118,23 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/store.JS',"module.exports=1;");
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
+
+test('rejects nonregular production source entries without reading them', {skip:process.platform==='win32'}, t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');f.dir('api/nested');
+ const fifo=name=>{
+  const path=join(f.root,name);
+  const result=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:5000});
+  assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+  return path;
+ };
+ for(const name of ['core/pipe.mjs','api/nested/pipe.TSX']){
+  const path=fifo(name);
+  try{
+   rejected(f.run(),/nonregular production source/);
+   assert.ok(lstatSync(path).isFIFO());
+  }finally{rmSync(path)}
+ }
+ fifo('core/notes.txt');fifo('core/helper.TEST.MJS');
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/1 production source files checked/);
 });
