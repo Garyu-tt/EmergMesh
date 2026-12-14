@@ -432,3 +432,30 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('full evidence matrix reports every independent binding error and recovers',()=>{
+ for(const status of ['PASS','FAIL']){
+  const [r]=receiptWithRow('SIP');
+  const expected=[];
+  for(const name of rowNames){
+   const row=name==='SIP'?r.sip:r.rows[name];
+   row.status=status;
+   row.evidence=Array.from({length:32},(_,i)=>({
+    ...row.evidence[0],ref:'synthetic-'+name+'-'+i,
+    candidate:'b'.repeat(40),environment:'wrong-env',workspace:'wrong-workspace',
+    session:'wrong-session',observedAt:'2026-01-01T00:01:00.001Z'
+   }));
+   for(let i=0;i<32;i++)expected.push(...[
+    'mismatched candidate','mismatched environment','mismatched workspace',
+    'mismatched session','observation outside session'
+   ].map(message=>name+': '+message));
+  }
+  assert.ok(Buffer.byteLength(JSON.stringify(r))<=65536);
+  assert.equal(expected.length,960);
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:expected});
+  for(const row of [...Object.values(r.rows),r.sip])for(const item of row.evidence)
+   Object.assign(item,{candidate:r.candidate,environment:r.environment,
+    workspace:r.workspace,session:r.session,observedAt:r.end});
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
