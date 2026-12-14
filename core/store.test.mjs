@@ -575,6 +575,25 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(durableRows(db),completedRows);
   assert.equal(image.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
+  // Close both image handles before reopening: check persisted state rather
+  // than continuing through the same connection that committed the receipt.
+  for(const connection of [image,restored]){
+   connection.close();
+   cleanup.get(t).splice(cleanup.get(t).indexOf(connection),1);
+  }
+  const recovered=use(t,recoveryPath),recoveredRows=inspect(t,recoveryPath);
+  assert.deepEqual(recovered.snapshot(),snapshot);
+  assert.deepEqual(recovered.pending(),[]);
+  assert.deepEqual(durableRows(recoveredRows),completedRows);
+  assert.deepEqual(recovered.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+  assert.deepEqual(recovered.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(recovered.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(recovered.finishDelivery(event,'other-worker',receipt),{ok:false,reason:'rejected'});
+  assert.deepEqual(recovered.execute(actor,req()),{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1});
+  assert.deepEqual(durableRows(recoveredRows),completedRows);
+  assert.deepEqual(durableRows(db),completedRows);
+  assert.equal(recoveredRows.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(recoveredRows.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
  });
  test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
   const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
