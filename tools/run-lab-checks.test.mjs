@@ -243,3 +243,29 @@ test('mutating gate arguments cannot change later acceptance runs',()=>{
  assert.deepEqual(after,baseline);
  assert.equal(baseline.length,7);
 });
+
+test('nested acceptance failures and retained reports do not contaminate the outer run',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ for(let failing=0;failing<7;failing++){
+  let outer,inner,outerCalls=0,innerCalls=0,outerTick=0,innerTick=0;
+  assert.equal(runAcceptance({...quiet,now:()=>outerTick++,report:r=>{outer=r},runStage:()=>{
+   if(outerCalls++===failing){
+    assert.equal(runAcceptance({...quiet,now:()=>{innerTick+=4;return innerTick},report:r=>{inner=r},
+     runStage:()=>({status:innerCalls++===failing?7:0})}),7);
+    assert.deepEqual(inner.stages.map(s=>s.status),Array.from({length:7},(_,i)=>i<failing?'pass':i===failing?'fail':'not_run'));
+    assert.equal(inner.stages[failing].failureKind,'exit');
+    assert.equal(inner.stages[failing].durationMs,4);
+    inner.stages[failing].status='tampered';
+    inner.stages.push({name:'foreign'});
+   }
+   return {status:0};
+  }}),0);
+  assert.equal(outerCalls,7);
+  assert.equal(innerCalls,failing+1);
+  assert.equal(outer.exitCode,0);
+  assert.deepEqual(outer.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.deepEqual(outer.stages.map(s=>s.durationMs),Array(7).fill(1));
+  assert.ok(outer.stages.every(s=>!Object.hasOwn(s,'failureKind')));
+  assert.equal(outer.stages.length,7);
+ }
+});
