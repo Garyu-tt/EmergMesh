@@ -362,3 +362,22 @@ test('checks resolved bare-dot and extensionless CommonJS entries with strict UT
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('only missing CommonJS targets fall back to lexical checks',t=>{
+ const f=fixture(t);f.dir('core/pkg');f.dir('sim');
+ for(const quote of ['"',"'",String.fromCharCode(96)]){
+  f.source('core/entry.cjs','require('+quote+'./pkg'+quote+');');
+  f.source('core/pkg/package.json','{}');
+  let result=f.run();assert.equal(result.status,0,result.stderr);
+  f.source('core/pkg/package.json','{');
+  result=f.run();rejected(result,/ERR_INVALID_PACKAGE_CONFIG/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  f.source('core/pkg/package.json',JSON.stringify({main:'index.cjs'}));
+  f.source('core/pkg/index.cjs','throw Error("must not execute during resolution");');
+  result=f.run();assert.equal(result.status,0,result.stderr);
+  f.source('core/entry.cjs','require('+quote+'../sim/missing'+quote+');');
+  result=f.run();rejected(result,/Forbidden production dependencies/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  rmSync(join(f.root,'core/pkg/index.cjs'));
+ }
+});
