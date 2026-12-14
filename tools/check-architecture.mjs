@@ -1,8 +1,10 @@
-import {readdirSync,readFileSync,lstatSync} from 'node:fs';
+import {readdirSync,readFileSync,lstatSync,realpathSync} from 'node:fs';
 import {resolve,relative,dirname,sep,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {createRequire} from 'node:module';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
+const canonicalRoot=realpathSync.native(root);
 const production=['core','domain','adapters','api','ui'];
 // Reserve these names regardless of case for portable Windows/Linux checks.
 const forbidden=new Set(['sim','lab','fixtures','tests','legacy']);
@@ -46,6 +48,12 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   // CommonJS absolute paths are literal too, including # and ? on POSIX.
   const targets=(relativeSpec||literalAbsolute)?[relative(root,resolve(dirname(path),spec))]:[];
   try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
+  // Resolve literal CommonJS entry points without loading the module.
+  if(commonJS&&(/^\.\.?(?:\/|$)/.test(spec)||literalAbsolute)){
+   try{targets.push(relative(canonicalRoot,realpathSync.native(createRequire(path).resolve(spec))))}catch(error){
+    if(error.code!=='MODULE_NOT_FOUND')throw error;
+   }
+  }
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
    const parts=target.split(sep);
    // On Windows, a target on another drive can remain absolute after relative().

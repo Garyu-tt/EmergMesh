@@ -344,3 +344,21 @@ test('rejects malformed UTF-8 source without confusing a genuine replacement cha
  f.source(path,"\uFEFFimport '../sim/model.mjs';");
  rejected(f.run(),/Forbidden production dependencies/);
 });
+
+test('checks resolved bare-dot and extensionless CommonJS entries with strict UTF-8 scanner',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.js','module.exports=42;');
+ f.source('core/helper.test.js','module.exports=43;');
+ f.source('sim/hidden.cjs','module.exports=43;');
+ for(const allowed of [true,false])for(const spec of ['.','..','./helper'+(allowed?'':'.test')])for(const quote of ['"', "'",String.fromCharCode(96)]){
+  f.source('core/package.json',JSON.stringify({main:allowed?'helper.js':'../sim/hidden.cjs'}));
+  f.source('package.json',JSON.stringify({main:allowed?'core/helper.js':'sim/hidden.cjs'}));
+  f.source('core/entry.cjs','require('+quote+spec+quote+');');
+  const actual=spawnSync(process.execPath,['-e',"console.log(require('node:module').createRequire(process.argv[1])(process.argv[2]))",join(f.root,'core','entry.cjs'),spec],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  assert.equal(actual.stdout.trim(),allowed?'42':'43');
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
