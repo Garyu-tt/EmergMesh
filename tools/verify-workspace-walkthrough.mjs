@@ -104,6 +104,15 @@ function freshProcessReplay(dir,freeze,thaw,current) {
  return responses;
 }
 
+function checkedHandle(gateway, database, baseline) {
+ return async (principal,request)=>{
+  assert.deepEqual(durableSnapshot(database),baseline(),'before '+request.kind+': durable rows changed');
+  const response=await gateway().handle(principal,request);
+  assert.deepEqual(durableSnapshot(database),baseline(),'after '+request.kind+': durable rows changed');
+  return response;
+ };
+}
+
 async function walkthrough() {
  const GET = 'workspace.get', FREEZE = 'workspace.freeze', THAW = 'workspace.thaw', LIST = 'workspace.list';
  const red = Object.freeze({}), blue = Object.freeze({});
@@ -132,87 +141,91 @@ async function walkthrough() {
    'lab-blue':{tenant:'blue', epoch:5, active:true, owner:'internal-lab-host'},
   }}});
   const initialSnapshot = durableSnapshot(database);
-  const read = await gateway.handle(red,get('lab-red'));
+  let baseline = initialSnapshot;
+  const handle = checkedHandle(()=>gateway,database,()=>baseline);
+  const read = await handle(red,get('lab-red'));
   assert.deepEqual(read,{ok:true,workspace:redBefore});
-  assert.deepEqual(await gateway.handle(blue,get('lab-blue')),{ok:true,workspace:blueBefore});
-  const assignedBefore = await gateway.handle(red,list);
+  assert.deepEqual(await handle(blue,get('lab-blue')),{ok:true,workspace:blueBefore});
+  const assignedBefore = await handle(red,list);
   assert.deepEqual(assignedBefore,{ok:true,workspaces:[redBefore]});
-  assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
-  const crossTenantRead = await gateway.handle(red,get('lab-blue'));
+  assert.deepEqual(await handle(blue,list),{ok:true,workspaces:[blueBefore]});
+  const crossTenantRead = await handle(red,get('lab-blue'));
   assert.deepEqual(crossTenantRead,{ok:false,reason:'denied'});
   assert.deepEqual(durableSnapshot(database),initialSnapshot,'initial reads and denied requests must preserve durable rows');
   const frozen = await gateway.handle(red,freeze);
   assert.deepEqual(frozen,{ok:true,replayed:false,workspace:redAfter});
   const afterFreeze = durableSnapshot(database);
+  baseline = afterFreeze;
   gateway.close();
   gateway = undefined;
 
   // Reopen the existing store without bootstrap state and repeat the same request.
   gateway = openWorkspaceGateway(database,{verifyPrincipal});
-  const replay = await gateway.handle(red,freeze);
+  const replay = await handle(red,freeze);
   assert.deepEqual(replay,{ok:true,replayed:true,workspace:redAfter});
-  const persisted = await gateway.handle(red,get('lab-red'));
+  const persisted = await handle(red,get('lab-red'));
   assert.deepEqual(persisted,{ok:true,workspace:redAfter});
-  const otherTenant = await gateway.handle(blue,get('lab-blue'));
+  const otherTenant = await handle(blue,get('lab-blue'));
   assert.deepEqual(otherTenant,{ok:true,workspace:blueBefore});
-  const assignedAfter = await gateway.handle(red,list);
+  const assignedAfter = await handle(red,list);
   assert.deepEqual(assignedAfter,{ok:true,workspaces:[redAfter]});
-  assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
+  assert.deepEqual(await handle(blue,list),{ok:true,workspaces:[blueBefore]});
   // A trusted policy update must take effect without restarting the gateway.
   const authorizedRed = principals.get(red);
   principals.set(red,{...authorizedRed, grants:[]});
-  const listedAfterRevocation = await gateway.handle(red,list);
-  const readAfterRevocation = await gateway.handle(red,get('lab-red'));
-  const replayAfterRevocation = await gateway.handle(red,freeze);
+  const listedAfterRevocation = await handle(red,list);
+  const readAfterRevocation = await handle(red,get('lab-red'));
+  const replayAfterRevocation = await handle(red,freeze);
   const denied = {ok:false,reason:'denied'};
   assert.deepEqual(listedAfterRevocation,{ok:true,workspaces:[]});
   assert.deepEqual(readAfterRevocation,denied);
   assert.deepEqual(replayAfterRevocation,denied);
-  assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
+  assert.deepEqual(await handle(blue,list),{ok:true,workspaces:[blueBefore]});
 
   principals.set(red,authorizedRed);
-  const replayAfterRegrant = await gateway.handle(red,freeze);
+  const replayAfterRegrant = await handle(red,freeze);
   assert.deepEqual(replayAfterRegrant,replay);
-  assert.deepEqual(await gateway.handle(red,list),assignedAfter);
+  assert.deepEqual(await handle(red,list),assignedAfter);
   const thaw = {version:1, kind:THAW, workspaceId:'lab-red', requestId:'lab-thaw', expectedEpoch:2};
-  const withoutGrant = await gateway.handle(red,thaw);
+  const withoutGrant = await handle(red,thaw);
   assert.deepEqual(withoutGrant,denied);
   const authorizedBlue = principals.get(blue);
   principals.set(blue,{...authorizedBlue,grants:[...authorizedBlue.grants,...grants('lab-red',[THAW])]});
-  const crossTenantThaw = await gateway.handle(blue,thaw);
+  const crossTenantThaw = await handle(blue,thaw);
   assert.deepEqual(crossTenantThaw,denied);
   principals.set(blue,authorizedBlue);
   const thawPrincipal = {...authorizedRed,grants:[...authorizedRed.grants,...grants('lab-red',[THAW])]};
   principals.set(red,thawPrincipal);
-  const staleThaw = await gateway.handle(red,{...thaw,requestId:'lab-stale-thaw',expectedEpoch:1});
+  const staleThaw = await handle(red,{...thaw,requestId:'lab-stale-thaw',expectedEpoch:1});
   assert.deepEqual(staleThaw,{ok:false,reason:'conflict'});
-  assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:true,workspace:redAfter});
+  assert.deepEqual(await handle(red,get('lab-red')),{ok:true,workspace:redAfter});
   const thawed = {workspaceId:'lab-red',epoch:3,active:true};
   assert.deepEqual(durableSnapshot(database),afterFreeze,'freeze reopen, replay and denied requests must preserve durable rows');
   const desiredStateThaw = await gateway.handle(red,thaw);
   assert.deepEqual(desiredStateThaw,{ok:true,replayed:false,workspace:thawed});
   const afterThaw = durableSnapshot(database);
+  baseline = afterThaw;
   gateway.close();
   gateway = undefined;
   gateway = openWorkspaceGateway(database,{verifyPrincipal});
-  const thawReplay = await gateway.handle(red,thaw);
+  const thawReplay = await handle(red,thaw);
   assert.deepEqual(thawReplay,{ok:true,replayed:true,workspace:thawed});
   // Revoking only thaw must deny both replay and fresh thaw while read/freeze
   // remain authorized. Restoring the grant must not create a second write.
   principals.set(red,authorizedRed);
-  const thawReplayAfterRevocation = await gateway.handle(red,thaw);
+  const thawReplayAfterRevocation = await handle(red,thaw);
   assert.deepEqual(thawReplayAfterRevocation,denied);
-  const freshThawAfterRevocation = await gateway.handle(red,{...thaw,requestId:'lab-denied-thaw',expectedEpoch:3});
+  const freshThawAfterRevocation = await handle(red,{...thaw,requestId:'lab-denied-thaw',expectedEpoch:3});
   assert.deepEqual(freshThawAfterRevocation,denied);
-  assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:true,workspace:thawed});
-  assert.deepEqual(await gateway.handle(red,freeze),replay);
+  assert.deepEqual(await handle(red,get('lab-red')),{ok:true,workspace:thawed});
+  assert.deepEqual(await handle(red,freeze),replay);
   principals.set(red,thawPrincipal);
-  const thawReplayAfterRegrant = await gateway.handle(red,thaw);
+  const thawReplayAfterRegrant = await handle(red,thaw);
   assert.deepEqual(thawReplayAfterRegrant,thawReplay);
-  const assignedAfterThaw = await gateway.handle(red,list);
+  const assignedAfterThaw = await handle(red,list);
   assert.deepEqual(assignedAfterThaw,{ok:true,workspaces:[thawed]});
-  assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:true,workspace:thawed});
-  assert.deepEqual(await gateway.handle(blue,list),{ok:true,workspaces:[blueBefore]});
+  assert.deepEqual(await handle(red,get('lab-red')),{ok:true,workspace:thawed});
+  assert.deepEqual(await handle(blue,list),{ok:true,workspaces:[blueBefore]});
   // Independently inspect the disposable database after the gateway is closed.
   // Replays and denied requests must not create new durable intent or delivery.
   gateway.close();
