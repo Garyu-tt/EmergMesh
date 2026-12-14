@@ -433,3 +433,27 @@ test('a delayed thaw does not activate a workspace after a different thaw and re
  assert.deepEqual(counts(),[4,4]);
  assert.deepEqual(outboxKinds(),[F,T,F,T]);
 });
+
+test('malformed envelopes never invoke identity verification',async t=>{
+ const {api,counts,grants}=setup(t);
+ let verified=0,accessed=0;
+ const lookup=grants.get.bind(grants);
+ grants.get=context=>{verified++;return lookup(context)};
+ const list={version:1,kind:'workspace.list'};
+ const valid=[list,get(),freeze(),{...freeze(),kind:'workspace.thaw'}];
+ for(const request of valid){
+  const malformed=[{...request,extra:true},{...request,[Symbol('extra')]:true}];
+  for(const key of Object.keys(request)){
+   const missing={...request};delete missing[key];malformed.push(missing);
+   malformed.push(Object.defineProperty({...request},key,{enumerable:false,value:request[key]}));
+   malformed.push(Object.defineProperty({...request},key,{enumerable:true,get(){accessed++;return request[key]}}));
+  }
+  for(const input of malformed)assert.deepEqual(await api.handle(ctxA,input),invalid);
+ }
+ assert.equal(verified,0);
+ assert.equal(accessed,0);
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.equal(verified,1);
+ assert.deepEqual(counts(),[0,0]);
+});
