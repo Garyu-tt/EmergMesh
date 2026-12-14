@@ -257,6 +257,76 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
  }
 });
 
+test('rejects escaped dependency literals without interpreting JavaScript escapes',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const bad=[
+  "import '../\\u0073im/model.mjs';",
+  'import x from "\\x2e\\x2e/sim/model.mjs";',
+  "export {x} from '../\\u{73}im/model.mjs';",
+  'import /* comment */ ("../s\\u0069m/model.mjs");',
+  "require('../s\\x69m/model.mjs');",
+  "import '../s\\\nim/model.mjs';",
+  'import "./helper\\u002emjs";',
+  "import './a\\'b.mjs';",
+  "import 'node:\\u0066s';",
+ ];
+ for(const code of bad){
+  f.source('core/store.mjs',code);rejected(f.run(),/escaped dependency literal/);
+ }
+ for(const code of ["import './helper.mjs';", "import './%68elper.mjs?cache=1#v';", "import 'node:fs';", "import /* comment */('./helper.mjs');", "import \"./a'b.mjs\";", `import './a"b.mjs';`]){
+  f.source('core/store.mjs',code);const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
+
+test('refuses escaped dependency line continuations including Windows CRLF',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const template of [
+  s=>"import '"+s+"';",s=>'export {x} from "'+s+'";',
+  s=>"import /* comment */ ('"+s+"');",s=>'require("'+s+'");'
+ ]){
+  for(const newline of ['\r\n','\r','\n','\u2028','\u2029']){
+   f.source('core/store.mjs',template('../s\\'+newline+'im/model.mjs'));
+   rejected(f.run(),/escaped dependency literal/);
+  }
+  f.source('core/store.mjs',template('./helper.mjs'));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+});
+
+test('combines template dependencies with lexical gaps and escape refusal',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const tick=String.fromCharCode(96);
+ for(const fn of ['import','require'])for(const gap of ['', ' /* gap */ ', ' // gap\n ']){
+  for(const spec of ['../sim/model.mjs','../%73im/model.mjs','./helper.test.mjs?x=1','../../outside.mjs']){
+   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  for(const spec of ['../s\\u0069m/model.mjs','../s\\\r\nim/model.mjs']){
+   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
+   rejected(f.run(),/escaped dependency literal/);
+  }
+  for(const spec of ['./helper.mjs','./%68elper.mjs?x=1','node:fs','./$name.mjs','../${name}/model.mjs']){
+   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
+   const result=f.run();assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
+
+test('checks opposite quote characters and literal absolute template targets',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const [quote,opposite] of [['"',"'"],["'",'"']])for(const form of [
+  s=>'import '+s+';',s=>'export * from '+s+';',s=>'import('+s+');',s=>'require('+s+');'
+ ]){
+  f.source('core/store.mjs',form(quote+'../sim/a'+opposite+'b.mjs'+quote));
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',form(quote+'./a'+opposite+'b.mjs'+quote));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+ const spec=join(f.root,'core','hash#dir','sim','helper.cjs').replaceAll('\\','/');
+ f.source('core/store.mjs','require('+String.fromCharCode(96)+spec+String.fromCharCode(96)+');');
+ rejected(f.run(),/Forbidden production dependencies/);
+});
+
 
 test('rejects malformed UTF-8 source without confusing a genuine replacement character',t=>{
  const f=fixture(t);f.dir('core');
