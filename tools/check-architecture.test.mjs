@@ -163,3 +163,23 @@ test('checks comments within literal module resolution expressions',t=>{
   }
  }
 });
+
+test('comment line endings and block delimiters preserve decoded module boundaries',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/model.mjs');
+ const gaps=['// note\r','// note\n','// note\r\n','// note\u2028','// note\u2029',"/* '* ** / quote' ***/",'/* first *//* second */'];
+ for(const gap of gaps){
+  for(const form of [
+   spec=>`import${gap}'${spec}';`,
+   spec=>`import${gap}(${gap}'${spec}');`,
+   spec=>`require${gap}.${gap}resolve${gap}('${spec}');`,
+   spec=>`import${gap}.${gap}meta${gap}.${gap}resolve(${gap}'${spec}');`
+  ]){
+   for(const [spec,allowed] of [['../%73im/model.mjs?x=1',false],['./%68elper.mjs#v',true]]){
+    f.source('core/store.mjs',form(spec));
+    const result=f.run();
+    if(allowed)assert.equal(result.status,0,result.stderr);
+    else rejected(result,/Forbidden production dependencies/);
+   }
+  }
+ }
+});
