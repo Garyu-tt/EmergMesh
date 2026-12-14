@@ -253,3 +253,59 @@ syncBuiltinESMExports();
   if(!afterRemoval)assert.match(remaining[0],/^emergmesh-reopen-timing-/);
  }
 });
+
+test('reopen timing retains primitive directory failures and cleanup identity',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-timing-primitive-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const temp=join(root,'temp');mkdirSync(temp);
+ const runner=join(root,'runner.mjs');
+ const entry=new URL('./measure-offline-reopen.mjs',import.meta.url).href;
+ writeFileSync(runner,`
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {basename} from 'node:path';
+const values=[undefined,null,false,0,-0,NaN,'',Symbol('failure')];
+const resolve=fs.realpathSync,remove=fs.rmSync;
+let primary,cleanup,dual,owned,calls;
+fs.realpathSync=Object.assign(function(path,...args){
+ const result=resolve(path,...args);
+ if(basename(String(path)).startsWith('emergmesh-reopen-timing-')){
+  owned=String(path);throw primary;
+ }
+ return result;
+},resolve);
+fs.rmSync=function(path,...args){
+ if(String(path)!==owned)return remove(path,...args);
+ calls++;remove(path,...args);
+ if(dual)throw cleanup;
+};
+syncBuiltinESMExports();
+let index=0;
+for(primary of values)for(const secondary of [false,true])for(cleanup of secondary?values:[undefined]){
+ dual=secondary;owned=undefined;calls=0;
+ let caught=false;
+ try {await import(${JSON.stringify(entry)}+'?case='+index++);}
+ catch(error){
+  caught=true;
+  if(dual){
+   assert.ok(error instanceof AggregateError);
+   assert.equal(error.errors.length,2);
+   assert.ok(Object.is(error.errors[0],primary));
+   assert.ok(Object.is(error.errors[1],cleanup));
+   assert.ok(Object.hasOwn(error,'cause'));
+   assert.ok(Object.is(error.cause,primary));
+  }else assert.ok(Object.is(error,primary));
+ }
+ assert.equal(caught,true);assert.equal(calls,1);assert.ok(owned);
+ assert.equal(fs.existsSync(owned),false);
+}
+assert.equal(index,72);
+`);
+ const env={...process.env,TMPDIR:temp,TMP:temp,TEMP:temp};
+ delete env.NODE_TEST_CONTEXT;
+ const result=spawnSync(process.execPath,[runner],{env,encoding:'utf8',timeout:30_000,killSignal:'SIGKILL',windowsHide:true});
+ assert.ifError(result.error);assert.equal(result.signal,null);
+ assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'');
+ assert.deepEqual(readdirSync(temp),[]);
+});
