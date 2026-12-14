@@ -186,3 +186,46 @@ test('POSIX refuses FIFO and symlink substitution at open for both saved inputs'
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+test('CLI preserves split UTF-8 at the exact evidence byte budget',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-split-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'preload.mjs');
+ const report={...record(),diagnostic:'é漢🙂'};
+ const bytes=Buffer.byteLength(JSON.stringify(report)+'\n');
+ report.padding='';
+ report.padding='x'.repeat(16_384-Buffer.byteLength(JSON.stringify(report)+'\n'));
+ const valid=Buffer.from(JSON.stringify(report)+'\n');
+ assert.ok(bytes<valid.length);
+ assert.equal(valid.length,16_384);
+ const broken=Buffer.from(valid),astral=valid.indexOf(Buffer.from('🙂'));
+ assert.ok(astral>=0);
+ // Change a continuation byte to ASCII inside a JSON string. Replacement
+ // decoding would still produce valid JSON, so require strict UTF-8 refusal.
+ broken[astral+3]=0x41;
+ writeFileSync(side,'0\r\n');
+ writeFileSync(preload,[
+  "import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';",
+  "const open=fs.openSync,read=fs.readSync;let target=-1;",
+  "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path===process.env.EM_TEST_PATH)target=fd;return fd};",
+  "fs.readSync=function(fd,data,offset,length,position){return read.call(this,fd,data,offset,fd===target?Math.min(length,Number(process.env.EM_TEST_CHUNK)):length,position)};",
+  "syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=chunk=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,
+  env:{...process.env,EM_TEST_PATH:file,EM_TEST_CHUNK:String(chunk)}
+ });
+ for(const chunk of [1,2,3,4,7]){
+  writeFileSync(file,valid);
+  const accepted=invoke(chunk);
+  assert.ifError(accepted.error);assert.equal(accepted.status,0,accepted.stderr);
+  assert.deepEqual(JSON.parse(accepted.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(readFileSync(file),valid);
+  writeFileSync(file,broken);
+  const rejected=invoke(chunk);
+  assert.ifError(rejected.error);assert.equal(rejected.status,1,rejected.stderr);
+  assert.equal(rejected.stdout,'');assert.match(rejected.stderr,/UTF-8/i);
+  assert.deepEqual(readFileSync(file),broken);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
