@@ -477,3 +477,19 @@ test('opaque observation refs remain case-sensitive and preserve complete identi
   }
  }
 });
+
+test('repeated observation conflicts within one gate retain the first time and diagnostic order',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL'])for(const reverse of [false,true]){
+  const [r,row]=receiptWithRow(name);
+  const first=reverse?r.end:r.start,second=reverse?r.start:r.end;
+  row.status=status;
+  const original={...row.evidence[0],observedAt:first};
+  row.evidence=[original,{...original,observedAt:second},{...original,observedAt:second},{...original}];
+  const conflict=name+': conflicting observation time for evidence ref';
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[conflict,conflict]});
+  row.evidence[1].observedAt=first;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[conflict]});
+  row.evidence[2].observedAt=first;
+  assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+ }
+});
