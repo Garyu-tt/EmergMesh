@@ -183,3 +183,21 @@ test('excluded-name links still fail before filename filtering',t=>{
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('each production root rejects a FIFO and recovers when restored',{skip:process.platform==='win32'},t=>{
+ const f=fixture(t);
+ for(const name of ['core','domain','adapters','api','ui']){
+  const other=name==='core'?'domain':'core';
+  f.dir(other);f.source(other+'/store.mjs');
+  const path=join(f.root,name);
+  const created=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:5000});
+  assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+  try{
+   rejected(f.run(),/non-directory in production tree/);
+   assert.ok(lstatSync(path).isFIFO());
+  }finally{rmSync(path)}
+  f.dir(name);f.source(name+'/store.mjs');
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/2 production source files checked/);
+  rmSync(path,{recursive:true});rmSync(join(f.root,other),{recursive:true});
+ }
+});
