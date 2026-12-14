@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 
@@ -256,4 +256,50 @@ test('CLI refuses incomplete extraction missing either R19 receipt suite',t=>{
  const retry=cliFixture(t)('--report');
  assert.equal(retry.status,0);
  assert.deepEqual(parseSingleReport(retry).stages.map(s=>s.status),Array(7).fill('pass'));
+});
+
+test('linked CLI preserves receipt preflight and successful retry',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh linked receipt '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const entry=join(root,'entry.mjs');
+ symlinkSync('tools/run-lab-checks.mjs',entry,'file');
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'console.log("fixture gate");\n');
+ }
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const run=(...args)=>{
+  const result=spawnSync(process.execPath,[entry,...args],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  return result;
+ };
+ for(const path of ['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs']){
+  const target=join(root,path);
+  rmSync(target);
+  const result=run('--report');
+  assert.equal(result.status,1,path);
+  assert.equal(result.stdout.trim().split(/\r?\n/).length,1);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.exitCode,1);
+  assert.deepEqual(report.stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+  assert.equal(report.stages[6].failureKind,'launch');
+  assert.match(result.stderr,/FAILED: candidate evidence .*ENOENT/);
+  assert.ok(result.stderr.includes(path));
+  assert.doesNotMatch(result.stderr,/PASS: all/);
+  const ordinary=run();
+  assert.equal(ordinary.status,1,path);
+  assert.doesNotMatch(ordinary.stdout+ordinary.stderr,/PASS: all/);
+  writeFileSync(target,'console.log("fixture gate");\n');
+ }
+ const retry=run('--report');
+ assert.equal(retry.status,0);
+ assert.deepEqual(JSON.parse(retry.stdout).stages.map(s=>s.status),Array(7).fill('pass'));
 });
