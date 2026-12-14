@@ -69,7 +69,15 @@ async function verify(dir, commit, sha256) {
   }
   if (bytes !== m.bytes || hash.digest('hex') !== sha256) throw Error('archive digest mismatch');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
-  const embedded = execFileSync('git',['get-tar-commit-id'],{stdio:[archive.fd,'pipe','pipe'],env,encoding:'utf8',timeout:30000,killSignal:'SIGKILL',windowsHide:true}).trim();
+  // A successful Git probe needs only a full object ID and a line ending.
+  // Bound both output streams independently of the archive size.
+  let embedded;
+  try {
+   embedded = execFileSync('git',['get-tar-commit-id'],{stdio:[archive.fd,'pipe','pipe'],env,encoding:'utf8',timeout:30000,killSignal:'SIGKILL',maxBuffer:4096,windowsHide:true}).trim();
+  } catch (error) {
+   if (error.code === 'ENOBUFS') throw Error('embedded Git probe output exceeds limit');
+   throw error;
+  }
   if (embedded !== commit) throw Error('embedded commit mismatch');
   const after = await archive.stat();
   if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw Error('archive changed');
