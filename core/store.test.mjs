@@ -1227,6 +1227,30 @@ if(process.argv[2]==='race-child'){
  }
  const receiptRows=db=>['control_state','operations','outbox','delivery_receipts']
   .map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ for(const [label,decision] of [['false',false],['undefined',undefined],['number',1],['string','true'],['boxed boolean',new Boolean(true)]])
+ test('completed receipt is reverified after reopen: '+label,t=>{
+  const path=fixture(t),initial=new ControlStore(path,handlers);
+  try{
+   assert.equal(initial.execute(actor,req()).ok,true);
+   assert.deepEqual(initial.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(initial.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  }finally{initial.close()}
+  const db=inspect(t,path),before=receiptRows(db);
+  let result=decision;
+  const calls=[],expected={...event,consumer:'worker',digest:receipt};
+  const reopened=new ControlStore(path,{...handlers,verifyReceipt:e=>{
+   assert.ok(Object.isFrozen(e));calls.push(e);return result;
+  }});
+  cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:false,reason:'unverified'});
+  assert.deepEqual(calls,[expected]);
+  assert.deepEqual(receiptRows(db),before);
+  assert.deepEqual(reopened.pending(),[]);
+  result=true;
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(calls,[expected,expected]);
+  assert.deepEqual(receiptRows(db),before);
+ });
  const completedRows=(before,digest)=>[before[0],before[1],
   before[2].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{delivered:1}):r),
   before[3].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{receipt_digest:digest}):r)];
