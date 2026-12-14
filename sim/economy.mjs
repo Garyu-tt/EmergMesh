@@ -7,6 +7,15 @@ function inspectEvidence(read){
 }
 function evidenceDescriptor(record,key){return inspectEvidence(()=>Object.getOwnPropertyDescriptor(record,key))}
 function evidenceArray(value){return inspectEvidence(()=>Array.isArray(value))}
+// Capture a validated length before traversal; ordinary reads must agree
+// with the own data descriptor and must not require coercion.
+function evidenceLength(array){
+ const descriptor=evidenceDescriptor(array,"length");
+ const length=inspectEvidence(()=>array.length);
+ if(!descriptor||!Object.hasOwn(descriptor,"value")||!Number.isInteger(length)||length<0||length>0xffffffff||descriptor.value!==length)
+  throw new EvidenceInspectionError("inconsistent array length");
+ return length;
+}
 function refuseInspection(run,refusal){
  try{return run()}catch(error){if(error instanceof EvidenceInspectionError)return refusal;throw error}
 }
@@ -19,7 +28,8 @@ function money(v){return Number.isSafeInteger(v)&&v>=0}
 function ledgerImpl(entries,currency){
  if(!evidenceArray(entries)||typeof currency!=="string"||!/^[A-Z]{3}$/.test(currency))return {ok:false,reason:"invalid"};
  const ids=new Set(), totals=Object.create(null),unknown=[];let total=0;
- for(let i=0;i<inspectEvidence(()=>entries.length);i++){
+ const length=evidenceLength(entries);
+ for(let i=0;i<length;i++){
  const slot=evidenceDescriptor(entries,String(i));
  if(!slot||!Object.hasOwn(slot,"value")||!slot.value)return {ok:false,reason:"invalid_or_duplicate"};
  const e=slot.value;
@@ -31,6 +41,7 @@ function ledgerImpl(entries,currency){
  if(!money(cents)||!Number.isSafeInteger(total+cents))return {ok:false,reason:"invalid_cost"};
  total+=cents;totals[category.value]=(totals[category.value]||0)+cents;
  }
+ if(evidenceLength(entries)!==length)throw new EvidenceInspectionError("array length changed");
  return {ok:true,currency,knownCents:total,complete:unknown.length===0,unknown,totals};
 }
 
@@ -50,13 +61,15 @@ function tenantAllowed(candidate,tenant){
  const tenants=evidence.value;
  if(!evidenceArray(tenants))return false;
  let matched=false;
- for(let i=0;i<inspectEvidence(()=>tenants.length);i++){
+ const length=evidenceLength(tenants);
+ for(let i=0;i<length;i++){
   const slot=evidenceDescriptor(tenants,i);
   if(!slot||!Object.hasOwn(slot,"value"))return false;
   const value=slot.value;
   if(typeof value!=="string"||!value)return false;
   if(value===tenant)matched=true;
  }
+ if(evidenceLength(tenants)!==length)throw new EvidenceInspectionError("array length changed");
  return matched;
 }
 
@@ -86,7 +99,8 @@ function recommendPlacementImpl(work,candidates,policy){
  if(!minimum)return {ok:false,reason:"invalid_floor"};
  // A placement identity must identify exactly one candidate, including ineligible ones.
  const ids=new Set(), inventory=[];
- for(let i=0;i<inspectEvidence(()=>candidates.length);i++){
+ const length=evidenceLength(candidates);
+ for(let i=0;i<length;i++){
   const slot=evidenceDescriptor(candidates,String(i));
   if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_candidate_identity"};
   const n=slot.value;
@@ -96,6 +110,7 @@ function recommendPlacementImpl(work,candidates,policy){
   const id=identity.value;
   ids.add(id);inventory.push({id,n});
  }
+ if(evidenceLength(candidates)!==length)throw new EvidenceInspectionError("array length changed");
  const eligible=[];
  for(const candidate of inventory){
   const {n}=candidate;
@@ -759,6 +774,24 @@ function runEconomyTests(){
   }
   check("valid ledger recovers after reflection refusal",ledger(e,"USD").knownCents===12000);
   check("valid placement recovers after reflection refusal",recommendPlacement(w,[n,b],p).ok);
+ }
+
+ // An array proxy cannot silently truncate evidence using its ordinary length read.
+ {
+  const fakeLength=(array,length)=>new Proxy(array,{get(target,key,receiver){return key==="length"?length:Reflect.get(target,key,receiver)}});
+  let coercions=0;
+  for(const length of [0,1,-1,NaN,1.5,"2",null,undefined,{valueOf(){coercions++;return 0}}]){
+   check("inconsistent ledger length refused",!ledger(fakeLength(e,length),"USD").ok);
+   check("inconsistent candidate length refused",!recommendPlacement(w,fakeLength([n,b],length),p).ok);
+   check("inconsistent tenant length refused",!recommendPlacement(w,[{...n,tenants:fakeLength(["t1",null],length)}],p).ok);
+  }
+  check("array length coercion hooks never run",coercions===0);
+  const changing=(array)=>{let reads=0;return new Proxy(array,{get(target,key,receiver){return key==="length"&&++reads>1?0:Reflect.get(target,key,receiver)}})};
+  check("changing ledger length refuses",!ledger(changing(e),"USD").ok);
+  check("changing inventory length refuses",!recommendPlacement(w,changing([n,b]),p).ok);
+  check("changing tenant length refuses",!recommendPlacement(w,[{...n,tenants:changing(["t1"])}],p).ok);
+  check("transparent array proxy preserves ledger",ledger(new Proxy(e,{}),"USD").knownCents===12000);
+  check("transparent array proxy preserves placement",recommendPlacement(w,new Proxy([n,b],{}),p).ok);
  }
  return tests;
 }
