@@ -213,6 +213,24 @@ function runEconomyTests(){
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
  check("zero desks no division",economics(l,20000,0).averageCostCents===null);
+ {
+ // Economics numeric evidence must be exact nonnegative safe integers, not coercible values.
+ const malformedNumbers=[undefined,false,true,"0","1",NaN,Infinity,-Infinity,-1,0.5,Number.MAX_SAFE_INTEGER+1,0n,{},[],Symbol("numeric evidence")];
+ for(const value of malformedNumbers){
+  check("malformed revenue refused",JSON.stringify(economics(l,value,4))==='{"ok":false}');
+  check("malformed desk count refused",JSON.stringify(economics(l,20000,value))==='{"ok":false}');
+  check("malformed cost total refused",JSON.stringify(economics({...l,knownCents:value},20000,4))==='{"ok":false}');
+ }
+ check("null desk count is not zero",economics(l,20000,null).ok===false);
+ check("null summary cost is not unknown revenue",economics({...l,knownCents:null},20000,4).ok===false);
+ const noRevenue=economics(l,null,4);
+ check("unknown revenue retains known per-desk costs",noRevenue.ok&&noRevenue.averageCostCents===3000&&noRevenue.marginCents===null&&noRevenue.marginPct===null);
+ const noDesks=economics(l,20000,0);
+ check("no desks retains known margin",noDesks.ok&&noDesks.averageCostCents===null&&noDesks.marginCents===8000&&noDesks.marginPct===40);
+ const zeroRevenue=economics(l,0,4);
+ check("zero revenue retains signed loss but no percentage",zeroRevenue.ok&&zeroRevenue.marginCents===-12000&&zeroRevenue.marginPct===null);
+ }
+
  // All monetary and count fields use safe integer evidence without coercion.
  let moneyCoercions=0;
  const hostileMoney={valueOf(){moneyCoercions++;throw Error("money coercion")},toString(){moneyCoercions++;throw Error("money coercion")}};
