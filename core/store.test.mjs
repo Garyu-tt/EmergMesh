@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -1250,5 +1251,36 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.finishDelivery(event,ids[1-winner],receipt).ok,false);
   assert.deepEqual(s.finishDelivery(event,ids[winner],receipt),{ok:true,replayed:false});
   assert.deepEqual(s.pending(),[]);
+ });
+
+ // Isolated SQL fixture: fail the second update after the digest write, then
+ // verify durability across a fresh connection. No external effects are used.
+ for(const action of ['ABORT','IGNORE'])test(`receipt completion rolls back on outbox ${action}`,()=>{
+  const dir=mkdtempSync(join(tmpdir(),'receipt-update-'));
+  const path=join(dir,'delivery.sqlite');
+  const event={id:'one',tenant:'tenant',kind:'move',revision:1};
+  const digest='a'.repeat(64),verify=()=>true;
+  let db;
+  try{
+   db=new DatabaseSync(path);
+   db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; CREATE TABLE outbox(id TEXT PRIMARY KEY,tenant TEXT,kind TEXT,revision INTEGER,delivered INTEGER);');
+   db.exec(deliverySql);
+   db.prepare('INSERT INTO outbox VALUES (?,?,?,?,0)').run(event.id,event.tenant,event.kind,event.revision);
+   assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+   const raise=action==='ABORT'?"RAISE(ABORT,'injected_outbox')":"RAISE(IGNORE)";
+   db.exec(`CREATE TRIGGER fail_finish BEFORE UPDATE OF delivered ON outbox BEGIN SELECT ${raise}; END;`);
+   assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),action==='ABORT'?/injected_outbox/:/outbox_receipt_invariant/);
+   db.close();db=new DatabaseSync(path);
+   assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+   const claim=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get();
+   assert.equal(claim.consumer,'worker');assert.equal(claim.receipt_digest,null);
+   db.exec('DROP TRIGGER fail_finish');
+   assert.deepEqual(finishDelivery(db,verify,event,'other',digest),{ok:false,reason:'rejected'});
+   assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+   assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+   assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,1);
+   assert.equal(db.prepare('SELECT receipt_digest FROM delivery_receipts').get().receipt_digest,digest);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  });
 }
