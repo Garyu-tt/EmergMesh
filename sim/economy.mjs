@@ -121,6 +121,20 @@ function recommendPlacementImpl(work,candidates,policy){
    if(free&&free.every((value,i)=>value>=minimum[i]))eligible.push({...candidate,latency:latency.value});
   }
  }
+ // Revalidate the captured slot references and identities before returning
+ // a decision. This detects observable drift, not arbitrary hostile proxies.
+ function verifyInventory(){
+  if(evidenceLength(candidates)!==length)throw new EvidenceInspectionError("array length changed");
+  for(let i=0;i<length;i++){
+   const slot=evidenceDescriptor(candidates,String(i));
+   if(!slot||!Object.hasOwn(slot,"value")||slot.value!==inventory[i].n)
+    throw new EvidenceInspectionError("inventory slot changed");
+   const id=evidenceDescriptor(slot.value,"id");
+   if(!id||!Object.hasOwn(id,"value")||id.value!==inventory[i].id)
+    throw new EvidenceInspectionError("inventory identity changed");
+  }
+  if(evidenceLength(candidates)!==length)throw new EvidenceInspectionError("array length changed");
+ }
  // Running-session evidence is optional for a new workload, but never inferred from prototypes.
  const running=evidenceDescriptor(work,"running");
  if((!running&&inspectEvidence(()=>"running" in Object(work)))||(running&&(!Object.hasOwn(running,"value")||typeof running.value!=="boolean")))return {ok:false,reason:"invalid_session"};
@@ -130,14 +144,14 @@ function recommendPlacementImpl(work,candidates,policy){
   if(!current||!Object.hasOwn(current,"value")||typeof current.value!=="string"||!current.value)return {ok:false,reason:"invalid_session"};
   currentId=current.value;
  }
- if(evidenceLength(candidates)!==length)throw new EvidenceInspectionError("array length changed");
+ verifyInventory();
  if(currentId!==undefined&&eligible.some(n=>n.id===currentId))return {ok:true,node:currentId,reason:"preserve_healthy_session"};
  const known=[];
  for(const candidate of eligible){
   const cost=evidenceDescriptor(candidate.n,"marginalCents");
   if(cost&&Object.hasOwn(cost,"value")&&money(cost.value))known.push({...candidate,cost:cost.value});
  }
- if(evidenceLength(candidates)!==length)throw new EvidenceInspectionError("array length changed");
+ verifyInventory();
  known.sort((a,b)=>a.cost-b.cost||a.latency-b.latency||(a.id<b.id?-1:a.id>b.id?1:0));
  if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
  if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
@@ -819,6 +833,34 @@ function runEconomyTests(){
   }});
   check("late inventory mutation refuses healthy-session preservation",!recommendPlacement(session,inventory,p).ok);
   check("stable inventory still recommends",recommendPlacement(w,[n,b],p).ok);
+ }
+
+ // A stable length alone does not establish that the original candidate
+ // still occupies its inventory slot or has the same identity.
+ {
+  for(const field of ["latencyMs","ready","free","marginalCents"]){
+   for(const change of ["replace","swap","rename"]){
+    const inventory=[];
+    const target={...n};
+    const candidate=new Proxy(target,{getOwnPropertyDescriptor(record,key){
+     if(key===field){
+      if(change==="replace")inventory[0]={...n,id:"replacement"};
+      if(change==="swap")[inventory[0],inventory[1]]=[inventory[1],inventory[0]];
+      if(change==="rename")record.id="renamed";
+     }
+     return Reflect.getOwnPropertyDescriptor(record,key);
+    }});
+    inventory.push(candidate,b);
+    check("same-length inventory drift refuses "+field+"/"+change,!recommendPlacement(w,inventory,p).ok);
+   }
+  }
+  const inventory=[n,b];
+  const session=new Proxy({...w,running:true,current:n.id},{getOwnPropertyDescriptor(target,key){
+   if(key==="current")inventory[0]={...n,id:"replacement"};
+   return Reflect.getOwnPropertyDescriptor(target,key);
+  }});
+  check("same-length inventory drift refuses session preservation",!recommendPlacement(session,inventory,p).ok);
+  check("stable frozen inventory still recommends",recommendPlacement(w,Object.freeze([n,b]),p).ok);
  }
  return tests;
 }
