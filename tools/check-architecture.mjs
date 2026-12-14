@@ -21,14 +21,17 @@ function walk(path){
   return source?[p]:[];
  });
 }
+// JavaScript permits comments between import/require tokens. Keep the tripwire
+// literal-only, but treat these comments as lexical whitespace.
+const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
+const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})['"]([^'"]+)['"]`,'g');
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
- const patterns=[/\b(?:from\s*|import\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g];
- for(const pattern of patterns)for(const match of source.matchAll(pattern)){
+ for(const match of source.matchAll(dependencyPattern)){
   const spec=match[1];
-  const commonJS=/^require\s*\(/.test(match[0]);
+  const commonJS=match[0].startsWith('require');
   const literalAbsolute=commonJS&&isAbsolute(spec);
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/')||literalAbsolute;
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
