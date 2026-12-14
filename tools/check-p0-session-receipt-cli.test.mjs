@@ -459,3 +459,33 @@ fs.readSync=function(fd,buffer,offset,length,position){
   }
  }
 });
+
+
+test('late stdin read failure overrides incomplete or malformed receipt outcomes',()=>{
+ const receipt=make();
+ const complete=JSON.stringify(receipt);
+ receipt.rows.G={status:'FAIL',evidence:[]};
+ const failed=JSON.stringify(receipt);
+ receipt.rows.G.status='NOT RUN';
+ const cases=[
+  [failed,2,[]],[JSON.stringify(receipt),2,[]],
+  [complete+'\n',1,['receipt must be compact JSON.stringify output']],
+  [complete.slice(0,-1),1,['invalid or excessively nested JSON']],
+ ];
+ for(const [input,status,errors] of cases){
+  const length=Buffer.byteLength(input);
+  for(const failAfter of [null,Math.floor(length/2),length]){
+   const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const read=fs.readSync;let total=0;
+fs.readSync=function(fd,buffer,offset,length,position){
+ if(fd!==0)return read.apply(this,arguments);
+ if(${failAfter}!==null&&total>=${failAfter})throw Error('PRIVATE-SYNTHETIC-READ-FAILURE');
+ const n=read.call(this,fd,buffer,offset,Math.min(length,7),position);total+=n;return n;
+};syncBuiltinESMExports();`;
+   const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
+   const expected=failAfter===null?status:1;
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,expected);assert.equal(p.stderr,'');
+   assert.equal(p.stdout,JSON.stringify({consistent:expected===2,allRowsReportedPass:false,errors:failAfter===null?errors:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
+  }
+ }
+});
