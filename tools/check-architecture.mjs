@@ -25,9 +25,10 @@ let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const source=readFileSync(path,'utf8');
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
- const patterns=[/\b(?:from\s*|import\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g];
+ const patterns=[/\b(?:from\s*|import\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g,/\b(?:import|require)\s*\(\s*\x60([^\x60\\]+)\x60/g];
  for(const pattern of patterns)for(const match of source.matchAll(pattern)){
   const spec=match[1];
+  if(pattern===patterns[1]&&spec.includes('${'))continue; // computed templates are outside this literal tripwire
   const commonJS=/^require\s*\(/.test(match[0]);
   const literalAbsolute=commonJS&&isAbsolute(spec);
   const relativeSpec=spec.startsWith('.'),fileSpec=/^file:/i.test(spec),absoluteSpec=spec.startsWith('/')||literalAbsolute;
