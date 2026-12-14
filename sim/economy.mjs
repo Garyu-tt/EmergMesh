@@ -7,6 +7,7 @@ function ledger(entries,currency){
  const slot=Object.getOwnPropertyDescriptor(entries,String(i));
  if(!slot||!Object.hasOwn(slot,"value")||!slot.value)return {ok:false,reason:"invalid_or_duplicate"};
  const e=slot.value;
+ if(typeof e!=="object"||Array.isArray(e))return {ok:false,reason:"invalid_or_duplicate"};
  const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category"),entryCurrency=Object.getOwnPropertyDescriptor(e,"currency"),cost=Object.getOwnPropertyDescriptor(e,"cents");
  if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
@@ -19,7 +20,7 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs||typeof costs!=="object"||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ if(!costs||typeof costs!=="object"||Array.isArray(costs)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
  const fields=["ok","knownCents","complete"].map(k=>Object.getOwnPropertyDescriptor(costs,k));
  if(fields.some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false};
  const [ok,knownCents,complete]=fields.map(d=>d.value);
@@ -44,10 +45,13 @@ function tenantAllowed(candidate,tenant){
  return matched;
 }
 
+// A placement evidence record is not a list or callable.
+function placementRecord(value){return value!==null&&typeof value==="object"&&!Array.isArray(value)}
+
 // Read each resource dimension once from own data, without invoking accessors.
 function resourceEvidence(record,field,keys){
  const d=Object.getOwnPropertyDescriptor(record,field);
- if(!d||!Object.hasOwn(d,"value")||!d.value||typeof d.value!=="object")return null;
+ if(!d||!Object.hasOwn(d,"value")||!placementRecord(d.value))return null;
  const values=[];
  for(const k of keys){
   const v=Object.getOwnPropertyDescriptor(d.value,k);
@@ -58,7 +62,7 @@ function resourceEvidence(record,field,keys){
 }
 
 function recommendPlacement(work,candidates,policy){
- if(!work||!Array.isArray(candidates)||!policy)return {ok:false,reason:"invalid"};
+ if(!placementRecord(work)||!Array.isArray(candidates)||!placementRecord(policy))return {ok:false,reason:"invalid"};
  const latencyLimit=Object.getOwnPropertyDescriptor(policy,"maxLatencyMs");
  if(!latencyLimit||!Object.hasOwn(latencyLimit,"value")||!Number.isFinite(latencyLimit.value)||latencyLimit.value<0)return {ok:false,reason:"invalid"};
  const maxLatencyMs=latencyLimit.value;
@@ -74,7 +78,7 @@ function recommendPlacement(work,candidates,policy){
   const slot=Object.getOwnPropertyDescriptor(candidates,String(i));
   if(!slot||!Object.hasOwn(slot,"value"))return {ok:false,reason:"invalid_candidate_identity"};
   const n=slot.value;
-  if(!n)return {ok:false,reason:"invalid_candidate_identity"};
+  if(!placementRecord(n))return {ok:false,reason:"invalid_candidate_identity"};
   const identity=Object.getOwnPropertyDescriptor(n,"id");
   if(!identity||!Object.hasOwn(identity,"value")||typeof identity.value!=="string"||!identity.value||ids.has(identity.value))return {ok:false,reason:"invalid_candidate_identity"};
   const id=identity.value;
@@ -214,6 +218,26 @@ function runEconomyTests(){
  const frozen=Object.freeze(Object.assign(Object.create(null),l));
  check("frozen null-prototype summary accepted",economics(frozen,20000,4).marginCents===8000);
  check("explicit incomplete summary hides economics",economics({...l,complete:false},20000,4).marginCents===null);
+
+ // Unknown invoices occupy their identities even when their cents are absent.
+ for(const first of [0,1,null])for(const second of [0,1,null]){
+  const entries=[{...e[0],cents:first},{...e[1],id:e[0].id,cents:second}];
+  check("duplicate identity refused across cost states and categories",ledger(entries,"USD").reason==="invalid_or_duplicate");
+ }
+ const mixed=ledger([Object.freeze({...e[0],id:"unknown-a",cents:null}),Object.freeze({...e[0],id:"zero",cents:0}),Object.freeze({...e[1],id:"unknown-b",cents:null}),Object.freeze({...e[1],id:"known",cents:2})],"USD");
+ check("unknown IDs retain encounter order",mixed.ok&&mixed.unknown.join(",")==="unknown-a,unknown-b");
+ check("unknown costs do not contribute to totals",mixed.knownCents===2&&!mixed.complete&&mixed.totals.compute===0&&mixed.totals.sip===2);
+ check("incomplete ledger hides all derived economics",(()=>{const x=economics(mixed,10,1);return x.ok&&x.knownCostCents===2&&x.averageCostCents===null&&x.marginCents===null&&x.marginPct===null})());
+
+ // Invoice and summary evidence must be records, not arrays or callables.
+ for(const make of [()=>[],()=>function(){ }]){
+  const record=Object.assign(make(),e[0]);
+  check("non-record invoice refused",ledger([record],"USD").reason==="invalid_or_duplicate");
+  const summary=Object.assign(make(),l);
+  check("non-record summary refused",economics(summary,20000,4).ok===false);
+ }
+ const nullRecord=Object.freeze(Object.assign(Object.create(null),e[0]));
+ check("null-prototype frozen invoice accepted",ledger([nullRecord],"USD").knownCents===10000);
 
  const w={tenant:"t1",minimum:{ram:4,cpu:2,disk:10,gpu:0}};
  const n={id:"a",ready:true,fresh:true,policyVerified:true,tenants:["t1"],reserveVerified:true,recoveryVerified:true,compatible:true,latencyMs:20,free:{ram:8,cpu:4,disk:20,gpu:0},marginalCents:200},b={...n,id:"b",marginalCents:100},p={maxLatencyMs:60};
@@ -528,6 +552,60 @@ function runEconomyTests(){
   check("unknown cost report is ordinal for every permutation",JSON.stringify(recommendPlacement(w,order,p))===JSON.stringify(expectedUnknown));
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
+ }
+ // Independent category aggregation across invoice permutations, including literal object keys.
+ const categories=["__proto__","constructor","toString","compute","unknown-only"];
+ const amounts=[Number.MAX_SAFE_INTEGER-6,2,4,0,null,null];
+ const invoices=amounts.map((cents,i)=>Object.freeze({id:"perm-"+i,currency:"USD",category:categories[[0,1,0,2,4,3][i]],cents}));
+ const permute=(items)=>items.length===0?[[]]:items.flatMap((item,i)=>permute(items.filter((_,j)=>j!==i)).map(rest=>[item,...rest]));
+ for(const order of permute(invoices)){
+  const expectedTotals=new Map(),expectedUnknown=[];
+  let exact=0n;
+  for(const invoice of order){
+   if(invoice.cents===null){expectedUnknown.push(invoice.id);continue}
+   const cents=BigInt(invoice.cents);exact+=cents;
+   expectedTotals.set(invoice.category,(expectedTotals.get(invoice.category)??0n)+cents);
+  }
+  const actual=ledger(Object.freeze(order),"USD");
+  check("permuted ledger preserves exact known cost",actual.ok&&actual.currency==="USD"&&actual.knownCents===Number(exact)&&actual.complete===false);
+  check("permuted ledger preserves literal category sums",Object.getPrototypeOf(actual.totals)===null&&Object.keys(actual.totals).length===expectedTotals.size&&[...expectedTotals].every(([category,cents])=>Object.hasOwn(actual.totals,category)&&actual.totals[category]===Number(cents)));
+  check("permuted ledger reports only unknown invoice identities",JSON.stringify(actual.unknown)===JSON.stringify(expectedUnknown));
+  const duplicate={...order[0],cents:order[0].cents===null?0:null};
+  check("permuted ledger rejects duplicate across known and unknown",ledger([...order,duplicate],"USD").reason==="invalid_or_duplicate");
+  check("permuted ledger rejects overflow",ledger([...order,{id:"overflow",currency:"USD",category:"constructor",cents:1}],"USD").reason==="invalid_cost");
+ }
+
+ // Placement evidence must be records rather than arrays or functions with convenient
+ // own properties. Ordinary and null-prototype data remain admissible.
+ for(const make of [()=>[],()=>function(){ }]){
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   const badWork=Object.assign(make(),request);
+   const badPolicy=Object.assign(make(),p);
+   const badCandidate=Object.assign(make(),b);
+   check("non-record workload refused",recommendPlacement(badWork,[b],p).reason==="invalid");
+   check("non-record policy refused",recommendPlacement(request,[b],badPolicy).reason==="invalid");
+   check("non-record candidate identity refused",recommendPlacement(request,[n,badCandidate],p).reason==="invalid_candidate_identity");
+   check("non-record minimum refused",recommendPlacement({...request,minimum:Object.assign(make(),w.minimum)},[b],p).reason==="invalid_floor");
+   check("non-record free capacity refused",recommendPlacement(request,[{...b,free:Object.assign(make(),b.free)}],p).reason==="no_safe_capacity");
+  }
+ }
+ const frozenRecord=record=>Object.freeze(Object.assign(Object.create(null),record));
+ const strictWork=frozenRecord({...w,minimum:frozenRecord(w.minimum)});
+ const strictNode=frozenRecord({...b,free:frozenRecord(b.free)});
+ const strictPolicy=frozenRecord(p);
+ check("null-prototype placement records accepted",recommendPlacement(strictWork,[strictNode],strictPolicy).node==="b");
+ check("null-prototype session evidence preserved",recommendPlacement(frozenRecord({...strictWork,running:true,current:"b"}),[strictNode],strictPolicy).reason==="preserve_healthy_session");
+
+ // Primitive inputs must fail closed with the existing reason codes.
+ for(const value of [undefined,null,false,true,0,1,NaN,Infinity,0n,1n,"","x",Symbol("record")]){
+  check("primitive invoice refused",ledger([value],"USD").reason==="invalid_or_duplicate");
+  check("primitive summary refused",economics(value,20000,4).ok===false);
+  check("primitive work refused",recommendPlacement(value,[b],p).reason==="invalid");
+  check("primitive policy refused",recommendPlacement(w,[b],value).reason==="invalid");
+  check("primitive candidate refused",recommendPlacement(w,[n,value],p).reason==="invalid_candidate_identity");
+  check("primitive minimum refused",recommendPlacement({...w,minimum:value},[b],p).reason==="invalid_floor");
+  check("primitive free refused",recommendPlacement(w,[{...b,free:value}],p).reason==="no_safe_capacity");
  }
  return tests;
 }
