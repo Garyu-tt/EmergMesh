@@ -240,3 +240,55 @@ test('CLI validates deeply nested diagnostics without recursive traversal',t=>{
   }
  }
 });
+
+test('CLI closes the evidence descriptor once after injected I/O failures',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-close-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ writeFileSync(file,JSON.stringify(record())+'\n');writeFileSync(side,'0\n');
+ for(const target of [file,side])for(const stage of ['first-fstat','read','second-fstat','final-lstat']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync,fstat=fs.fstatSync,lstat=fs.lstatSync,close=fs.closeSync;",
+   "const target="+JSON.stringify(target)+",stage="+JSON.stringify(stage)+";let watched,stats=0;",
+   "const fail=()=>{throw Error('injected evidence I/O failure')};",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched){++stats;if((stats===1&&stage==='first-fstat')||(stats===2&&stage==='second-fstat'))fail();}return fstat(fd,...args);};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&stage==='read')fail();return read(fd,...args);};",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&watched!==undefined&&stage==='final-lstat')fail();return lstat(path,...args);};",
+   "fs.closeSync=fd=>{close(fd);if(fd===watched){try{fstat(fd);throw Error('descriptor still open');}catch(e){if(e.code!=='EBADF')throw e;}process.stderr.write('descriptor closed\\n');}};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,/injected evidence I\/O failure/);
+  assert.equal((result.stderr.match(/descriptor closed/g)||[]).length,1,result.stderr);
+ }
+ const control=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',timeout:5000});
+ assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+});
+
+test('CLI closes evidence descriptors after partial reads followed by an I/O error',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-read-error-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'error.cjs'),trace=join(dir,'trace.json');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched,opened=0,reads=0,closed=0;",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path==="+JSON.stringify(target)+"){watched=fd;opened++;}return fd;};",
+   "fs.readSync=(fd,buf,off,len,pos)=>{if(fd!==watched)return read(fd,buf,off,len,pos);if(++reads===1)return read(fd,buf,off,1,pos);throw Object.assign(Error('injected evidence read error'),{code:'EIO'});};",
+   "fs.closeSync=fd=>{close(fd);if(fd===watched){closed++;watched=undefined;}};",
+   "process.on('exit',()=>fs.writeFileSync("+JSON.stringify(trace)+",JSON.stringify({opened,reads,closed})));",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.equal(refused.stderr,'Saved lab report not accepted: injected evidence read error\n');
+  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),{opened:1,reads:2,closed:1});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const recovered=invoke();assert.ifError(recovered.error);assert.equal(recovered.status,0,recovered.stderr);
+  assert.equal(JSON.parse(recovered.stdout).processExitVerified,true);
+ }
+});
