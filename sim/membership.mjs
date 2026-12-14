@@ -35,7 +35,7 @@ function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(
 
 function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for(const k of Object.keys(a))a[k]+=w.resources[k];return a},{ram:0,cpu:0,disk:0,gpu:0})}
 
-function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(w.allowedDomains===undefined||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
+function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh===true&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(w.allowedDomains===undefined||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
 
 // Copy indexed own data before checking placement; caller array methods and
 // iterators cannot change the constraints used for eligibility or migration.
@@ -69,7 +69,7 @@ function move(p,id,target,proof){const w=p.workloads.find(w=>w.id===id),n=p.node
 
 function retire(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!canAdvance(p)||p.quorum!==true||!n||n.state!=="draining"||p.workloads.some(w=>w.node===id)||p.voters.includes(id)||evidence?.lastCopySafe!==true||evidence?.identityRevoked!==true)return false;n.state="retired";n.fresh=false;p.revision++;return true}
 
-function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh);const voterIds=new Set(p.voters);const readyVoterDomains=new Set(ready.filter(n=>voterIds.has(n.id)&&typeof n.domain==="string"&&n.domain).map(n=>n.domain));return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum===true,controlRedundancy:p.quorum===true&&readyVoterDomains.size>=3?"candidate":"not_guaranteed"}}
+function poolHealth(p){const ready=p.nodes.filter(n=>n.state==="ready"&&n.fresh===true);const voterIds=new Set(p.voters);const readyVoterDomains=new Set(ready.filter(n=>voterIds.has(n.id)&&typeof n.domain==="string"&&n.domain).map(n=>n.domain));return {nodes:ready.length,failureDomains:new Set(ready.map(n=>n.domain)).size,controlVoters:p.voters.length,quorum:p.quorum===true,controlRedundancy:p.quorum===true&&readyVoterDomains.size>=3?"candidate":"not_guaranteed"}}
 
 function runMembershipTests(){
  const p=createPool(), tests=[];const check=(n,ok)=>{if(!ok)throw Error(n);tests.push(n)};
@@ -315,6 +315,33 @@ function runMembershipTests(){
  for(const domain of ["",null,undefined,0,{}]){q.nodes[2].domain=domain;check("invalid voter domain excluded",poolHealth(q).controlRedundancy==="not_guaranteed")}
  q.nodes[2].domain="c";check("valid voter domains retained",poolHealth(q).controlRedundancy==="candidate");
  }
+ // Readiness is explicit evidence. Truthy but non-boolean restored flags
+ // cannot admit workloads, permit relocation, or establish voting redundancy.
+ {
+  const invalid=[false,undefined,null,0,1,"true","false",{},[]];
+  for(const fresh of invalid){
+   const q=createPool();
+   q.nodes=[80,81,82].map(i=>({id:"node-"+i,domain:"domain-"+i,state:"ready",fresh:true,
+     roles:["compute"],capabilities:["kvm"],capacity:{ram:16,cpu:8,disk:100,gpu:0}}));
+   q.voters=q.nodes.map(n=>n.id);
+   check("freshness fixture placement",schedule(q,{...w(80),allowedDomains:["domain-80","domain-81"]})==="node-80");
+   q.nodes[1].fresh=fresh;
+   const before=JSON.stringify(q),entry=q.workloads[0];
+   const proof={workload:entry.id,source:entry.node,epoch:entry.epoch,sourceStopped:true,stateVerified:true};
+   check("non-true freshness denies placement "+String(fresh),
+     schedule(q,{...w(81),allowedDomains:["domain-81"]})===null&&JSON.stringify(q)===before);
+   check("non-true freshness denies relocation "+String(fresh),
+     !move(q,entry.id,"node-81",proof)&&JSON.stringify(q)===before);
+   const health=poolHealth(q);
+   check("non-true freshness cannot count toward redundancy "+String(fresh),
+     health.nodes===2&&health.failureDomains===2&&health.controlRedundancy==="not_guaranteed");
+   q.nodes[1].fresh=true;
+   check("restored true freshness permits relocation",move(q,entry.id,"node-81",proof));
+   check("restored true freshness permits placement",schedule(q,{...w(81),allowedDomains:["domain-81"]})==="node-81");
+   check("restored true freshness counts toward redundancy",poolHealth(q).controlRedundancy==="candidate");
+  }
+ }
+
  return tests
 }
 
