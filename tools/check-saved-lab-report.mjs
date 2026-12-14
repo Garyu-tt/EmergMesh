@@ -24,16 +24,16 @@ export function checkReport(report,expectedNode) {
 }
 
 function readText(path,limit,ignoreBOM=false) {
- const stat=lstatSync(path);
- if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
+ const stat=lstatSync(path,{bigint:true});
+ if (!stat.isFile() || stat.size>BigInt(limit)) throw Error('expected a regular evidence file within '+limit+' bytes');
  // Reuse #202: avoid following replacement symlinks or blocking on FIFOs.
  const posix=process.platform!=='win32';
  if(posix&&(!constants.O_NOFOLLOW||!constants.O_NONBLOCK))throw Error('safe evidence open flags unavailable');
  const flags=posix?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
  const fd=openSync(path,flags);
  try {
-  const opened=fstatSync(fd);
-  const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+  const opened=fstatSync(fd,{bigint:true});
+  const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
   const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&sameMetadata(a,b);
   // Windows path and handle stat identities are not reliably comparable (#171/#202).
   if(!opened.isFile()||!sameMetadata(stat,opened)||(process.platform!=='win32'&&!same(stat,opened)))throw Error('evidence file changed before reading');
@@ -45,8 +45,8 @@ function readText(path,limit,ignoreBOM=false) {
    size+=count;
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
-  const pathAfter=lstatSync(path);
-  if(size!==opened.size||!same(opened,fstatSync(fd))||!pathAfter.isFile()||!same(stat,pathAfter))throw Error('evidence file changed or was incompletely read');
+  const pathAfter=lstatSync(path,{bigint:true});
+  if(BigInt(size)!==opened.size||!same(opened,fstatSync(fd,{bigint:true}))||!pathAfter.isFile()||!same(stat,pathAfter))throw Error('evidence file changed or was incompletely read');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }
