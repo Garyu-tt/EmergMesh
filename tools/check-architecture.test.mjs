@@ -310,3 +310,55 @@ test('refuses escaped dependency line continuations including Windows CRLF',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('combines template dependencies with lexical gaps and escape refusal',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ const tick=String.fromCharCode(96);
+ for(const fn of ['import','require'])for(const gap of ['', ' /* gap */ ', ' // gap\n ']){
+  for(const spec of ['../sim/model.mjs','../%73im/model.mjs','./helper.test.mjs?x=1','../../outside.mjs']){
+   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  for(const spec of ['../s\\u0069m/model.mjs','../s\\\r\nim/model.mjs']){
+   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
+   rejected(f.run(),/escaped dependency literal/);
+  }
+  for(const spec of ['./helper.mjs','./%68elper.mjs?x=1','node:fs','./$name.mjs','../${name}/model.mjs']){
+   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
+   const result=f.run();assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
+
+test('checks opposite quote characters and literal absolute template targets',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
+ for(const [quote,opposite] of [['"',"'"],["'",'"']])for(const form of [
+  s=>'import '+s+';',s=>'export * from '+s+';',s=>'import('+s+');',s=>'require('+s+');'
+ ]){
+  f.source('core/store.mjs',form(quote+'../sim/a'+opposite+'b.mjs'+quote));
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source('core/store.mjs',form(quote+'./a'+opposite+'b.mjs'+quote));
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+ }
+ const spec=join(f.root,'core','hash#dir','sim','helper.cjs').replaceAll('\\','/');
+ f.source('core/store.mjs','require('+String.fromCharCode(96)+spec+String.fromCharCode(96)+');');
+ rejected(f.run(),/Forbidden production dependencies/);
+});
+
+test('checks resolved bare-dot and extensionless CommonJS entries with strict UTF-8 scanner',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.js','module.exports=42;');
+ f.source('core/helper.test.js','module.exports=43;');
+ f.source('sim/hidden.cjs','module.exports=43;');
+ for(const allowed of [true,false])for(const spec of ['.','..','./helper'+(allowed?'':'.test')])for(const quote of ['"', "'",String.fromCharCode(96)]){
+  f.source('core/package.json',JSON.stringify({main:allowed?'helper.js':'../sim/hidden.cjs'}));
+  f.source('package.json',JSON.stringify({main:allowed?'core/helper.js':'sim/hidden.cjs'}));
+  f.source('core/entry.cjs','require('+quote+spec+quote+');');
+  const actual=spawnSync(process.execPath,['-e',"console.log(require('node:module').createRequire(process.argv[1])(process.argv[2]))",join(f.root,'core','entry.cjs'),spec],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  assert.equal(actual.stdout.trim(),allowed?'42':'43');
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
