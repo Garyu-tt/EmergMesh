@@ -133,3 +133,19 @@ test('checks literal absolute CommonJS paths containing URL delimiters',t=>{
   else assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('rejects CommonJS extensionless test and spec dependencies',t=>{
+ const f=fixture(t);f.dir('core');
+ for(const name of ['helper.test','helper.spec','helper.TEST','helper.SpEc','helper.testing','helper.spectator']){
+  f.source('core/'+name+'.js','module.exports=42;');
+  for(const spec of ['./'+name,join(f.root,'core',name).replaceAll('\\','/')]){
+  f.source('core/store.cjs',`require(${JSON.stringify(spec)});`);
+  // Node's CommonJS resolver really adds .js for these paths.
+  const actual=spawnSync(process.execPath,[join(f.root,'core','store.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  const result=f.run();
+  if(/\.(test|spec)$/i.test(name))rejected(result,/Forbidden production dependencies/);
+  else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
