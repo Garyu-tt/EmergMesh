@@ -434,6 +434,22 @@ function runEconomyTests(){
    check("readiness getter not called "+key,calls===0);
   }
  }
+ // Admission requires literal true, not merely a truthy own data value.
+ let readinessCoercions=0;
+ const hostileFlag={valueOf(){readinessCoercions++;throw Error("flag coercion")},toString(){readinessCoercions++;throw Error("flag coercion")}};
+ for(const key of ["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"]){
+  for(const value of [undefined,null,false,0,1,-1,"true","false",[],{},new Boolean(true),1n,Symbol("flag"),hostileFlag]){
+   const bad={...b,[key]:value};
+   for(const running of [false,true]){
+    const request={...w,running,current:"b"};
+    const alone=recommendPlacement(request,[bad],p);
+    check("non-true flag cannot admit or preserve "+key,!alone.ok&&alone.reason==="no_safe_capacity");
+    const fallback=recommendPlacement(request,[bad,n],p);
+    check("non-true flag fallback requires authorization "+key,fallback.ok&&fallback.node==="a"&&fallback.reason==="lowest_known_marginal_cost"&&fallback.requiresExecutionAuthorization===true);
+   }
+  }
+ }
+ check("readiness never coerces values",readinessCoercions===0);
  check("frozen readiness data remains eligible",recommendPlacement(w,[Object.freeze({...b})],p).node==="b");
 
  // Both resource records and every dimension require own numeric data.
