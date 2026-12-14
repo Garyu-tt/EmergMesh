@@ -256,3 +256,28 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('reports simultaneous forbidden dependencies without counting excluded sources',t=>{
+ const f=fixture(t);
+ const roots=['core','domain','adapters','api','ui'];
+ for(const root of roots){
+  f.dir(root+'/nested');
+  f.source(root+'/nested/excluded.TEST.mjs',"import '../../sim/excluded.mjs';");
+  f.source(root+'/nested/excluded.spec.ts',"import '../../sim/excluded-spec.mjs';");
+ }
+ const empty=f.run();rejected(empty,/No production source scanned/);
+ assert.doesNotMatch(empty.stdout,/Architecture tripwire:/);
+ for(const root of roots){
+  f.source(root+'/nested/store.mjs',"import '../../sim/"+root+".mjs';\nimport '../../lab/"+root+".mjs';");
+ }
+ const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+ assert.doesNotMatch(bad.stdout,/Architecture tripwire:/);
+ assert.doesNotMatch(bad.stderr,/excluded(?:-spec)?\.mjs/);
+ for(const root of roots)for(const reserved of ['sim','lab']){
+  const edge=join(root,'nested','store.mjs')+' -> ../../'+reserved+'/'+root+'.mjs';
+  assert.equal(bad.stderr.split('\n').filter(line=>line.trim()===edge).length,1,bad.stderr);
+ }
+ for(const root of roots)f.source(root+'/nested/store.mjs');
+ const good=f.run();assert.equal(good.status,0,good.stderr);
+ assert.match(good.stdout,/^Architecture tripwire: 5 production source files checked\s*$/);
+});
