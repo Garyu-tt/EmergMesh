@@ -291,6 +291,25 @@ function runAutonomyTests(){
    check("restored authority replays / "+vm+" / "+action+" / "+key,localAction(state,request).replayed===true&&JSON.stringify(state)===restored);
   }
  }
+ // A node-wide operation ID cannot alias a different VM, even at the same epoch.
+ for(const firstVm of ["vm1","vm2"])for(const firstAction of ["inspect","stop","start","restart"]){
+  for(const secondAction of ["inspect","stop","start","restart"]){
+   const state=localState();state.globalAvailable=true;
+   for(const ws of state.workspaces){ws.epoch=7;ws.running=false}
+   const otherVm=firstVm==="vm1"?"vm2":"vm1";
+   const first={operationId:"shared",vm:firstVm,epoch:7,authorized:true,action:firstAction,currentOwnerGrant:true};
+   const second={...first,vm:otherVm,action:secondAction};
+   const firstResult=localAction(state,first);
+   check("cross-VM receipt setup",firstResult.ok&&firstResult.replayed===false&&state.journal.length===1);
+   const before=JSON.stringify(state),collision=localAction(state,second);
+   check("cross-VM operation ID collision refused",!collision.ok&&collision.reason==="operation_id_conflict"&&JSON.stringify(state)===before);
+   check("original receipt remains inert",localAction(state,first).replayed===true&&JSON.stringify(state)===before);
+   const retry=localAction(state,{...second,operationId:"separate"});
+   check("other VM with separate ID succeeds",retry.ok&&retry.replayed===false&&state.journal.length===2&&state.journal[1].vm===otherVm);
+   const after=JSON.stringify(state);
+   check("separate receipt remains inert",localAction(state,{...second,operationId:"separate"}).replayed===true&&JSON.stringify(state)===after);
+  }
+ }
  return tests;
 }
 
