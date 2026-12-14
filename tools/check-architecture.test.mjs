@@ -4,7 +4,7 @@ import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync} fro
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {pathToFileURL} from 'node:url';
+import {pathToFileURL,fileURLToPath} from 'node:url';
 
 function fixture(t){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-architecture-'));
@@ -118,4 +118,29 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/store.JS',"module.exports=1;");
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
+
+test('normalizes encoded parent URL segments before checking forbidden targets',t=>{
+ const f=fixture(t);f.dir('core/nested');f.dir('sim');
+ f.source('sim/model.mjs');f.source('core/helper.mjs');f.source('core/helper.test.mjs');
+ const source=pathToFileURL(join(f.root,'core','store.mjs'));
+ const forms=[s=>`import '${s}';`,s=>`export {ok} from '${s}';`,s=>`import('${s}');`];
+ for(const segment of ['%2e%2e','.%2E','%2E.']){
+  for(const [spec,target] of [
+   [`./${segment}/%73im/model.mjs?cache=1`,join(f.root,'sim/model.mjs')],
+   [`./${segment}/${segment}/outside.mjs#v`,join(f.root,'..','outside.mjs')],
+   [`./nested/${segment}/helper%2etest.mjs?x=1`,join(f.root,'core/helper.test.mjs')]
+  ]){
+   assert.equal(fileURLToPath(new URL(spec,source)),target);
+   for(const form of forms){
+    f.source('core/store.mjs',form(spec));rejected(f.run(),/Forbidden production dependencies/);
+   }
+  }
+  const allowed=`./nested/${segment}/helper.mjs?cache=1#v`;
+  assert.equal(fileURLToPath(new URL(allowed,source)),join(f.root,'core/helper.mjs'));
+  for(const form of forms){
+   f.source('core/store.mjs',form(allowed));const result=f.run();
+   assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+  }
+ }
 });
