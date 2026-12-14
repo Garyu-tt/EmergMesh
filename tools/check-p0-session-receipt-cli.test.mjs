@@ -358,3 +358,14 @@ test('rebind every evidence item even within one gate',()=>{
   }
  }
 });
+
+test('bounded deeply nested stdin fails with a structured diagnostic rather than a runtime crash',()=>{
+ for(const input of ['['.repeat(30000)+'0'+']'.repeat(30000),'{"x":'.repeat(10000)+'0'+'}'.repeat(10000)]){
+  assert.ok(Buffer.byteLength(input)<65536);
+  assert.doesNotThrow(()=>JSON.parse(input));
+  const result=expect(input,1,false,false);
+  // V8 stack limits are implementation-specific: both are valid refusal paths.
+  assert.ok(['invalid or excessively nested JSON','invalid receipt fields'].includes(result.errors[0]));
+  assert.equal(result.errors.length,1);
+ }
+});
