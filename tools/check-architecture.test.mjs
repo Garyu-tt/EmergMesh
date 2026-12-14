@@ -362,3 +362,25 @@ test('checks resolved bare-dot and extensionless CommonJS entries with strict UT
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('CommonJS resolution does not execute modules and retains unresolved lexical refusals',t=>{
+ const f=fixture(t);f.dir('core');f.dir('aliases/pkg');f.dir('sim');
+ f.source('aliases/pkg/package.json',JSON.stringify({main:'entry.cjs'}));
+ f.source('aliases/pkg/entry.cjs',"throw new Error('module must not execute');");
+ f.source('sim/hidden.cjs',"throw new Error('module must not execute');");
+ for(const quote of ['"', "'",String.fromCharCode(96)]){
+  for(const [spec,allowed] of [['../aliases/pkg',true],['./absent',true],['../sim/absent',false],['./absent.test.js',false],['../sim/hidden',false]]){
+   f.source('core/entry.cjs','require('+quote+spec+quote+');');
+   const result=f.run();
+   assert.doesNotMatch(result.stderr,/module must not execute/);
+   if(allowed)assert.equal(result.status,0,result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
+  f.source('aliases/pkg/package.json',JSON.stringify({main:'../../sim/hidden.cjs'}));
+  f.source('core/entry.cjs','require('+quote+'../aliases/pkg'+quote+');');
+  const result=f.run();rejected(result,/Forbidden production dependencies/);
+  assert.doesNotMatch(result.stderr,/module must not execute/);
+  f.source('aliases/pkg/package.json',JSON.stringify({main:'entry.cjs'}));
+  assert.equal(f.run().status,0);
+ }
+});
