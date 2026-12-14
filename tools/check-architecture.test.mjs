@@ -240,3 +240,22 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('reports every forbidden literal edge across files and permits a clean retry',t=>{
+ const f=fixture(t);f.dir('core');f.dir('api');f.dir('sim');f.dir('lab');f.dir('fixtures');
+ f.source('core/helper.mjs');f.source('sim/model.mjs');f.source('lab/model.mjs');f.source('fixtures/model.mjs');
+ const first="import /* a */ '../sim/model.mjs';\nimport './helper.mjs';\nexport * from /* b */ '../%6cab/model.mjs';";
+ const second="import /* c */ ( '../fixtures/model.mjs' );";
+ f.source('core/store.mjs',first);f.source('api/gateway.mjs',second);
+ const expected=[join('core','store.mjs')+' -> ../sim/model.mjs',join('core','store.mjs')+' -> ../%6cab/model.mjs',join('api','gateway.mjs')+' -> ../fixtures/model.mjs'];
+ const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+ for(const line of expected)assert.ok(bad.stderr.includes(line),bad.stderr);
+ assert.doesNotMatch(bad.stderr,/ -> \.\/helper\.mjs/);
+ assert.doesNotMatch(bad.stdout,/Architecture tripwire:/);
+ f.source('core/store.mjs',first.replace('../sim/model.mjs','./helper.mjs').replace('../%6cab/model.mjs','./helper.mjs'));
+ const partial=f.run();rejected(partial,/Forbidden production dependencies/);
+ assert.ok(partial.stderr.includes(expected[2]),partial.stderr);
+ for(const line of expected.slice(0,2))assert.ok(!partial.stderr.includes(line),partial.stderr);
+ f.source('api/gateway.mjs',second.replace('../fixtures/model.mjs','../core/helper.mjs'));
+ const good=f.run();assert.equal(good.status,0,good.stderr);assert.match(good.stdout,/3 production source files checked/);
+});
