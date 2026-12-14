@@ -208,21 +208,27 @@ test('refuses escaped dependency line continuations including Windows CRLF',t=>{
 
 test('combines template dependencies with lexical gaps and escape refusal',t=>{
  const f=fixture(t);f.dir('core');f.dir('sim');f.source('sim/model.mjs');f.source('core/helper.mjs');
- const tick=String.fromCharCode(96);
+ const tick=String.fromCharCode(96),cases=[];
  for(const fn of ['import','require'])for(const gap of ['', ' /* gap */ ', ' // gap\n ']){
-  for(const spec of ['../sim/model.mjs','../%73im/model.mjs','./helper.test.mjs?x=1','../../outside.mjs']){
-   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
-   rejected(f.run(),/Forbidden production dependencies/);
-  }
-  for(const spec of ['../s\\u0069m/model.mjs','../s\\\r\nim/model.mjs']){
-   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
-   rejected(f.run(),/escaped dependency literal/);
-  }
-  for(const spec of ['./helper.mjs','./%68elper.mjs?x=1','node:fs','./$name.mjs','../${name}/model.mjs']){
-   f.source('core/store.mjs',fn+gap+'('+gap+tick+spec+tick+');');
-   const result=f.run();assert.equal(result.status,0,result.stderr);
-  }
+  for(const [spec,diagnostic] of [
+   ...['../sim/model.mjs','../%73im/model.mjs','./helper.test.mjs?x=1','../../outside.mjs'].map(s=>[s,s]),
+   ...['../s\\u0069m/model.mjs','../s\\\r\nim/model.mjs'].map(s=>[s,'escaped dependency literal']),
+   ...['./helper.mjs','./%68elper.mjs?x=1','node:fs','./$name.mjs','../${name}/model.mjs'].map(s=>[s,null])
+  ])cases.push({code:fn+gap+'('+gap+tick+spec+tick+');',diagnostic});
  }
+ assert.equal(cases.length,66);
+ const expected=[];
+ for(const [i,{code,diagnostic}] of cases.entries()){
+  const name=join('core',`template-matrix-${i}.mjs`);
+  if(diagnostic===null)f.source(name,code);
+  else expected.push(name+' -> '+diagnostic);
+ }
+ assert.equal(expected.length,36);
+ const allowed=f.run();assert.equal(allowed.status,0,allowed.stderr);
+ for(const [i,{code,diagnostic}] of cases.entries())if(diagnostic!==null)f.source(join('core',`template-matrix-${i}.mjs`),code);
+ const result=f.run();rejected(result,/Forbidden production dependencies/);
+ const diagnostics=result.stderr.split(/\r?\n/).filter(line=>/^core[\\/]template-matrix-\d+\.mjs -> /.test(line));
+ assert.deepEqual(diagnostics.sort(),expected.sort());
 });
 
 test('combines normalized file URLs and drive refusal with quoted and template literals',t=>{
