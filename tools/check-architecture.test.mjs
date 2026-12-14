@@ -362,3 +362,52 @@ test('checks resolved bare-dot and extensionless CommonJS entries with strict UT
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('literal dependencies check existing canonical targets outside scanned roots',t=>{
+ const parent=mkdtempSync(join(tmpdir(),'emergmesh-alias-'));
+ t.after(()=>rmSync(parent,{recursive:true,force:true}));
+ const root=join(parent,'repo'),core=join(root,'core'),tools=join(root,'tools'),sim=join(root,'sim'),outside=join(parent,'outside');
+ for(const dir of [core,tools,sim,outside])mkdirSync(dir,{recursive:true});
+ const checker=join(tools,'check-architecture.mjs'),entry=join(core,'entry.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ for(const dir of [core,sim,outside])writeFileSync(join(dir,'helper.mjs'),'export const ok=true;');
+ const link=(name,target)=>symlinkSync(target,join(root,name),process.platform==='win32'?'junction':'dir');
+ link('safe-alias',core);link('sim-alias',sim);link('outside-alias',outside);
+ for(const [alias,allowed] of [['sim-alias',false],['outside-alias',false],['safe-alias',true]]){
+  for(const spec of ['../'+alias+'/helper.mjs',pathToFileURL(join(root,alias,'helper.mjs')).href+'?v=1']){
+   writeFileSync(entry,`import {ok} from '${spec}'; if(!ok)throw Error('fixture');`);
+   const actual=spawnSync(process.execPath,[entry],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);assert.equal(result.status,allowed?0:1,spec+'\n'+result.stdout+result.stderr);
+   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+  }
+ }
+ // Unresolved literals retain the existing lexical-only policy.
+ writeFileSync(entry,"import './not-created.mjs';");
+ const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+ assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+});
+
+test('canonical targets are relative to the canonical checkout root',t=>{
+ const outer=mkdtempSync(join(tmpdir(),'emergmesh-root-alias-'));
+ t.after(()=>rmSync(outer,{recursive:true,force:true}));
+ const root=join(outer,'real'),alias=join(outer,'alias'),outside=join(outer,'outside');
+ for(const dir of [root,outside,join(root,'core'),join(root,'tools'),join(root,'sim'),join(root,'aliases')])mkdirSync(dir);
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),join(root,'tools','check-architecture.mjs'));
+ for(const file of [join(root,'core','helper.mjs'),join(root,'sim','model.mjs'),join(outside,'helper.mjs')])writeFileSync(file,'export const ok=true;');
+ const kind=process.platform==='win32'?'junction':'dir';
+ symlinkSync(root,alias,kind);
+ symlinkSync(join(root,'sim'),join(root,'aliases','hidden'),kind);
+ symlinkSync(outside,join(root,'aliases','out'),kind);
+ symlinkSync(join(root,'core'),join(root,'TeStS'),kind);
+ for(const [spec,allowed] of [['./helper.mjs',true],['./%68elper.mjs?x=1',true],
+  [pathToFileURL(join(alias,'core','helper.mjs')).href+'#v',true],
+  ['../aliases/hidden/model.mjs',false],['../aliases/out/helper.mjs',false],['../TeStS/helper.mjs',false]]){
+  writeFileSync(join(root,'core','entry.mjs'),`import '${spec}';`);
+  const result=spawnSync(process.execPath,['--preserve-symlinks-main',join(alias,'tools','check-architecture.mjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);
+  assert.equal(result.status,allowed?0:1,spec+'\n'+result.stdout+result.stderr);
+  if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+ }
+});
