@@ -240,3 +240,17 @@ test('checks literal dependency edges separated by lexical comments',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('scans parenthesized quoted dependency arguments with lexical gaps',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('sim/model.mjs');
+ for(const fn of ['import','require'])for(const quote of ["'",'"'])
+ for(const depth of [1,2,3])for(const gap of ['', ' /* gap */ ', ' // gap\n ']){
+  for(const spec of ['../sim/model.mjs','../%73im/model.mjs','./helper.mjs','node:fs']){
+   f.source('core/store.mjs',fn+gap+('('+gap).repeat(depth)+quote+spec+quote+')'.repeat(depth)+';');
+   const result=f.run();
+   if(spec.startsWith('../'))rejected(result,/Forbidden production dependencies/);
+   else assert.equal(result.status,0,result.stderr);
+  }
+ }
+});
