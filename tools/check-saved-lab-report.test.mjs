@@ -199,10 +199,10 @@ test('CLI rejects late descriptor or path metadata changes without losing eviden
  "import {syncBuiltinESMExports} from 'node:module';",
  "const open=fs.openSync,lstat=fs.lstatSync,fstat=fs.fstatSync;",
  "let targetFd=-1,pathCalls=0,fdCalls=0;",
- // Windows inode numbers may exceed Number.MAX_SAFE_INTEGER: adding one can be a no-op.
+ // Exercise adjacent 64-bit identities and nanosecond changes without Number rounding.
  "const field=process.env.EM_TEST_FIELD;",
- "const sample=stat=>{if(field==='ino')stat.ino=2**60;return stat};",
- "const change=stat=>{stat[field]=stat[field]===0?1:0;return stat};",
+ "const sample=stat=>{if(field==='ino'||field==='dev')stat[field]=2n**60n;return stat};",
+ "const change=stat=>{stat[field]+=1n;return stat};",
  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===process.env.EM_TEST_PATH)targetFd=fd;return fd};",
  "fs.lstatSync=(path,...args)=>{const stat=lstat(path,...args);if(path===process.env.EM_TEST_PATH){sample(stat);if(++pathCalls===2&&process.env.EM_TEST_STAT==='path')return change(stat)}return stat};",
  "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===targetFd){sample(stat);if(++fdCalls===2&&process.env.EM_TEST_STAT==='descriptor')return change(stat)}return stat};",
@@ -211,7 +211,7 @@ test('CLI rejects late descriptor or path metadata changes without losing eviden
  const invoke=(path,kind,field)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
   encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_STAT:kind,EM_TEST_FIELD:field}
  });
- for(const path of [file,side])for(const kind of ['path','descriptor'])for(const field of ['size','mtimeMs','ctimeMs','dev','ino']){
+ for(const path of [file,side])for(const kind of ['path','descriptor'])for(const field of ['size','mtimeNs','ctimeNs','dev','ino']){
   const result=invoke(path,kind,field);
   assert.ifError(result.error);assert.equal(result.status,1,`${kind}/${field}: ${result.stderr}`);
   assert.equal(result.stdout,'');assert.match(result.stderr,/changed or was incompletely read/);
