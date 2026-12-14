@@ -1014,6 +1014,32 @@ function runEconomyTests(){
  }
 
 
+
+ // Cross independent admission gates with known/unknown price and session state.
+ for(let mask=0;mask<16;mask++)for(const unknown of [false,true]){
+  const preferred={...b,ready:Boolean(mask&1),tenants:[mask&2?"t1":"other"],
+   latencyMs:mask&4?p.maxLatencyMs:p.maxLatencyMs+1,
+   free:{...b.free,ram:mask&8?w.minimum.ram:w.minimum.ram-1},
+   marginalCents:unknown?null:0};
+  const fits=mask===15;
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   for(const order of [[n,preferred],[preferred,n]]){
+    const actual=recommendPlacement(request,order,p);
+    const expected=fits&&running?{ok:true,node:"b",reason:"preserve_healthy_session"}:
+     fits&&unknown?{ok:false,reason:"cost_unknown",eligible:["a","b"]}:
+     {ok:true,node:fits?"b":"a",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+    check("cross-gate fallback and price precedence",JSON.stringify(actual)===JSON.stringify(expected));
+   }
+   const alone=recommendPlacement(request,[preferred],p);
+   const expected=!fits?{ok:false,reason:"no_safe_capacity"}:
+    running?{ok:true,node:"b",reason:"preserve_healthy_session"}:
+    unknown?{ok:false,reason:"cost_unknown",eligible:["b"]}:
+    {ok:true,node:"b",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+   check("cross-gate single candidate precedence",JSON.stringify(alone)===JSON.stringify(expected));
+  }
+ }
+
  return tests;
 }
 
