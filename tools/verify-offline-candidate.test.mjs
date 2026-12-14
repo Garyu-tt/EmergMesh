@@ -187,3 +187,18 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
 });
+
+test('refuses oversized embedded Git output even if trimming would match the commit',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t),bin=join(f.dir,'overflow-bin');mkdirSync(bin);
+ const started=join(bin,'started');
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(started)},'');\nprocess.stdout.write(${JSON.stringify(f.commit)}+' '.repeat(2*1024*1024));\n`,{mode:0o700});
+ const manifest=readFileSync(f.manifest);
+ f.refuse(f.run(undefined,undefined,{env:{...process.env,PATH:bin}}),/ENOBUFS/);
+ assert.equal(existsSync(started),true);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+ assert.deepEqual(readFileSync(f.manifest),manifest);
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+ assert.deepEqual(readFileSync(f.manifest),manifest);
+});
