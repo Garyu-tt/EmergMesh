@@ -256,3 +256,22 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('classifies the complete production extension family and matching test suffixes',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/anchor.mjs');
+ for(const prefix of ['','c','m'])for(const lang of ['j','t'])for(const jsx of ['','x']){
+  const extension=(prefix+lang+'s'+jsx).toUpperCase();
+  const name='core/edge.'+extension;
+  const edge="import '../sim/model.mjs';";
+  f.source('core/edge.TeSt.'+extension,edge);
+  f.source('core/edge.SpEc.'+extension,edge);
+  f.source(name,edge);
+  const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+  assert.ok(bad.stderr.includes('edge.'+extension+' -> ../sim/model.mjs'),bad.stderr);
+  assert.doesNotMatch(bad.stdout,/Architecture tripwire:/);
+  f.source(name,'export const ok=true;');
+  const good=f.run();assert.equal(good.status,0,good.stderr);
+  assert.match(good.stdout,/2 production source files checked/);
+  for(const suffix of ['', '.TeSt', '.SpEc'])rmSync(join(f.root,'core/edge'+suffix+'.'+extension));
+ }
+});
