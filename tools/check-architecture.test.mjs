@@ -256,3 +256,19 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('malformed absolute file URL targets fail closed without poisoning clean retries',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/helper%name.mjs');
+ const valid=pathToFileURL(join(f.root,'core','helper%name.mjs')).href;
+ const forms=[s=>`import '${s}';`,s=>`export * from '${s}';`,s=>`import('${s}');`];
+ for(const form of forms)for(const bad of ['%','%GG','%C0%AF','%2F','%E2%82']){
+  const invalid=valid.replace('%25',bad);
+  f.source('core/store.mjs',form(invalid));
+  const result=f.run();rejected(result,/Forbidden production dependencies/);
+  assert.ok(result.stderr.includes(' -> '+invalid),result.stderr);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  f.source('core/store.mjs',form(valid+'?cache=%GG#v'));
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/2 production source files checked/);
+ }
+});
