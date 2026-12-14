@@ -411,3 +411,22 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('canonical literal alias cycles fail closed and recover after repair',{skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-alias-cycle-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const dir of ['core','tools','sim'])mkdirSync(join(root,dir));
+ const checker=join(root,'tools','check-architecture.mjs'),entry=join(root,'core','entry.mjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ writeFileSync(join(root,'core','helper.mjs'),'export const ok=true;');
+ writeFileSync(join(root,'sim','helper.mjs'),'export const ok=true;');
+ const first=join(root,'alias-a'),second=join(root,'alias-b');
+ symlinkSync('alias-b',first,'dir');symlinkSync('alias-a',second,'dir');
+ writeFileSync(entry,"import '../alias-a/helper.mjs';");
+ const run=()=>{const r=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});assert.ifError(r.error);return r;};
+ let r=run();assert.equal(r.status,1,r.stderr);assert.match(r.stderr,/ELOOP/);
+ rmSync(second);symlinkSync('sim',second,'dir');
+ r=run();assert.equal(r.status,1,r.stderr);assert.match(r.stderr,/Forbidden production dependencies/);
+ rmSync(second);symlinkSync('core',second,'dir');
+ r=run();assert.equal(r.status,0,r.stderr);
+});
