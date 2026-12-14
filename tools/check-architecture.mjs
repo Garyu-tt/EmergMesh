@@ -42,8 +42,10 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   const fileSpec=/^file:/i.test(spec)||(URL.canParse(spec)&&new URL(spec).protocol==='file:');
   if(!relativeSpec&&!fileSpec&&!absoluteSpec)continue;
   // ESM resolves file URLs, including encoded names and query/fragment suffixes.
-  // Retain the literal relative path check for CommonJS and conservative coverage.
-  const targets=relativeSpec?[relative(root,resolve(dirname(path),spec))]:[];
+  // CommonJS absolute paths are literal even when the target does not exist.
+  // Retain the relative path check and the drive-qualified refusal above.
+  const literalAbsolute=/^require\b/.test(match[0])&&isAbsolute(spec);
+  const targets=(relativeSpec||literalAbsolute)?[relative(root,resolve(dirname(path),spec))]:[];
   try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
   // Existing literal targets can traverse aliases outside the scanned roots.
   // Check canonical paths too; missing targets retain the lexical policy.
