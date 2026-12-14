@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {checkReport} from './check-saved-lab-report.mjs';
 import {runAcceptance} from './run-lab-checks.mjs';
 
@@ -115,5 +115,74 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   }
   assert.deepEqual(readFileSync(file),Buffer.from(source));
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
+
+test('CLI rejects premature EOF on either evidence file but accepts short reads',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-short-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'preload.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ // Inject only the reads of the chosen evidence descriptor, not module loading.
+ writeFileSync(preload,`import fs from 'node:fs';
+ import {syncBuiltinESMExports} from 'node:module';
+ const open=fs.openSync,read=fs.readSync;
+ let target=-1;
+ fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path===process.env.EM_TEST_PATH)target=fd;return fd};
+ fs.readSync=function(fd,data,offset,length,position){
+  if(fd!==target)return read.call(this,fd,data,offset,length,position);
+  if(process.env.EM_TEST_READ==='short')return read.call(this,fd,data,offset,Math.min(3,length),position);
+  if(offset)return 0;
+  return read.call(this,fd,data,offset,Math.min(length,Number(process.env.EM_TEST_PREFIX)),position);
+ };
+ syncBuiltinESMExports();
+ `);
+ const invoke=(path,mode,prefix)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,
+  env:{...process.env,EM_TEST_PATH:path,EM_TEST_READ:mode,EM_TEST_PREFIX:String(prefix)}
+ });
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ for(const path of [file,side]){
+  const result=invoke(path,'short',0);
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).processExitVerified,true);
+ }
+ for(const [path,prefix,invalid] of [[file,valid,valid+'INVALID'],[side,'0\n','0\n7\n']]){
+  writeFileSync(path,invalid);
+  const result=invoke(path,'eof',Buffer.byteLength(prefix));
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/incompletely read/);
+  assert.equal(readFileSync(path,'utf8'),invalid);
+  writeFileSync(path,prefix);
+  assert.equal(invoke(path,'short',0).status,0);
+ }
+});
+
+test('POSIX refuses FIFO and symlink substitution at open for both saved inputs',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-safe-open-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),fifo=join(dir,'fifo'),link=join(dir,'link'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const created=spawnSync('mkfifo',[fifo],{encoding:'utf8',timeout:5000});
+ assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+ symlinkSync(file,link);
+ writeFileSync(preload,[
+  "const fs=require('node:fs');const open=fs.openSync;",
+  "fs.openSync=(path,...args)=>open(path===process.env.EM_TEST_PATH?process.env.EM_TEST_REPLACEMENT:path,...args);",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(path,replacement)=>spawnSync(process.execPath,['--require',preload,cli,file,side],{
+  encoding:'utf8',timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_REPLACEMENT:replacement}
+ });
+ for(const target of [file,side])for(const replacement of [fifo,link]){
+  const result=invoke(target,replacement);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,replacement===fifo?/evidence file changed/:/ELOOP|too many symbolic links/i);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke('','');assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
