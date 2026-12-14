@@ -956,6 +956,29 @@ function runEconomyTests(){
    preserved.node===partial[511].id&&preserved.reason==="preserve_healthy_session");
  }
 
+ // Ranking must preserve adjacent safe-integer cents and adjacent binary64
+ // latencies at both extremes; a secondary key cannot override a primary one.
+ const pricePairs=[[0,1],[Number.MAX_SAFE_INTEGER-1,Number.MAX_SAFE_INTEGER]];
+ const delayPairs=[[0,Number.MIN_VALUE],[Number.MAX_VALUE-2**971,Number.MAX_VALUE]];
+ for(const [cheap,expensive] of pricePairs)for(const [fast,slow] of delayPairs){
+  const widePolicy={maxLatencyMs:Number.MAX_VALUE};
+  const pairA={...n,id:"z",marginalCents:cheap,latencyMs:slow};
+  const pairB={...b,id:"a",marginalCents:expensive,latencyMs:fast};
+  for(const reverse of [false,true]){
+   const ordered=(a,b)=>reverse?[b,a]:[a,b];
+   const costFirst=recommendPlacement(w,ordered(pairA,pairB),widePolicy);
+   check("adjacent cent wins before extreme latency",costFirst.ok&&costFirst.node==="z"&&costFirst.requiresExecutionAuthorization===true);
+   const equalPrice={...pairB,marginalCents:cheap};
+   const fastFirst=recommendPlacement(w,ordered(pairA,equalPrice),widePolicy);
+   check("adjacent extreme latency wins on equal cents",fastFirst.ok&&fastFirst.node==="a");
+   const tie={...pairA,id:"a"};
+   const ordinalFirst=recommendPlacement(w,ordered(pairA,tie),widePolicy);
+   check("ordinal tie at numeric extremes",ordinalFirst.ok&&ordinalFirst.node==="a");
+   const preserved=recommendPlacement({...w,running:true,current:"a"},ordered(pairA,pairB),widePolicy);
+   check("running session outranks adjacent price",preserved.ok&&preserved.node==="a"&&preserved.reason==="preserve_healthy_session");
+  }
+ }
+
  return tests;
 }
 
