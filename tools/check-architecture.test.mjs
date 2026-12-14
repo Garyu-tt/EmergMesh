@@ -256,3 +256,18 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('reports every same-line literal dependency across ECMAScript whitespace',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/model.mjs');
+ const gaps=['\t','\v','\f',' ','\u00a0','\u1680','\u2000','\u200a','\u202f','\u205f','\u3000','\ufeff'];
+ for(const gap of gaps){
+  const targets=['../sim/model.mjs?static','../sim/model.mjs?dynamic','../sim/model.mjs?export','../sim/model.mjs'];
+  const code=[`import${gap}'${targets[0]}';`,`import${gap}(${gap}'${targets[1]}');`,`export${gap}*${gap}from${gap}'${targets[2]}';`,`require${gap}(${gap}'${targets[3]}');`].join('');
+  f.source('core/store.mjs',code);
+  const bad=f.run();rejected(bad,/Forbidden production dependencies/);assert.equal(bad.stdout,'');
+  const edges=bad.stderr.split(/\r?\n/).filter(line=>line.startsWith(join('core','store.mjs')+' -> '));
+  assert.deepEqual(edges,targets.map(spec=>join('core','store.mjs')+' -> '+spec));
+  f.source('core/store.mjs',code.replaceAll('../sim/model.mjs','./helper.mjs'));
+  const good=f.run();assert.ifError(good.error);assert.equal(good.status,0,good.stderr);assert.match(good.stdout,/2 production source files checked/);
+ }
+});
