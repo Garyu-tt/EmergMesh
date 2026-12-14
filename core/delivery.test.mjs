@@ -284,3 +284,28 @@ for(const [name,mutation] of [
  assert.deepEqual(snapshot()[0][1],before[0][1]);
  assert.deepEqual(snapshot()[1][1],before[1][0]);
 });
+
+for(const [table,statement] of [
+ ['delivery_receipts',"UPDATE delivery_receipts SET receipt_digest='"+'b'.repeat(64)+"' WHERE id=NEW.id"],
+ ['delivery_receipts',"UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id"],
+ ['delivery_receipts',"UPDATE delivery_receipts SET consumer=consumer||char(0)||'suffix' WHERE id=NEW.id"],
+ ['delivery_receipts',"DELETE FROM delivery_receipts WHERE id=NEW.id"],
+ ['outbox',"UPDATE outbox SET delivered=0 WHERE id=NEW.id"],
+ ['outbox',"UPDATE outbox SET tenant='other' WHERE id=NEW.id"],
+ ['outbox',"UPDATE delivery_receipts SET receipt_digest=NULL WHERE id=NEW.id"],
+])test(`completion refuses ${statement}`,t=>{
+ const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const tables=()=>['outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const before=tables();
+ db.exec('CREATE TRIGGER inconsistent AFTER UPDATE ON '+table+" WHEN NEW.id='first' BEGIN "+statement+'; END');
+ assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/,statement);
+ assert.deepEqual(tables(),before,statement);
+ assert.equal(db.isTransaction,false);
+ db.exec('DROP TRIGGER inconsistent');
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(tables()[0][1],before[0][1]);
+ assert.deepEqual(tables()[1][1],before[1][1]);
+});
