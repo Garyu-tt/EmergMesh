@@ -119,3 +119,26 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('all supported literal import forms reject URL-normalized forbidden targets',t=>{
+ const f=fixture(t);f.dir('core/nested');f.dir('sim');f.source('sim/model.mjs');
+ const forms=[s=>`import '${s}';`,s=>`import value from '${s}';`,s=>`export * from '${s}';`,s=>`import('${s}');`];
+ for(const form of forms){
+  for(const spec of ['../%2e%2e/%73im/model.mjs?x=1','../../sim/model.mjs#v']){
+   f.source('core/nested/store.mjs',form(spec));
+   rejected(f.run(),/Forbidden production dependencies/);
+  }
+  f.source('core/nested/store.mjs',form('../helper.mjs?x=1'));
+  f.source('core/helper.mjs');
+  assert.equal(f.run().status,0);
+ }
+});
+
+test('invalid absolute file URL cannot silently skip dependency checks',t=>{
+ const f=fixture(t);f.dir('core');
+ const prefix=pathToFileURL(join(f.root,'core')).href+'/';
+ for(const spec of [prefix+'invalid%2Fname.mjs',prefix+'invalid%ZZ.mjs']){
+  f.source('core/store.mjs',`import '${spec}';`);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+});
