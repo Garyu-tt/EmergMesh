@@ -222,3 +222,27 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('mutating a stage argument or returned report cannot affect later acceptance runs',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ const baseline=[];
+ assert.equal(runAcceptance({...quiet,runStage:(args,budget)=>{baseline.push({args:[...args],budget});return {status:0}}}),0);
+ assert.equal(baseline.length,7);
+ for(let failed=0;failed<baseline.length;failed++){
+  let calls=0, previous;
+  assert.equal(runAcceptance({...quiet,runStage:(args,budget)=>{
+   assert.deepEqual({args,budget},baseline[calls]);
+   args.splice(0,args.length,'mutated-by-test');
+   return {status:calls++===failed?9:0};
+  },report:r=>{previous=r}}),9);
+  assert.equal(calls,failed+1);
+  assert.equal(previous.stages[failed].status,'fail');
+  previous.stages[failed].timeoutMs=1;
+  previous.stages.splice(0,previous.stages.length);
+  const next=[];let report;
+  assert.equal(runAcceptance({...quiet,runStage:(args,budget)=>{next.push({args,budget});return {status:0}},report:r=>{report=r}}),0);
+  assert.deepEqual(next,baseline);
+  assert.deepEqual(report.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.deepEqual(report.stages.map(s=>s.timeoutMs),baseline.map(s=>s.budget));
+ }
+});
