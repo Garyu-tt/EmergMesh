@@ -256,3 +256,20 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('checks mixed comment runs without requiring spaces around tokens',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.source('core/helper.mjs');f.source('sim/model.mjs');
+ const gaps=['/**/','/****/','/* stars ** and // */','/* open-like /* text */','/**/// line\r\n/**/','/*\u2028*/\t/**/'];
+ for(const gap of gaps)for(const form of [
+  s=>`import${gap}'${s}';`,
+  s=>`import${gap}(${gap}'${s}');`,
+  s=>`require${gap}(${gap}'${s}');`,
+  s=>`export * from${gap}'${s}';`
+ ]){
+  f.source('core/store.mjs',form('../sim/model.mjs'));
+  const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+  assert.doesNotMatch(bad.stdout,/Architecture tripwire:/);
+  f.source('core/store.mjs',form('./helper.mjs'));
+  const good=f.run();assert.equal(good.status,0,good.stderr);assert.match(good.stdout,/2 production source files checked/);
+ }
+});
