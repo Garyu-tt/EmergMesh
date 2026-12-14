@@ -253,3 +253,35 @@ syncBuiltinESMExports();
   if(!afterRemoval)assert.match(remaining[0],/^emergmesh-reopen-timing-/);
  }
 });
+
+test('reopen timing fixture population preserves both errors and closes exactly once',async()=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ // Execute the actual synchronous population block; no full timing workload
+ // or real application data is needed to inject arbitrary thrown identities.
+ const source=readFileSync(new URL('./measure-offline-reopen.mjs',import.meta.url),'utf8');
+ const begin=source.indexOf(' const fixture=new ControlStore(path,');
+ const end=source.indexOf(' const databaseBytes=',begin);
+ assert.ok(begin>=0&&end>begin);
+ const run=new Function('ControlStore','path','fixtureHandlers','events','actor','kind','reserved','delivered','consumer','digestFor','assert',source.slice(begin,end));
+ for(const primary of [Error('primary'),undefined,null,false,0,NaN])for(const fail of [false,true])for(const closeFail of [false,true]){
+  const cleanup=Error('close');let db,closes=0,caught=false,actual;
+  class ControlStore {
+   constructor(){db=new DatabaseSync(':memory:');}
+   execute(){if(fail)throw primary;return {ok:true,revision:1};}
+   close(){closes++;db.close();if(closeFail)throw cleanup;}
+  }
+  try {
+   run(ControlStore,'',{},[{id:'a',revision:1}],{},'x',[],[],'x',()=>'',assert);
+  } catch(error){caught=true;actual=error;}
+  assert.equal(closes,1);
+  assert.throws(()=>db.prepare('SELECT 1'));
+  assert.equal(caught,fail||closeFail);
+  if(fail&&closeFail){
+   assert.ok(actual instanceof AggregateError);
+   assert.equal(actual.errors.length,2);
+   assert.ok(Object.is(actual.cause,primary));
+   assert.ok(Object.is(actual.errors[0],primary));
+   assert.equal(actual.errors[1],cleanup);
+  }else if(caught)assert.ok(Object.is(actual,fail?primary:cleanup));
+ }
+});
