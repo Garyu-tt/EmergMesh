@@ -259,3 +259,37 @@ test('each receipt suite can independently fail the final offline gate',t=>{
   writeFileSync(target,'// successful synthetic fixture\n');
  }
 });
+
+test('final receipt gate reports both suites and fails when both fail',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh receipt dual '));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const runner=join(root,'tools','run-lab-checks.mjs');
+ mkdirSync(dirname(runner),{recursive:true});
+ copyFileSync(new URL('./run-lab-checks.mjs',import.meta.url),runner);
+ const gates=[];
+ runAcceptance({runStage:args=>{gates.push(args);return {status:0}},log:()=>{}});
+ for(const args of gates)for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
+  const target=join(root,path);
+  mkdirSync(dirname(target),{recursive:true});
+  writeFileSync(target,'// successful fixture\n');
+ }
+ const paths=['tools/check-p0-session-receipt.test.mjs','tools/check-p0-session-receipt-cli.test.mjs'];
+ const markers=['receipt-validator-marker','receipt-cli-marker'];
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ for(const fail of [false,true]){
+  for(const [i,path] of paths.entries())writeFileSync(join(root,path),
+   `console.log(${JSON.stringify(markers[i])});\n${fail?'process.exitCode=7;':''}\n`);
+  const result=spawnSync(process.execPath,[runner,'--report'],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,fail?1:0);
+  assert.equal(result.stdout.trim().split(/\r?\n/).length,1);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.exitCode,result.status);
+  assert.deepEqual(report.stages.map(stage=>stage.status),[...Array(6).fill('pass'),fail?'fail':'pass']);
+  for(const marker of markers){assert.ok(result.stderr.includes(marker));assert.ok(!result.stdout.includes(marker));}
+  if(fail){assert.equal(report.stages.at(-1).failureKind,'exit');assert.doesNotMatch(result.stderr,/PASS: all/);}
+  else{assert.match(result.stderr,/PASS: all 7 offline gates/);assert.ok(!Object.hasOwn(report.stages.at(-1),'failureKind'));}
+ }
+});
