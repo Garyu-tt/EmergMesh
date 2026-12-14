@@ -44,3 +44,28 @@ function runProfileViewTests(createProfileView, check) {
   check(fresh.apply(envelope({...guestScope,session:'guest-2'},3))==='applied','new session only');
 }
 test('R48 synthetic shared profile projections',()=>runProfileViewTests(createProfileView,(ok,label)=>assert.ok(ok,label)));
+
+const revisionScope={tenant:'t1',subject:'u1',workspace:'w1',session:'s1'};
+const revisionSettings={soundEnabled:true,microphoneEnabled:false,translationEnabled:false,language:'en',voiceProfile:'default'};
+const revisionEnvelope=(revision,value=revisionSettings)=>({version:1,...revisionScope,revision,settings:value});
+
+test('R48 profile rejects negative zero before initial projection',()=>{
+  const view=createProfileView(revisionScope);
+  assert.equal(view.apply(revisionEnvelope(-0)),'invalid');
+  assert.equal(view.snapshot(),null);
+  assert.equal(view.apply(revisionEnvelope(0)),'applied');
+  assert.equal(Object.is(view.snapshot().revision,0),true);
+});
+
+test('R48 negative zero cannot replay or conflict with a valid zero revision',()=>{
+  const view=createProfileView(revisionScope);
+  assert.equal(view.apply(revisionEnvelope(0)),'applied');
+  const snapshot=view.snapshot();
+  for(const value of [revisionSettings,{...revisionSettings,soundEnabled:false}]) {
+    assert.equal(view.apply(revisionEnvelope(-0,value)),'invalid');
+    assert.equal(view.snapshot(),snapshot);
+  }
+  assert.equal(view.apply(revisionEnvelope(0)),'replay');
+  assert.equal(view.apply(revisionEnvelope(Number.MAX_SAFE_INTEGER)),'applied');
+  assert.equal(view.apply(revisionEnvelope(0)),'stale');
+});
