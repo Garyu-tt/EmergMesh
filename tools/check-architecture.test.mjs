@@ -506,3 +506,28 @@ test('CommonJS package imports use the importing package scope without executing
  f.source('core/nested/package.json',JSON.stringify({imports:{'#dep':'./helper.cjs'}}));
  r=f.run();assert.equal(r.status,0,r.stderr);
 });
+
+test('CommonJS package imports resolve external package exports to canonical targets',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim/pkg');f.dir('vendor/pkg');f.dir('node_modules');
+ for(const dir of ['sim/pkg','vendor/pkg']){
+  f.source(dir+'/package.json',JSON.stringify({name:'fixture-package',exports:{require:'./entry.cjs',default:'./other.cjs'}}));
+  f.source(dir+'/entry.cjs','throw Error("must not execute resolved module");');
+  f.source(dir+'/other.cjs','throw Error("must not execute default module");');
+ }
+ f.source('package.json',JSON.stringify({imports:{'#pkg':'fixture-package'}}));
+ f.source('core/entry.cjs',"require('#pkg');");
+ const alias=join(f.root,'node_modules','fixture-package');
+ const check=(target,allowed)=>{
+  f.link(target,'node_modules/fixture-package');
+  const probe=spawnSync(process.execPath,['-e',"console.log(require('node:path').relative(require('node:fs').realpathSync(process.cwd()),require.resolve('#pkg')))"],{cwd:f.root,encoding:'utf8',timeout:10000});
+  assert.ifError(probe.error);assert.equal(probe.status,0,probe.stderr);
+  assert.equal(probe.stdout.trim(),join(target,'entry.cjs'));
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+  rmSync(alias);
+ };
+ check('vendor/pkg',true);
+ check('sim/pkg',false);
+ check('vendor/pkg',true);
+});
