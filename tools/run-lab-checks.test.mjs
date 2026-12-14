@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPath}={}){
+function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',failPaths=[failPath],outsideCwd=false,omitPath}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -151,7 +151,7 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPa
    if(path===omitPath)continue;
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path===failPath&&fail
+   const code=failPaths.includes(path)&&fail
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
    writeFileSync(target,code);
@@ -160,8 +160,10 @@ function cliFixture(t,{fail=false,failPath='tools/check-architecture.mjs',omitPa
  // Do not propagate the parent node:test worker protocol to the fixture CLI.
  const env={...process.env};
  delete env.NODE_TEST_CONTEXT;
+ const cwd=outsideCwd?join(root,'operator cwd'):root;
+ mkdirSync(cwd,{recursive:true});
  return (...args)=>{
-  const result=spawnSync(process.execPath,[runner,...args],{cwd:root,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+  const result=spawnSync(process.execPath,[runner,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
   assert.ifError(result.error);
   assert.equal(result.signal,null);
   return result;
