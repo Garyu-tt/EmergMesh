@@ -33,7 +33,10 @@ export const spawnGate=(args,stdio,timeout)=>{
    }
   }catch(error){return {status:null,error};}
  }
- return spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true});
+ // A gate is a fresh process, not an internal node:test worker.
+ const env={...process.env};
+ for(const key of Object.keys(env))if(key.toUpperCase()==='NODE_TEST_CONTEXT')delete env[key];
+ return spawnSync(process.execPath,args,{cwd:root,stdio,timeout,killSignal:'SIGKILL',windowsHide:true,env});
 };
 const run=(args,timeout)=>spawnGate(args,'inherit',timeout);
 
