@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -143,5 +143,46 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
+
+test('preflight bounds both Git SHA-256 probe stages and removes their scratch directories on Linux', {skip:process.platform!=='linux'}, t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sha256-stage-bounds-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ for(const stage of ['init','format'])for(const mode of ['timeout','overflow','signal','success',...(stage==='format'?['empty']:[])]){
+  const trace=join(root,`${stage}-${mode}-trace`);
+  const terminated=join(root,`${stage}-${mode}-term`);
+  put('git',`
+   const {appendFileSync,writeFileSync}=require('node:fs');
+   const arg=process.argv[2];
+   const stage=arg==='init'?'init':arg==='rev-parse'?'format':'version';
+   appendFileSync(${JSON.stringify(trace)},stage+'\\n');
+   if(stage==='version')console.log('synthetic git version');
+   else if(stage===${JSON.stringify(stage)} && ${JSON.stringify(mode)}==='timeout'){
+    process.on('SIGTERM',()=>writeFileSync(${JSON.stringify(terminated)},''));
+    setTimeout(()=>{},8000);
+   }else if(stage===${JSON.stringify(stage)} && ${JSON.stringify(mode)}==='overflow'){
+    process.stdout.write('x'.repeat(131072));
+   }else if(stage===${JSON.stringify(stage)} && ${JSON.stringify(mode)}==='signal'){
+    process.kill(process.pid,'SIGTERM');
+   }else if(stage===${JSON.stringify(stage)} && ${JSON.stringify(mode)}==='empty'){
+    console.log('   ');
+   }else if(stage==='format')console.log('sha256');
+  `);
+  const failure=mode==='timeout'?'ETIMEDOUT':mode==='overflow'?'ENOBUFS':mode==='signal'?'signal-SIGTERM':mode==='empty'?'mismatch':null;
+  const checks=report(run([],env),failure?1:0);
+  assert.deepEqual(checks.git,failure?{ok:false,version:'synthetic git version',reason:`sha256-${stage}-${failure}`}:{ok:true,version:'synthetic git version'});
+  assert.deepEqual(readFileSync(trace,'utf8').trim().split('\n'),failure&&stage==='init'?['version','init']:['version','init','format']);
+  assert.equal(existsSync(terminated),false);
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.tar.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
  }
 });
