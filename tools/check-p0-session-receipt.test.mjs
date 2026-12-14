@@ -432,3 +432,23 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('receipt evidence bindings do not normalize case or punctuation in valid identifiers',()=>{
+ for(const name of rowNames)for(const status of ['PASS','FAIL']){
+  for(const key of ['environment','workspace','session']){
+   for(const [expected,alias] of [['Ab-1','ab-1'],['Ab-1','Ab_1'],['Ab-1','Ab.1']]){
+    const [r,row]=receiptWithRow('SIP');
+    r[key]=expected;
+    for(const item of [...Object.values(r.rows),r.sip].flatMap(entry=>entry.evidence))item[key]=expected;
+    const target=name==='SIP'?row:r.rows[name];
+    target.status=status;
+    const good={consistent:true,allRowsReportedPass:status==='PASS',errors:[]};
+    assert.deepEqual(check(r),good);
+    target.evidence[0][key]=alias;
+    assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,errors:[name+': mismatched '+key]});
+    target.evidence[0][key]=expected;
+    assert.deepEqual(check(r),good);
+   }
+  }
+ }
+});
