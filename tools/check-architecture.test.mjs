@@ -183,3 +183,17 @@ test('excluded-name links still fail before filename filtering',t=>{
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+// File links must be rejected before extension/test filtering; Windows file
+// symlinks require privileges not guaranteed on the hosted runners.
+test('rejects live and dangling file links even under ignored names', {skip:process.platform==='win32'}, t=>{
+ const f=fixture(t);f.dir('core/nested');f.dir('sim');f.source('core/store.mjs');f.source('sim/model.mjs');
+ for(const name of ['alias.mjs','alias.test.mjs','alias.txt'])for(const target of ['model.mjs','missing.mjs']){
+  const path=join(f.root,'core','nested',name);
+  symlinkSync(join(f.root,'sim',target),path,'file');
+  rejected(f.run(),/symlink in production tree/);
+  assert.ok(lstatSync(path).isSymbolicLink());
+  rmSync(path);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
