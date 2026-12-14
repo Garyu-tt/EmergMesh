@@ -968,3 +968,40 @@ test('direct stage timing rejects negative zero at every stage, matching saved l
   assert.equal(checkReport(r,pin).passedStages,7);
  }
 });
+
+test('CLI rejects early or late descriptor and path metadata changes without losing evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-late-stat-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ // Inject one mismatch in the chosen stat; the evidence bytes remain real.
+ writeFileSync(preload,[
+ "import fs from 'node:fs';",
+ "import {syncBuiltinESMExports} from 'node:module';",
+ "const open=fs.openSync,lstat=fs.lstatSync,fstat=fs.fstatSync,read=fs.readSync;",
+ "let targetFd=-1,pathCalls=0,fdCalls=0;",
+ // Exercise adjacent 64-bit identities and nanosecond changes without Number rounding.
+ "const field=process.env.EM_TEST_FIELD;",
+ "const sample=stat=>{if(field==='ino'||field==='dev')stat[field]=2n**60n;return stat};",
+ "const change=stat=>{stat[field]+=1n;return stat};",
+ "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===process.env.EM_TEST_PATH)targetFd=fd;return fd};",
+ "fs.lstatSync=(path,...args)=>{const stat=lstat(path,...args);if(path===process.env.EM_TEST_PATH){sample(stat);if(++pathCalls===2&&process.env.EM_TEST_STAT==='path')return change(stat)}return stat};",
+ "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===targetFd){sample(stat);++fdCalls;if((fdCalls===1&&process.env.EM_TEST_STAT==='opened')||(fdCalls===2&&process.env.EM_TEST_STAT==='descriptor'))return change(stat)}return stat};",
+ "fs.readSync=(fd,...args)=>{if(fd===targetFd&&process.env.EM_TEST_STAT==='opened')throw Error('unexpected read before metadata agreement');return read(fd,...args)};",
+ "syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(path,kind,field)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_STAT:kind,EM_TEST_FIELD:field}
+ });
+ for(const path of [file,side])for(const kind of ['path','descriptor','opened'])for(const field of ['size','mtimeNs','ctimeNs','dev','ino']){
+  // Windows path and handle identities are not comparable; late same-kind checks still are.
+  if(kind==='opened'&&process.platform==='win32'&&(field==='dev'||field==='ino'))continue;
+  const result=invoke(path,kind,field);
+  assert.ifError(result.error);assert.equal(result.status,1,`${kind}/${field}: ${result.stderr}`);
+  assert.equal(result.stdout,'');assert.match(result.stderr,kind==='opened'?/changed before reading/:/changed or was incompletely read/);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke('','','');assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
