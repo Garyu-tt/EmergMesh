@@ -1040,6 +1040,26 @@ function runEconomyTests(){
   }
  }
 
+ // A preserved eligible session takes precedence over either candidate's unknown price.
+ // Ineligible candidates cannot pollute the price refusal list.
+ for(const safe of [false,true])for(const fallbackUnknown of [false,true])for(const preferredUnknown of [false,true]){
+  const fallback={...n,marginalCents:fallbackUnknown?null:200};
+  const preferred={...b,ready:safe,marginalCents:preferredUnknown?null:100};
+  const admitted=safe?["a","b"]:["a"];
+  for(const running of [false,true])for(const current of ["a","b","absent"]){
+   const request={...w,running,current};
+   const preserved=running&&admitted.includes(current);
+   const unknown=fallbackUnknown||(safe&&preferredUnknown);
+   const expected=preserved?{ok:true,node:current,reason:"preserve_healthy_session"}:
+    unknown?{ok:false,reason:"cost_unknown",eligible:admitted}:
+    {ok:true,node:safe?"b":"a",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+   for(const order of [[fallback,preferred],[preferred,fallback]]){
+    const actual=recommendPlacement(request,order,p);
+    check("cross eligible session and both prices "+[safe,fallbackUnknown,preferredUnknown,running,current],JSON.stringify(actual)===JSON.stringify(expected));
+   }
+  }
+ }
+
  return tests;
 }
 
