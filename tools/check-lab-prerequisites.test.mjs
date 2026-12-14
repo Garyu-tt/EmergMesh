@@ -145,3 +145,29 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight usage rejection never starts external probes on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-usage-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),marker=join(root,'started');
+ mkdirSync(bin);mkdirSync(scratch);
+ for(const name of ['git','tar'])writeFileSync(join(bin,name),`#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(marker)},${JSON.stringify(name+'\n')});\nprocess.exitCode=7;\n`,{mode:0o700});
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const args of [['--help'],['--'],[''],['unexpected','extra']]){
+  const result=run(args,env);
+  assert.equal(result.status,2);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/^Usage:/);
+  assert.equal(existsSync(marker),false);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ // Positive control: the same PATH must actually run both sentinels without arguments.
+ const result=run([],env);
+ assert.equal(result.status,1);
+ assert.equal(readFileSync(marker,'utf8'),'git\ntar\n');
+ const checks=JSON.parse(result.stdout).checks;
+ assert.deepEqual(checks.git,{ok:false,reason:'exit-7'});
+ assert.deepEqual(checks.tar,{ok:false,reason:'exit-7'});
+ assert.deepEqual(readdirSync(scratch),[]);
+});
