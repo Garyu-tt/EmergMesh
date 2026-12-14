@@ -14,8 +14,8 @@ function fixture(t,pin){
  const script=join(tools,'check-lab-prerequisites.mjs');
  copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
  if(pin!==undefined)writeFileSync(join(root,'.node-version'),pin);
- return (args=[],env=process.env)=>{
-  const result=spawnSync(process.execPath,[script,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+ return (args=[],env=process.env,nodeArgs=[])=>{
+  const result=spawnSync(process.execPath,[...nodeArgs,script,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
   assert.ifError(result.error);
   assert.equal(result.signal,null);
   return result;
@@ -283,8 +283,29 @@ test('Git object-stage timeouts reject even correct output and clean scratch on 
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch};
  const stages=['sha1','sha256'].flatMap(format=>['init','format','hash','read'].map(stage=>format+'-'+stage));
+ // Keep the first real five-second object-stage timeout. For the other seven,
+ // assert the production options at the spawn boundary before shortening only
+ // the selected blocking child. Other probes run with their original budget.
+ const preload=join(root,'short-object-timeout.cjs'),observed=join(root,'observed');
  for(const target of [...stages,null]){
-  writeFileSync(log,'');
+  writeFileSync(log,'');writeFileSync(observed,'');
+  writeFileSync(preload,`const cp=require('node:child_process');
+const original=cp.spawnSync;
+cp.spawnSync=(file,args,options)=>{
+ if(file==='git'&&args[0]!=='--version'){
+  const format=args[0]==='init'?args[2].split('=')[1]:require('node:path').basename(options.cwd);
+  const stage=format+'-'+({init:'init','rev-parse':'format','hash-object':'hash','cat-file':'read'})[args[0]];
+  if(stage===${JSON.stringify(target)}){
+   require('node:assert/strict').equal(options.timeout,5000);
+   require('node:assert/strict').equal(options.killSignal,'SIGKILL');
+   require('node:fs').appendFileSync(${JSON.stringify(observed)},stage+'\\n');
+   if(stage!=='sha1-init')options={...options,timeout:1000};
+  }
+ }
+ return original(file,args,options);
+};
+require('node:module').syncBuiltinESMExports();
+`);
   put('git',`
    const fs=require('node:fs'),path=require('node:path');
    const args=process.argv.slice(2);
@@ -305,7 +326,8 @@ test('Git object-stage timeouts reject even correct output and clean scratch on 
     }
    }
   `);
-  const checks=report(run([],env),target?1:0);
+  const checks=report(run([],env,['--require',preload]),target?1:0);
+  assert.equal(readFileSync(observed,'utf8'),target?target+'\n':'');
   assert.deepEqual(checks.git,target?{ok:false,version:'synthetic git version',reason:target+'-ETIMEDOUT'}:{ok:true,version:'synthetic git version'});
   assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);assert.equal(checks.node.ok,true);
   assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),target?stages.slice(0,stages.indexOf(target)+1):stages);
