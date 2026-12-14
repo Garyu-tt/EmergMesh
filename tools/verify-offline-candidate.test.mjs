@@ -196,3 +196,24 @@ test('documented Windows extraction handles literal paths and refuses reused des
  assert.equal(readFileSync(sentinel,'utf8'),'keep');assert.equal(readFileSync(file,'utf8'),'keep file');
  assert.equal(existsSync(join(existing,'EmergMesh')),false);
 });
+
+// The Git subprocess must finish successfully and return exactly one matching ID.
+test('refuses failed or oversized embedded-commit probes and permits a clean retry',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t),bin=join(f.dir,'probe-bin');mkdirSync(bin);
+ const before=readFileSync(f.manifest),probe=join(bin,'git');
+ const cases=[
+  [`process.stdout.write(${JSON.stringify(f.commit+'\n')});process.exitCode=7;`,/Command failed/],
+  [`process.stdout.write(${JSON.stringify(f.commit+'\n'+f.commit+'\n')});`,/embedded commit mismatch/],
+  [`process.stdout.write(${JSON.stringify(f.commit+'\n')}+'x'.repeat(2*1024*1024));`,/ENOBUFS/],
+ ];
+ for(const [body,pattern] of cases){
+  writeFileSync(probe,`#!${process.execPath}\n${body}\n`,{mode:0o700});
+  f.refuse(f.run(undefined,undefined,{env:{...process.env,PATH:bin}}),pattern);
+  assert.deepEqual(readFileSync(f.manifest),before);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+  assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  assert.deepEqual(readFileSync(f.manifest),before);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+});
