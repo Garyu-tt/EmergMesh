@@ -1,8 +1,10 @@
-import {readdirSync,readFileSync,lstatSync} from 'node:fs';
+import {readdirSync,readFileSync,lstatSync,realpathSync} from 'node:fs';
 import {resolve,relative,dirname,sep,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {createRequire} from 'node:module';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
+const canonicalRoot=realpathSync.native(root);
 const production=['core','domain','adapters','api','ui'];
 // Reserve these names regardless of case for portable Windows/Linux checks.
 const forbidden=new Set(['sim','lab','fixtures','tests','legacy']);
@@ -25,6 +27,7 @@ function walk(path){
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
 const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require)${gap}\(${gap})(['"])((?:\\(?:\r\n|[\s\S])|(?!\1)[^\\\r\n\u2028\u2029])*)\1`,'g');
+const templatePattern=new RegExp(String.raw`\b(?:import|require)${gap}\(${gap}\x60((?:\\(?:\r\n|[\s\S])|[^\\\x60$]|\$(?!\{))*)\x60`,'g');
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const bytes=readFileSync(path);
@@ -32,8 +35,8 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
  try{source=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}
  catch(error){throw Error('invalid UTF-8 production source: '+path,{cause:error})}
  // Deliberately limited static tripwire; not a parser, runtime sandbox or semantic proof.
- for(const match of source.matchAll(dependencyPattern)){
-  const spec=match[2];
+ for(const [pattern,group] of [[dependencyPattern,2],[templatePattern,1]])for(const match of source.matchAll(pattern)){
+  const spec=match[group];
   // Do not guess at JavaScript escape semantics in a text-only tripwire.
   // Require plain dependency literals; URL percent encoding remains supported.
   if(spec.includes('\\')){violations.push(relative(root,path)+' -> escaped dependency literal');continue;}
@@ -45,6 +48,12 @@ for(const dir of production)for(const path of walk(resolve(root,dir))){
   // CommonJS absolute paths are literal too, including # and ? on POSIX.
   const targets=(relativeSpec||literalAbsolute)?[relative(root,resolve(dirname(path),spec))]:[];
   try{targets.push(relative(root,fileURLToPath(new URL(spec,pathToFileURL(path)))))}catch{}
+  // Resolve literal CommonJS entry points without loading the module.
+  if(commonJS&&(/^\.\.?(?:\/|$)/.test(spec)||literalAbsolute)){
+   try{targets.push(relative(canonicalRoot,realpathSync.native(createRequire(path).resolve(spec))))}catch(error){
+    if(error.code!=='MODULE_NOT_FOUND')throw error;
+   }
+  }
   if(((fileSpec||absoluteSpec)&&!targets.length)||targets.some(target=>{
    const parts=target.split(sep);
    // On Windows, a target on another drive can remain absolute after relative().
