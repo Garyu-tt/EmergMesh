@@ -362,3 +362,18 @@ test('checks resolved bare-dot and extensionless CommonJS entries with strict UT
   else rejected(result,/Forbidden production dependencies/);
  }
 });
+
+test('resolves CommonJS directory aliases without executing the target',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');f.dir('shared');
+ f.source('sim/index.js','throw Error("must not execute");');
+ f.source('shared/index.js','throw Error("must not execute");');
+ f.source('shared/helper.test.js','throw Error("must not execute");');
+ f.link('sim','blocked-alias');f.link('shared','safe-alias');
+ for(const [spec,allowed] of [['../blocked-alias',false],['../safe-alias/helper.test',false],['../safe-alias',true]]){
+  f.source('core/entry.cjs',`require('${spec}');`);
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+  assert.doesNotMatch(result.stderr,/must not execute/);
+ }
+});
