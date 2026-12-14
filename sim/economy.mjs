@@ -996,6 +996,22 @@ function runEconomyTests(){
   }
  }
 
+
+ // Three-node price uncertainty is relevant only to eligible alternatives.
+ for(const unknown of [null,undefined,NaN,-1,1.5]){
+  const cheap={...b,marginalCents:0},costly={...n,marginalCents:200};
+  for(const allowed of [false,true]){
+   const third={...n,id:"c",marginalCents:unknown,tenants:allowed?["t1"]:["t2"]};
+   for(const order of [[cheap,costly,third],[cheap,third,costly],[costly,cheap,third],[costly,third,cheap],[third,cheap,costly],[third,costly,cheap]]){
+    for(const current of [null,"a","b","c","missing"]){
+     const result=recommendPlacement(current===null?w:{...w,running:true,current},order,p);
+     const healthy=current==="a"||current==="b"||(current==="c"&&allowed);
+     check("three-node price and session precedence",healthy?result.ok&&result.node===current&&result.reason==="preserve_healthy_session"&&!Object.hasOwn(result,"requiresExecutionAuthorization"):allowed?!result.ok&&result.reason==="cost_unknown"&&result.eligible.join(",")==="a,b,c":result.ok&&result.node==="b"&&result.requiresExecutionAuthorization===true);
+    }
+   }
+  }
+ }
+
  return tests;
 }
 
