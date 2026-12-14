@@ -101,15 +101,18 @@ function recommendPlacement(work,candidates,policy){
   currentId=current.value;
  }
  if(currentId!==undefined&&eligible.some(n=>n.id===currentId))return {ok:true,node:currentId,reason:"preserve_healthy_session"};
- const known=[];
+ // Only the minimum is needed when all eligible prices are known.
+ if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
+ let best=null,allKnown=true;
  for(const candidate of eligible){
   const cost=Object.getOwnPropertyDescriptor(candidate.n,"marginalCents");
-  if(cost&&Object.hasOwn(cost,"value")&&money(cost.value))known.push({...candidate,cost:cost.value});
+  if(!cost||!Object.hasOwn(cost,"value")||!money(cost.value)){allKnown=false;continue}
+  const ranked={id:candidate.id,latency:candidate.latency,cost:cost.value};
+  if(!best||(ranked.cost-best.cost||ranked.latency-best.latency||
+   (ranked.id<best.id?-1:ranked.id>best.id?1:0))<0)best=ranked;
  }
- known.sort((a,b)=>a.cost-b.cost||a.latency-b.latency||(a.id<b.id?-1:a.id>b.id?1:0));
- if(!eligible.length)return {ok:false,reason:"no_safe_capacity"};
- if(known.length!==eligible.length)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
- return {ok:true,node:known[0].id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+ if(!allKnown)return {ok:false,reason:"cost_unknown",eligible:eligible.map(n=>n.id).sort()};
+ return {ok:true,node:best.id,reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
 }
 
 function runEconomyTests(){
@@ -934,6 +937,23 @@ function runEconomyTests(){
      [...byCategory].every(([k,v])=>Object.hasOwn(result.totals,k)&&BigInt(result.totals[k])===v));
    }
   }
+ }
+
+ // Large deterministic inventories must retain exact cost/latency/ordinal precedence.
+ const largeInventory=Array.from({length:1024},(_,i)=>({...n,id:"node-"+String(i).padStart(4,"0"),
+  marginalCents:(i*37)%19,latencyMs:(i*13)%7}));
+ const rankedOracle=[...largeInventory].sort((a,b)=>a.marginalCents-b.marginalCents||
+  a.latencyMs-b.latencyMs||(a.id<b.id?-1:a.id>b.id?1:0))[0].id;
+ for(const order of [largeInventory,[...largeInventory].reverse(),[...largeInventory.slice(512),...largeInventory.slice(0,512)]]){
+  const result=recommendPlacement(w,order,p);
+  check("large inventory selects exact ordinal minimum",result.ok&&result.node===rankedOracle&&result.requiresExecutionAuthorization===true);
+  const partial=order.map((node,i)=>i===511?{...node,marginalCents:null}:node);
+  const refused=recommendPlacement(w,partial,p);
+  check("large unknown price retains sorted eligible identities",!refused.ok&&refused.reason==="cost_unknown"&&
+   JSON.stringify(refused.eligible)===JSON.stringify(largeInventory.map(node=>node.id).sort()));
+  const preserved=recommendPlacement({...w,running:true,current:partial[511].id},partial,p);
+  check("large inventory preserves admitted running session despite unknown cost",preserved.ok&&
+   preserved.node===partial[511].id&&preserved.reason==="preserve_healthy_session");
  }
 
  return tests;
