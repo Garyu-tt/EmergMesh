@@ -425,3 +425,25 @@ test('checks bare dot CommonJS directory entry points',t=>{
   }
  }
 });
+
+test('CommonJS resolution is non-executing and unexpected package errors fail closed',t=>{
+ const f=fixture(t);
+ for(const dir of ['core','sim','aliases/pkg'])f.dir(dir);
+ for(const file of ['core/helper.cjs','sim/hidden.cjs'])
+  f.source(file,"throw Error('fixture module must never execute');");
+ for(const [main,allowed] of [['../../core/helper.cjs',true],['../../sim/hidden.cjs',false]]){
+  f.source('aliases/pkg/package.json',JSON.stringify({main}));
+  for(const expr of ['require("../aliases/pkg")','require.resolve("../aliases/pkg")','require(`../aliases/pkg`)']){
+   f.source('core/entry.cjs',expr+';');
+   const result=f.run();
+   assert.doesNotMatch(result.stderr,/fixture module must never execute/);
+   if(allowed)assert.equal(result.status,0,result.stderr);
+   else rejected(result,/Forbidden production dependencies/);
+  }
+ }
+ f.source('aliases/pkg/package.json','{"main":');
+ f.source('core/entry.cjs','require("../aliases/pkg");');
+ rejected(f.run(),/package\.json/);
+ f.source('aliases/pkg/package.json',JSON.stringify({main:'missing.cjs'}));
+ assert.equal(f.run().status,0,'missing targets retain the lexical policy');
+});
