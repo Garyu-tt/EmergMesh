@@ -22,6 +22,14 @@ async function exportCandidate(commit) {
  const cwd = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
  // Always use the repository containing this tool, not caller-selected Git inputs.
  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+ // On POSIX, relative and empty PATH entries belong to the caller's cwd,
+ // not the checkout or the private archive-metadata directory. Do not
+ // normalize dot segments: a symlink followed by .. has filesystem semantics.
+ if (process.platform !== 'win32' && typeof env.PATH === 'string') {
+  const caller = process.cwd();
+  env.PATH = env.PATH.split(':').map(entry => !entry ? caller :
+   isAbsolute(entry) ? entry : caller + (caller.endsWith('/') ? '' : '/') + entry).join(':');
+ }
  env.GIT_NO_LAZY_FETCH = '1';
  env.GIT_ATTR_NOSYSTEM = '1';
  const git = (args, options = {}) => execFileSync('git',['--no-replace-objects','-c','core.attributesFile=',...args],
