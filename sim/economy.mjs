@@ -333,6 +333,24 @@ function runEconomyTests(){
  check("own workload tenant overrides inherited data",recommendPlacement(ownWork,[n,b],p).node==="b");
  check("non-string workload tenant refused",recommendPlacement({...w,tenant:1},[{...n,tenants:[1]}],p).reason==="invalid");
  check("exact tenant list remains eligible",recommendPlacement(w,[{...b,tenants:["t10","t1"]}],p).node==="b");
+
+ // Tenant membership is determined by dense own slots, not caller-supplied array methods.
+ for(const member of [false,true])for(const hook of ["includes","some","every","filter",Symbol.iterator]){
+  let calls=0;
+  const tenants=[member?"t1":"t2"];
+  Object.defineProperty(tenants,hook,{get(){calls++;throw Error("tenant array hook invoked");}});
+  Object.freeze(tenants);
+  for(const running of [false,true]){
+   const work={...w,running,current:"b"};
+   const candidate={...b,tenants};
+   const result=recommendPlacement(work,[n,candidate],p);
+   check("tenant array hooks do not decide placement",result.ok&&result.node===(member?"b":"a")&&result.reason===(member&&running?"preserve_healthy_session":"lowest_known_marginal_cost"));
+   const alone=recommendPlacement(work,[candidate],p);
+   check("tenant array hooks cannot confer membership",member?alone.ok&&alone.node==="b":!alone.ok&&alone.reason==="no_safe_capacity");
+  }
+  check("tenant array hook never read",calls===0);
+ }
+
  check("guaranteed floor before cost",recommendPlacement(w,[n,{...b,free:{...b.free,ram:1}}],p).node==="a");
  check("unknown price not free",recommendPlacement(w,[n,{...b,marginalCents:null}],p).reason==="cost_unknown");
  check("insufficient capacity queues work",recommendPlacement(w,[{...n,ready:false}],p).reason==="no_safe_capacity");
