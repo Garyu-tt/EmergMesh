@@ -135,6 +135,26 @@ function runEconomyTests(){
  check("empty ledger remains complete",ledger([],"USD").complete===true);
 
  check("mixed currency blocked",!ledger(e,"EUR").ok);
+ // Currency is an exact three-uppercase-ASCII-letter label, not coercible evidence.
+ for(const currency of ["usd","Usd","US","USDD"," USD","USD ","USD\n","USD\r","USD\u0000","ＵＳＤ","UЅD","US1",null,undefined,0,true,["USD"],new String("USD"),Symbol("USD")]){
+  const entry={...e[0],currency};
+  check("malformed currency refused even for empty ledger",ledger([],currency).reason==="invalid");
+  check("matching malformed currency cannot validate a ledger",ledger([entry],currency).reason==="invalid");
+  check("malformed entry currency cannot join valid ledger",ledger([entry],"USD").reason==="invalid_or_duplicate");
+ }
+ for(const currency of ["USD","EUR","JPY","AAA","ZZZ"]){
+  const entry={...e[0],currency};
+  const result=ledger([entry],currency);
+  check("exact uppercase ASCII currency accepted",result.ok&&result.currency===currency&&result.knownCents===entry.cents);
+  const wrong=currency==="USD"?"EUR":"USD";
+  check("distinct valid currency cannot be mixed",ledger([entry],wrong).reason==="invalid_or_duplicate");
+ }
+ let currencyCoercions=0;
+ const coercibleCurrency={toString(){currencyCoercions++;return "USD";},valueOf(){currencyCoercions++;return "USD";}};
+ check("coercible ledger currency refused",ledger([],coercibleCurrency).reason==="invalid");
+ check("coercible entry currency refused",ledger([{...e[0],currency:coercibleCurrency}],"USD").reason==="invalid_or_duplicate");
+ check("currency conversion hooks never called",currencyCoercions===0);
+
  for(const key of ["id","category"]){
   for(const value of [1,true,{},["compute"],Symbol("value"),""]){
    check("non-string or empty accounting label refused",ledger([{...e[0],[key]:value}],"USD").reason==="invalid_or_duplicate");
