@@ -559,6 +559,19 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
   checkImage(receipt,1);
+  // A fresh connection to the completed recovery image must not recreate
+  // a claim or accept a wrong owner/unverified receipt, even after replay.
+  const terminal=use(t,recoveryPath);
+  for(const consumer of ['worker','other-worker']){
+   assert.deepEqual(terminal.reserveDelivery(event,consumer),{ok:true,state:'delivered'});
+   assert.deepEqual(durableRows(image),completedRows);
+  }
+  assert.deepEqual(terminal.finishDelivery(event,'other-worker',receipt),{ok:false,reason:'rejected'});
+  assert.deepEqual(durableRows(image),completedRows);
+  assert.deepEqual(terminal.finishDelivery(event,'worker','c'.repeat(64)),{ok:false,reason:'unverified'});
+  assert.deepEqual(durableRows(image),completedRows);
+  assert.deepEqual(terminal.pending(),[]);
+  assert.deepEqual(terminal.snapshot(),snapshot);
   assert.deepEqual(durableRows(db),completedRows);
   assert.equal(image.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
