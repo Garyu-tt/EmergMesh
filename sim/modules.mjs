@@ -117,6 +117,33 @@ function runModuleTests(){
  check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
+
+ // Rollback must re-evaluate the live graph, not just the recorded proof.
+ const r={approved:true,previousArtifactVerified:true,stateRestored:true,activeOperationsSafe:true,policyRechecked:true};
+ const exit={approved:true,exitVerified:true,dataPreserved:true,activeOperationsSafe:true};
+ for(const scenario of ["missing-previous-requirement","new-active-dependent"]){
+  const graph=createRegistry();
+  const provider={...m,id:"provider",provides:["network"]};
+  const old=scenario==="missing-previous-requirement"?{...m,requires:["network"]}:m;
+  const upgraded={...m,version:2,provides:[...m.provides,"extra"]};
+  const install=x=>stage(graph,x,p,e).ok&&activate(graph,x.id,x.version,a);
+  check(scenario+" install provider",install(provider));
+  check(scenario+" install old",install(old));
+  check(scenario+" install upgrade",install(upgraded));
+  if(scenario==="missing-previous-requirement"){
+   check(scenario+" remove no-longer-needed provider",remove(graph,provider.id,exit));
+  }else{
+   check(scenario+" activate new dependent",install({...m,id:"dependent",provides:["client"],requires:["extra"]}));
+  }
+  check(scenario+" stage pending upgrade",stage(graph,{...upgraded,version:3},p,e).ok);
+  const before=JSON.stringify(graph);
+  check(scenario+" reject rollback without changing registry",!rollback(graph,m.id,r)&&JSON.stringify(graph)===before);
+  const capability=scenario==="missing-previous-requirement"?"network":"extra";
+  check(scenario+" add replacement provider",install({...provider,id:"replacement",provides:[capability]}));
+  check(scenario+" allow rollback with replacement",rollback(graph,m.id,r));
+  check(scenario+" restore previous and retire stale stage",graph.modules.find(x=>x.id===m.id&&x.state==="active")?.version===1&&graph.modules.find(x=>x.id===m.id&&x.version===3)?.state==="retired");
+  check(scenario+" preserve replacement provider",graph.modules.some(x=>x.id==="replacement"&&x.state==="active"));
+ }
  tests.push(...pendingRollbackTests());
  return tests;
 }
