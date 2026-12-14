@@ -183,3 +183,29 @@ test('excluded-name links still fail before filename filtering',t=>{
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('source suffix inventory and exclusions agree for regular and nonregular entries', {skip:process.platform==='win32'}, t=>{
+ const f=fixture(t);f.dir('core');f.source('core/anchor.mjs');
+ const suffixes=['js','jsx','ts','tsx','cjs','cjsx','cts','ctsx','mjs','mjsx','mts','mtsx'];
+ const fifo=path=>{
+  const result=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:5000});
+  assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+ };
+ for(const suffix of suffixes){
+  const ext=suffix.toUpperCase(),name='core/probe.'+ext,path=join(f.root,name);
+  f.source(name,"import '../sim/model.mjs';");
+  rejected(f.run(),/Forbidden production dependencies/);
+  rmSync(path);fifo(path);
+  try{rejected(f.run(),/nonregular production source/)}finally{rmSync(path)}
+  for(const marker of ['TEST','SpEc']){
+   const excluded='core/probe.'+marker+'.'+ext,excludedPath=join(f.root,excluded);
+   f.source(excluded,"import '../sim/model.mjs';");
+   const regular=f.run();assert.equal(regular.status,0,regular.stderr);assert.match(regular.stdout,/1 production source files checked/);
+   rmSync(excludedPath);fifo(excludedPath);
+   try{
+    const special=f.run();assert.equal(special.status,0,special.stderr);assert.match(special.stdout,/1 production source files checked/);
+   }finally{rmSync(excludedPath)}
+  }
+ }
+ const clean=f.run();assert.equal(clean.status,0,clean.stderr);assert.match(clean.stdout,/1 production source files checked/);
+});
