@@ -217,19 +217,25 @@ test('stdin exact byte cap still requires a successful EOF read',()=>{
   row.ref+='_'.repeat(extra);remaining-=extra;
  }
  assert.equal(remaining,0);
- const json=JSON.stringify(receipt);assert.equal(Buffer.byteLength(json),65536);
- for(const [input,fail,ok] of [[json,false,true],[json,true,false],[json+' ',false,false]]){
-  const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+ // FAIL and PASS have equal serialized widths; retain all evidence.
+ for(const failedGate of [null,'G','SIP']){
+  receipt.rows.G.status=failedGate==='G'?'FAIL':'PASS';
+  receipt.sip.status=failedGate==='SIP'?'FAIL':'PASS';
+  const json=JSON.stringify(receipt);assert.equal(Buffer.byteLength(json),65536);
+  for(const [input,fail,status] of [[json,false,failedGate?2:0],[json,true,1],[json+' ',false,1]]){
+   const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
 const read=fs.readSync;let total=0;
 fs.readSync=function(fd,buffer,offset,length,position){
  if(fd!==0)return read.apply(this,arguments);
+ if(total===65536&&length!==1)throw Error('expected one-byte EOF probe');
  if(${fail}&&total===65536)throw Error('PRIVATE-SYNTHETIC-EOF-FAILURE');
  const n=read.call(this,fd,buffer,offset,Math.min(length,257,total<65536?65536-total:1),position);
  total+=n;return n;
 };syncBuiltinESMExports();`;
-  const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
-  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,ok?0:1);assert.equal(p.stderr,'');
-  assert.equal(p.stdout,JSON.stringify({consistent:ok,allRowsReportedPass:ok,errors:ok?[]:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
+   const p=spawnSync(process.execPath,['--import=data:text/javascript,'+encodeURIComponent(preload),cli],{input,encoding:'utf8',timeout:5000});
+   assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,status);assert.equal(p.stderr,'');
+   assert.equal(p.stdout,JSON.stringify({consistent:status!==1,allRowsReportedPass:status===0,errors:status===1?['unreadable, invalid UTF-8 or oversized receipt']:[]})+'\n');
+  }
  }
 });
 
