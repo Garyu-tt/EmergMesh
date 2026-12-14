@@ -139,6 +139,21 @@ function runEconomyTests(){
  check("empty ledger remains complete",ledger([],"USD").complete===true);
 
  check("mixed currency blocked",!ledger(e,"EUR").ok);
+ // Currency codes use exactly three ASCII uppercase letters. No normalization or coercion.
+ for(const invalid of [undefined,null,false,123,{},["USD"],new String("USD"),Symbol("USD"),"","US","USDD","usd","UsD","USD "," USD","USD\n","USD\r","USD\u2028","U\u0000D","US\u212A","\uFF35SD"]){
+  check("malformed ledger currency refused even when empty",ledger([],invalid).reason==="invalid");
+  check("malformed ledger currency refused even with matching invoice",ledger([{...e[0],currency:invalid}],invalid).reason==="invalid");
+  for(const cents of [null,0,1]){
+   check("malformed invoice currency refused",ledger([{...e[0],currency:invalid,cents}],"USD").reason==="invalid_or_duplicate");
+  }
+ }
+ for(const currency of ["AAA","USD","EUR","ZZZ"]){
+  const invoice={...e[0],currency,cents:0};
+  const exact=ledger([invoice],currency);
+  check("exact ASCII currency preserved",exact.ok&&exact.currency===currency&&exact.complete&&exact.knownCents===0);
+  check("unknown cost does not relax exact currency equality",ledger([{...invoice,cents:null}],currency==="USD"?"EUR":"USD").reason==="invalid_or_duplicate");
+ }
+
  for(const key of ["id","category"]){
   for(const value of [1,true,{},["compute"],Symbol("value"),""]){
    check("non-string or empty accounting label refused",ledger([{...e[0],[key]:value}],"USD").reason==="invalid_or_duplicate");
