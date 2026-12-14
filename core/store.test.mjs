@@ -1027,6 +1027,40 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL retry wait failures terminate negotiation and preserve restoration errors', t=>{
+  for(const failInRestore of [false,true])for(const busyInPrepare of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const waitFailure=Error('injected wait failure'),restoreFailure=Error('injected restore failure');
+   const calls=[];
+   const clock=t.mock.method(performance,'now',()=>0);
+   const wait=t.mock.method(Atomics,'wait',(_signal,_index,_expected,ms)=>{
+    calls.push('wait');assert.equal(ms,20);throw waitFailure;
+   });
+   try{
+    db.exec('CREATE TABLE probe(value INTEGER); INSERT INTO probe VALUES(17)');
+    const wrapped={exec(sql){
+     calls.push(sql);db.exec(sql);
+     if(failInRestore&&sql==='PRAGMA busy_timeout=5000')throw restoreFailure;
+    },prepare(sql){
+     calls.push('prepare');assert.equal(sql,'PRAGMA journal_mode=WAL');
+     if(busyInPrepare)throw busy;
+     return {get(){calls.push('get');throw busy}};
+    }};
+    assert.throws(()=>requireWal(wrapped),e=>{
+     if(!failInRestore)return e===waitFailure;
+     assert.ok(e instanceof AggregateError);
+     assert.equal(e.cause,waitFailure);
+     assert.deepEqual(e.errors,[waitFailure,restoreFailure]);
+     return true;
+    });
+    assert.deepEqual(calls,['PRAGMA busy_timeout=20','prepare',...(busyInPrepare?[]:['get']),'wait','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('SELECT value FROM probe').get().value,17);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation refuses non-WAL mode and restores timeout',()=>{
   const db=new DatabaseSync(':memory:');
   try{
