@@ -222,3 +222,26 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('every gate preserves its arguments across failed and successful acceptance runs',()=>{
+ const baseline=[];
+ const quiet={log:()=>{},error:()=>{}};
+ assert.equal(runAcceptance({...quiet,runStage:(args,timeout)=>{
+  baseline.push({args:[...args],timeout});return {status:0};
+ }}),0);
+ assert.equal(baseline.length,7);
+ for(let failed=0;failed<baseline.length;failed++){
+  let index=0;
+  assert.equal(runAcceptance({...quiet,runStage:(args,timeout)=>{
+   assert.deepEqual({args,timeout},baseline[index]);
+   args.splice(0,args.length,'unexpected-fixture.mjs');
+   return {status:index++===failed?7:0};
+  }}),7);
+  assert.equal(index,failed+1);
+  const replay=[];
+  assert.equal(runAcceptance({...quiet,runStage:(args,timeout)=>{
+   replay.push({args:[...args],timeout});return {status:0};
+  }}),0);
+  assert.deepEqual(replay,baseline);
+ }
+});
