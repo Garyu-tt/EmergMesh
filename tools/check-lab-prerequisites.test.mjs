@@ -382,3 +382,36 @@ test('Git preflight retains caller-relative PATH lookup after changing cwd',{ski
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('preflight refuses nonregular pins and a FIFO substituted after stat on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-pin-kind-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),pin=join(root,'.node-version');mkdirSync(tools);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ const fifo=()=>{
+  const p=spawnSync('mkfifo',[pin],{encoding:'utf8',timeout:5000});
+  assert.ifError(p.error);assert.equal(p.status,0,p.stderr);
+ };
+ const check=(args,status)=>{
+  const p=spawnSync(process.execPath,[...args,script],{cwd:root,encoding:'utf8',timeout:3000,killSignal:'SIGKILL'});
+  assert.ifError(p.error);assert.equal(p.signal,null);
+  const checks=report(p,status);
+  assert.equal(checks.git.ok,true);assert.equal(checks.tar.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(checks.node,status?{ok:false,actual:process.versions.node,reason:'pin-unreadable'}:{ok:true,actual:process.versions.node,required:process.versions.node});
+ };
+ mkdirSync(pin);check([],1);rmSync(pin,{recursive:true});
+ fifo();check([],1);rmSync(pin);
+ writeFileSync(pin,process.versions.node+'\n');check([],0);
+ const preload=`import fs from 'node:fs';import {spawnSync} from 'node:child_process';import {syncBuiltinESMExports} from 'node:module';import {fileURLToPath} from 'node:url';
+const stat=fs.statSync,pin=${JSON.stringify(pin)};
+fs.statSync=function(path,...args){
+ const result=stat.call(this,path,...args);
+ if((path instanceof URL?fileURLToPath(path):path)===pin){
+  fs.unlinkSync(pin);const made=spawnSync('mkfifo',[pin]);if(made.error||made.status!==0)throw Error('fixture failed');
+ }
+ return result;
+};syncBuiltinESMExports();`;
+ check(['--import=data:text/javascript,'+encodeURIComponent(preload)],1);
+ rmSync(pin);writeFileSync(pin,process.versions.node+'\n');check([],0);
+});
