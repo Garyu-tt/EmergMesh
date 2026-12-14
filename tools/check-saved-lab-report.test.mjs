@@ -202,7 +202,7 @@ test('CLI rejects early or late descriptor and path metadata changes without los
  // Exercise adjacent 64-bit identities and nanosecond changes without Number rounding.
  "const field=process.env.EM_TEST_FIELD;",
  "const sample=stat=>{if(field==='ino'||field==='dev')stat[field]=2n**60n;return stat};",
- "const change=stat=>{stat[field]+=1n;return stat};",
+ "const change=stat=>{if(field==='isFile')stat.isFile=()=>false;else stat[field]+=1n;return stat};",
  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===process.env.EM_TEST_PATH)targetFd=fd;return fd};",
  "fs.lstatSync=(path,...args)=>{const stat=lstat(path,...args);if(path===process.env.EM_TEST_PATH){sample(stat);if(++pathCalls===2&&process.env.EM_TEST_STAT==='path')return change(stat)}return stat};",
  "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===targetFd){sample(stat);++fdCalls;if((fdCalls===1&&process.env.EM_TEST_STAT==='opened')||(fdCalls===2&&process.env.EM_TEST_STAT==='descriptor'))return change(stat)}return stat};",
@@ -212,7 +212,9 @@ test('CLI rejects early or late descriptor and path metadata changes without los
  const invoke=(path,kind,field)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
   encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_STAT:kind,EM_TEST_FIELD:field}
  });
- for(const path of [file,side])for(const kind of ['path','descriptor','opened'])for(const field of ['size','mtimeNs','ctimeNs','dev','ino']){
+ for(const path of [file,side])for(const kind of ['path','descriptor','opened'])for(const field of ['size','mtimeNs','ctimeNs','dev','ino','isFile']){
+  // A stable open descriptor cannot change type; exercise the two independent regular-file gates.
+  if(kind==='descriptor'&&field==='isFile')continue;
   // Windows path and handle identities are not comparable; late same-kind checks still are.
   if(kind==='opened'&&process.platform==='win32'&&(field==='dev'||field==='ino'))continue;
   const result=invoke(path,kind,field);
