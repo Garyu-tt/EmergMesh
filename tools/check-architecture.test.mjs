@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,lstatSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -429,4 +429,29 @@ test('canonical literal alias cycles fail closed and recover after repair',{skip
  r=run();assert.equal(r.status,1,r.stderr);assert.match(r.stderr,/Forbidden production dependencies/);
  rmSync(second);symlinkSync('core',second,'dir');
  r=run();assert.equal(r.status,0,r.stderr);
+});
+
+test('CommonJS package aliases resolve their entry without executing it',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-cjs-package-alias-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ for(const dir of ['core','tools','sim','packages'])mkdirSync(join(root,dir));
+ const checker=join(root,'tools','check-architecture.mjs'),entry=join(root,'core','entry.cjs');
+ const marker=join(root,'executed');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ for(const dir of ['core','sim'])writeFileSync(join(root,dir,'helper.cjs'),`require('node:fs').writeFileSync(${JSON.stringify(marker)},'executed');`);
+ symlinkSync(join(root,'packages'),join(root,'alias'),process.platform==='win32'?'junction':'dir');
+ for(const allowed of [false,true,false]){
+  writeFileSync(join(root,'packages','package.json'),JSON.stringify({main:allowed?'../core/helper.cjs':'../sim/helper.cjs'}));
+  for(const quote of ["'",'"',String.fromCharCode(96)]){
+   const spec='../alias';
+   writeFileSync(entry,'require('+quote+spec+quote+');');
+   const actual=spawnSync(process.execPath,['-e',"console.log(require('node:module').createRequire(process.argv[1]).resolve(process.argv[2]))",entry,spec],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   assert.equal(actual.stdout.trim(),join(root,allowed?'core':'sim','helper.cjs'));
+   const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);assert.equal(result.status,allowed?0:1,result.stderr);
+   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+   assert.equal(existsSync(marker),false,'dependency executed during architecture check');
+  }
+ }
 });
