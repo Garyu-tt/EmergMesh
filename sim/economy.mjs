@@ -1012,6 +1012,54 @@ function runEconomyTests(){
   }
  }
 
+ {
+ // Duplicate invoice IDs are global across categories, including unknown-cost entries.
+ for(const first of [null,0,1,Number.MAX_SAFE_INTEGER]){
+  for(const second of [null,0,1,Number.MAX_SAFE_INTEGER]){
+   for(const category of ["compute","sip","__proto__"]){
+    const a={...e[0],id:"shared",cents:first};
+    const b={...e[0],id:"shared",category,cents:second};
+    const duplicate=ledger([a,b],"USD");
+    check("duplicate invoice refused regardless of cost or category",!duplicate.ok&&duplicate.reason==="invalid_or_duplicate");
+    const distinct=ledger([a,{...b,id:"distinct"}],"USD");
+    const sum=BigInt(first??0)+BigInt(second??0);
+    if(sum>BigInt(Number.MAX_SAFE_INTEGER)){
+     check("distinct invoices still enforce total safety",!distinct.ok&&distinct.reason==="invalid_cost");
+    }else{
+     const unknown=[...(first===null?["shared"]:[]),...(second===null?["distinct"]:[])];
+     check("distinct invoices remain independent",distinct.ok&&distinct.knownCents===Number(sum)&&distinct.complete===(unknown.length===0)&&JSON.stringify(distinct.unknown)===JSON.stringify(unknown));
+    }
+   }
+  }
+ }
+ }
+ {
+ // Resource comparisons must preserve extreme finite values without rounding or coercion.
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const [floor,below,above] of [
+   [Number.MIN_VALUE,0,2*Number.MIN_VALUE],
+   [2**-1022,2**-1022-Number.MIN_VALUE,2**-1022+Number.MIN_VALUE],
+   [2**53,2**53-1,2**53+2],
+   [Number.MAX_VALUE-2**971,Number.MAX_VALUE-2**972,Number.MAX_VALUE]
+  ]){
+   for(const running of [false,true]){
+    const request={...w,running,current:"b",minimum:{...w.minimum,[key]:floor}};
+    const candidate=value=>({...b,free:{...b.free,[key]:value}});
+    const alternative={...n,free:{...n.free,[key]:above}};
+    for(const value of [floor,above]){
+     const result=recommendPlacement(request,[alternative,candidate(value)],p);
+     check("extreme finite capacity admitted "+key,result.ok&&result.node==="b"&&
+       result.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost")&&
+       (running?!Object.hasOwn(result,"requiresExecutionAuthorization"):result.requiresExecutionAuthorization===true));
+    }
+    const rejected=recommendPlacement(request,[candidate(below)],p);
+    check("adjacent insufficient capacity refused "+key,!rejected.ok&&rejected.reason==="no_safe_capacity");
+    const fallback=recommendPlacement(request,[alternative,candidate(below)],p);
+    check("adjacent insufficient capacity falls back "+key,fallback.ok&&fallback.node==="a"&&fallback.requiresExecutionAuthorization===true);
+   }
+  }
+ }
+ }
  return tests;
 }
 
