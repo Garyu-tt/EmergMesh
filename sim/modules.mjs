@@ -115,6 +115,26 @@ function runModuleTests(){
  check("pre-removal stage cannot activate",!activate(pending,m.id,2,a)&&JSON.stringify(pending)===removedBefore);
  check("unrelated stage survives removal",activate(pending,unrelated.id,1,a));
  check("fresh stage after removal",stage(pending,{...m,version:3},p,e).ok&&activate(pending,m.id,3,a));
+
+ // Dependency evidence is rechecked against the current registry, not just the staged plan.
+ const dependency=createRegistry();
+ const network={...m,id:"network",provides:["network.route"]};
+ const client={...m,id:"consumer",provides:["client.connect"],requires:["network.route"]};
+ check("provider active before staging dependent",stage(dependency,network,p,e).ok&&activate(dependency,network.id,1,a));
+ check("dependent staged but not active",stage(dependency,client,p,e).ok);
+ check("provider may retire before dependent activation",remove(dependency,network.id,exitProof));
+ const absentBefore=JSON.stringify(dependency);
+ check("activation refuses vanished dependency even with positive evidence",!activate(dependency,client.id,1,a)&&JSON.stringify(dependency)===absentBefore);
+ check("replacement provider restores activation eligibility",stage(dependency,{...network,version:2},p,e).ok&&activate(dependency,network.id,2,a)&&activate(dependency,client.id,1,a));
+
+ const reverse=createRegistry();
+ const reduced={...network,version:2,provides:["network.other"]};
+ check("provider active before staging capability removal",stage(reverse,network,p,e).ok&&activate(reverse,network.id,1,a));
+ check("upgrade stages before dependent arrives",stage(reverse,reduced,p,e).ok);
+ check("dependent activates against current provider",stage(reverse,client,p,e).ok&&activate(reverse,client.id,1,a));
+ const dependentBefore=JSON.stringify(reverse);
+ check("activation refuses newly required capability removal",!activate(reverse,network.id,2,a)&&JSON.stringify(reverse)===dependentBefore);
+ check("upgrade can activate after dependent retirement",remove(reverse,client.id,exitProof)&&activate(reverse,network.id,2,a));
  return tests;
 }
 
