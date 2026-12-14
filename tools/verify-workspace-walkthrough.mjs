@@ -158,6 +158,7 @@ async function walkthrough() {
   baseline = afterFreeze;
   gateway.close();
   gateway = undefined;
+  assert.deepEqual(durableSnapshot(database),afterFreeze,'closing after freeze must preserve durable rows');
 
   // Reopen the existing store without bootstrap state and repeat the same request.
   gateway = openWorkspaceGateway(database,{verifyPrincipal});
@@ -207,6 +208,7 @@ async function walkthrough() {
   baseline = afterThaw;
   gateway.close();
   gateway = undefined;
+  assert.deepEqual(durableSnapshot(database),afterThaw,'closing after thaw must preserve durable rows');
   gateway = openWorkspaceGateway(database,{verifyPrincipal});
   const thawReplay = await handle(red,thaw);
   assert.deepEqual(thawReplay,{ok:true,replayed:true,workspace:thawed});
