@@ -543,3 +543,27 @@ test('valid relative gate symlinks run and directory symlinks fail preflight',{s
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+
+test('gate launches a fresh test runner independently of inherited test context',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-gate-context-'));
+ const saved=process.env.NODE_TEST_CONTEXT;
+ t.after(()=>{
+  if(saved===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=saved;
+  rmSync(dir,{recursive:true,force:true});
+ });
+ const fail=join(dir,'fail.mjs'),pass=join(dir,'pass.mjs');
+ writeFileSync(fail,`import {test} from 'node:test'; test('intentional failure',()=>{throw Error('context sentinel')});`);
+ writeFileSync(pass,`import {test} from 'node:test'; test('intentional pass',()=>{});`);
+ for(const context of [undefined,'child','child-v8']){
+  if(context===undefined)delete process.env.NODE_TEST_CONTEXT;
+  else process.env.NODE_TEST_CONTEXT=context;
+  const bad=spawnGate(['--test',fail],'pipe',10_000);
+  assert.ifError(bad.error);assert.equal(bad.status,1);assert.match(String(bad.stdout),/context sentinel/);
+  assert.equal(process.env.NODE_TEST_CONTEXT,context);
+  const good=spawnGate(['--test',pass],'pipe',10_000);
+  assert.ifError(good.error);assert.equal(good.status,0);assert.match(String(good.stdout),/intentional pass/);
+  assert.equal(process.env.NODE_TEST_CONTEXT,context);
+ }
+});
