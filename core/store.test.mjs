@@ -1217,6 +1217,22 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending().length,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
+ for(const owner of ['worker','Worker'])test('receipt owner comparison is case-sensitive: '+owner,t=>{
+  const path=fixture(t),s=use(t,path);
+  const wrong=owner==='worker'?'Worker':'worker';
+  assert.equal(s.execute(actor,req()).ok,true);
+  assert.deepEqual(s.reserveDelivery(event,owner),{ok:true,state:'reserved'});
+  assert.deepEqual(s.reserveDelivery(event,wrong),{ok:true,state:'reconcile'});
+  assert.deepEqual(s.finishDelivery(event,wrong,receipt),{ok:false,reason:'rejected'});
+  assert.equal(s.pending().length,1);
+  assert.deepEqual(s.finishDelivery(event,owner,receipt),{ok:true,replayed:false});
+  const restored=use(t,path);
+  assert.deepEqual(restored.finishDelivery(event,wrong,receipt),{ok:false,reason:'rejected'});
+  assert.deepEqual(restored.finishDelivery(event,owner,receipt),{ok:true,replayed:true});
+  assert.deepEqual(restored.pending(),[]);
+  const rows=inspect(t,path).prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all();
+  assert.deepEqual(rows.map(r=>[r.consumer,r.receipt_digest]),[[owner,receipt]]);
+ });
  for(const secondDigest of [receipt,'b'.repeat(64)]){
   const identical=secondDigest===receipt;
   test('independent receipt completions '+(identical?'replay the same digest':'reject a conflicting digest'),async t=>{
