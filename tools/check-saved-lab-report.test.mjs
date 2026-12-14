@@ -1531,3 +1531,41 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   }
  }
 });
+
+test('CLI traces pre-descriptor faults and immediately retries with the same observer',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-preopen-trace-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'trace.json');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),stat=fs.lstatSync,open=fs.openSync,fstat=fs.fstatSync,read=fs.readSync,close=fs.closeSync;",
+  "const paths="+JSON.stringify([file,side])+",trace="+JSON.stringify(trace)+";const events=[],descriptors=new Map();",
+  "const target=paths[Number(process.env.EMERGMESH_TEST_TARGET)],phase=process.env.EMERGMESH_TEST_PHASE,short=process.env.EMERGMESH_TEST_SHORT==='1';",
+  "fs.lstatSync=(path,...args)=>{if(paths.includes(path)){events.push(['stat',path]);if(path===target&&phase==='stat')throw Error('synthetic preopen stat failure');}return stat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(paths.includes(path)){events.push(['open',path]);if(path===target&&phase==='open')throw Error('synthetic preopen open failure');}const fd=open(path,...args);if(paths.includes(path))descriptors.set(fd,path);return fd;};",
+  "fs.fstatSync=(fd,...args)=>{if(descriptors.has(fd))events.push(['fstat',descriptors.get(fd)]);return fstat(fd,...args);};",
+  "fs.readSync=(fd,...args)=>{const path=descriptors.get(fd);if(short&&path!==undefined)args[2]=Math.min(args[2],1);const count=read(fd,...args);if(path!==undefined){const last=events.at(-1);if(count===0)events.push(['eof',path]);else if(!short&&last?.[0]==='read'&&last[1]===path)last[2]+=count;else events.push(['read',path,count]);}return count;};",
+  "fs.closeSync=(fd)=>{if(descriptors.has(fd)){events.push(['close',descriptors.get(fd)]);descriptors.delete(fd);}return close(fd);};",
+  "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(events)));",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ for(const short of [false,true])for(const [index,target] of [file,side].entries())for(const phase of ['stat','open']){
+  const expected=path=>{const size=path===file?report.length:status.length;return [['stat',path],['open',path],['fstat',path],...(short?Array.from({length:size},()=>['read',path,1]):[['read',path,size]]),['eof',path],['stat',path],['fstat',path],['close',path]];};
+  const invoke=mode=>{
+   rmSync(trace,{force:true});
+   const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EMERGMESH_TEST_TARGET:String(index),EMERGMESH_TEST_PHASE:mode,EMERGMESH_TEST_SHORT:short?'1':'0'}});
+   assert.ifError(result.error);assert.equal(result.signal,null);
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+   return result;
+  };
+  const refused=invoke(phase);
+  assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.trimEnd(),'Saved lab report not accepted: synthetic preopen '+phase+' failure');
+  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...(index?expected(file):[]),['stat',target],...(phase==='open'?[['open',target]]:[])]);
+  const recovered=invoke('none');
+  assert.equal(recovered.status,0,recovered.stderr);
+  assert.deepEqual(JSON.parse(recovered.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...expected(file),...expected(side)]);
+ }
+});
