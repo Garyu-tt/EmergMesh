@@ -956,6 +956,25 @@ function runEconomyTests(){
    preserved.node===partial[511].id&&preserved.reason==="preserve_healthy_session");
  }
 
+ // Cross all four-dimensional resource subsets independently of the comparator.
+ // Each bit represents a positive requirement or available unit.
+ const dims=["ram","cpu","disk","gpu"];
+ const vector=mask=>Object.freeze(Object.fromEntries(dims.map((key,i)=>[key,(mask>>i)&1])));
+ for(let demand=0;demand<16;demand++)for(let capacity=0;capacity<16;capacity++){
+  const request={...w,minimum:vector(demand)};
+  const preferred={...b,free:vector(capacity),marginalCents:0};
+  const fallback={...n,free:vector(15),marginalCents:1};
+  const fits=(demand&capacity)===demand;
+  for(const order of [[preferred,fallback],[fallback,preferred]]){
+   const chosen=recommendPlacement(request,order,p);
+   check("resource subset oracle for new session",chosen.ok&&chosen.node===(fits?"b":"a")&&chosen.requiresExecutionAuthorization===true);
+   const running=recommendPlacement({...request,running:true,current:"b"},order,p);
+   check("resource subset oracle for running session",running.ok&&running.node===(fits?"b":"a")&&running.reason===(fits?"preserve_healthy_session":"lowest_known_marginal_cost")&&running.requiresExecutionAuthorization===(fits?undefined:true));
+  }
+  const alone=recommendPlacement(request,[preferred],p);
+  check("resource subset oracle for single node",fits?alone.ok&&alone.node==="b":!alone.ok&&alone.reason==="no_safe_capacity");
+ }
+
  return tests;
 }
 
