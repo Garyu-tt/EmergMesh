@@ -256,3 +256,26 @@ test('checks line-comment boundaries for every JavaScript line terminator',t=>{
   const result=f.run();assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('combines absolute literal CommonJS paths with lexical comment gaps',t=>{
+ const f=fixture(t);f.dir('core');
+ const markers=process.platform==='win32'?['#']:['#','?'];
+ for(const marker of markers){
+  const folder='core/name'+marker+'suffix';
+  f.dir(folder+'/sim');f.dir(folder+'/ordinary');
+  for(const name of ['sim/blocked.cjs','ordinary/blocked.test.cjs','ordinary/blocked.spec.cjs','ordinary/good.cjs'])f.source(folder+'/'+name);
+  for(const form of [s=>`require/**/('${s}');`,s=>`require // gap\r\n( /* gap */ '${s}');`,s=>`require /* gap */ (// gap\u2029 '${s}');`]){
+   for(const name of ['sim/blocked.cjs','ordinary/blocked.test.cjs','ordinary/blocked.spec.cjs']){
+    const spec=join(f.root,folder,name).replaceAll('\\','/');
+    f.source('core/store.cjs',form(spec));
+    const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+    assert.ok(bad.stderr.includes(' -> '+spec),bad.stderr);
+    assert.equal(bad.stdout,'');
+   }
+   const good=join(f.root,folder,'ordinary/good.cjs').replaceAll('\\','/');
+   f.source('core/store.cjs',form(good));
+   const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+   assert.match(retry.stdout,/Architecture tripwire:/);
+  }
+ }
+});
