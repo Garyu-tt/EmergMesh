@@ -119,3 +119,20 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('all production roots scan nested sources and exclude nested test sources',t=>{
+ const f=fixture(t);
+ for(const root of ['core','domain','adapters','api','ui']){
+  f.dir(root+'/nested');
+  f.source(root+'/nested/helper.mjs');
+  f.source(root+'/nested/helper.test.mjs',"import '../../sim/model.mjs';");
+  f.source(root+'/nested/store.mjs',"import './helper.mjs';");
+ }
+ const clean=f.run();assert.equal(clean.status,0,clean.stderr);assert.match(clean.stdout,/10 production source files checked/);
+ for(const root of ['core','domain','adapters','api','ui']){
+  f.source(root+'/nested/store.mjs',"import '../../sim/model.mjs';");
+  rejected(f.run(),/Forbidden production dependencies/);
+  f.source(root+'/nested/store.mjs',"import './helper.mjs';");
+ }
+ const restored=f.run();assert.equal(restored.status,0,restored.stderr);assert.match(restored.stdout,/10 production source files checked/);
+});
