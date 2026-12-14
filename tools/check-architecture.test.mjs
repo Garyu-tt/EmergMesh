@@ -411,3 +411,30 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('canonical alias policy also covers no-substitution template literals',t=>{
+ const parent=mkdtempSync(join(tmpdir(),'emergmesh-template-alias-'));
+ t.after(()=>rmSync(parent,{recursive:true,force:true}));
+ const root=join(parent,'repo'),core=join(root,'core'),tools=join(root,'tools');
+ const sim=join(root,'sim'),outside=join(parent,'outside');
+ for(const dir of [core,tools,sim,outside])mkdirSync(dir,{recursive:true});
+ const checker=join(tools,'check-architecture.mjs'),entry=join(core,'entry.cjs');
+ copyFileSync(new URL('./check-architecture.mjs',import.meta.url),checker);
+ const tick=String.fromCharCode(96);
+ for(const dir of [core,sim,outside]){
+  writeFileSync(join(dir,'helper.cjs'),'module.exports=42;');
+  writeFileSync(join(dir,'helper.mjs'),'export const ok=42;');
+ }
+ for(const [name,target,allowed] of [['safe',core,true],['hidden',sim,false],['external',outside,false]]){
+  symlinkSync(target,join(root,name),process.platform==='win32'?'junction':'dir');
+  for(const [fn,spec] of [['require','../'+name+'/helper.cjs'],['import','../'+name+'/helper.mjs?x=1'],['import',pathToFileURL(join(root,name,'helper.mjs')).href+'#v']]){
+   const expr=fn+' /* gap */ ('+tick+spec+tick+')';
+   writeFileSync(entry,fn==='require'?'if('+expr+'!==42)throw Error("fixture");':expr+'.then(m=>{if(m.ok!==42)throw Error("fixture");});');
+   const actual=spawnSync(process.execPath,[entry],{encoding:'utf8',timeout:10000});
+   assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+   const result=spawnSync(process.execPath,[checker],{encoding:'utf8',timeout:10000});
+   assert.ifError(result.error);assert.equal(result.status,allowed?0:1,spec+'\n'+result.stdout+result.stderr);
+   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
+  }
+ }
+});
