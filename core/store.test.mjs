@@ -1267,6 +1267,12 @@ if(process.argv[2]==='race-child'){
    const conflictingDigest=recoveryDigest===receipt?secondVerified:receipt;
    assert.deepEqual(restored.finishDelivery(event,'worker',conflictingDigest),{ok:false,reason:'receipt_conflict'});
    assert.deepEqual(receiptRows(db),completed);
+   assert.deepEqual(restored.finishDelivery(event,'worker',unverified),{ok:false,reason:'unverified'});
+   assert.deepEqual(receiptRows(db),completed);
+   const reopened=use(t,path);
+   assert.deepEqual(reopened.finishDelivery(event,'worker',recoveryDigest),{ok:true,replayed:true});
+   assert.deepEqual(reopened.pending(),[]);
+   assert.deepEqual(receiptRows(db),completed);
   });
  }
  test('independent processes acquire only one durable delivery claim',async t=>{
