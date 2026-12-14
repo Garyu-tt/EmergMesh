@@ -39,7 +39,7 @@ function power(s,subject,r,env){
  return Power.requestPower(s.power,subject,r,env)
 }
 
-function addSip(s,a,auth){const rec=active(s,a?.workspace);return !!rec&&rec.tenant===a.tenant&&rec.principal===a.principal&&Sip.addAccount(s.sip,a,auth)}
+function addSip(s,a,auth){a=Sip.accountData(a);if(!a)return false;const rec=active(s,a.workspace);return !!rec&&rec.tenant===a.tenant&&rec.principal===a.principal&&Sip.addAccount(s.sip,a,auth)}
 
 function observeSip(s,e){
  e=Sip.observationData(e);if(!e)return false;
@@ -121,6 +121,23 @@ function runIntegrationTests(){
  const account={id:"sip1",tenant:"t1",principal:"u",workspace:"w",provider:"p",secretRef:"ref",mode:"direct"};
  check("SIP assigned to correct owner",addSip(s,account,auth("t1")));
  check("incorrect SIP owner denied",!addSip(s,{...account,id:"bad",principal:"other"},auth("t1")));
+ // Use a distinct account ID so duplicate detection cannot hide a bad input.
+ const candidate={...account,id:"sip-snapshot"};
+ let accountHooks=0;
+ const accountTrap=()=>{accountHooks++;throw Error("unexpected SIP account hook")};
+ const revokedAccount=Proxy.revocable(candidate,{});revokedAccount.revoke();
+ const malformedAccounts=[new Proxy(candidate,{get:accountTrap,ownKeys:accountTrap,getOwnPropertyDescriptor:accountTrap}),revokedAccount.proxy,Object.create(candidate)];
+ for(const key of Object.keys(candidate)){
+  const missing={...candidate};delete missing[key];
+  malformedAccounts.push(missing,Object.defineProperty({...candidate},key,{get:accountTrap}),Object.assign(Object.create({[key]:candidate[key]}),missing));
+ }
+ const beforeAccounts=JSON.stringify(s);
+ for(const [index,bad] of malformedAccounts.entries()){
+  check("invalid integrated SIP account "+index,!addSip(s,bad,auth("t1"))&&JSON.stringify(s)===beforeAccounts);
+ }
+ check("no integrated account hooks",accountHooks===0);
+ check("valid own account snapshot after refusal",addSip(s,Object.freeze(Object.assign(Object.create(null),candidate)),auth("t1"))&&JSON.stringify(s.sip.accounts.find(a=>a.id===candidate.id))===JSON.stringify({...candidate,revision:1,enabled:true}));
+
  const obs={account:"sip1",tenant:"t1",workspace:"w",revision:1,verified:true,time:12,registration:"registered",media:"healthy",microphone:"ready",call:"idle",epoch:1,node:"n1"};
  // No placement check may access an observation hook before taking the snapshot.
  const trap=()=>{throw Error("unexpected placement observation hook")};
