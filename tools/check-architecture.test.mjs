@@ -161,3 +161,25 @@ test('classifies live Unix sockets by root and source filename, with clean retry
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('source-shaped and excluded-name directories remain traversable',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ for(const name of ['module.mjs','module.TEST.MJS','notes.txt']){
+  const folder='core/'+name;f.dir(folder);f.source(folder+'/child.mjs');
+  const good=f.run();assert.equal(good.status,0,good.stderr);assert.match(good.stdout,/2 production source files checked/);
+  f.source(folder+'/child.mjs',"import '../../sim/model.mjs';");
+  rejected(f.run(),/Forbidden production dependencies/);
+  rmSync(join(f.root,folder),{recursive:true});
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
+
+test('excluded-name links still fail before filename filtering',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');f.dir('outside');
+ for(const name of ['module.TEST.MJS','notes.txt']){
+  const link='core/'+name;f.link('outside',link);
+  rejected(f.run(),/symlink in production tree/);
+  rmSync(join(f.root,link));
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
