@@ -461,3 +461,37 @@ test('CLI accepts only canonical zero sidecar octets and preserves both files',t
   assert.deepEqual(readFileSync(side),bytes);
  }
 });
+
+test('saved report CLI invoked through a script symlink still validates evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-entry-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const cli=fileURLToPath(new URL('./check-saved-lab-report.mjs',import.meta.url));
+ const alias=join(dir,'alias.mjs');
+ try{symlinkSync(cli,alias,'file')}catch(e){
+  if(process.platform==='win32'&&['EPERM','EACCES'].includes(e.code)){t.skip('file symlinks unavailable');return;}
+  throw e;
+ }
+ const pin='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
+ const file=join(dir,'gates.json'), side=join(dir,'exit-code.txt');
+ const report={schemaVersion:1,mode:'synthetic-offline',node:pin,exitCode:0,stages:[
+  'architecture','architecture regressions','simulation','storage and gateway',
+  'operator walkthrough','standalone recovery','candidate evidence'
+ ].map(name=>({name,status:'pass'}))};
+ const run=(...args)=>{
+  const r=spawnSync(process.execPath,args,{cwd:dir,encoding:'utf8',timeout:5000,windowsHide:true});
+  assert.ifError(r.error);assert.equal(r.signal,null);return r;
+ };
+ const missing=run(alias,file);
+ assert.equal(missing.status,1);assert.equal(missing.stdout,'');
+ writeFileSync(file,JSON.stringify(report));writeFileSync(side,'7\n');
+ assert.equal(run(alias,file,side).status,1);
+ writeFileSync(side,'0\n');
+ const valid=run(alias,file,side);
+ assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.equal(run(alias).status,2);
+ const importer=join(dir,'importer.mjs');
+ writeFileSync(importer,"import './alias.mjs'; console.log('import only');\n");
+ const imported=run(importer,file);
+ assert.equal(imported.status,0);assert.equal(imported.stdout.trim(),'import only');assert.equal(imported.stderr,'');
+});
