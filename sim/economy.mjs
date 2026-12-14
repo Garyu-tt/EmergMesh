@@ -7,6 +7,7 @@ function ledger(entries,currency){
  const slot=Object.getOwnPropertyDescriptor(entries,String(i));
  if(!slot||!Object.hasOwn(slot,"value")||!slot.value)return {ok:false,reason:"invalid_or_duplicate"};
  const e=slot.value;
+ if(typeof e!=="object"||Array.isArray(e))return {ok:false,reason:"invalid_or_duplicate"};
  const id=Object.getOwnPropertyDescriptor(e,"id"),category=Object.getOwnPropertyDescriptor(e,"category"),entryCurrency=Object.getOwnPropertyDescriptor(e,"currency"),cost=Object.getOwnPropertyDescriptor(e,"cents");
  if(!id||!category||!Object.hasOwn(id,"value")||!Object.hasOwn(category,"value")||typeof id.value!=="string"||!id.value||typeof category.value!=="string"||!category.value||ids.has(id.value)||!entryCurrency||!Object.hasOwn(entryCurrency,"value")||entryCurrency.value!==currency)return {ok:false,reason:"invalid_or_duplicate"};
  if(!cost||!Object.hasOwn(cost,"value"))return {ok:false,reason:"invalid_cost"};
@@ -19,7 +20,7 @@ function ledger(entries,currency){
 }
 
 function economics(costs,revenue,activeDesks){
- if(!costs||typeof costs!=="object"||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
+ if(!costs||typeof costs!=="object"||Array.isArray(costs)||!Number.isSafeInteger(activeDesks)||activeDesks<0||!(revenue===null||money(revenue)))return {ok:false};
  const fields=["ok","knownCents","complete"].map(k=>Object.getOwnPropertyDescriptor(costs,k));
  if(fields.some(d=>!d||!Object.hasOwn(d,"value")))return {ok:false};
  const [ok,knownCents,complete]=fields.map(d=>d.value);
@@ -116,6 +117,15 @@ function runEconomyTests(){
  const e=[{id:"1",category:"compute",currency:"USD",cents:10000},{id:"2",category:"sip",currency:"USD",cents:2000}];
  const l=ledger(e,"USD");check("cost ledger includes telephony",l.knownCents===12000&&l.complete);
  check("duplicate invoice blocked",!ledger([...e,e[0]],"USD").ok);
+ // Records are data objects, never arrays, callable objects or scalar values.
+ for(const shape of [[],function(){},1,true,"invoice",Symbol("invoice"),0n]){
+  const entry=typeof shape==="object"||typeof shape==="function"?Object.assign(shape,e[0]):shape;
+  check("non-record invoice refused",ledger([entry],"USD").reason==="invalid_or_duplicate");
+ }
+ check("null-prototype invoice remains accepted",ledger([Object.freeze(Object.assign(Object.create(null),e[0]))],"USD").knownCents===10000);
+ const arraySummary=Object.assign([],l);
+ check("array-shaped ledger summary refused",economics(arraySummary,20000,4).ok===false);
+
  // Only own data array slots constitute ledger evidence.
  check("sparse invoice slot refused",ledger(new Array(1),"USD").reason==="invalid_or_duplicate");
  const inheritedSlot=new Array(1);
