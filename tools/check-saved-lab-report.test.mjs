@@ -1531,3 +1531,25 @@ test('CLI refuses otherwise valid evidence if closing either descriptor fails',t
   }
  }
 });
+
+test('required report containers reject live and revoked proxies without invoking traps',()=>{
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected proxy trap');};
+ const handler={get:trap,getPrototypeOf:trap,getOwnPropertyDescriptor:trap,ownKeys:trap,has:trap};
+ for(const kind of ['transparent','trapped','revoked']){
+  const wrap=value=>{
+   if(kind==='transparent')return new Proxy(value,{});
+   if(kind==='trapped')return new Proxy(value,handler);
+   const revoked=Proxy.revocable(value,handler);revoked.revoke();return revoked.proxy;
+  };
+  assert.throws(()=>checkReport(wrap(record()),pin),/expected a version-1/);
+  const array=record();array.stages=wrap(array.stages);
+  assert.throws(()=>checkReport(array,pin),/exactly seven stages/);
+  for(let i=0;i<7;i++){
+   const r=record();r.stages[i]=wrap(r.stages[i]);
+   assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  }
+  assert.equal(calls,0,kind);
+  assert.deepEqual(checkReport(record(),pin),{ok:true,node:pin,passedStages:7});
+ }
+});
