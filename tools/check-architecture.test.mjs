@@ -119,3 +119,17 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('checks literal absolute CommonJS paths containing URL delimiters',t=>{
+ const f=fixture(t);f.dir('core');f.dir('assets/alias#suffix/sim');
+ const paths=['assets/alias#suffix/sim/model.cjs','assets/alias#suffix/helper.test.cjs','assets/alias#suffix/helper.cjs'];
+ for(const path of paths)f.source(path,'module.exports=123;');
+ for(const [index,path] of paths.entries()){
+  // Forward slashes also produce a native absolute path on Windows drives.
+  const spec=join(f.root,path).replaceAll('\\','/');
+  f.source('core/store.cjs',`require(${JSON.stringify(spec)});`);
+  const result=f.run();
+  if(index<2)rejected(result,/Forbidden production dependencies/);
+  else assert.equal(result.status,0,result.stderr);
+ }
+});
