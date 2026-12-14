@@ -365,6 +365,22 @@ function runExitTests(){
   if(JSON.stringify(recoveryOrder(Object.freeze(graph.slice().reverse())))!==expected)throw Error("multigraph reversed "+mask);
  }
  check("all 19683 multigraphs match independent layer oracle in both inventory orders",true);
+ // Four-node fan-in/fan-out graphs with prototype-like opaque identifiers.
+ const opaqueIds=["__proto__","constructor","toString","a"];
+ const permutations=values=>values.length===0?[[]]:values.flatMap((id,i)=>
+  permutations(values.filter((_,j)=>j!==i)).map(rest=>[id,...rest]));
+ const layouts=permutations(opaqueIds);
+ for(let mask=0;mask<64;mask++){
+  let bit=0;
+  const graph=opaqueIds.map((id,i)=>Object.freeze({id,requires:Object.freeze(
+   opaqueIds.slice(0,i).filter(()=>mask&(1<<bit++)))}));
+  const expected=JSON.stringify(oracle(graph));
+  for(const layout of layouts){
+   const arranged=Object.freeze(layout.map(id=>graph.find(c=>c.id===id)));
+   if(JSON.stringify(recoveryOrder(arranged))!==expected)throw Error("opaque recovery graph "+mask+" "+layout);
+  }
+ }
+ check("all 1536 opaque four-node DAG inventory permutations preserve recovery layers",true);
  return tests;
 }
 
