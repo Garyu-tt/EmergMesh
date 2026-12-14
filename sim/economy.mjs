@@ -529,6 +529,22 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+ // Cross-tier priority must not depend on the inventory permutation.
+ {
+  const nodes=[{...n,id:"z",marginalCents:10,latencyMs:20},{...n,id:"a",marginalCents:11,latencyMs:1},{...n,id:"b",marginalCents:10,latencyMs:21},{...n,id:"y",marginalCents:10,latencyMs:20}];
+  const permutations=xs=>xs.length===0?[[]]:xs.flatMap((x,i)=>permutations(xs.filter((_,j)=>i!==j)).map(rest=>[x,...rest]));
+  for(const order of permutations(nodes)){
+   const selected=recommendPlacement(w,order,p);
+   check("placement priority across four candidates",selected.ok&&selected.node==="y"&&selected.requiresExecutionAuthorization===true);
+   const unknown=order.map(x=>x.id==="a"?{...x,marginalCents:null}:x);
+   const refused=recommendPlacement(w,unknown,p);
+   check("unknown cost prevents ranking across four candidates",!refused.ok&&refused.reason==="cost_unknown"&&refused.eligible.join(",")==="a,b,y,z");
+   const preserved=recommendPlacement({...w,running:true,current:"b"},unknown,p);
+   check("healthy session precedes ranking and unknown cost",preserved.ok&&preserved.node==="b"&&preserved.reason==="preserve_healthy_session"&&preserved.requiresExecutionAuthorization===undefined);
+   const fallback=recommendPlacement({...w,running:true,current:"b"},order.map(x=>x.id==="b"||x.id==="y"?{...x,ready:false}:x),p);
+   check("ineligible current and preferred candidate require authorized fallback",fallback.ok&&fallback.node==="z"&&fallback.requiresExecutionAuthorization===true);
+  }
+ }
  return tests;
 }
 
