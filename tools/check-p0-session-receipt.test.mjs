@@ -381,3 +381,30 @@ test('independent receipt errors survive multiple failures and partial correctio
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
  }
 });
+
+test('receipt intervals remain ordered through calendar century and year boundaries',()=>{
+ const cases=[
+  ['0099-12-31T23:59:59.999Z','0100-01-01T00:00:00.000Z',true],
+  ['1900-02-28T23:59:59.999Z','1900-03-01T00:00:00.000Z',true],
+  ['2000-02-29T23:59:59.999Z','2000-03-01T00:00:00.000Z',true],
+  ['2100-02-29T23:59:59.999Z','2100-03-01T00:00:00.000Z',false],
+  ['9998-12-31T23:59:59.999Z','9999-01-01T00:00:00.000Z',true]
+ ];
+ for(const [start,end,valid] of cases){
+  const [r]=receiptWithRow('SIP');
+  r.start=start;r.end=end;
+  for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=end;
+  const forward=check(r);
+  assert.equal(forward.consistent,valid,start);
+  assert.equal(forward.allRowsReportedPass,valid,start);
+  if(valid){
+   for(const row of [...Object.values(r.rows),r.sip])row.evidence[0].observedAt=start;
+   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+  [r.start,r.end]=[end,start];
+  const reversed=check(r);
+  assert.equal(reversed.consistent,false,start);
+  assert.equal(reversed.allRowsReportedPass,false,start);
+  assert.ok(reversed.errors.includes('invalid UTC interval'),start);
+ }
+});
