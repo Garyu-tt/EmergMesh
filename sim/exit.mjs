@@ -382,6 +382,19 @@ function runExitTests(){
    }
   }
  }
+ // The freshness window is inclusive; renewal expiry must remain strictly future.
+ const now=10000000,window=90*86400;
+ for(const [verifiedAt,fresh] of [[now-window-0.5,false],[now-window,true],[now-window+0.5,true],[now,true],[now+0.5,false],[NaN,false],[Infinity,false],[-Infinity,false],["10000000",false],[null,false]]){
+  for(const [expires,renewed] of [[now-0.5,false],[now,false],[now+0.5,true],[NaN,false],[Infinity,false],[-Infinity,false],["10000001",false],[null,false]]){
+   const subject=Object.freeze({...c,verifiedAt,renewals:Object.freeze([Object.freeze({organizationManaged:true,expires})])});
+   const expected=[];
+   if(!renewed)expected.push("renewals");
+   if(!fresh)expected.push("verification_freshness");
+   const status=evaluateExit(subject,now),decision=handoverDecision(subject,r,now);
+   check("exit exact time boundaries "+String(verifiedAt)+":"+String(expires),status.ready===(fresh&&renewed)&&JSON.stringify(status.blockers)===JSON.stringify(expected));
+   check("handover exact time boundaries "+String(verifiedAt)+":"+String(expires),fresh&&renewed?decision.ok===true&&decision.action==="eligible_for_reviewed_handover":decision.ok===false&&decision.reason==="exit_gate"&&JSON.stringify(decision.blockers)===JSON.stringify(expected));
+  }
+ }
  return tests;
 }
 
