@@ -478,6 +478,31 @@ function runEconomyTests(){
   const below=recommendPlacement(exactFloor,[{...exactFree,free:{...exactFree.free,[key]:0.5-Number.EPSILON}}],p);
   check("fractional capacity just below floor queues "+key,!below.ok&&below.reason==="no_safe_capacity");
  }
+ // Subnormal quantities and zero are distinct finite capacity evidence.
+ // Check exact/adjacent representable values independently on every dimension.
+ const tiny=Number.MIN_VALUE;
+ for(const key of ["ram","cpu","disk","gpu"]){
+  for(const floor of [0,tiny,2*tiny,3*tiny]){
+   for(const capacity of [0,tiny,2*tiny,3*tiny,4*tiny]){
+    const request={...w,minimum:{...w.minimum,[key]:floor}};
+    const primary={...b,free:{...b.free,[key]:capacity},marginalCents:0};
+    const alternate={...n,free:{...n.free,[key]:4*tiny}};
+    // The oracle operates on integer multiples of the minimum subnormal.
+    const fits=capacity/tiny>=floor/tiny;
+    for(const running of [false,true]){
+     const work={...request,running,current:"b"};
+     for(const inventory of [[primary,alternate],[alternate,primary]]){
+      const result=recommendPlacement(work,inventory,p);
+      check("subnormal resource fallback "+key,result.ok&&result.node===(fits?"b":"a")&&
+       result.reason===(fits&&running?"preserve_healthy_session":"lowest_known_marginal_cost")&&
+       (fits&&running?!Object.hasOwn(result,"requiresExecutionAuthorization"):result.requiresExecutionAuthorization===true));
+     }
+     const only=recommendPlacement(work,[primary],p);
+     check("subnormal resource single candidate "+key,fits?only.ok&&only.node==="b":!only.ok&&only.reason==="no_safe_capacity");
+    }
+   }
+  }
+ }
  // Tie-break by exact UTF-16 code units, independent of input order and locale.
  const tied=["é","e\u0301","a","A","\u0000a","\u{1F600}","z"];
  for(const a of tied)for(const b of tied)if(a!==b){
