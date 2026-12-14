@@ -30,3 +30,28 @@ function exercise(routeButtons, assert) {
   return count;
 }
 test('all five-button capture states and atomic cancellation',()=>exercise(routeButtons,assert));
+
+test('snapshot uses only five own data slots, not caller array methods',()=>{
+  const owners=['guest',null,'bar',null,null];
+  owners.slice=()=>Array(5).fill(null);
+  owners[Symbol.iterator]=function*(){yield* Array(5).fill(null)};
+  const result=routeButtons(owners,'cancel-all',null,false);
+  assert.deepEqual(result,{owners:Array(5).fill(null),actions:[
+    {button:0,target:'guest',event:'up'}, {button:2,target:'bar',event:'up'}]});
+  assert.equal(owners[0],'guest');assert.equal(owners[2],'bar');
+});
+test('missing, invalid and accessor slots are refused even off the active button',()=>{
+  for(let i=0;i<5;i++){
+    for(const kind of ['hole','inherited','invalid','accessor']){
+      const owners=Array(5).fill(null);
+      if(kind==='hole')delete owners[i];
+      if(kind==='inherited'){
+        delete owners[i];Object.setPrototypeOf(owners,{[i]:null});
+      }
+      if(kind==='invalid')owners[i]='foreign';
+      if(kind==='accessor')Object.defineProperty(owners,i,{get(){throw Error('getter invoked')}});
+      if(kind==='hole'||kind==='invalid')owners[Symbol.iterator]=function*(){yield* Array(5).fill(null)};
+      assert.throws(()=>routeButtons(owners,'down',(i+1)%5,true),TypeError);
+    }
+  }
+});
