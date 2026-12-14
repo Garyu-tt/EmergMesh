@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -143,5 +143,40 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
+
+test('preflight preserves Git capability phase diagnostics and cleans up after subprocess faults',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-phase-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node),env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const phase of ['init','rev-parse']){
+  for(const [fault,reason] of [
+   ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+   ['process.stdout.write("x".repeat(131072))','ENOBUFS'],
+   ['process.stderr.write("x".repeat(131072))','ENOBUFS']
+  ]){
+   writeFileSync(trace,'');
+   put('git',`
+    const {appendFileSync}=require('node:fs');
+    const phase=process.argv[2];
+    appendFileSync(${JSON.stringify(trace)},phase+'\\n');
+    if(phase==='--version')console.log('synthetic git version');
+    else if(phase===${JSON.stringify(phase)}){${fault}}
+    else if(phase==='rev-parse')console.log('sha256');
+   `);
+   const checks=report(run([],env),1);
+   const prefix=phase==='init'?'sha256-init-':'sha256-format-';
+   assert.deepEqual(checks.git,{ok:false,version:'synthetic git version',reason:prefix+reason});
+   assert.equal(checks.node.ok,true);
+   assert.equal(checks.sqlite.ok,true);
+   assert.equal(checks.tar.ok,true);
+   assert.deepEqual(readFileSync(trace,'utf8').trim().split('\n'),phase==='init'?['--version','init']:['--version','init','rev-parse']);
+   assert.deepEqual(readdirSync(scratch),[]);
+  }
  }
 });
