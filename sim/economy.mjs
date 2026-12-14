@@ -697,6 +697,25 @@ function runEconomyTests(){
    }
   }
  }
+
+ // Tenant authorization and latency are independent gates; price is relevant
+ // only after admission. A malformed tenant list cannot preserve a session.
+ {
+  const memberships=[["t1"],["t2"],["t1",null],["t1","t2"]];
+  for(const [i,tenants] of memberships.entries())for(const latencyMs of [0,60,60.00000000000001,NaN]){
+   for(const marginalCents of [0,null])for(const running of [false,true]){
+    const primary={...b,tenants,latencyMs,marginalCents};
+    const work={...w,running,current:"b"};
+    const safe=(i===0||i===3)&&Number.isFinite(latencyMs)&&latencyMs<=60;
+    const expected=!safe?{ok:true,node:"a",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true}:
+      running?{ok:true,node:"b",reason:"preserve_healthy_session"}:
+      marginalCents===null?{ok:false,reason:"cost_unknown",eligible:["a","b"]}:
+      {ok:true,node:"b",reason:"lowest_known_marginal_cost",requiresExecutionAuthorization:true};
+    for(const order of [[primary,n],[n,primary]])
+     check("tenant and latency independently gate priced and running candidates",JSON.stringify(recommendPlacement(work,order,p))===JSON.stringify(expected));
+   }
+  }
+ }
  return tests;
 }
 
