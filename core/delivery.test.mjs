@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {runInNewContext} from 'node:vm';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -189,6 +190,48 @@ for(const mode of ['delete','wal'])test('read-only delivery does not commit new 
   writer.close();writer=undefined;
   reader=new DatabaseSync(path,{readOnly:true});
   assert.deepEqual(state(reader),final);
+ }finally{
+  try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
+
+for(const mode of ['delete','wal'])test('read-only delivery refuses rejected native promises ('+mode+')',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-readonly-promise-'));
+ const path=join(dir,'fixture.sqlite');
+ const events=[{id:'first',tenant:'t1',kind:'move',revision:1},{id:'second',tenant:'t2',kind:'move',revision:2}];
+ const consumer='worker',digest='a'.repeat(64),verify=()=>true;
+ const state=db=>['outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ let writer,reader,reads=0,calls=0;
+ try{
+  writer=new DatabaseSync(path);
+  assert.equal(writer.prepare('PRAGMA journal_mode='+mode).get().journal_mode,mode);
+  writer.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  writer.exec(deliverySql);
+  writer.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+  for(const event of events)assert.deepEqual(reserveDelivery(writer,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(writer,verify,events[0],consumer,digest),{ok:true,replayed:false});
+  reader=new DatabaseSync(path,{readOnly:true});
+  const before=state(writer);
+  for(const event of events)for(const foreign of [false,true]){
+   const result=foreign?runInNewContext('Promise.reject(new Error("foreign rejection"))'):Promise.reject(Error('local rejection'));
+   Object.defineProperty(result,'then',{get(){reads++;throw Error('unexpected then access')}});
+   assert.deepEqual(finishDelivery(reader,evidence=>{
+    calls++;
+    assert.deepEqual(evidence,{...event,consumer,digest});
+    assert.equal(Object.isFrozen(evidence),true);
+    return result;
+   },event,consumer,digest),{ok:false,reason:'unverified'});
+   assert.equal(reader.isTransaction,false);
+   assert.deepEqual(state(reader),before);
+   assert.deepEqual(state(writer),before);
+  }
+  // Let the test runner observe an unhandled rejection if the sink is missing.
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,4);
+  assert.equal(reads,0);
+  reader.close();reader=undefined;
+  assert.deepEqual(finishDelivery(writer,verify,events[0],consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(finishDelivery(writer,verify,events[1],consumer,digest),{ok:true,replayed:false});
  }finally{
   try{reader?.close()}finally{try{writer?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
