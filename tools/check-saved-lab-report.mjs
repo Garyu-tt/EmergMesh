@@ -35,7 +35,7 @@ export function checkReport(report,expectedNode) {
 }
 
 function readText(path,limit,ignoreBOM=false) {
- const stat=lstatSync(path);
+ const stat=lstatSync(path,{bigint:true});
  if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
  // On POSIX, refuse to follow a replacement symlink or block opening a FIFO.
  const posix=process.platform!=='win32';
@@ -43,8 +43,8 @@ function readText(path,limit,ignoreBOM=false) {
  const flags=posix?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
  const fd=openSync(path,flags);
  try {
-  const opened=fstatSync(fd);
-  const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+  const opened=fstatSync(fd,{bigint:true});
+  const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
   if(!opened.isFile()||!sameMetadata(stat,opened)||
      (posix&&(opened.dev!==stat.dev||opened.ino!==stat.ino)))throw Error('evidence file changed');
   const data=Buffer.alloc(limit+1);
@@ -55,9 +55,9 @@ function readText(path,limit,ignoreBOM=false) {
    size+=count;
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
-  const after=fstatSync(fd);
-  const pathAfter=lstatSync(path);
-  if(size!==opened.size||!sameMetadata(opened,after)||!pathAfter.isFile()||!sameMetadata(stat,pathAfter)||
+  const after=fstatSync(fd,{bigint:true});
+  const pathAfter=lstatSync(path,{bigint:true});
+  if(BigInt(size)!==opened.size||!sameMetadata(opened,after)||!pathAfter.isFile()||!sameMetadata(stat,pathAfter)||
      (process.platform!=='win32'&&(opened.dev!==pathAfter.dev||opened.ino!==pathAfter.ino)))
    throw Error('evidence file changed');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
