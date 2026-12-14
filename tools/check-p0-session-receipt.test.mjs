@@ -432,3 +432,28 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('malformed gate containers cannot suppress placeholder diagnostics from the other container',()=>{
+ const placeholder='0'.repeat(40);
+ const outcomeError='recorded outcomes require a non-placeholder candidate';
+ const malformed=[null,false,0,'',[],{},['PASS'],{F:null}];
+ for(const bad of malformed)for(const status of ['PASS','FAIL','NOT RUN']){
+  const [r]=receiptWithRow('SIP');
+  r.candidate=placeholder;
+  r.rows=bad;
+  r.sip.status=status;
+  r.sip.evidence=status==='PASS'?[{...r.sip.evidence[0],candidate:placeholder}]:[];
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,
+   errors:['required gates must occur exactly once',...(status==='NOT RUN'?[]:[outcomeError])]});
+ }
+ for(const bad of malformed)for(const status of ['PASS','FAIL','NOT RUN']){
+  const r=make();
+  r.candidate=placeholder;
+  for(const g of Object.keys(r.rows))r.rows[g]={status:'NOT RUN',evidence:[]};
+  r.rows.F.status=status;
+  if(status==='PASS')r.rows.F.evidence=[{...make().rows.F.evidence[0],candidate:placeholder}];
+  r.sip=bad;
+  assert.deepEqual(check(r),{consistent:false,allRowsReportedPass:false,
+   errors:['SIP: missing explicit scope decision',...(status==='NOT RUN'?[]:[outcomeError])]});
+ }
+});
