@@ -840,6 +840,26 @@ function runEconomyTests(){
   const result=recommendPlacement(request,hiddenNodes,hiddenPolicy);
   check("hidden inventory and tenant slots remain valid",result.ok&&result.node==="b"&&result.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
  }
+
+ // Unknown metadata must not be evaluated, even if it has an enumerable accessor.
+ let unrelatedReads=0;
+ const withMetadata=record=>Object.freeze(Object.defineProperties(record,{
+  metadata:{enumerable:true,get(){unrelatedReads++;throw Error("unrelated metadata read");}},
+  [Symbol("metadata")]:{enumerable:true,get(){unrelatedReads++;throw Error("unrelated symbol read");}}
+ }));
+ const extraRows=withMetadata([withMetadata({...e[0]}),withMetadata({...e[1]})]);
+ const extraLedger=ledger(extraRows,"USD");
+ check("unrelated invoice metadata is ignored",extraLedger.ok&&extraLedger.complete&&extraLedger.knownCents===12000);
+ const extraReport=economics(withMetadata(extraLedger),20000,4);
+ check("unrelated summary metadata is ignored",extraReport.ok&&extraReport.marginCents===8000);
+ const extraNode=node=>withMetadata({...node,free:withMetadata({...node.free}),tenants:withMetadata([...node.tenants])});
+ const extraInventory=withMetadata([extraNode(n),extraNode(b)]);
+ for(const running of [false,true]){
+  const extraWork=withMetadata({...w,minimum:withMetadata({...w.minimum}),running,current:"a"});
+  const result=recommendPlacement(extraWork,extraInventory,withMetadata({...p}));
+  check("unrelated placement metadata is ignored",result.ok&&result.node===(running?"a":"b")&&result.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
+ }
+ check("unrelated metadata was never evaluated",unrelatedReads===0);
  return tests;
 }
 
