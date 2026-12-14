@@ -529,6 +529,25 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+ // Pricing must never be consulted for a candidate rejected by any safety gate.
+ const exclusions=[
+  ...["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].map(key=>({[key]:false})),
+  {latencyMs:61},{tenants:["other"]},
+  ...Object.keys(w.minimum).map(key=>({free:{...b.free,[key]:w.minimum[key]-1}}))
+ ];
+ for(const exclusion of exclusions){
+  let reads=0;const rejected={...b,...exclusion};
+  Object.defineProperty(rejected,"marginalCents",{get(){reads++;throw Error("ineligible price accessed")}});
+  for(const running of [false,true]){
+   const request={...w,running,current:"b"};
+   for(const inventory of [[n,rejected],[rejected,n]]){
+    const result=recommendPlacement(request,inventory,p);
+    check("ineligible unknown price cannot obstruct authorized fallback",result.ok&&result.node==="a"&&result.requiresExecutionAuthorization===true);
+   }
+   check("ineligible unknown price alone queues",recommendPlacement(request,[rejected],p).reason==="no_safe_capacity");
+  }
+  check("ineligible price getter never runs",reads===0);
+ }
  return tests;
 }
 
