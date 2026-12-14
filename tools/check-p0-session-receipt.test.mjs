@@ -838,3 +838,33 @@ test('receipt identifier aliases still obey cross-row observation time consisten
   }
  }
 });
+
+
+test('receipt rejects equivalent escaped keys and overwritten duplicate keys at every object level',()=>{
+ const refusal={consistent:false,allRowsReportedPass:false,errors:['receipt must be compact JSON.stringify output']};
+ for(const required of [false,true])for(const status of ['PASS','FAIL']){
+  const [r]=required?receiptWithRow('SIP'):[make()];
+  r.rows.F.status=status;
+  const canonical=JSON.stringify(r);
+  assert.deepEqual(checkSessionReceipt(canonical),{consistent:true,allRowsReportedPass:status==='PASS',errors:[]});
+  const rows=[...Object.values(r.rows),...(required?[r.sip]:[])];
+  const objects=[r,r.rows,...rows,...rows.flatMap(row=>row.evidence),...(!required?[r.sip]:[])];
+  for(const object of objects)for(const key of Object.keys(object)){
+   const escaped='"'+String.fromCharCode(92)+'u'+key.charCodeAt(0).toString(16).padStart(4,'0')+key.slice(1)+'"';
+   for(const duplicate of [false,true]){
+    const alternative='{'+Object.entries(object).map(([k,v])=>k===key
+     ?(duplicate?JSON.stringify(k)+':null,':'')+escaped+':'+JSON.stringify(v)
+     :JSON.stringify(k)+':'+JSON.stringify(v)).join(',')+'}';
+    const changed=canonical.replace(JSON.stringify(object),()=>alternative);
+    assert.notEqual(changed,canonical,key);
+    assert.deepEqual(JSON.parse(changed),r,key);
+    assert.deepEqual(checkSessionReceipt(changed),refusal,key);
+   }
+  }
+  for(const version of ['1.0','1e0','1E+0','1.00000000000000001']){
+   const changed=canonical.replace('"schemaVersion":1','"schemaVersion":'+version);
+   assert.deepEqual(JSON.parse(changed),r);
+   assert.deepEqual(checkSessionReceipt(changed),refusal);
+  }
+ }
+});
