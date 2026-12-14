@@ -22,11 +22,11 @@ test('local lab runner includes every gate and reports success only at the end',
  ]);
  assert.equal(logs.at(-1),'PASS: all 7 offline gates');
 });
-test('only storage and gateway receives the longer bounded timeout',()=>{
+test('only architecture regressions and storage and gateway receive the longer bounded timeout',()=>{
  const budgets=[];
  const status=runAcceptance({runStage:(args,timeout)=>{budgets.push(timeout);return {status:0}},log:()=>{}});
  assert.equal(status,0);
- assert.deepEqual(budgets,[60_000,60_000,60_000,120_000,60_000,60_000,60_000]);
+ assert.deepEqual(budgets,[60_000,120_000,60_000,120_000,60_000,60_000,60_000]);
 });
 
 test('timed out gate is forcibly terminated even if it ignores SIGTERM',()=>{
@@ -129,7 +129,7 @@ test('report distinguishes failure causes and shows the configured budget even f
   });
   assert.equal(result,exitCode);
   assert.equal(report.exitCode,exitCode);
-  assert.deepEqual(report.stages.map(s=>s.timeoutMs),[60000,60000,60000,120000,60000,60000,60000]);
+  assert.deepEqual(report.stages.map(s=>s.timeoutMs),[60000,120000,60000,120000,60000,60000,60000]);
   assert.equal(report.stages[1].failureKind,kind);
   assert.ok(report.stages.filter((_,i)=>i!==1).every(s=>!Object.hasOwn(s,'failureKind')));
   assert.ok(report.stages.slice(2).every(s=>s.status==='not_run'&&!Object.hasOwn(s,'durationMs')));
