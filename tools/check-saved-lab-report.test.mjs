@@ -186,3 +186,68 @@ test('POSIX refuses FIFO and symlink substitution at open for both saved inputs'
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+test('CLI rejects duplicate decoded keys at every diagnostic object scope',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-nested-keys-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const base=JSON.stringify(record());
+ writeFileSync(side,'0\n');
+ const cases=[
+  [
+    "{\"a\":1,\"a\":2}",
+    false
+  ],
+  [
+    "{\"a\":1,\"\\u0061\":2}",
+    false
+  ],
+  [
+    "{\"nested\":[{\"\\uD83D\\uDE00\":1,\"😀\":2}]}",
+    false
+  ],
+  [
+    "{\"__proto__\":1,\"\\u005f_proto__\":2}",
+    false
+  ],
+  [
+    "{\"a\":{\"k\":1},\"b\":{\"k\":2}}",
+    true
+  ],
+  [
+    "[{\"k\":1},{\"k\":2}]",
+    true
+  ],
+  [
+    "{\"note\":\"{\\\"k\\\":1,\\\"k\\\":2}\",\"k\":3}",
+    true
+  ],
+  [
+    "{\"a\":{\"k\":1},\"k\":2}",
+    true
+  ],
+  [
+    "{\"a\":{\"k\":1,\"k\":2},\"k\":3}",
+    false
+  ],
+  [
+    "{\"a\":[{\"k\":1,\"k\":2}]}",
+    false
+  ]
+];
+ for(const [fragment,pass] of cases){
+  const source=base.slice(0,-1)+',"diagnostics":'+fragment+'}';
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.status,pass?0:1,fragment+': '+result.stderr);
+  if(pass)assert.equal(JSON.parse(result.stdout).processExitVerified,true);
+  else{
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/duplicate report key/);
+  }
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
