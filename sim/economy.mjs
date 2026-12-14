@@ -520,6 +520,30 @@ function runEconomyTests(){
  }
  check("healthy frozen session stays",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
  check("absent current candidate allows a new authorized recommendation",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
+ // Ineligible unknown-cost candidates must never suppress an authorized safe placement.
+ const unsafePrices=[
+  ...["ready","fresh","policyVerified","reserveVerified","recoveryVerified","compatible"].map(key=>({[key]:false})),
+  {tenants:["t2"]},{latencyMs:61},
+  ...["ram","cpu","disk"].map(key=>({free:{...b.free,[key]:0}})),
+  {free:{...b.free,gpu:-1}}
+ ];
+ for(const patch of unsafePrices){
+  for(const running of [false,true]){
+   for(const current of ["a","b"]){
+    let reads=0;
+    const unsafe={...b,...patch};
+    Object.defineProperty(unsafe,"marginalCents",{get(){reads++;throw Error("unsafe price getter invoked");}});
+    const request={...w,running,current};
+    for(const candidates of [[n,unsafe],[unsafe,n]]){
+     const result=recommendPlacement(request,candidates,p);
+     const preserve=running&&current==="a";
+     check("unsafe unknown cost cannot suppress safe choice",result.ok&&result.node==="a"&&result.reason===(preserve?"preserve_healthy_session":"lowest_known_marginal_cost")&&(preserve?!Object.hasOwn(result,"requiresExecutionAuthorization"):result.requiresExecutionAuthorization===true));
+    }
+    check("unsafe unknown cost alone queues",recommendPlacement(request,[unsafe],p).reason==="no_safe_capacity");
+    check("unsafe price getter never invoked",reads===0);
+   }
+  }
+ }
  // Unknown cost is a refusal, not a recommendation; report every eligible ID in ordinal order.
  const unknownNodes=[{...n,id:"é",marginalCents:null},{...n,id:"e\u0301"},{...n,id:"A"}];
  const expectedUnknown={ok:false,reason:"cost_unknown",eligible:["A","e\u0301","é"]};
