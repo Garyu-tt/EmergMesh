@@ -520,6 +520,22 @@ function runEconomyTests(){
  }
  check("healthy frozen session stays",recommendPlacement(Object.freeze({...w,running:true,current:"a"}),[n,b],p).reason==="preserve_healthy_session");
  check("absent current candidate allows a new authorized recommendation",recommendPlacement({...w,running:true,current:"absent"},[n,b],p).requiresExecutionAuthorization===true);
+ // Tenant IDs are exact opaque strings; neither normalization nor case folding grants access.
+ for(const [tenant,alias] of [["é","e\u0301"],["tenant","Tenant"],["t1","t1\u200b"],["t1","t10"],["t1","t1 "]]){
+  for(const [wanted,other] of [[tenant,alias],[alias,tenant]]){
+   const safe={...n,tenants:[wanted]},unsafe={...b,tenants:[other]};
+   for(const running of [false,true]){
+    const request={...w,tenant:wanted,running,current:"b"};
+    for(const order of [[safe,unsafe],[unsafe,safe]]){
+     const result=recommendPlacement(request,order,p);
+     check("tenant alias never grants placement or preservation",result.ok&&result.node==="a"&&result.requiresExecutionAuthorization===true);
+    }
+    check("tenant alias alone queues",recommendPlacement(request,[unsafe],p).reason==="no_safe_capacity");
+    const exact=recommendPlacement(request,[{...unsafe,tenants:[other,wanted]}],p);
+    check("exact tenant remains eligible beside alias",exact.ok&&exact.node==="b"&&exact.reason===(running?"preserve_healthy_session":"lowest_known_marginal_cost"));
+   }
+  }
+ }
  // Unknown cost is a refusal, not a recommendation; report every eligible ID in ordinal order.
  const unknownNodes=[{...n,id:"é",marginalCents:null},{...n,id:"e\u0301"},{...n,id:"A"}];
  const expectedUnknown={ok:false,reason:"cost_unknown",eligible:["A","e\u0301","é"]};
