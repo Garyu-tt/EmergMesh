@@ -529,6 +529,32 @@ function runEconomyTests(){
   check("ineligible unknown price does not enter refusal",JSON.stringify(recommendPlacement(w,[...order,{...n,id:"0",ready:false,marginalCents:null}],p))===JSON.stringify(expectedUnknown));
   check("running session preservation precedes unknown cost",recommendPlacement({...w,running:true,current:"A"},order,p).node==="A");
  }
+
+ // Four distinct nodes: verify the whole ranking and refusal contract for every inventory order.
+ // Expected outcomes below are fixed independently of the comparator.
+ const quartet=[{...n,id:"A",marginalCents:101,latencyMs:1},
+  {...n,id:"B",marginalCents:100,latencyMs:21},
+  {...n,id:"C",marginalCents:100,latencyMs:20},
+  {...n,id:"D",marginalCents:100,latencyMs:20}];
+ for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++){
+  if(i===j||i===k||j===k)continue;
+  const order=[i,j,k,6-i-j-k];
+  const inventory=order.map(index=>quartet[index]);
+  const normal=recommendPlacement(w,inventory,p);
+  check("four-node lexicographic placement",normal.ok&&normal.node==="C"&&normal.reason==="lowest_known_marginal_cost"&&normal.requiresExecutionAuthorization===true);
+  for(const current of ["A","B","C","D"]){
+   const kept=recommendPlacement({...w,running:true,current},inventory,p);
+   check("four-node healthy session takes precedence",kept.ok&&kept.node===current&&kept.reason==="preserve_healthy_session"&&!Object.hasOwn(kept,"requiresExecutionAuthorization"));
+  }
+  const unavailable=inventory.map(node=>node.id==="C"?{...node,ready:false}:node);
+  const fallback=recommendPlacement({...w,running:true,current:"C"},unavailable,p);
+  check("four-node unhealthy session needs authorized replacement",fallback.ok&&fallback.node==="D"&&fallback.requiresExecutionAuthorization===true);
+  const unknown=inventory.map(node=>node.id==="A"?{...node,marginalCents:null}:node);
+  const refused=recommendPlacement(w,unknown,p);
+  check("four-node unknown cost refuses recommendation",!refused.ok&&refused.reason==="cost_unknown"&&refused.eligible.join(",")==="A,B,C,D"&&!Object.hasOwn(refused,"node"));
+  const known=unknown.map(node=>node.id==="A"?{...node,ready:false}:node);
+  check("four-node unavailable unknown cost is excluded",recommendPlacement(w,known,p).node==="C");
+ }
  return tests;
 }
 
