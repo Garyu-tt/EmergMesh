@@ -411,3 +411,22 @@ test('canonical targets are relative to the canonical checkout root',t=>{
   if(!allowed)assert.match(result.stderr,/Forbidden production dependencies/);
  }
 });
+
+test('resolved CommonJS package entries retain canonical target policy across aliases',t=>{
+ const f=fixture(t);
+ f.dir('core');f.dir('sim');f.dir('packages/entry');
+ f.source('core/allowed.cjs','module.exports=42;');
+ f.source('sim/hidden.cjs','module.exports=42;');
+ f.source('core/hidden.spec.cjs','module.exports=42;');
+ f.link('core','packages/entry/safe');
+ f.link('sim','packages/entry/blocked');
+ for(const [main,allowed] of [['safe/allowed.cjs',true],['blocked/hidden.cjs',false],['safe/hidden.spec.cjs',false]]){
+  f.source('packages/entry/package.json',JSON.stringify({main}));
+  f.source('core/entry.cjs',"if(require('../packages/entry')!==42)throw Error('fixture');");
+  const actual=spawnSync(process.execPath,[join(f.root,'core','entry.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+ }
+});
