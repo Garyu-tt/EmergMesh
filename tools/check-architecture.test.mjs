@@ -110,3 +110,20 @@ test('excludes case-variant test sources but permits similarly named production 
  f.source('core/store.mjs',"import './simulator/helper.mjs';");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('scans case-variant production source extensions',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/anchor.mjs');
+ for(const ext of ['JS','mJs','CJS','TS','TsX','JsX','CTS','MTS']){
+  f.source('core/store.'+ext,"require('../sim/model.js');");
+  const result=f.run();rejected(result,/Forbidden production dependencies/);
+  assert.ok(result.stderr.includes('store.'+ext),result.stderr);
+  f.source('core/store.'+ext);
+ }
+});
+test('counts mixed-case production extensions but excludes test and non-source files',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/anchor.mjs');f.source('core/ordinary.JS');
+ f.source('core/helper.TeSt.CJS',"require('../sim/model.js');");
+ f.source('core/helper.SpEc.TSX',"import '../sim/model.js';");
+ f.source('core/notes.JSON',"import '../sim/model.js';");
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
+});
