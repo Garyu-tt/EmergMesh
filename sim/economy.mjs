@@ -167,6 +167,36 @@ function runEconomyTests(){
  check("zero cost remains known",ledger([{...e[0],cents:0}],"USD").knownCents===0);
  check("null cost remains unknown",ledger([{...e[0],cents:null}],"USD").complete===false);
  check("unsafe total refused",ledger([{...e[0],cents:Number.MAX_SAFE_INTEGER},e[1]],"USD").reason==="invalid_cost");
+
+ // Invoice identity is global, even across categories and known/unknown costs.
+ for(const first of [null,0,1])for(const second of [null,0,1]){
+  const a={id:"same",category:"compute",currency:"USD",cents:first};
+  const b={id:"same",category:"license",currency:"USD",cents:second};
+  for(const order of [[a,b],[b,a]]){
+   const result=ledger(order,"USD");
+   check("duplicate invoice across categories and cost states",!result.ok&&result.reason==="invalid_or_duplicate"&&!Object.hasOwn(result,"totals"));
+  }
+ }
+ // Literal category names, zero cost and unknown-only categories must remain distinct.
+ const mixed=[
+  {id:"k1",category:"constructor",currency:"USD",cents:Number.MAX_SAFE_INTEGER-1},
+  {id:"k2",category:"constructor",currency:"USD",cents:1},
+  {id:"zero",category:"toString",currency:"USD",cents:0},
+  {id:"u1",category:"__proto__",currency:"USD",cents:null},
+  {id:"u2",category:"constructor",currency:"USD",cents:null}
+ ];
+ function* ledgerOrders(items){
+  if(!items.length){yield [];return;}
+  for(let i=0;i<items.length;i++)
+   for(const rest of ledgerOrders(items.filter((_,j)=>j!==i)))yield [items[i],...rest];
+ }
+ for(const order of ledgerOrders(mixed)){
+  const summary=ledger(order,"USD");
+  check("mixed ledger preserves exact known category totals",summary.ok&&summary.knownCents===Number.MAX_SAFE_INTEGER&&summary.totals.constructor===Number.MAX_SAFE_INTEGER&&summary.totals.toString===0&&Object.getPrototypeOf(summary.totals)===null&&Object.keys(summary.totals).length===2);
+  check("unknown-only category is not a zero-cost category",!summary.complete&&!Object.hasOwn(summary.totals,"__proto__")&&JSON.stringify(summary.unknown)===JSON.stringify(order.filter(e=>e.cents===null).map(e=>e.id)));
+  const derived=economics(summary,Number.MAX_SAFE_INTEGER,1);
+  check("mixed ledger cannot authorize complete economics",derived.ok&&derived.knownCostCents===Number.MAX_SAFE_INTEGER&&derived.costComplete===false&&derived.averageCostCents===null&&derived.marginCents===null&&derived.marginPct===null);
+ }
  check("missing costs not zero",!ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD").complete);
  check("unknown cost hides margin",economics(ledger([...e,{id:"3",category:"license",currency:"USD",cents:null}],"USD"),20000,4).marginCents===null);
  check("average cost and margin",economics(l,20000,4).averageCostCents===3000&&economics(l,20000,4).marginCents===8000);
