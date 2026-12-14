@@ -432,3 +432,19 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('observation identities are scoped to each receipt, even after a conflicting receipt',()=>{
+ const first=make();
+ const second=make();
+ for(const row of Object.values(second.rows))for(const item of row.evidence)item.observedAt=second.end;
+ const bad=make();
+ bad.rows.T.evidence[0].ref=bad.rows.F.evidence[0].ref;
+ bad.rows.T.evidence[0].observedAt=bad.end;
+ for(const sequence of [[first,bad,second],[second,bad,first],[bad,first,second]]){
+  for(const receipt of sequence){
+   const result=check(receipt);
+   if(receipt===bad)assert.deepEqual(result,{consistent:false,allRowsReportedPass:false,errors:['T: conflicting observation time for evidence ref']});
+   else assert.deepEqual(result,{consistent:true,allRowsReportedPass:true,errors:[]});
+  }
+ }
+});
