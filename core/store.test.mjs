@@ -1230,6 +1230,17 @@ if(process.argv[2]==='race-child'){
  const completedRows=(before,digest)=>[before[0],before[1],
   before[2].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{delivered:1}):r),
   before[3].map(r=>r.id===event.id?Object.assign(Object.create(null),r,{receipt_digest:digest}):r)];
+ function finishOtherDelivery(restored,db,before){
+  const digest='b'.repeat(64);
+  const expected=[before[0],before[1],
+   before[2].map(r=>r.id===otherEvent.id?Object.assign(Object.create(null),r,{delivered:1}):r),
+   before[3].map(r=>r.id===otherEvent.id?Object.assign(Object.create(null),r,{receipt_digest:digest}):r)];
+  assert.deepEqual(restored.finishDelivery(otherEvent,'other-worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(restored.pending(),[]);
+  assert.deepEqual(receiptRows(db),expected);
+  assert.deepEqual(restored.finishDelivery(otherEvent,'other-worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(receiptRows(db),expected);
+ }
  for(const secondDigest of [receipt,'b'.repeat(64)]){
   const identical=secondDigest===receipt;
   test('independent receipt completions '+(identical?'replay the same digest':'reject a conflicting digest'),async t=>{
@@ -1250,6 +1261,7 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(restored.pending().map(r=>r.id),[otherEvent.id]);
    assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
    assert.deepEqual(receiptRows(db),expected);
+   finishOtherDelivery(restored,db,expected);
   });
  }
  for(const digests of [[receipt,'c'.repeat(64)],['c'.repeat(64),receipt],['c'.repeat(64),'c'.repeat(64)]]){
@@ -1271,6 +1283,7 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
    assert.deepEqual(restored.pending().map(r=>r.id),[otherEvent.id]);
    assert.deepEqual(receiptRows(db),completed);
+   finishOtherDelivery(restored,db,completed);
   });
  }
  test('independent processes acquire only one durable delivery claim',async t=>{
