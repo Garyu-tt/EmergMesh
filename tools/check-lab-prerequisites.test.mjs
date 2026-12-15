@@ -1096,3 +1096,63 @@ test('preflight preserves primary Git diagnostics when cleanup also fails',{skip
  assert.deepEqual(readdirSync(scratch),[]);
  assert.deepEqual(report(invoke('',false),0),control);
 });
+
+test('preflight reports every combination of independent probe failures',{skip:process.platform!=='linux'},t=>{
+ let pin,hook,scratch;
+ const actual=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','combined-fault.cjs');scratch=join(path,'..','scratch');
+  mkdirSync(scratch);writeFileSync(pin,actual);
+  writeFileSync(hook,`
+   const assert=require('node:assert/strict');
+   const cp=require('node:child_process'),{DatabaseSync}=require('node:sqlite');
+   const mask=Number(process.env.PROBE_MASK);
+   const spawn=cp.spawnSync,prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close;
+   const targets=new WeakSet();
+   cp.spawnSync=function(command,args,...rest){
+    if(command==='git'&&(mask&4)){
+     assert.deepEqual(args,['--version']);return {status:7,stdout:'',stderr:'',signal:null};
+    }
+    if(command==='tar'&&(mask&8)){
+     assert.deepEqual(args,['--version']);return {status:9,stdout:'',stderr:'',signal:null};
+    }
+    return spawn.call(this,command,args,...rest);
+   };
+   DatabaseSync.prototype.prepare=function(sql,...rest){
+    if((mask&2)&&sql==='SELECT sqlite_version() AS version'){
+     targets.add(this);return {get:()=>undefined};
+    }
+    return prepare.call(this,sql,...rest);
+   };
+   DatabaseSync.prototype.close=function(...args){
+    const result=close.call(this,...args);
+    if(targets.has(this)){
+     assert.throws(()=>prepare.call(this,'SELECT 1'),{code:'ERR_INVALID_STATE'});
+     console.error('combined SQLite closed');
+    }
+    return result;
+   };
+   require('node:module').syncBuiltinESMExports();
+  `);
+ });
+ const env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ for(let mask=0;mask<16;mask++){
+  const text=mask&1?'not-a-version':actual;
+  writeFileSync(pin,text);
+  const result=run([],{...env,PROBE_MASK:String(mask)},['--require',hook]);
+  const checks=report(result,mask?1:0);
+  assert.deepEqual(checks,{
+   node:mask&1?{ok:false,actual,reason:'pin-invalid'}:control.node,
+   sqlite:mask&2?{ok:false,reason:'missing-version-output'}:control.sqlite,
+   git:mask&4?{ok:false,reason:'exit-7'}:control.git,
+   tar:mask&8?{ok:false,reason:'exit-9'}:control.tar,
+  },`mask ${mask}`);
+  assert.equal((result.stderr.match(/combined SQLite closed/g)||[]).length,mask&2?1:0);
+  assert.equal(readFileSync(pin,'utf8'),text);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ writeFileSync(pin,actual);
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
