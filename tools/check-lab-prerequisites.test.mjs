@@ -454,8 +454,39 @@ test('preflight confirms a missing Windows pathname volume serial using two hand
  for(const mode of ['clean','dev','ino','size','mtimeNs','ctimeNs','type','reopen-error','stat-error','late-dev','late-ino','late-size','late-mtimeNs','late-ctimeNs','late-type','late-error','path-dev']){
   const result=run([],{...process.env,PIN_VOLUME_TEST:mode},['--require',hook]);
   const checks=report(result,mode==='clean'?0:1);
-  assert.equal(checks.node.ok,mode==='clean',mode);
+  const actual=process.versions.node;
+  const reason=['reopen-error','stat-error','late-error'].includes(mode)?'pin-unreadable':'pin-invalid';
+  assert.deepEqual(checks.node,mode==='clean'?{ok:true,required:actual,actual}:{ok:false,actual,reason},mode);
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,`${mode}: ${key}`);
   assert.match(result.stderr,/pin handles closed/);
   assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+ }
+});
+
+test('preflight pin I/O failures respect descriptor ownership',t=>{
+ for(const mode of ['stat','open','read']){
+  let pin,hook,events;
+  const run=fixture(t,path=>{
+   pin=path;hook=join(path,'..','pin-fault.cjs');events=join(path,'..','events');
+   writeFileSync(pin,process.versions.node);
+   writeFileSync(hook,[
+    "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+    "const pin="+JSON.stringify(pin)+",events="+JSON.stringify(events)+",mode="+JSON.stringify(mode)+";",
+    "const {statSync,openSync,readSync,closeSync,fstatSync}=fs;let fd;",
+    "const target=p=>p instanceof URL&&fileURLToPath(p)===pin;",
+    "const note=s=>fs.appendFileSync(events,s+'\\n');",
+    "fs.statSync=function(p,...a){if(target(p)){note('stat');if(mode==='stat')throw Error('injected stat');}return statSync.call(this,p,...a);};",
+    "fs.openSync=function(p,...a){if(!target(p))return openSync.call(this,p,...a);note('open');if(mode==='open')throw Error('injected open');fd=openSync.call(this,p,...a);return fd;};",
+    "fs.readSync=function(n,...a){if(fd!==undefined&&n===fd){note('read');throw Error('injected read');}return readSync.call(this,n,...a);};",
+    "fs.closeSync=function(n,...a){if(fd!==undefined&&n===fd){note('close');const result=closeSync.call(this,n,...a);assert.throws(()=>fstatSync(n),{code:'EBADF'});fd=undefined;return result;}return closeSync.call(this,n,...a);};",
+    "require('node:module').syncBuiltinESMExports();"
+   ].join('\n'));
+  });
+  const checks=report(run([],process.env,['--require',hook]),1);
+  assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason:'pin-unreadable'});
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+  assert.equal(readFileSync(events,'utf8'),{stat:'stat\n',open:'stat\nopen\n',read:'stat\nopen\nread\nclose\n'}[mode]);
+  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+  assert.equal(report(run(),0).node.ok,true);
  }
 });
