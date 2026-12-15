@@ -133,3 +133,23 @@ test('rejects special filesystem entries without opening them',{skip:process.pla
   assert.equal(f.run().status,0);
  }
 });
+
+test('rejects abandoned Unix socket entries after their owner exits',{skip:process.platform==='win32'},async t=>{
+ const {lstatSync}=await import('node:fs');
+ const f=fixture(t);f.dir('core/nested');f.source('core/store.mjs');
+ for(const [name,reason] of [['api',/non-directory in production tree/],
+  ['core/nested/module.mjs',/non-regular entry in production tree/],
+  ['core/nested/module.test.mjs',/non-regular entry in production tree/],
+  ['core/nested/notes.txt',/non-regular entry in production tree/]]){
+  const path=join(f.root,name);
+  const child=spawnSync(process.execPath,['-e',
+   'require("node:net").createServer().listen(process.argv[1],()=>process.kill(process.pid,"SIGKILL"))',path],
+   {encoding:'utf8',timeout:5000});
+  assert.ifError(child.error);assert.equal(child.signal,'SIGKILL',child.stderr);
+  assert.ok(lstatSync(path).isSocket());
+  rejected(f.run(),reason);
+  assert.ok(lstatSync(path).isSocket());
+  rmSync(path);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
