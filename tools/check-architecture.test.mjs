@@ -714,3 +714,39 @@ process.on('exit',()=>{assert.equal(attempts,1);console.error('single source ope
   assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('directory inspection failure after a valid root cannot report architecture success',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ f.dir('api/nested');f.source('api/nested/entry.mjs');
+ f.source('walk-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+const target=resolve(process.env.TARGET), first=resolve(process.env.FIRST);
+const {openSync,lstatSync,readdirSync}=fs;
+let opened=0,failed=0;
+fs.openSync=function(path,...args){
+ if(typeof path==='string'&&resolve(path)===first)opened++;
+ return openSync.call(this,path,...args);
+};
+for(const [name,original] of [['lstatSync',lstatSync],['readdirSync',readdirSync]]){
+ fs[name]=function(path,...args){
+  if(name===process.env.OP&&typeof path==='string'&&resolve(path)===target){
+   failed++;throw Object.assign(Error('injected directory '+name+' '+process.env.FAILURE),{code:process.env.FAILURE});
+  }
+  return original.call(this,path,...args);
+ };
+}
+syncBuiltinESMExports();
+process.on('exit',()=>{assert.equal(opened,1);assert.equal(failed,1);console.error('directory fault after first source');});`);
+ for(const op of ['lstatSync','readdirSync'])for(const code of ['EACCES','EIO'])for(const dir of ['api','api/nested']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'walk-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,dir),FIRST:join(f.root,'core','store.mjs'),OP:op,FAILURE:code},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);rejected(result,new RegExp('injected directory '+op+' '+code));
+  assert.match(result.stderr,/directory fault after first source/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/2 production source files checked/);
+ }
+});
