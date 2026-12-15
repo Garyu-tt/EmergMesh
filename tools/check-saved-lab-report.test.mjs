@@ -635,3 +635,26 @@ test('direct validation binds each report to the supplied canonical pin',()=>{
   }
  }
 });
+
+
+test('required direct report fields must survive JSON serialization',()=>{
+ const hide=(object,key)=>Object.defineProperty(object,key,{enumerable:false});
+ const reject=(r,target,key,reason)=>{
+  hide(target,key);
+  assert.throws(()=>checkReport(r,pin),reason);
+  assert.throws(()=>checkReport(JSON.parse(JSON.stringify(r)),pin),reason);
+ };
+ for(const [key,reason] of [['schemaVersion',/version-1/],['mode',/version-1/],['node',/trusted pin/],['exitCode',/exit code is not zero/],['stages',/exactly seven stages/]]){
+  const r=record();reject(r,r,key,reason);
+ }
+ for(let i=0;i<7;i++){
+  for(const key of ['name','status']){
+   const r=record();reject(r,r.stages[i],key,/expected passed stage/);
+  }
+  // Array indices serialize even when nonenumerable; optional diagnostics
+  // continue to obey their own descriptor contract.
+  const valid=record();hide(valid.stages,String(i));hide(valid.stages[i],'durationMs');
+  assert.equal(checkReport(valid,pin).passedStages,7);
+  assert.equal(checkReport(JSON.parse(JSON.stringify(valid)),pin).passedStages,7);
+ }
+});
