@@ -653,13 +653,14 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   const stmt=prepare.call(this,sql);
   if(mode==='get')return {get:()=>fail('TEST_GET')};
   if(mode==='missing')return {get:()=>undefined};
-  if(['getter-once','getter-empty'].includes(mode)){
+  const malformed={'getter-empty':'','getter-space':'   ','getter-boolean':true,'getter-number':1,'getter-bigint':1n,'getter-object':{},'getter-array':[],'getter-value-null':null,'getter-value-undefined':undefined};
+  if(mode==='getter-once'||Object.hasOwn(malformed,mode)){
    const row=stmt.get();let accessed=false;
    return {get:()=>({get version(){
     console.error('version-probe-accessed');
     if(accessed)fail('DUPLICATE');
     accessed=true;
-    return mode==='getter-empty'?'':row.version;
+    return mode==='getter-once'?row.version:malformed[mode];
    }})};
   }
   if(['getter','getter-null','getter-undefined'].includes(mode))return {get:()=>({get version(){
@@ -680,7 +681,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  };`);
  const run=fixture(t,process.versions.node);
  const control=report(run(),0);
- for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter-once',null],['getter-empty','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['close','TEST_CLOSE'],['control',null]]){
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter-once',null],['getter-empty','missing-version-output'],['getter-space','missing-version-output'],['getter-boolean','missing-version-output'],['getter-number','missing-version-output'],['getter-bigint','missing-version-output'],['getter-object','missing-version-output'],['getter-array','missing-version-output'],['getter-value-null','missing-version-output'],['getter-value-undefined','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['close','TEST_CLOSE'],['control',null]]){
   const result=run([],{...process.env,PROBE_MODE:mode},['--import',preload]);
   const checks=report(result,reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
