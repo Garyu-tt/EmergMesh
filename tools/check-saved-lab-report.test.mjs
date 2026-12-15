@@ -866,3 +866,29 @@ test('CLI preserves trusted pin read and cleanup failures before evidence access
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('CLI refuses a nonregular final trusted pin descriptor before evidence access',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-final-type-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const version=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,version);writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),open=fs.openSync,fstat=fs.fstatSync,close=fs.closeSync,lstat=fs.lstatSync;let watched,calls=0;",
+  "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+";",
+  "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');const fd=open(path,...args);if(path===pin)watched=fd;return fd;};",
+  "fs.fstatSync=(fd,...args)=>{const result=fstat(fd,...args);if(fd===watched&&++calls===2){result.isFile=()=>false;process.stderr.write('pin final type fault\\n');}return result;};",
+  "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('pin descriptor closed\\n');}return result;};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const refused=invoke('--require',preload);
+ assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+ assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'pin final type fault\npin descriptor closed\nSaved lab report not accepted: invalid trusted Node pin: evidence file changed or was incompletely read\n');
+ assert.equal(readFileSync(pinFile,'utf8'),version);assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
