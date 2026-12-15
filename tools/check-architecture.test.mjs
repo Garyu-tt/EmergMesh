@@ -813,11 +813,18 @@ import {resolve} from 'node:path';
 import {syncBuiltinESMExports} from 'node:module';
 const target=resolve(process.env.TARGET),mode=process.env.MUTATION;
 const {openSync,readFileSync,fstatSync}=fs;
-let fd,reads=0;
+let fd,reads=0,stats=0;
 fs.openSync=function(path,...args){
  const result=openSync.call(this,path,...args);
  if(typeof path==='string'&&resolve(path)===target)fd=result;
  return result;
+};
+fs.fstatSync=function(n,...args){
+ const info=fstatSync.call(this,n,...args);
+ if(fd!==undefined&&n===fd&&++stats===2&&args[0]?.bigint){
+  if(mode==='mtimeNs'||mode==='ctimeNs')info[mode]+=1n;
+ }
+ return info;
 };
 fs.readFileSync=function(n,...args){
  const bytes=readFileSync.call(this,n,...args);
@@ -837,10 +844,11 @@ fs.readFileSync=function(n,...args){
 syncBuiltinESMExports();
 process.on('exit',()=>{
  assert.equal(reads,1);
+ assert.equal(stats,2);
  assert.throws(()=>fstatSync(fd),{code:'EBADF'});
  console.error('source read once and descriptor closed');
 });`);
- for(const mode of ['append','truncate','mtime','ok']){
+ for(const mode of ['append','truncate','mtime','mtimeNs','ctimeNs','ok']){
   f.source('core/store.mjs',source);
   const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'read-stability-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
    env:{...process.env,TARGET:target,MUTATION:mode},encoding:'utf8',timeout:10000
