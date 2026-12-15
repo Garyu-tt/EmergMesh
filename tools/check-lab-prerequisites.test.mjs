@@ -136,7 +136,7 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
    const args=process.argv.slice(2);
    if(args[0]==='--version')console.log('synthetic git version');
    else {
-    assert.equal(process.env.GIT_DIR,undefined);
+    assert.equal(process.env.GIT_DIR,process.cwd());
     assert.equal(process.env.GIT_DEFAULT_HASH,undefined);
     assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
     if(args[0]==='init'){
@@ -671,5 +671,23 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   for(const key of ['node','git','tar'])assert.deepEqual(checks[key],control[key]);
   assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-closed').length,1);
  }
+ assert.deepEqual(report(run(),0),control);
+});
+
+test('real Git preflight isolates version lookup from caller configuration on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-git-isolation-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),caller=join(root,'caller.git'),config=join(root,'bad-config');
+ mkdirSync(scratch);writeFileSync(config,'[unterminated\n');
+ const env={...process.env,TMPDIR:scratch,GIT_DIR:caller,GIT_CONFIG_GLOBAL:config,
+  GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'init.defaultObjectFormat',GIT_CONFIG_VALUE_0:'invalid'};
+ const run=fixture(t,process.versions.node);
+ const control=report(run(),0);
+ const checks=report(run([],env),0);
+ assert.deepEqual(checks,control);
+ assert.match(checks.git.version,/^git version /);
+ assert.equal(existsSync(caller),false);
+ assert.equal(readFileSync(config,'utf8'),'[unterminated\n');
+ assert.deepEqual(readdirSync(scratch),[]);
  assert.deepEqual(report(run(),0),control);
 });
