@@ -1048,3 +1048,35 @@ syncBuiltinESMExports();`);
   rmSync(join(f.root,'api'),{recursive:true});
  }
 });
+
+
+test('directory changes while traversing a child fail closed',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ f.source('child-walk-hook.mjs',`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve,dirname} from 'node:path';
+const child=resolve(process.env.TARGET),original=fs.readdirSync;
+let mutated=false;
+fs.readdirSync=function(path,...args){
+ if(!mutated&&typeof path==='string'&&resolve(path)===child){
+  mutated=true;
+  const parent=dirname(child);
+  fs.writeFileSync(resolve(parent,'late.mjs'),'export const late=true;');
+  fs.utimesSync(parent,1000000000,1000000000);
+ }
+ return original.call(this,path,...args);
+};
+syncBuiltinESMExports();`);
+ for(const parent of ['api','api/nested']){
+  const child=parent+'/child';
+  f.dir(child);f.source(child+'/service.mjs');
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'child-walk-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,child)},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);rejected(result,/changed directory in production tree/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/3 production source files checked/);
+  rmSync(join(f.root,'api'),{recursive:true});
+ }
+});
