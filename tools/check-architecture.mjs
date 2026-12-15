@@ -8,10 +8,10 @@ const canonicalRoot=realpathSync.native(root);
 const production=['core','domain','adapters','api','ui'];
 // Reserve these names regardless of case for portable Windows/Linux checks.
 const forbidden=new Set(['sim','lab','fixtures','tests','legacy']);
-function walk(path){
+function walk(path,optional=false){
  // Inspect the directory itself, not just its children: existsSync follows links.
  const entry=lstatSync(path,{throwIfNoEntry:false});
- if(!entry)return [];
+ if(!entry){if(optional)return [];throw Error('production directory disappeared: '+path);}
  if(entry.isSymbolicLink())throw Error('symlink in production tree: '+path);
  if(!entry.isDirectory())throw Error('non-directory in production tree: '+path);
  return readdirSync(path,{withFileTypes:true}).flatMap(e=>{
@@ -44,7 +44,7 @@ const literalCall=String.raw`(?:import|require|require${gap}(?:(?:\.|\?\.)${gap}
 const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|${literalCall})(['"])((?:\\(?:\r\n|[\s\S])|(?!\1)[^\\\r\n\u2028\u2029])*)\1`,'g');
 const templatePattern=new RegExp(String.raw`\b${literalCall}\x60((?:\\(?:\r\n|[\s\S])|[^\\\x60$]|\$(?!\{))*)\x60`,'g');
 let count=0;const violations=[];
-for(const dir of production)for(const path of walk(resolve(root,dir))){
+for(const dir of production)for(const path of walk(resolve(root,dir),true)){
  count++;const bytes=readSource(path);
  let source;
  try{source=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}
