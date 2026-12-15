@@ -81,6 +81,7 @@ function checkNodeVersion(){
    }
    if(count>128||BigInt(count)!==opened.size)return {ok:false,actual,reason:'pin-invalid'};
    const after=fstatSync(fd,{bigint:true});
+   if(!after.isFile()||after.dev!==opened.dev||after.ino!==opened.ino)return {ok:false,actual,reason:'pin-invalid'};
    if(after.size!==opened.size||after.mtimeNs!==opened.mtimeNs||after.ctimeNs!==opened.ctimeNs)return {ok:false,actual,reason:'pin-invalid'};
    const final=statSync(path,{bigint:true});
    if(!final.isFile()||final.dev!==initial.dev||final.ino!==initial.ino)return {ok:false,actual,reason:'pin-invalid'};
