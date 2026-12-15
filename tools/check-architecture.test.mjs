@@ -679,3 +679,38 @@ process.on('exit',()=>{
   assert.match(result.stderr,/source descriptor closed/);
  }
 });
+
+test('failed source open is not retried or bypassed and clean run recovers',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ f.source('open-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+const target=resolve(process.env.TARGET);
+const {openSync,readFileSync}=fs;
+let attempts=0;
+fs.openSync=function(path,...args){
+ if(typeof path==='string'&&resolve(path)===target){
+  attempts++;
+  throw Object.assign(Error('injected source open '+process.env.FAILURE),{code:process.env.FAILURE});
+ }
+ return openSync.call(this,path,...args);
+};
+fs.readFileSync=function(path,...args){
+ if(typeof path==='string'&&resolve(path)===target)throw Error('unexpected path read fallback');
+ return readFileSync.call(this,path,...args);
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{assert.equal(attempts,1);console.error('single source open attempt');});`);
+ for(const code of ['EACCES','ENOENT','EIO']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'open-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,'core','store.mjs'),FAILURE:code},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);rejected(result,new RegExp('injected source open '+code));
+  assert.match(result.stderr,/single source open attempt/);
+  assert.doesNotMatch(result.stderr,/unexpected path read fallback/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
