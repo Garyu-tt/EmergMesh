@@ -409,3 +409,25 @@ test('preflight rejects pin metadata drift before descriptor acquisition',t=>{
  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
  assert.equal(report(run(),0).node.ok,true);
 });
+
+test('preflight refuses oversized pin before descriptor acquisition',t=>{
+ let pin,hook;
+ const version=process.versions.node;
+ const oversized=version+' '.repeat(129-Buffer.byteLength(version));
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','deny-open.cjs');
+  writeFileSync(pin,oversized);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{fileURLToPath}=require('node:url');",
+   "const pin="+JSON.stringify(pin)+",open=fs.openSync;",
+   "fs.openSync=function(path,...args){if(path instanceof URL&&fileURLToPath(path)===pin){process.stderr.write('unexpected pin open\\n');throw Error('unexpected pin open');}return open.call(this,path,...args);};",
+   "require('node:module').syncBuiltinESMExports();"
+  ].join('\n'));
+ });
+ const result=run([],process.env,['--require',hook]);
+ assert.deepEqual(report(result,1).node,{ok:false,actual:version,reason:'pin-invalid'});
+ assert.doesNotMatch(result.stderr,/unexpected pin open/);
+ assert.equal(readFileSync(pin,'utf8'),oversized);
+ writeFileSync(pin,version+' '.repeat(128-Buffer.byteLength(version)));
+ assert.equal(report(run(),0).node.ok,true);
+});
