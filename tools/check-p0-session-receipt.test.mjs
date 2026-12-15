@@ -432,3 +432,22 @@ test('direct receipt input shares the CLI UTF-8 byte limit before parsing',()=>{
   },`${width} bytes per glyph, ${size} bytes total`);
  }
 });
+
+test('all ASCII identifier characters obey position-specific token grammar',()=>{
+ const letters='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+ const fields=['environment','workspace','session','authorizationRef','operator','reviewer','ref','scopeApprovalRef'];
+ for(const key of fields)for(const position of [0,1])for(let code=0;code<128;code++){
+  const r=make(),ch=String.fromCharCode(code),value=position===0?ch+'x':'x'+ch;
+  if(key==='ref')r.rows.F.evidence[0].ref=value;
+  else if(key==='scopeApprovalRef')r.sip.scopeApprovalRef=value;
+  else {
+   r[key]=value;
+   if(['environment','workspace','session'].includes(key))
+    for(const row of Object.values(r.rows))for(const item of row.evidence)item[key]=value;
+  }
+  const allowed=(letters+(position===1?'._-':'')).includes(ch);
+  const result=check(r);
+  assert.equal(result.consistent,allowed,key+' '+position+' '+code);
+  assert.equal(result.allRowsReportedPass,allowed,key+' '+position+' '+code);
+ }
+});
