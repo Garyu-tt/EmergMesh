@@ -1,7 +1,7 @@
 import {types} from 'node:util';
-import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 // This is the supported v1 lab profile, not a discovery function for candidate code.
 const stages=[
@@ -125,7 +125,10 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
   process.exitCode=2;
  }else{
   try{
-   const pin=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
+   // The checked-in trust pin must also be a small, stable regular file.
+   let pin;
+   try {pin=readText(fileURLToPath(new URL('../.node-version',import.meta.url)),128).trim()}
+   catch(error){throw Error('invalid trusted Node pin: '+errorMessage(error),{cause:error})}
    if(!/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(pin))throw Error('invalid trusted Node pin');
    const result=checkReport(parseReport(readText(path,maxBytes)),'v'+pin);
    if(statusPath!==undefined){
