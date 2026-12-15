@@ -222,3 +222,36 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('nested synthetic acceptance runs keep failure evidence and clocks independent',()=>{
+ for(let boundary=0;boundary<7;boundary++){
+  const outer=[],inner=[],outerErrors=[],innerErrors=[];
+  let calls=0,innerCalls=0,outerClock=0,innerClock=100;
+  const status=runAcceptance({
+   runStage:()=>{
+    if(calls++===boundary){
+     assert.equal(runAcceptance({
+      runStage:()=>({status:++innerCalls===2?7:0}),
+      now:()=>{innerClock+=13;return innerClock},
+      log:()=>{},error:s=>innerErrors.push(s),report:r=>inner.push(r)
+     }),7);
+    }
+    return {status:0};
+   },
+   now:()=>{outerClock+=3;return outerClock},
+   log:()=>{},error:s=>outerErrors.push(s),report:r=>outer.push(r)
+  });
+  assert.equal(status,0);assert.equal(calls,7);assert.equal(innerCalls,2);
+  assert.equal(outer.length,1);assert.equal(inner.length,1);
+  assert.equal(outer[0].exitCode,0);assert.equal(inner[0].exitCode,7);
+  assert.deepEqual(outer[0].stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.deepEqual(outer[0].stages.map(s=>s.durationMs),Array(7).fill(3));
+  assert.deepEqual(inner[0].stages.map(s=>s.status),['pass','fail',...Array(5).fill('not_run')]);
+  assert.deepEqual(inner[0].stages.map(s=>s.durationMs),[13,13,...Array(5).fill(undefined)]);
+  assert.equal(inner[0].stages[1].failureKind,'exit');
+  assert.ok(outer[0].stages.every(s=>!Object.hasOwn(s,'failureKind')));
+  assert.equal(outerErrors.length,0);assert.equal(innerErrors.length,1);
+  assert.notEqual(outer[0].stages,inner[0].stages);
+  assert.ok(outer[0].stages.every((s,i)=>s!==inner[0].stages[i]));
+ }
+});
