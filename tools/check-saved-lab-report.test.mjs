@@ -1210,3 +1210,28 @@ test('CLI keeps token-like content inside escaped diagnostic strings opaque',t=>
   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+
+test('CLI binds escaped root stages keys to canonical timing validation',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-escaped-stages-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const r=record();r.stages[0].durationMs=123456789;
+ const base=JSON.stringify(r);
+ for(const key of ['"st\\u0061ges"','"\\u0073tages"'])for(const gap of ['', ' \t\r\n']){
+  const valid='{"diagnostics":{"stages":[{"durationMs":1e0}]},'+base.slice(1).replace('"stages":',key+gap+':'+gap);
+  assert.notEqual(valid,base);
+  const bad=valid.replace('"durationMs":123456789','"durationMs":1e0');
+  assert.notEqual(bad,valid);
+  const duplicate=bad.slice(0,-1)+',"stages":[]}';
+  for(const [source,diagnostic] of [[valid,null],[bad,'invalid stage timing literal'],[duplicate,'duplicate report key']]){
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.status,diagnostic?1:0,result.stderr);
+   if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+   else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
