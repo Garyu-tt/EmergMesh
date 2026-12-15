@@ -1370,13 +1370,19 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
  });
  const control=report(run(),0);
  const valid=Buffer.from('\u00a0'+actual+'\u3000');
- const cases=[[valid,null],[valid.subarray(0,-1),'pin-unreadable'],[Buffer.from(actual+'\u00e9'),'pin-invalid']];
+ const cases=[
+  [valid,null],[valid.subarray(0,-1),'pin-unreadable'],[Buffer.from(actual+'\u00e9'),'pin-invalid'],
+  [Buffer.concat([Buffer.alloc(128-valid.length,0x20),valid]),null],
+  [Buffer.concat([Buffer.alloc(129-valid.length,0x20),valid.subarray(0,-1)]),'pin-unreadable'],
+  [Buffer.concat([Buffer.alloc(129-valid.length,0x20),valid]),'pin-invalid'],
+  [Buffer.from(actual+'\0'),'pin-invalid'],
+ ];
  for(const [bytes,reason] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
   assert.deepEqual(report(run([],process.env,['--require',hook]),reason?1:0),{
    ...control,node:reason?{ok:false,actual,reason}:control.node,
   });
-  assert.equal(readFileSync(events,'utf8'),'open\n'+'read:1\n'.repeat(bytes.length)+'read:0\nclosed\n');
+  assert.equal(readFileSync(events,'utf8'),bytes.length>128?'':'open\n'+'read:1\n'.repeat(bytes.length)+'read:0\nclosed\n');
   assert.deepEqual(readFileSync(pin),bytes);
   writeFileSync(pin,actual);assert.deepEqual(report(run(),0),control);
  }
