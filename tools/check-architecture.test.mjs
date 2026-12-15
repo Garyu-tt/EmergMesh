@@ -597,3 +597,34 @@ test('CommonJS package aliases check external package export targets without loa
   f.source('node_modules/probe/package.json',JSON.stringify({exports:{require:'./tests/model.cjs',default:'./safe.cjs'}}));
  }
 });
+
+test('refuses a source replaced after enumeration without blocking', {skip:process.platform==='win32'}, t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');f.source('safe.mjs');
+ f.source('swap-hook.mjs',`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {spawnSync} from 'node:child_process';
+const target=fs.realpathSync(process.env.TARGET);
+let changed=false;
+function swap(path){
+ if(path!==target||changed)return;
+ changed=true;
+ fs.unlinkSync(target);
+ if(process.env.SWAP==='fifo'){
+  if(spawnSync('mkfifo',[target]).status!==0)throw Error('mkfifo failed');
+ }else fs.symlinkSync(process.env.SAFE,target);
+}
+for(const name of ['openSync','readFileSync']){
+ const original=fs[name];
+ fs[name]=function(path,...args){swap(path);return original.call(this,path,...args)};
+}
+syncBuiltinESMExports();`);
+ const target=join(f.root,'core','store.mjs');
+ for(const [kind,reason] of [['symlink',/ELOOP/],['fifo',/nonregular production source/]]){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'swap-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:target,SAFE:join(f.root,'safe.mjs'),SWAP:kind},encoding:'utf8',timeout:5000
+  });
+  assert.ifError(result.error);rejected(result,reason);
+  rmSync(target);f.source('core/store.mjs');
+  assert.equal(f.run().status,0);
+ }
+});
