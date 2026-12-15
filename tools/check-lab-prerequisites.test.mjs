@@ -577,3 +577,30 @@ test('preflight refuses malformed UTF-8 sequences without modifying the pin',t=>
   assert.deepEqual(report(run(),0).node,{ok:true,actual,required:actual},name);
  }
 });
+
+test('preflight closes the pin when the final pathname stat fails',t=>{
+ let pin,hook;
+ const actual=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','final-pin-stat.cjs');
+  writeFileSync(pin,actual);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+   "const pin="+JSON.stringify(pin)+";const {statSync,openSync,fstatSync,closeSync}=fs;",
+   "let fd,stats=0,opens=0,closes=0,snapshots=0,injected=false;const target=p=>p instanceof URL&&fileURLToPath(p)===pin;",
+   "fs.statSync=function(p,...a){if(target(p)&&++stats===2){injected=true;throw Error('injected final pathname stat');}return statSync.call(this,p,...a);};",
+   "fs.openSync=function(p,...a){const n=openSync.call(this,p,...a);if(target(p)){fd=n;opens++;}return n;};",
+   "fs.fstatSync=function(n,...a){if(n===fd)snapshots++;return fstatSync.call(this,n,...a);};",
+   "fs.closeSync=function(n,...a){const result=closeSync.call(this,n,...a);if(n===fd){closes++;assert.throws(()=>fstatSync(n),{code:'EBADF'});fd=undefined;}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+   "process.on('exit',()=>{assert.equal(injected,true);assert.deepEqual([stats,opens,snapshots,closes],[2,1,2,1]);process.stderr.write('final pin stat fault verified\\n');});"
+  ].join('\n'));
+ });
+ const result=run([],process.env,['--require',hook]);
+ const checks=report(result,1);
+ assert.deepEqual(checks.node,{ok:false,actual,reason:'pin-unreadable'});
+ for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+ assert.match(result.stderr,/final pin stat fault verified/);
+ assert.equal(readFileSync(pin,'utf8'),actual);
+ assert.deepEqual(report(run(),0).node,{ok:true,actual,required:actual});
+});
