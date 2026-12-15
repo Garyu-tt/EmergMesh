@@ -1464,3 +1464,39 @@ test('Git preflight strips case variants from every isolated Git launch',{skip:p
  assert.deepEqual(readdirSync(scratch),[]);
  assert.deepEqual(report(run([],env),0),control);
 });
+
+test('Git environment isolation preserves unrelated variables and the caller environment',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-env-selective-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),preload=join(root,'inject.cjs'),log=join(root,'calls');
+ mkdirSync(scratch);
+ const retained={HOME_BACKUP:'keep home',XDG_CONFIG_HOME_BACKUP:'keep xdg',GITISH:'keep git',EMERG_TEST_EMPTY:''};
+ const removed={Git_Config_Global:'bad config',HOME:'caller home',XDG_CONFIG_HOME:'caller xdg'};
+ const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch,...retained,...removed};
+ writeFileSync(preload,`
+  const fs=require('node:fs'),cp=require('node:child_process'),assert=require('node:assert/strict');
+  const spawn=cp.spawnSync,retained=${JSON.stringify(retained)},removed=${JSON.stringify(removed)};
+  const caller=()=>{for(const [key,value] of Object.entries({...retained,...removed}))assert.equal(process.env[key],value)};
+  cp.spawnSync=function(command,args,options){
+   caller();
+   if(command==='git'){
+    for(const [key,value] of Object.entries(retained))assert.equal(options.env[key],value);
+    assert.equal(Object.hasOwn(options.env,'Git_Config_Global'),false);
+    assert.notEqual(options.env.HOME,removed.HOME);
+    assert.notEqual(options.env.XDG_CONFIG_HOME,removed.XDG_CONFIG_HOME);
+   }
+   const result=spawn.call(this,command,args,options);
+   caller();
+   fs.appendFileSync(${JSON.stringify(log)},JSON.stringify([command,...args])+'\\n');
+   return result;
+  };
+  require('node:module').syncBuiltinESMExports();
+ `);
+ const control=report(run([],env),0);
+ assert.deepEqual(report(run([],env,['--require',preload]),0),control);
+ assert.deepEqual(readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line)),[
+  ['git','--version'],['git','init','--bare','--object-format=sha256','--template=','.'],
+  ['git','rev-parse','--show-object-format'],['tar','--version'],
+ ]);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
