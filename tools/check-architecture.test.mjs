@@ -562,3 +562,19 @@ test('mixed quoted and template dependencies report every forbidden literal exac
  f.source('core/store.mjs',calls.slice(-2).map(([fn,quote,spec])=>fn+'('+quote+spec+quote+');').join('\n'));
  const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);
 });
+
+test('CommonJS resolver spellings enforce package alias targets without execution',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.cjs',"throw Error('target must not execute');");
+ f.source('sim/model.cjs',"throw Error('target must not execute');");
+ f.source('package.json',JSON.stringify({imports:{'#bad':'./sim/model.cjs','#safe':'./core/helper.cjs'}}));
+ const tick=String.fromCharCode(96);
+ const prefixes=['require.resolve','require?.resolve?.',"require['resolve']",'require["resolve"]','require['+tick+'resolve'+tick+']','require /*gap*/ . /*gap*/ resolve'];
+ for(const prefix of prefixes)for(const quote of ["'",'"',tick]){
+  f.source('core/store.cjs',prefix+'(/*gap*/('+quote+'#bad'+quote+'));');
+  const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+  assert.ok(bad.stderr.includes(join('core','store.cjs')+' -> #bad'),bad.stderr);
+  f.source('core/store.cjs',prefix+'(/*gap*/('+quote+'#safe'+quote+'));');
+  const good=f.run();assert.equal(good.status,0,good.stderr);
+ }
+});
