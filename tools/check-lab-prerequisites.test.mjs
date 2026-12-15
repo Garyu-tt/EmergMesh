@@ -1451,16 +1451,28 @@ test('Git preflight strips case variants from every isolated Git launch',{skip:p
     assert.equal(env.GIT_DIR,dir);assert.equal(env.HOME,dir);assert.equal(env.XDG_CONFIG_HOME,dir);
     assert.equal(env.GIT_CONFIG_GLOBAL,path.join(dir,'no-global-config'));assert.equal(env.GIT_CONFIG_NOSYSTEM,'1');
     fs.appendFileSync(log,JSON.stringify(args)+'\\n');
+    if(args[0]===process.env.EMERGMESH_TEST_FAIL_STAGE)return {status:7,stdout:'',signal:null};
    }
    return spawn.call(this,command,args,options);
   };
   require('node:module').syncBuiltinESMExports();
  `);
  const control=report(run([],env),0);
- assert.deepEqual(report(run([],{...env,...variants},['--require',preload]),0),control);
- assert.deepEqual(readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line)),[
-  ['--version'],['init','--bare','--object-format=sha256','--template=','.'],['rev-parse','--show-object-format'],
- ]);
- assert.deepEqual(readdirSync(scratch),[]);
+ const calls=[['--version'],['init','--bare','--object-format=sha256','--template=','.'],['rev-parse','--show-object-format']];
+ const invoke=stage=>{
+  writeFileSync(log,'');
+  return run([],{...env,...variants,EMERGMESH_TEST_FAIL_STAGE:stage},['--require',preload]);
+ };
+ const trace=()=>readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+ for(const [index,reason] of ['exit-7','sha256-init-exit-7','sha256-format-exit-7'].entries()){
+  const failed=report(invoke(calls[index][0]),1);
+  assert.deepEqual(failed.git,{...(index?control.git:{}),ok:false,reason});
+  for(const key of ['node','sqlite','tar'])assert.deepEqual(failed[key],control[key]);
+  assert.deepEqual(trace(),calls.slice(0,index+1));
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.deepEqual(report(invoke(''),0),control);
+  assert.deepEqual(trace(),calls);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
  assert.deepEqual(report(run([],env),0),control);
 });
