@@ -517,3 +517,32 @@ test('CLI refuses primitive read and cleanup throws without losing diagnostics',
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+
+test('CLI reads a thrown diagnostic accessor once and preserves distinct cleanup failure',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-diagnostic-accessor-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const mode of ['read','close','both']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched;",
+   "const target="+JSON.stringify(target)+",mode="+JSON.stringify(mode)+";",
+   "const fault=(name)=>{let reads=0;return {get message(){return ++reads===1?name:Symbol('second read')}}};",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&mode!=='close')throw fault('read fault');return read(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');if(mode!=='read')throw fault('close fault');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  const expected=mode==='close'?'close fault':mode==='read'?'read fault':'read fault; evidence descriptor cleanup failed: close fault';
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'descriptor closed\nSaved lab report not accepted: '+expected+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
