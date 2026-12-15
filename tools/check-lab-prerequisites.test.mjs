@@ -1096,3 +1096,41 @@ test('preflight preserves primary Git diagnostics when cleanup also fails',{skip
  assert.deepEqual(readdirSync(scratch),[]);
  assert.deepEqual(report(invoke('',false),0),control);
 });
+
+test('Git preflight preserves diagnostics after nullish cleanup failures',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-nullish-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const preload=join(root,'inject.cjs');
+ writeFileSync(preload,`const cp=require('node:child_process'),fs=require('node:fs'),path=require('node:path');
+ const spawn=cp.spawnSync,remove=fs.rmSync;
+ cp.spawnSync=function(command,args,...rest){
+  if(command==='git'&&args[0]===process.env.FAIL_STAGE)return {status:7,stdout:'',signal:null};
+  return spawn.call(this,command,args,...rest);
+ };
+ fs.rmSync=function(p,...args){
+  const value=remove.call(this,p,...args);
+  if(typeof p==='string'&&path.basename(p).startsWith('emergmesh-git-probe-')){
+   console.error('git-cleanup');
+   if(process.env.CLEANUP==='null')throw null;
+   if(process.env.CLEANUP==='undefined')throw undefined;
+  }
+  return value;
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node);
+ const invoke=(stage,cleanup,status)=>{
+  const result=run([],{...process.env,TMPDIR:scratch,FAIL_STAGE:stage,CLEANUP:cleanup},['--require',preload]);
+  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='git-cleanup').length,1);
+  assert.deepEqual(readdirSync(scratch),[]);
+  return report(result,status);
+ };
+ const control=invoke('','',0);
+ for(const cleanup of ['null','undefined']){
+  for(const [stage,reason] of [['--version','exit-7'],['init','sha256-init-exit-7'],['rev-parse','sha256-format-exit-7'],['','sha256-probe-failed']]){
+   const git={...(stage==='--version'?{}:control.git),ok:false,reason:reason+(stage?';sha256-cleanup-failed':'')};
+   assert.deepEqual(invoke(stage,cleanup,1),{...control,git});
+   assert.deepEqual(invoke('','',0),control);
+  }
+ }
+});
