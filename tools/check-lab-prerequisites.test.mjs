@@ -577,3 +577,25 @@ test('preflight refuses malformed UTF-8 sequences without modifying the pin',t=>
   assert.deepEqual(report(run(),0).node,{ok:true,actual,required:actual},name);
  }
 });
+
+test('preflight counts multibyte pin padding in bytes rather than characters',t=>{
+ const actual=process.versions.node;
+ const available=128-Buffer.byteLength(actual);
+ const exact=actual+'\u3000'.repeat(Math.floor(available/3))+' '.repeat(available%3);
+ assert.equal(Buffer.byteLength(exact),128);
+ let pin;
+ const run=fixture(t,path=>{pin=path;});
+ const cases=[
+  [Buffer.from(exact),0,{ok:true,actual,required:actual}],
+  [Buffer.from(exact+' '),1,{ok:false,actual,reason:'pin-invalid'}],
+  [Buffer.concat([Buffer.from(exact).subarray(0,127),Buffer.from([0xe2])]),1,{ok:false,actual,reason:'pin-unreadable'}],
+  [Buffer.from(exact),0,{ok:true,actual,required:actual}],
+ ];
+ for(const [bytes,status,expected] of cases){
+  writeFileSync(pin,bytes);
+  const checks=report(run(),status);
+  assert.deepEqual(checks.node,expected);
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true);
+  assert.deepEqual(readFileSync(pin),bytes);
+ }
+});
