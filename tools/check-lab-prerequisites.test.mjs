@@ -431,3 +431,35 @@ test('preflight refuses oversized pin before descriptor acquisition',t=>{
  writeFileSync(pin,version+' '.repeat(128-Buffer.byteLength(version)));
  assert.equal(report(run(),0).node.ok,true);
 });
+
+test('preflight pin stat and close I/O faults preserve independent checks and release descriptors',t=>{
+ for(const mode of ['initial-path','initial-fd','final-fd','final-path','close']){
+  let pin,hook,events;
+  const version=process.versions.node;
+  const run=fixture(t,path=>{
+   pin=path;hook=join(path,'..','pin-io-fault.cjs');events=join(path,'..','events');
+   writeFileSync(pin,version);
+   writeFileSync(hook,[
+    "const fs=require('node:fs'),{fileURLToPath}=require('node:url');",
+    "const pin="+JSON.stringify(pin)+",events="+JSON.stringify(events)+",mode="+JSON.stringify(mode)+";",
+    "const stat=fs.statSync,fstat=fs.fstatSync,open=fs.openSync,close=fs.closeSync;",
+    "const note=s=>fs.appendFileSync(events,s+'\\n');",
+    "const isPin=p=>p instanceof URL&&fileURLToPath(p)===pin;",
+    "let target,paths=0,descriptors=0;",
+    "function fail(){note('fault:'+mode);throw Error('injected pin '+mode);}",
+    "fs.statSync=function(p,...args){if(isPin(p)){++paths;if((paths===1&&mode==='initial-path')||(paths===2&&mode==='final-path'))fail();}return stat.call(this,p,...args);};",
+    "fs.openSync=function(p,...args){const fd=open.call(this,p,...args);if(isPin(p)){target=fd;note('open');}return fd;};",
+    "fs.fstatSync=function(fd,...args){if(fd===target){++descriptors;if((descriptors===1&&mode==='initial-fd')||(descriptors===2&&mode==='final-fd'))fail();}return fstat.call(this,fd,...args);};",
+    "fs.closeSync=function(fd){if(fd!==target)return close.call(this,fd);close.call(this,fd);target=undefined;try{fstat.call(this,fd);note('still-open');}catch(error){note('closed:'+error.code);}if(mode==='close')fail();};",
+    "require('node:module').syncBuiltinESMExports();"
+   ].join('\n'));
+  });
+  const checks=report(run([],process.env,['--require',hook]),1);
+  assert.deepEqual(checks.node,{ok:false,actual:version,reason:'pin-unreadable'},mode);
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,mode+': '+key);
+  const expected=mode==='initial-path'?['fault:'+mode]:mode==='close'?['open','closed:EBADF','fault:'+mode]:['open','fault:'+mode,'closed:EBADF'];
+  assert.deepEqual(readFileSync(events,'utf8').trim().split('\n'),expected,mode);
+  assert.equal(readFileSync(pin,'utf8'),version);
+  assert.equal(report(run(),0).node.ok,true,mode+' retry');
+ }
+});
