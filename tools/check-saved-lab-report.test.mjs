@@ -1180,3 +1180,33 @@ test('direct report validation ignores hostile and revoked prototype chains',()=
   }
  }
 });
+
+
+test('CLI keeps token-like content inside escaped diagnostic strings opaque',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-string-tokens-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record());
+ const strings=[
+  '{"schemaVersion":1e0,"exitCode":-0}',
+  '["durationMs", {"timeoutMs":1e0,"timeoutMs":2}]',
+  'a\\\\"b \\" } ] : { [',
+  'quote: " and backslash: \\ and newline:\n\t\u0000',
+ ];
+ const cases=[];
+ for(const value of strings){
+  const withString=base.slice(0,-1)+',"lexicalWitness":'+JSON.stringify(value)+'}';
+  cases.push([withString,null]);
+  cases.push([withString.replace('"exitCode":0','"exitCode":0e0'),'invalid report header literal']);
+  cases.push([withString.slice(0,-1)+',"lexical\\u0057itness":null}','duplicate report key']);
+ }
+ for(const [source,diagnostic] of cases){
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.status,diagnostic?1:0,result.stderr);
+  if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+  else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
