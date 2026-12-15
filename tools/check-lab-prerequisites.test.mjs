@@ -454,8 +454,65 @@ test('preflight confirms a missing Windows pathname volume serial using two hand
  for(const mode of ['clean','dev','ino','size','mtimeNs','ctimeNs','type','reopen-error','stat-error','late-dev','late-ino','late-size','late-mtimeNs','late-ctimeNs','late-type','late-error','path-dev']){
   const result=run([],{...process.env,PIN_VOLUME_TEST:mode},['--require',hook]);
   const checks=report(result,mode==='clean'?0:1);
-  assert.equal(checks.node.ok,mode==='clean',mode);
+  const actual=process.versions.node;
+  const reason=['reopen-error','stat-error','late-error'].includes(mode)?'pin-unreadable':'pin-invalid';
+  assert.deepEqual(checks.node,mode==='clean'?{ok:true,required:actual,actual}:{ok:false,actual,reason},mode);
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,`${mode}: ${key}`);
   assert.match(result.stderr,/pin handles closed/);
   assert.equal(readFileSync(pin,'utf8'),process.versions.node);
  }
+});
+
+test('preflight pin I/O failures respect descriptor ownership',t=>{
+ for(const mode of ['stat','open','read']){
+  let pin,hook,events;
+  const run=fixture(t,path=>{
+   pin=path;hook=join(path,'..','pin-fault.cjs');events=join(path,'..','events');
+   writeFileSync(pin,process.versions.node);
+   writeFileSync(hook,[
+    "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+    "const pin="+JSON.stringify(pin)+",events="+JSON.stringify(events)+",mode="+JSON.stringify(mode)+";",
+    "const {statSync,openSync,readSync,closeSync,fstatSync}=fs;let fd;",
+    "const target=p=>p instanceof URL&&fileURLToPath(p)===pin;",
+    "const note=s=>fs.appendFileSync(events,s+'\\n');",
+    "fs.statSync=function(p,...a){if(target(p)){note('stat');if(mode==='stat')throw Error('injected stat');}return statSync.call(this,p,...a);};",
+    "fs.openSync=function(p,...a){if(!target(p))return openSync.call(this,p,...a);note('open');if(mode==='open')throw Error('injected open');fd=openSync.call(this,p,...a);return fd;};",
+    "fs.readSync=function(n,...a){if(fd!==undefined&&n===fd){note('read');throw Error('injected read');}return readSync.call(this,n,...a);};",
+    "fs.closeSync=function(n,...a){if(fd!==undefined&&n===fd){note('close');const result=closeSync.call(this,n,...a);assert.throws(()=>fstatSync(n),{code:'EBADF'});fd=undefined;return result;}return closeSync.call(this,n,...a);};",
+    "require('node:module').syncBuiltinESMExports();"
+   ].join('\n'));
+  });
+  const checks=report(run([],process.env,['--require',hook]),1);
+  assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason:'pin-unreadable'});
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+  assert.equal(readFileSync(events,'utf8'),{stat:'stat\n',open:'stat\nopen\n',read:'stat\nopen\nread\nclose\n'}[mode]);
+  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+  assert.equal(report(run(),0).node.ok,true);
+ }
+});
+
+for(const field of ['type','dev','ino'])test(`preflight refuses post-read pin descriptor ${field} drift`,t=>{
+ let pin,hook;
+ const version=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','post-read-identity.cjs');
+  writeFileSync(pin,version);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+   "const pin="+JSON.stringify(pin)+",field="+JSON.stringify(field)+";",
+   "const {openSync,fstatSync,closeSync}=fs;const fds=[];let snapshots=0,closed=0;",
+   "fs.openSync=function(p,...args){const fd=openSync.call(this,p,...args);if(p instanceof URL&&fileURLToPath(p)===pin)fds.push(fd);return fd;};",
+   "fs.fstatSync=function(fd,...args){const v=fstatSync.call(this,fd,...args);if(fd===fds[0]&&++snapshots===2){if(field==='type')v.isFile=()=>false;else v[field]+=1n;}return v;};",
+   "fs.closeSync=function(fd,...args){if(fd===fds[0])closed++;return closeSync.call(this,fd,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+   "process.on('exit',()=>{assert.equal(fds.length,1);assert.equal(snapshots,2);assert.equal(closed,1);assert.throws(()=>fstatSync(fds[0]),{code:'EBADF'});process.stderr.write('pin descriptor closed\\n');});"
+  ].join('\n'));
+ });
+ const result=run([],process.env,['--require',hook]);
+ const checks=report(result,1);
+ assert.deepEqual(checks.node,{ok:false,actual:version,reason:'pin-invalid'});
+ for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+ assert.match(result.stderr,/pin descriptor closed/);
+ assert.equal(readFileSync(pin,'utf8'),version);
+ assert.equal(report(run(),0).node.ok,true);
 });
