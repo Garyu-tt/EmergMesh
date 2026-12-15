@@ -380,3 +380,32 @@ test('preflight rejects metadata changes between final descriptor and pathname s
  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
  assert.equal(report(run(),0).node.ok,true);
 });
+
+test('preflight rejects pin metadata drift before descriptor acquisition',t=>{
+ let pin,hook,events;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','early-touch.cjs');events=join(path,'..','events');
+  writeFileSync(pin,process.versions.node);
+  writeFileSync(hook,[
+   "const fs=require('node:fs');",
+   "const {fileURLToPath}=require('node:url');",
+   "const {syncBuiltinESMExports}=require('node:module');",
+   "const pin="+JSON.stringify(pin)+",events="+JSON.stringify(events)+";",
+   "const open=fs.openSync,read=fs.readSync,close=fs.closeSync;",
+   "let target;",
+   "fs.openSync=function(path,...args){if(path instanceof URL&&fileURLToPath(path)===pin){fs.utimesSync(pin,1,1);target=open.call(this,path,...args);fs.appendFileSync(events,'open\\n');return target;}return open.call(this,path,...args);};",
+   "fs.readSync=function(fd,...args){if(fd===target)fs.appendFileSync(events,'read\\n');return read.call(this,fd,...args);};",
+   "fs.closeSync=function(fd){if(fd===target){close.call(this,fd);target=undefined;fs.appendFileSync(events,'close\\n');return;}return close.call(this,fd);};",
+   "syncBuiltinESMExports();"
+  ].join('\n'));
+ });
+ const before=statSync(pin,{bigint:true});
+ assert.deepEqual(report(run([],process.env,['--require',hook]),1).node,
+  {ok:false,actual:process.versions.node,reason:'pin-invalid'});
+ assert.equal(readFileSync(events,'utf8'),'open\nclose\n');
+ const after=statSync(pin,{bigint:true});
+ assert.equal(after.size,before.size);
+ assert.notEqual(after.mtimeNs,before.mtimeNs);
+ assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+ assert.equal(report(run(),0).node.ok,true);
+});
