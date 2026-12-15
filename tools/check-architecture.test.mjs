@@ -714,3 +714,36 @@ process.on('exit',()=>{assert.equal(attempts,1);console.error('single source ope
   assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('canonical lookup permits only absent targets and fails closed on other errors',t=>{
+ const f=fixture(t);f.dir('core');f.dir('shared');
+ f.source('core/store.mjs',"import '../shared/helper.mjs';");
+ f.source('shared/helper.mjs');
+ f.source('canonical-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+const native=fs.realpathSync.native;
+const target=resolve(process.env.TARGET);
+let attempts=0;
+fs.realpathSync.native=function(path,...args){
+ if(typeof path==='string'&&resolve(path)===target){
+  attempts++;
+  throw Object.assign(Error('injected canonical lookup '+process.env.FAILURE),{code:process.env.FAILURE});
+ }
+ return native.call(this,path,...args);
+};
+process.on('exit',()=>{assert.ok(attempts>0);console.error('canonical lookup exercised');});`);
+ for(const code of ['ENOENT','ENOTDIR','EACCES','EIO']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'canonical-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,'shared','helper.mjs'),FAILURE:code},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);assert.match(result.stderr,/canonical lookup exercised/);
+  if(code==='ENOENT'||code==='ENOTDIR'){
+   assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/1 production source files checked/);
+  }else{
+   rejected(result,new RegExp('injected canonical lookup '+code));
+   assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  }
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+ }
+});
