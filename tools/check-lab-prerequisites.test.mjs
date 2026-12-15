@@ -50,6 +50,16 @@ test('preflight reports missing and malformed pins as structured failures',t=>{
   assert.equal(checks.sqlite.ok,true);
  }
 });
+test('preflight rejects noncanonical zero-padded version components',t=>{
+ const actual=process.versions.node;
+ for(const pin of ['01.2.3','1.02.3','1.2.03','00.0.0','0.00.0','0.0.00']){
+  const checks=report(fixture(t,pin)(),1);
+  assert.deepEqual(checks.node,{ok:false,actual,reason:'pin-invalid'});
+  assert.equal(checks.sqlite.ok,true);
+ }
+ assert.deepEqual(report(fixture(t,'0.0.0')(),1).node,{ok:false,required:'0.0.0',actual});
+ assert.deepEqual(report(fixture(t,actual+'\r\n')(),0).node,{ok:true,required:actual,actual});
+});
 test('preflight refuses arguments before reading a missing pin',t=>{
  const result=fixture(t,undefined)(['--help']);
  assert.equal(result.status,2);
