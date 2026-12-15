@@ -1231,6 +1231,11 @@ if(process.argv[2]==='race-child'){
    const restored=use(t,path);
    assert.deepEqual(restored.pending(),[]);
    assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
+   assert.deepEqual(restored.finishDelivery(event,'worker',digests[1-winner]),identical?{ok:true,replayed:true}:{ok:false,reason:'receipt_conflict'});
+   assert.deepEqual(restored.finishDelivery(event,'another-worker',digests[winner]),{ok:false,reason:'rejected'});
+   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+   assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
+   assert.deepEqual(restored.pending(),[]);
    const rows=inspect(t,path).prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all();
    assert.deepEqual(rows.map(r=>[r.consumer,r.receipt_digest]),[['worker',digests[winner]]]);
   });
