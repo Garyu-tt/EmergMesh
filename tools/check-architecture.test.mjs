@@ -652,7 +652,13 @@ fs.readFileSync=function(n,...args){
  return readFileSync.call(this,n,...args);
 };
 fs.closeSync=function(n,...args){
- if(fd!==undefined&&n===fd)closed++;
+ if(fd!==undefined&&n===fd){
+  closed++;
+  if(process.env.FAILURE==='close'){
+   closeSync.call(this,n,...args);
+   throw Error('injected close failure');
+  }
+ }
  return closeSync.call(this,n,...args);
 };
 syncBuiltinESMExports();
@@ -662,13 +668,49 @@ process.on('exit',()=>{
  assert.throws(()=>fstatSync(fd),{code:'EBADF'});
  console.error('source descriptor closed');
 });`);
- for(const [kind,reason] of [['stat',/injected stat failure/],['type',/nonregular production source/],['read',/injected read failure/],['ok',null]]){
+ for(const [kind,reason] of [['stat',/injected stat failure/],['type',/nonregular production source/],['read',/injected read failure/],['close',/injected close failure/],['utf8',/invalid UTF-8 production source/],['ok',null]]){
+  f.source('core/store.mjs',kind==='utf8'?Buffer.from([0xff]):'export const ok=true;');
   const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'close-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
    env:{...process.env,TARGET:join(f.root,'core','store.mjs'),FAILURE:kind},encoding:'utf8',timeout:10000
   });
   assert.ifError(result.error);
-  if(reason)rejected(result,reason);
+  if(reason){rejected(result,reason);assert.doesNotMatch(result.stdout,/Architecture tripwire:/);}
   else assert.equal(result.status,0,result.stderr);
   assert.match(result.stderr,/source descriptor closed/);
+ }
+});
+
+test('failed source open is not retried or bypassed and clean run recovers',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ f.source('open-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+const target=resolve(process.env.TARGET);
+const {openSync,readFileSync}=fs;
+let attempts=0;
+fs.openSync=function(path,...args){
+ if(typeof path==='string'&&resolve(path)===target){
+  attempts++;
+  throw Object.assign(Error('injected source open '+process.env.FAILURE),{code:process.env.FAILURE});
+ }
+ return openSync.call(this,path,...args);
+};
+fs.readFileSync=function(path,...args){
+ if(typeof path==='string'&&resolve(path)===target)throw Error('unexpected path read fallback');
+ return readFileSync.call(this,path,...args);
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{assert.equal(attempts,1);console.error('single source open attempt');});`);
+ for(const code of ['EACCES','ENOENT','EIO']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'open-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,'core','store.mjs'),FAILURE:code},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);rejected(result,new RegExp('injected source open '+code));
+  assert.match(result.stderr,/single source open attempt/);
+  assert.doesNotMatch(result.stderr,/unexpected path read fallback/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/1 production source files checked/);
  }
 });
