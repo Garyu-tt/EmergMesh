@@ -1315,3 +1315,35 @@ test('preflight bounds actual pin reads despite stale size snapshots',{skip:proc
   assert.deepEqual(report(run(),0),control);
  }
 });
+
+test('preflight rejects a read error after a valid version prefix', {skip:process.platform!=='linux'},t=>{
+ let pin,hook,events;
+ const actual=process.versions.node, bytes=Buffer.from(actual+'\n');
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','late-read-error.cjs');events=join(path,'..','events');
+  writeFileSync(pin,bytes);
+  writeFileSync(hook,`
+   const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');
+   const pin=${JSON.stringify(pin)},events=${JSON.stringify(events)},limit=Number(process.env.PIN_PREFIX_LIMIT);
+   const {statSync,openSync,fstatSync,readSync,closeSync}=fs;
+   let fd,reads=0;
+   const target=p=>p instanceof URL&&fileURLToPath(p)===pin;
+   const note=s=>fs.appendFileSync(events,s+'\\n');
+   fs.statSync=function(p,...a){if(target(p))note('stat');return statSync.call(this,p,...a);};
+   fs.openSync=function(p,...a){const n=openSync.call(this,p,...a);if(target(p)){fd=n;note('open');}return n;};
+   fs.fstatSync=function(n,...a){if(n===fd)note('fstat');return fstatSync.call(this,n,...a);};
+   fs.readSync=function(n,buffer,offset,length,position){if(n!==fd)return readSync.call(this,n,buffer,offset,length,position);if(++reads===1){const count=readSync.call(this,n,buffer,offset,Math.min(limit,length),position);note('read:'+count);return count;}note('error');throw Object.assign(Error('injected late read'),{code:'EIO'});};
+   fs.closeSync=function(n,...a){const result=closeSync.call(this,n,...a);if(n===fd){assert.throws(()=>fstatSync(n),{code:'EBADF'});note('closed');fd=undefined;}return result;};
+   require('node:module').syncBuiltinESMExports();
+  `);
+ });
+ const control=report(run(),0);
+ for(const limit of [1,Buffer.byteLength(actual),bytes.length]){
+  writeFileSync(events,'');
+  assert.deepEqual(report(run([],{...process.env,PIN_PREFIX_LIMIT:String(limit)},['--require',hook]),1),
+   {...control,node:{ok:false,actual,reason:'pin-unreadable'}});
+  assert.equal(readFileSync(events,'utf8'),`stat\nopen\nfstat\nread:${limit}\nerror\nclosed\n`);
+  assert.deepEqual(readFileSync(pin),bytes);
+  assert.deepEqual(report(run(),0),control);
+ }
+});
