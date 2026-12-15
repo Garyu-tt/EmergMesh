@@ -1235,3 +1235,32 @@ test('CLI binds escaped root stages keys to canonical timing validation',t=>{
   }
  }
 });
+
+
+test('CLI prioritizes decoded duplicate keys over header and stage timing literals',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-header-timing-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ for(const key of ['schemaVersion','exitCode'])for(const reverse of [false,true])for(const duplicate of [false,true]){
+  const r=record();r.stages[0].durationMs=123456789;
+  const rest=Object.fromEntries(Object.entries(r).filter(([name])=>name!==key&&name!=='stages'));
+  const header=JSON.stringify(key)+':'+(key==='schemaVersion'?'1e0':'0e0');
+  const stage='"stages":'+JSON.stringify(r.stages).replace('"durationMs":123456789','"durationMs":1e0');
+  assert.ok(stage.includes('"durationMs":1e0'));
+  const fields=reverse?[stage,header]:[header,stage];
+  if(duplicate)fields.push('"diagnostics":{"x":1,"\\u0078":2}');
+  const source=JSON.stringify(rest).slice(0,-1)+','+fields.join(',')+'}';
+  writeFileSync(file,source);
+  const refused=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  assert.ok(refused.stderr.includes(duplicate?'duplicate report key':'invalid report header literal'),refused.stderr);
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const valid=JSON.stringify(r);
+  writeFileSync(file,valid);
+  const accepted=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(accepted.error);assert.equal(accepted.status,0,accepted.stderr);
+  assert.deepEqual(JSON.parse(accepted.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
