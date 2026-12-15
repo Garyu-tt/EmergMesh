@@ -1056,3 +1056,24 @@ test('direct validation refuses invalid trust pins before examining report evide
  }
  assert.deepEqual(checkReport(record(),pin),{ok:true,node:pin,passedStages:7});
 });
+
+test('direct validation preserves stage diagnostic precedence without invoking hidden getters',()=>{
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected diagnostic getter')};
+ for(let i=0;i<7;i++){
+  const r=record(),entry=r.stages[i],name=entry.name;
+  for(const key of ['failureKind','durationMs','timeoutMs'])
+   Object.defineProperty(entry,key,{get:trap,configurable:true,enumerable:false});
+  entry.status='fail';
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='expected passed stage: '+name);
+  entry.status='pass';
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='passed stage contains failureKind: '+name);
+  delete entry.failureKind;
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='invalid stage duration: '+name);
+  Object.defineProperty(entry,'durationMs',{value:0});
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='invalid stage timeout: '+name);
+  Object.defineProperty(entry,'timeoutMs',{value:1});
+  assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7});
+  assert.equal(calls,0);
+ }
+});
