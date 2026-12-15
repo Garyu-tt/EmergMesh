@@ -1217,3 +1217,36 @@ test('preflight preserves independent dual-fault cleanup diagnostics in one run'
  assert.deepEqual(report(run([],env),0),control);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('preflight keeps tar and pin I/O faults independent and closes the pin once',{skip:process.platform!=='linux'},t=>{
+ let pin,hook;
+ const actual=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','pin-tar-fault.cjs');writeFileSync(pin,actual);
+  writeFileSync(hook,`
+   const fs=require('node:fs'),cp=require('node:child_process'),assert=require('node:assert/strict');
+   const {fileURLToPath}=require('node:url');
+   const mask=Number(process.env.PIN_TAR_MASK),pin=${JSON.stringify(pin)};
+   const {openSync,readSync,closeSync,fstatSync}=fs,spawn=cp.spawnSync;
+   let fd,opened=0,reads=0,closed=0,tar=0;
+   fs.openSync=function(p,...args){const n=openSync.call(this,p,...args);if(p instanceof URL&&fileURLToPath(p)===pin){fd=n;opened++;}return n;};
+   fs.readSync=function(n,...args){if(n===fd&&closed===0){reads++;if(mask&1)throw Error('injected read');}return readSync.call(this,n,...args);};
+   fs.closeSync=function(n,...args){if(n===fd&&closed===0){const result=closeSync.call(this,n,...args);closed++;assert.throws(()=>fstatSync(n),{code:'EBADF'});if(mask&2)throw Error('injected close');return result;}return closeSync.call(this,n,...args);};
+   cp.spawnSync=function(command,args,...rest){if(command==='tar'){tar++;if(mask&4)return {status:9,stdout:'',stderr:'',signal:null};}return spawn.call(this,command,args,...rest);};
+   require('node:module').syncBuiltinESMExports();
+   process.on('exit',()=>{assert.equal(opened,1);assert.ok(reads>0);assert.equal(closed,1);assert.equal(tar,1);console.error('pin-tar ownership verified');});
+  `);
+ });
+ const control=report(run(),0);
+ for(let mask=0;mask<8;mask++){
+  const result=run([],{...process.env,PIN_TAR_MASK:String(mask)},['--require',hook]);
+  assert.deepEqual(report(result,mask?1:0),{
+   ...control,
+   node:mask&3?{ok:false,actual,reason:'pin-unreadable'}:control.node,
+   tar:mask&4?{ok:false,reason:'exit-9'}:control.tar,
+  },`mask ${mask}`);
+  assert.match(result.stderr,/pin-tar ownership verified/,`mask ${mask}`);
+  assert.equal(readFileSync(pin,'utf8'),actual);
+ }
+ assert.deepEqual(report(run(),0),control);
+});
