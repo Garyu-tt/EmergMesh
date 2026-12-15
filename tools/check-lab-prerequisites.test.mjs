@@ -318,3 +318,36 @@ test('preflight rejects a pin pathname changed during the descriptor read',{skip
   assert.equal(report(run(),0).node.ok,true);
  }
 });
+
+test('preflight handles fragmented pin reads and rejects premature EOF',t=>{
+ for(const mode of ['fragmented','premature']){
+  let pin,hook,events;
+  const version=process.versions.node;
+  const run=fixture(t,path=>{
+   pin=path;hook=join(path,'..','short-read.cjs');events=join(path,'..','events');
+   writeFileSync(pin,version+'\n');
+   writeFileSync(hook,[
+    "const fs=require('node:fs');",
+    "const {fileURLToPath}=require('node:url');",
+    "const {syncBuiltinESMExports}=require('node:module');",
+    "const pin="+JSON.stringify(pin)+",events="+JSON.stringify(events)+",mode="+JSON.stringify(mode)+";",
+    "const open=fs.openSync,read=fs.readSync,close=fs.closeSync;",
+    "let target,reads=0;",
+    "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path instanceof URL&&fileURLToPath(path)===pin)target=fd;return fd;};",
+    "fs.readSync=function(fd,buffer,offset,length,position){if(fd!==target)return read.call(this,fd,buffer,offset,length,position);reads++;const n=mode==='premature'&&reads>1?0:read.call(this,fd,buffer,offset,Math.min(length,mode==='premature'?Buffer.byteLength(process.versions.node):2),position);fs.appendFileSync(events,'read:'+n+'\\n');return n;};",
+    "fs.closeSync=function(fd){if(fd===target){close.call(this,fd);target=undefined;fs.appendFileSync(events,'close\\n');return;}return close.call(this,fd);};",
+    "syncBuiltinESMExports();"
+   ].join('\n'));
+  });
+  const checks=report(run([],process.env,['--require',hook]),mode==='fragmented'?0:1);
+  assert.deepEqual(checks.node,mode==='fragmented'?{ok:true,actual:version,required:version}:{ok:false,actual:version,reason:'pin-invalid'});
+  const trace=readFileSync(events,'utf8').trim().split('\n');
+  assert.equal(trace.at(-1),'close');
+  assert.equal(trace.filter(event=>event==='close').length,1);
+  assert.equal(trace.at(-2),'read:0');
+  assert.equal(trace[0],'read:'+(mode==='fragmented'?2:Buffer.byteLength(version)));
+  assert.equal(trace.slice(0,-2).reduce((sum,event)=>sum+Number(event.slice(5)),0),mode==='fragmented'?Buffer.byteLength(version+'\n'):Buffer.byteLength(version));
+  assert.equal(readFileSync(pin,'utf8'),version+'\n');
+  assert.equal(report(run(),0).node.ok,true);
+ }
+});
