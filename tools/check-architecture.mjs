@@ -10,12 +10,12 @@ const production=['core','domain','adapters','api','ui'];
 const forbidden=new Set(['sim','lab','fixtures','tests','legacy']);
 function walk(path,optional=true){
  // Inspect the directory itself, not just its children: existsSync follows links.
- const entry=lstatSync(path,{throwIfNoEntry:false});
+ const entry=lstatSync(path,{throwIfNoEntry:false,bigint:true});
  if(!entry){if(optional)return [];throw Error('missing directory in production tree: '+path);}
  if(entry.isSymbolicLink())throw Error('symlink in production tree: '+path);
  if(!entry.isDirectory())throw Error('non-directory in production tree: '+path);
  const entries=readdirSync(path,{withFileTypes:true});
- const current=lstatSync(path,{throwIfNoEntry:false});
+ const current=lstatSync(path,{throwIfNoEntry:false,bigint:true});
  if(!current||!current.isDirectory()||current.dev!==entry.dev||current.ino!==entry.ino)
   throw Error('changed directory in production tree: '+path);
  return entries.flatMap(e=>{
