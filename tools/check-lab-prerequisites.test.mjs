@@ -1196,13 +1196,15 @@ test('preflight preserves independent dual-fault cleanup diagnostics in one run'
  const run=fixture(t,path=>{pin=path;writeFileSync(pin,actual)}),env={...process.env,TMPDIR:scratch};
  const control=report(run([],env),0);
  const mismatch=actual==='0.0.0'?'0.0.1':'0.0.0';
- for(const pinText of [actual,'not-a-version',mismatch,undefined])for(let mask=0;mask<8;mask++){
+ const exact=actual.padEnd(128,' '),oversized=actual.padEnd(129,' ');
+ for(const pinText of [actual,'not-a-version',mismatch,undefined,exact,oversized])for(let mask=0;mask<8;mask++){
   if(pinText===undefined)rmSync(pin,{force:true});else writeFileSync(pin,pinText);
   const result=run([],{...env,CLEANUP_MASK:String(mask)},['--require',preload]);
-  const scenario=`pin ${pinText??'missing'}, mask ${mask}`;
-  assert.deepEqual(report(result,mask||pinText!==actual?1:0),{
+  const scenario=`pin ${pinText===exact?'128 bytes':pinText===oversized?'129 bytes':pinText??'missing'}, mask ${mask}`;
+  const validPin=pinText===actual||pinText===exact;
+  assert.deepEqual(report(result,mask||!validPin?1:0),{
    ...control,
-   node:pinText===undefined?{ok:false,actual,reason:'pin-unreadable'}:pinText===mismatch?{ok:false,actual,required:mismatch}:pinText!==actual?{ok:false,actual,reason:'pin-invalid'}:control.node,
+   node:pinText===undefined?{ok:false,actual,reason:'pin-unreadable'}:pinText===mismatch?{ok:false,actual,required:mismatch}:!validPin?{ok:false,actual,reason:'pin-invalid'}:control.node,
    sqlite:mask&1?{ok:false,reason:'TEST_PREPARE'}:control.sqlite,
    git:mask&2?{...control.git,ok:false,reason:'sha256-init-exit-7;sha256-cleanup-EIO'}:control.git,
    tar:mask&4?{ok:false,reason:'EACCES'}:control.tar,
