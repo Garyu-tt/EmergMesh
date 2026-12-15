@@ -1097,3 +1097,33 @@ test('CLI completes report validation before touching the process exit sidecar',
  assert.deepEqual(JSON.parse(recovery.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
 });
+
+test('CLI closes the report successfully before acquiring the exit sidecar',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-close-before-sidecar-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ const invoke=mode=>{
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const file='+JSON.stringify(file)+',side='+JSON.stringify(side)+',mode='+JSON.stringify(mode)+';',
+   'const {lstatSync,openSync,readSync,closeSync}=fs;let watched;',
+   "fs.lstatSync=(path,...args)=>{if(path===side)process.stderr.write('sidecar lookup\\n');return lstatSync(path,...args);};",
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===file)watched=fd;if(path===side)process.stderr.write('sidecar open\\n');return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&(mode==='read'||mode==='both'))throw Error('report read fault');return readSync(fd,...args);};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===watched){watched=undefined;process.stderr.write('report closed\\n');if(mode==='close'||mode==='both')throw Error('report close fault');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  return spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ };
+ for(const [mode,message] of [['read','report read fault'],['close','report close fault'],['both','report read fault; evidence descriptor cleanup failed: report close fault']]){
+  const refusal=invoke(mode);assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+  assert.equal(refusal.stdout,'');assert.equal(refusal.stderr.replace(/\r\n/g,'\n'),'report closed\nSaved lab report not accepted: '+message+'\n');
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+  const recovery=invoke('none');assert.ifError(recovery.error);assert.equal(recovery.status,0,recovery.stderr);
+  assert.equal(recovery.stderr.replace(/\r\n/g,'\n'),'report closed\nsidecar lookup\nsidecar open\nsidecar lookup\n');
+  assert.deepEqual(JSON.parse(recovery.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ }
+});
