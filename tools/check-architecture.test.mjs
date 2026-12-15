@@ -542,3 +542,23 @@ test('literal resolver calls retain lexical and canonical dependency policy',t=>
   else assert.equal(result.status,0,result.stderr);
  }
 });
+
+test('mixed quoted and template dependencies report every forbidden literal exactly once',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('sim/model.mjs');
+ f.source('core/hidden.test.mjs');
+ f.source('package.json',JSON.stringify({imports:{'#bad':'./sim/model.mjs','#safe':'./core/helper.mjs'}}));
+ const tick=String.fromCharCode(96);
+ const calls=[['require.resolve',"'",'#bad'],['import.meta.resolve',tick,'../sim/model.mjs'],['import', '"','./hidden.test.mjs'],['require?.resolve?.',tick,'#bad'],['require.resolve',tick,'#safe'],['import',"'",'./helper.mjs']];
+ const expected=['#bad','#bad','../sim/model.mjs','./hidden.test.mjs'].sort();
+ for(const ordered of [calls,[...calls].reverse(),[...calls.slice(2),...calls.slice(0,2)]]){
+  f.source('core/store.mjs',ordered.map(([fn,quote,spec])=>fn+'(/*gap*/('+quote+spec+quote+'));').join('\n'));
+  const result=f.run();rejected(result,/Forbidden production dependencies/);
+  const prefix=join('core','store.mjs')+' -> ';
+  // Error message lines, not the echoed throw statement or stack frames.
+  const reported=result.stderr.split(/\r?\n/).filter(line=>line.startsWith(prefix)).map(line=>line.slice(prefix.length)).sort();
+  assert.deepEqual(reported,expected,result.stderr);
+ }
+ f.source('core/store.mjs',calls.slice(-2).map(([fn,quote,spec])=>fn+'('+quote+spec+quote+');').join('\n'));
+ const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);
+});
