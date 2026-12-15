@@ -1097,3 +1097,29 @@ test('CLI completes report validation before touching the process exit sidecar',
  assert.deepEqual(JSON.parse(recovery.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
 });
+
+test('direct report validation ignores hostile and revoked prototype chains',()=>{
+ let calls=0;
+ const trap=()=>{calls++;throw Error('prototype trap');};
+ const hostile=new Proxy({}, {get:trap,has:trap,getOwnPropertyDescriptor:trap,getPrototypeOf:trap,ownKeys:trap});
+ const {proxy:revoked,revoke}=Proxy.revocable({},{});revoke();
+ const expected={ok:true,node:pin,passedStages:7};
+ for(const prototype of [hostile,revoked]){
+  for(let index=-2;index<7;index++){
+   const r=record();
+   const target=index===-2?r:index===-1?r.stages:r.stages[index];
+   const key=index===-2?'schemaVersion':index===-1?'0':'status';
+   const diagnostic=index===-2?'expected a version-1 synthetic offline report':
+    'expected passed stage: '+r.stages[Math.max(0,index)].name;
+   const descriptor=Object.getOwnPropertyDescriptor(target,key);
+   if(index>=0){delete target.durationMs;delete target.timeoutMs;}
+   Object.setPrototypeOf(target,prototype);
+   assert.deepEqual(checkReport(r,pin),expected);
+   delete target[key];
+   assert.throws(()=>checkReport(r,pin),error=>error.message===diagnostic);
+   Object.defineProperty(target,key,descriptor);
+   assert.deepEqual(checkReport(r,pin),expected);
+   assert.equal(calls,0);
+  }
+ }
+});
