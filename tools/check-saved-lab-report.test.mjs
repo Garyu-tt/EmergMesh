@@ -621,3 +621,17 @@ test('saved report CLI enforces safe integer timing boundaries in every stage',t
   }
  }
 });
+
+test('direct validation binds each report to the supplied canonical pin',()=>{
+ const versions=['v0.0.0','v1.2.3','v22.16.0','v22.16.1','v123.456.789'];
+ for(const expected of versions){
+  for(const actual of versions){
+   const r={...record(),node:actual};
+   if(actual===expected){
+    assert.deepEqual(checkReport(r,expected),{ok:true,node:expected,passedStages:7});
+   }else{
+    assert.throws(()=>checkReport(r,expected),/does not match the trusted pin/);
+   }
+  }
+ }
+});
