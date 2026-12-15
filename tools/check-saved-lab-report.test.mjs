@@ -1264,3 +1264,29 @@ test('CLI prioritizes decoded duplicate keys over header and stage timing litera
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+
+test('CLI distinguishes sibling diagnostic scopes from direct stage timing',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-mixed-scopes-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ for(const field of ['durationMs','timeoutMs'])for(const index of [0,6]){
+  const r=record();
+  const entry=r.stages[index];
+  delete entry[field];entry[field]=123456789;entry.futureDiagnostic='UNIQUE_SCOPE_MARKER';
+  const nested='[{"'+field+'":1e0},{"'+field+'":1.0,"child":[{"'+field+'":-0}]}]';
+  const healthy=JSON.stringify(r).replace('"UNIQUE_SCOPE_MARKER"',nested);
+  const invalid=healthy.replace('"'+field+'":123456789,"futureDiagnostic"','"'+field+'":1e0,"futureDiagnostic"');
+  const duplicate=healthy.replace('"'+field+'":1e0}','"'+field+'":1e0,"'+field+'":1}');
+  assert.notEqual(invalid,healthy);assert.notEqual(duplicate,healthy);
+  for(const [source,diagnostic] of [[healthy,null],[invalid,'invalid stage timing literal'],[duplicate,'duplicate report key'],[healthy,null]]){
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.status,diagnostic?1:0,result.stderr);
+   if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+   else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
