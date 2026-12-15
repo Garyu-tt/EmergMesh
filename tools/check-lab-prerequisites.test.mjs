@@ -459,3 +459,33 @@ test('preflight confirms a missing Windows pathname volume serial using two hand
   assert.equal(readFileSync(pin,'utf8'),process.versions.node);
  }
 });
+
+test('preflight refuses pin read and close failures without suppressing other probes',t=>{
+ let pin,hook;
+ const version=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','pin-io-fault.cjs');
+  writeFileSync(pin,version);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+   "const pin="+JSON.stringify(pin)+",mode=process.env.PREFLIGHT_PIN_IO_FAULT;",
+   "const {statSync,openSync,readSync,closeSync,fstatSync}=fs;let target,reads=0,closes=0;",
+   "fs.statSync=function(p,...args){const v=statSync.call(this,p,...args);if(p instanceof URL&&fileURLToPath(p)===pin)v.dev=42n;return v;};",
+   "fs.openSync=function(p,...args){const fd=openSync.call(this,p,...args);if(p instanceof URL&&fileURLToPath(p)===pin)target=fd;return fd;};",
+   "fs.fstatSync=function(fd,...args){const v=fstatSync.call(this,fd,...args);if(fd===target&&closes===0)v.dev=42n;return v;};",
+   "fs.readSync=function(fd,...args){if(fd===target&&closes===0){reads++;if(mode!=='close')throw Error('injected pin read failure');}return readSync.call(this,fd,...args);};",
+   "fs.closeSync=function(fd,...args){const v=closeSync.call(this,fd,...args);if(fd===target&&closes===0){closes++;assert.throws(()=>fstatSync(fd),{code:'EBADF'});if(mode!=='read')throw Error('injected pin close failure');}return v;};",
+   "require('node:module').syncBuiltinESMExports();",
+   "process.on('exit',()=>{assert.ok(reads>=1);assert.equal(closes,1);process.stderr.write('pin descriptor closed\\n');});"
+  ].join('\n'));
+ });
+ for(const mode of ['read','close','both']){
+  const result=run([],{...process.env,PREFLIGHT_PIN_IO_FAULT:mode},['--require',hook]);
+  const checks=report(result,1);
+  assert.deepEqual(checks.node,{ok:false,actual:version,reason:'pin-unreadable'});
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+  assert.match(result.stderr,/pin descriptor closed/);
+  assert.equal(readFileSync(pin,'utf8'),version);
+  assert.equal(report(run(),0).node.ok,true);
+ }
+});
