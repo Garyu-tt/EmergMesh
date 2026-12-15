@@ -431,3 +431,30 @@ test('preflight refuses oversized pin before descriptor acquisition',t=>{
  writeFileSync(pin,version+' '.repeat(128-Buffer.byteLength(version)));
  assert.equal(report(run(),0).node.ok,true);
 });
+
+test('preflight confirms a missing Windows pathname volume serial using two handles',t=>{
+ let pin,hook;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','windows-volume.cjs');
+  writeFileSync(pin,process.versions.node);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+   "const pin="+JSON.stringify(pin)+",mode=process.env.PIN_VOLUME_TEST;",
+   "const {statSync,openSync,fstatSync}=fs;const fds=[];let checks=0;",
+   "Object.defineProperty(process,'platform',{value:'win32'});",
+   "const target=p=>p instanceof URL&&fileURLToPath(p)===pin;",
+   "fs.statSync=function(p,...args){const v=statSync.call(this,p,...args);if(!target(p))return v;checks++;v.dev=mode==='path-dev'?43n:0n;if(checks===3){if(mode==='late-error')throw Error('late stat');if(mode==='late-type')v.isFile=()=>false;else if(mode.startsWith('late-'))v[mode.slice(5)]+=1n;}return v;};",
+   "fs.openSync=function(p,...args){if(!target(p))return openSync.call(this,p,...args);if(mode==='reopen-error'&&fds.length===1)throw Error('open');const fd=openSync.call(this,p,...args);fds.push(fd);return fd;};",
+   "fs.fstatSync=function(fd,...args){const v=fstatSync.call(this,fd,...args);if(!fds.includes(fd))return v;v.dev=42n;if(fd===fds[1]){if(mode==='stat-error')throw Error('stat');if(mode==='type')v.isFile=()=>false;else if(['dev','ino','size','mtimeNs','ctimeNs'].includes(mode))v[mode]+=1n;}return v;};",
+   "require('node:module').syncBuiltinESMExports();",
+   "process.on('exit',()=>{assert.equal(fds.length,['path-dev','reopen-error'].includes(mode)?1:2);for(const fd of fds)assert.throws(()=>fstatSync(fd),{code:'EBADF'});process.stderr.write('pin handles closed\\n');});"
+  ].join('\n'));
+ });
+ for(const mode of ['clean','dev','ino','size','mtimeNs','ctimeNs','type','reopen-error','stat-error','late-dev','late-ino','late-size','late-mtimeNs','late-ctimeNs','late-type','late-error','path-dev']){
+  const result=run([],{...process.env,PIN_VOLUME_TEST:mode},['--require',hook]);
+  const checks=report(result,mode==='clean'?0:1);
+  assert.equal(checks.node.ok,mode==='clean',mode);
+  assert.match(result.stderr,/pin handles closed/);
+  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+ }
+});
