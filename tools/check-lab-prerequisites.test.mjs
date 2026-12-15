@@ -1504,3 +1504,31 @@ test('Git preflight strips case variants from every isolated Git launch',{skip:p
  assert.deepEqual(readdirSync(scratch),[]);
  assert.deepEqual(report(run([],env),0),control);
 });
+
+test('Git preflight distinguishes unset PATH from an explicitly empty PATH',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-path-unset-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),scratch=join(root,'scratch');
+ mkdirSync(tools);mkdirSync(scratch);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ const pin=join(root,'.node-version');writeFileSync(pin,process.versions.node);
+ const poison='#!/bin/sh\nexit 23\n';
+ for(const command of ['git','tar'])writeFileSync(join(root,command),poison,{mode:0o700});
+ const env={...process.env,TMPDIR:scratch};delete env.PATH;
+ const run=(environment,status)=>{
+  const result=spawnSync(process.execPath,[script],{cwd:root,env:environment,encoding:'utf8',timeout:30_000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,status,result.stdout+result.stderr);
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+  for(const command of ['git','tar'])assert.equal(readFileSync(join(root,command),'utf8'),poison);
+  return JSON.parse(result.stdout);
+ };
+ const control=run(env,0);
+ assert.equal(control.ok,true);
+ for(const key of ['node','sqlite','git','tar'])assert.equal(control.checks[key].ok,true,key);
+ const failed=run({...env,PATH:''},1);
+ assert.deepEqual(failed,{...control,ok:false,checks:{...control.checks,git:{ok:false,reason:'exit-23'},tar:{ok:false,reason:'exit-23'}}});
+ assert.deepEqual(run(env,0),control);
+});
