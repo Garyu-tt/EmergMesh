@@ -16,7 +16,8 @@ function walk(path,optional=true){
  if(!entry.isDirectory())throw Error('non-directory in production tree: '+path);
  const entries=readdirSync(path,{withFileTypes:true});
  const current=lstatSync(path,{throwIfNoEntry:false});
- if(!current||!current.isDirectory()||current.dev!==entry.dev||current.ino!==entry.ino)
+ if(!current||!current.isDirectory()||current.dev!==entry.dev||current.ino!==entry.ino||
+    current.mtimeMs!==entry.mtimeMs||current.ctimeMs!==entry.ctimeMs)
   throw Error('changed directory in production tree: '+path);
  return entries.flatMap(e=>{
   const p=resolve(path,e.name);
