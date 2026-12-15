@@ -100,7 +100,7 @@ function checkNodeVersion(){
  }catch{
   return {ok:false,actual,reason:'pin-unreadable'};
  }
- if(!/^\d+\.\d+\.\d+$/.test(required))return {ok:false,actual,reason:'pin-invalid'};
+ if(!/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(required))return {ok:false,actual,reason:'pin-invalid'};
  return {ok:actual===required,required,actual};
 }
 
