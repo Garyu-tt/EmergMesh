@@ -1535,3 +1535,41 @@ else if(phase==='rev-parse')console.log('sha256');
  assert.deepEqual(report(run([],{...process.env,TMPDIR:scratch}),0),baseline);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('Git preflight requires one exact SHA-256 format on stdout',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-format-exact-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const found=spawnSync('sh',['-c','command -v tar'],{encoding:'utf8'});
+ assert.equal(found.status,0);assert.ok(found.stdout.trim().startsWith('/'));
+ symlinkSync(found.stdout.trim(),join(bin,'tar'));
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ const baseline=report(run([],{...process.env,TMPDIR:scratch}),0);
+ for(const [stdout,stderr,ok] of [
+  ['', 'sha256\n',false],['sha1\n','sha256\n',false],
+  ['sha256\nsha1\n','',false],['sha1\nsha256\n','',false],
+  ['sha256\nsha256\n','',false],['sha256extra\n','',false],
+  ['SHA256\n','',false],['sha256\0\n','',false],
+  ['sha256\n','sha1\n',true],[' \tsha256\r\n','',true]
+ ]){
+  writeFileSync(log,'');
+  writeFileSync(join(bin,'git'),`#!${process.execPath}
+const fs=require('node:fs');
+const phase=process.argv[2];fs.appendFileSync(${JSON.stringify(log)},phase+String.fromCharCode(10));
+if(phase==='--version')console.log('synthetic git version');
+else if(phase==='rev-parse'){
+ process.stdout.write(${JSON.stringify(stdout)});
+ process.stderr.write(${JSON.stringify(stderr)});
+}
+`,{mode:0o700});
+  const checks=report(run([],env),ok?0:1);
+  assert.deepEqual(checks.git,ok?{ok:true,version:'synthetic git version'}:{ok:false,version:'synthetic git version',reason:'sha256-format-mismatch'});
+  for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],baseline[key]);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split(String.fromCharCode(10)),['--version','init','rev-parse']);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ assert.deepEqual(report(run([],{...process.env,TMPDIR:scratch}),0),baseline);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
