@@ -66,6 +66,7 @@ function checkNodeVersion(){
    const opened=fstatSync(fd,{bigint:true});
    if(!opened.isFile())return {ok:false,actual,reason:'pin-unreadable'};
    if(initial.dev!==opened.dev||initial.ino!==opened.ino)return {ok:false,actual,reason:'pin-invalid'};
+   if(initial.size!==opened.size||initial.mtimeNs!==opened.mtimeNs||initial.ctimeNs!==opened.ctimeNs)return {ok:false,actual,reason:'pin-invalid'};
    if(opened.size>128n)return {ok:false,actual,reason:'pin-invalid'};
    const bytes=Buffer.alloc(129);
    let count=0;
