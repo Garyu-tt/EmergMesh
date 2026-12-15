@@ -162,3 +162,46 @@ test('preflight bounds pin bytes and rejects malformed UTF-8 and nonregular file
   assert.equal(report(run(),1).node.reason,'pin-unreadable');
  }
 });
+
+test('preflight refuses a FIFO substituted at descriptor acquisition',{skip:process.platform!=='linux'},t=>{
+ let pin,hook,events;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','substitute-pin.cjs');events=join(path,'..','events');
+  writeFileSync(pin,process.versions.node);
+  const fifo=join(path,'..','fifo');
+  const created=spawnSync('mkfifo',[fifo],{encoding:'utf8',timeout:5000});
+  assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+  writeFileSync(hook,`
+   const fs=require('node:fs');
+   const {fileURLToPath}=require('node:url');
+   const {syncBuiltinESMExports}=require('node:module');
+   const pin=${JSON.stringify(pin)},fifo=${JSON.stringify(fifo)},events=${JSON.stringify(events)};
+   const open=fs.openSync,read=fs.readSync,close=fs.closeSync;
+   let target;
+   fs.openSync=function(path,flags,...args){
+    if(path instanceof URL&&fileURLToPath(path)===pin){
+     // Fail deterministically rather than hanging if nonblocking is lost.
+     if(!(flags&fs.constants.O_NONBLOCK))throw Error('missing nonblocking flag');
+     target=open.call(this,fifo,flags,...args);
+     fs.appendFileSync(events,'open\\n');
+     return target;
+    }
+    return open.call(this,path,flags,...args);
+   };
+   fs.readSync=function(fd,...args){
+    if(fd===target){fs.appendFileSync(events,'read\\n');throw Error('unexpected FIFO read');}
+    return read.call(this,fd,...args);
+   };
+   fs.closeSync=function(fd){
+    if(fd===target){close.call(this,fd);target=undefined;fs.appendFileSync(events,'close\\n');return;}
+    return close.call(this,fd);
+   };
+   syncBuiltinESMExports();
+  `);
+ });
+ const checks=report(run([], {...process.env,NODE_OPTIONS:'--require '+JSON.stringify(hook)}),1);
+ assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason:'pin-unreadable'});
+ assert.equal(readFileSync(events,'utf8'),'open\nclose\n');
+ assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+ assert.equal(report(run(),0).node.ok,true);
+});
