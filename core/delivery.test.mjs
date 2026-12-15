@@ -88,3 +88,32 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('every digest position rejects non-hex code units before SQL, including after completion',t=>{
+ const db=new DatabaseSync(':memory:');
+ t.after(()=>db.close());
+ db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+ db.exec(deliverySql);
+ db.exec("INSERT INTO outbox VALUES ('event','tenant','freeze',1,0)");
+ const event={id:'event',tenant:'tenant',kind:'freeze',revision:1},consumer='worker';
+ const digest='0123456789abcdef'.repeat(4);
+ const verify=()=>true;
+ assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+ const rows=()=>[db.prepare('SELECT * FROM outbox').all(),db.prepare('SELECT * FROM delivery_receipts').all()];
+ const invalid=['A','G','g','/',' ','\0','\n','\r','\t','\u2028','\u2029','\ud800','\uff10','\u0301'];
+ let sql=0,verified=0;
+ const noSQL=new Proxy(db,{get(){sql++;throw Error('unexpected SQL access')}});
+ const noVerify=()=>{verified++;throw Error('unexpected verifier')};
+ for(const completed of [false,true]){
+  const before=rows();
+  for(let i=0;i<64;i++)for(const c of invalid){
+   const bad=digest.slice(0,i)+c+digest.slice(i+1);
+   assert.equal(bad.length,64);
+   assert.deepEqual(finishDelivery(noSQL,noVerify,event,consumer,bad),{ok:false,reason:'rejected'});
+  }
+  assert.equal(sql,0);assert.equal(verified,0);
+  assert.deepEqual(rows(),before);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:completed});
+ }
+});
