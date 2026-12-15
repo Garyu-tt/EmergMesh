@@ -653,6 +653,12 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   const stmt=prepare.call(this,sql);
   if(mode==='get')return {get:()=>fail('TEST_GET')};
   if(mode==='missing')return {get:()=>undefined};
+  if(['getter','getter-null','getter-undefined'].includes(mode))return {get:()=>({get version(){
+   console.error('version-probe-accessed');
+   if(mode==='getter-null')throw null;
+   if(mode==='getter-undefined')throw undefined;
+   fail('TEST_VERSION');
+  }})};
   return stmt;
  };
  DatabaseSync.prototype.close=function(){
@@ -665,13 +671,14 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  };`);
  const run=fixture(t,process.versions.node);
  const control=report(run(),0);
- for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['close','TEST_CLOSE'],['control',null]]){
   const result=run([],{...process.env,PROBE_MODE:mode},['--import',preload]);
   const checks=report(result,reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
   else assert.deepEqual(checks.sqlite,control.sqlite);
   for(const key of ['node','git','tar'])assert.deepEqual(checks[key],control[key]);
   assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-closed').length,1);
+  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-accessed').length,mode.startsWith('getter')?1:0);
  }
  assert.deepEqual(report(run(),0),control);
 });
