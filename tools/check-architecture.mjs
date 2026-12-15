@@ -14,7 +14,11 @@ function walk(path,optional=true){
  if(!entry){if(optional)return [];throw Error('missing directory in production tree: '+path);}
  if(entry.isSymbolicLink())throw Error('symlink in production tree: '+path);
  if(!entry.isDirectory())throw Error('non-directory in production tree: '+path);
- return readdirSync(path,{withFileTypes:true}).flatMap(e=>{
+ const entries=readdirSync(path,{withFileTypes:true});
+ const current=lstatSync(path,{throwIfNoEntry:false});
+ if(!current||!current.isDirectory()||current.dev!==entry.dev||current.ino!==entry.ino)
+  throw Error('changed directory in production tree: '+path);
+ return entries.flatMap(e=>{
   const p=resolve(path,e.name);
   if(e.isSymbolicLink())throw Error('symlink in production tree: '+p);
   if(e.isDirectory())return walk(p,false);

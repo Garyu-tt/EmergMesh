@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,lstatSync,renameSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -768,5 +768,38 @@ syncBuiltinESMExports();`);
   f.dir('api/nested/deep');f.source('api/nested/deep/service.mjs');
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);
   assert.match(retry.stdout,/2 production source files checked/);
+ }
+});
+
+test('production directory replacement during enumeration fails closed',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');f.dir('empty');
+ f.source('replace-hook.mjs',`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+const target=resolve(process.env.TARGET),saved=resolve(process.env.SAVED),empty=resolve(process.env.EMPTY),original=fs.readdirSync;
+let replaced=false;
+fs.readdirSync=function(path,...args){
+ if(!replaced&&typeof path==='string'&&resolve(path)===target){
+  replaced=true;fs.renameSync(target,saved);
+  if(process.env.REPLACE==='directory')fs.mkdirSync(target);
+  else fs.symlinkSync(empty,target,process.platform==='win32'?'junction':'dir');
+ }
+ return original.call(this,path,...args);
+};
+syncBuiltinESMExports();`);
+ for(const target of ['api','api/nested'])for(const mode of ['directory','symlink']){
+  f.dir(target);f.source(target+'/service.mjs');
+  const path=join(f.root,target),saved=join(f.root,'saved');
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'replace-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:path,SAVED:saved,EMPTY:join(f.root,'empty'),REPLACE:mode},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);rejected(result,/changed directory in production tree/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  rmSync(path,{recursive:true});
+  // Restore by renaming the original directory, not by copying its contents.
+  renameSync(saved,path);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/2 production source files checked/);
+  rmSync(join(f.root,'api'),{recursive:true});
  }
 });
