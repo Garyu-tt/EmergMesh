@@ -562,3 +562,23 @@ test('mixed quoted and template dependencies report every forbidden literal exac
  f.source('core/store.mjs',calls.slice(-2).map(([fn,quote,spec])=>fn+'('+quote+spec+quote+');').join('\n'));
  const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);
 });
+
+test('dependency diagnostics stay attributed to their source across production roots',t=>{
+ const f=fixture(t);for(const dir of ['core','domain','adapters','sim'])f.dir(dir);
+ f.source('core/helper.mjs');f.source('sim/model.mjs');
+ const tick=String.fromCharCode(96), escaped=String.raw`../s\u0069m/model.mjs`;
+ const entries=[['core/entry.mjs',"import '../%73im/model.mjs';",'../%73im/model.mjs'],
+  ['domain/entry.mjs','import.meta.resolve('+tick+escaped+tick+');','escaped dependency literal'],
+  ['adapters/entry.cjs',"require.resolve('../sim/model.mjs');",'../sim/model.mjs']];
+ for(const [name,source] of entries)f.source(name,source);
+ for(let remaining=entries.length;remaining>=0;remaining--){
+  const result=f.run();
+  if(!remaining){assert.equal(result.status,0,result.stderr);break;}
+  rejected(result,/Forbidden production dependencies/);
+  const expected=entries.slice(0,remaining).map(([name,,spec])=>join(...name.split('/'))+' -> '+spec).sort();
+  const prefixes=entries.map(([name])=>join(...name.split('/'))+' -> ');
+  const actual=result.stderr.split(/\r?\n/).filter(line=>prefixes.some(prefix=>line.startsWith(prefix))).sort();
+  assert.deepEqual(actual,expected,result.stderr);
+  f.source(entries[remaining-1][0],"import('../core/helper.mjs');");
+ }
+});
