@@ -240,3 +240,30 @@ test('CLI treats prototype-like JSON keys as ordinary names in independent scope
   assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+test('required report and stage fields reject JSON type substitutions at every position',()=>{
+ const wrong=[null,false,true,[],{},'0',0.5];
+ let refused=0;
+ for(const key of ['schemaVersion','mode','node','exitCode','stages']){
+  for(const value of wrong){
+   const r=record();r[key]=value;
+   assert.throws(()=>checkReport(r,pin),key+': '+JSON.stringify(value));refused++;
+  }
+  const r=record();delete r[key];assert.throws(()=>checkReport(r,pin),key+' absent');refused++;
+ }
+ for(let i=0;i<record().stages.length;i++){
+  for(const value of wrong){
+   const r=record();r.stages[i]=value;
+   assert.throws(()=>checkReport(r,pin),'stage '+i);refused++;
+  }
+  for(const key of ['name','status']){
+   for(const value of wrong){
+    const r=record();r.stages[i][key]=value;
+    assert.throws(()=>checkReport(r,pin),i+': '+key);refused++;
+   }
+   const r=record();delete r.stages[i][key];assert.throws(()=>checkReport(r,pin));refused++;
+  }
+ }
+ assert.equal(refused,201);
+ assert.equal(checkReport(record(),pin).passedStages,7);
+});
