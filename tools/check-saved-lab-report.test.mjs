@@ -186,3 +186,45 @@ test('POSIX refuses FIFO and symlink substitution at open for both saved inputs'
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+test('CLI enforces evidence read budgets even when both size observations are stale',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-io-budget-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(hook,[
+  "const fs=require('node:fs');const {openSync,closeSync,readSync,lstatSync,fstatSync}=fs;",
+  "const path=process.env.EM_TARGET,limit=Number(process.env.EM_LIMIT),stale=process.env.EM_STALE==='1';let fd=-1;",
+  "fs.lstatSync=(p,...a)=>{const s=lstatSync(p,...a);if(p===path&&stale)s.size=limit;return s};",
+  "fs.fstatSync=(n,...a)=>{const s=fstatSync(n,...a);if(n===fd&&stale)s.size=limit;return s};",
+  "fs.openSync=(p,...a)=>{const n=openSync(p,...a);if(p===path){fd=n;console.error('TRACE open')}return n};",
+  "fs.readSync=(n,...a)=>{const k=readSync(n,...a);if(n===fd)console.error('TRACE read '+k);return k};",
+  "fs.closeSync=n=>{closeSync(n);if(n===fd){fd=-1;console.error('TRACE close')}};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(target,limit,stale)=>spawnSync(process.execPath,['--require',hook,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,
+  env:{...process.env,EM_TARGET:target,EM_LIMIT:String(limit),EM_STALE:stale?'1':'0'}
+ });
+ for(const [target,limit,clean] of [[file,16384,valid],[side,32,'0\n']]){
+  writeFileSync(file,valid);writeFileSync(side,'0\n');
+  const oversized=clean+' '.repeat(limit+100);
+  writeFileSync(target,oversized);
+  const early=invoke(target,limit,false);
+  assert.ifError(early.error);assert.equal(early.status,1,early.stderr);
+  assert.equal(early.stdout,'');assert.match(early.stderr,/regular evidence file within/);
+  assert.doesNotMatch(early.stderr,/TRACE /);
+  const late=invoke(target,limit,true);
+  assert.ifError(late.error);assert.equal(late.status,1,late.stderr);
+  assert.equal(late.stdout,'');assert.match(late.stderr,new RegExp('evidence file exceeds '+limit+' bytes'));
+  assert.equal((late.stderr.match(/TRACE open/g)||[]).length,1);
+  assert.equal((late.stderr.match(/TRACE close/g)||[]).length,1);
+  const bytes=[...late.stderr.matchAll(/TRACE read (\d+)/g)].reduce((n,m)=>n+Number(m[1]),0);
+  assert.equal(bytes,limit+1);
+  assert.equal(readFileSync(target,'utf8'),oversized);
+  writeFileSync(target,clean);
+  const retry=invoke(target,limit,false);
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
