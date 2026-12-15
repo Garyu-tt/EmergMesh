@@ -1535,3 +1535,26 @@ else if(phase==='rev-parse')console.log('sha256');
  assert.deepEqual(report(run([],{...process.env,TMPDIR:scratch}),0),baseline);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('tar preflight enforces the combined output byte budget',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-combined-budget-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin+':'+process.env.PATH,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ const tar=join(bin,'tar');
+ for(const size of [65535,65536,65537])for(const first of ['stdout','stderr']){
+  const writes=first==='stdout'?'process.stdout.write(v);process.stderr.write(e);':'process.stderr.write(e);process.stdout.write(v);';
+  writeFileSync(tar,'#!'+process.execPath+'\nconst assert=require("node:assert/strict");assert.deepEqual(process.argv.slice(2),["--version"]);\nconst v="v\\n",e="x".repeat('+(size-2)+');\n'+writes+'\n',{mode:0o700});
+  const overflow=size>65536;
+  const checks=report(run([],env),overflow?1:0);
+  assert.deepEqual(checks.tar,overflow?{ok:false,reason:'ENOBUFS'}:{ok:true,version:'v'});
+  for(const key of ['node','sqlite','git'])assert.deepEqual(checks[key],control[key]);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ rmSync(tar);
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
