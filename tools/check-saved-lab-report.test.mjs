@@ -635,3 +635,15 @@ test('direct validation binds each report to the supplied canonical pin',()=>{
   }
  }
 });
+
+test('direct validation requires a canonical trusted Node version even when report agrees',()=>{
+ const invalid=[undefined,null,0,{},[],new String(pin),'','22.16.0','v22.16','v22.16.0\n','v22.16.0-rc.1','v22.16.0 '];
+ for(const value of invalid){
+  const r=record();r.node=value;
+  assert.throws(()=>checkReport(r,value),/invalid trusted Node version/);
+ }
+ const missing=record();delete missing.node;
+ assert.throws(()=>checkReport(missing,undefined),/invalid trusted Node version/);
+ assert.throws(()=>checkReport(missing,pin),/does not match/);
+ assert.equal(checkReport(record(),pin).passedStages,7);
+});
