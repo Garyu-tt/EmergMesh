@@ -857,3 +857,48 @@ process.on('exit',()=>{
   assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('source pathname replacement after opening fails closed',t=>{
+ const f=fixture(t);f.dir('core');
+ const source='export const ok=true;',target=join(f.root,'core','store.mjs'),saved=join(f.root,'saved.mjs');
+ f.source('path-identity-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {syncBuiltinESMExports} from 'node:module';
+const target=resolve(process.env.TARGET),saved=resolve(process.env.SAVED),mode=process.env.MUTATION;
+const {openSync,fstatSync}=fs;
+let fd,opens=0;
+fs.openSync=function(path,...args){
+ const result=openSync.call(this,path,...args);
+ if(typeof path==='string'&&resolve(path)===target){
+  fd=result;opens++;
+  if(mode!=='clean'){
+   fs.renameSync(target,saved);
+   if(mode==='replace')fs.writeFileSync(target,"import '../sim/model.mjs';");
+  }
+ }
+ return result;
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{
+ assert.equal(opens,1);
+ assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ console.error('source descriptor closed');
+});`);
+ for(const mode of ['replace','missing','clean']){
+  f.source('core/store.mjs',source);
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'path-identity-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:target,SAVED:saved,MUTATION:mode},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);
+  if(mode==='clean')assert.equal(result.status,0,result.stderr);
+  else{
+   rejected(result,/changed production source path during read/);
+   assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+   rmSync(target,{force:true});renameSync(saved,target);
+  }
+  assert.match(result.stderr,/source descriptor closed/);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
