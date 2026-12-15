@@ -1431,3 +1431,36 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   writeFileSync(pin,actual);assert.deepEqual(report(run(),0),control);
  }
 });
+
+test('Git preflight strips case variants from every isolated Git launch',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-case-env-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),preload=join(root,'inject.cjs'),log=join(root,'calls');
+ mkdirSync(scratch);
+ const variants={git_dir:'caller.git',Git_Config_Global:'bad-config',home:'caller-home',Home:'caller-home',xdg_config_home:'caller-xdg',Xdg_Config_Home:'caller-xdg'};
+ const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch};
+ writeFileSync(preload,`
+  const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path'),assert=require('node:assert/strict');
+  const spawn=cp.spawnSync,variants=${JSON.stringify(variants)},log=${JSON.stringify(log)};
+  for(const [key,value] of Object.entries(variants))assert.equal(process.env[key],value);
+  cp.spawnSync=function(command,args,options){
+   if(command==='git'){
+    const env=options.env,dir=options.cwd;
+    assert.equal(path.dirname(dir),${JSON.stringify(scratch)});
+    assert.deepEqual(Object.keys(env).filter(key=>/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)).sort(),['GIT_CONFIG_GLOBAL','GIT_CONFIG_NOSYSTEM','GIT_DIR','HOME','XDG_CONFIG_HOME']);
+    assert.equal(env.GIT_DIR,dir);assert.equal(env.HOME,dir);assert.equal(env.XDG_CONFIG_HOME,dir);
+    assert.equal(env.GIT_CONFIG_GLOBAL,path.join(dir,'no-global-config'));assert.equal(env.GIT_CONFIG_NOSYSTEM,'1');
+    fs.appendFileSync(log,JSON.stringify(args)+'\\n');
+   }
+   return spawn.call(this,command,args,options);
+  };
+  require('node:module').syncBuiltinESMExports();
+ `);
+ const control=report(run([],env),0);
+ assert.deepEqual(report(run([],{...env,...variants},['--require',preload]),0),control);
+ assert.deepEqual(readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line)),[
+  ['--version'],['init','--bare','--object-format=sha256','--template=','.'],['rev-parse','--show-object-format'],
+ ]);
+ assert.deepEqual(readdirSync(scratch),[]);
+ assert.deepEqual(report(run([],env),0),control);
+});
