@@ -62,11 +62,14 @@ function checkNodeVersion(){
   const initial=statSync(path,{bigint:true});
   if(!initial.isFile())return {ok:false,actual,reason:'pin-unreadable'};
   if(initial.size>128n)return {ok:false,actual,reason:'pin-invalid'};
-  const fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0));
+  const flags=constants.O_RDONLY|(constants.O_NONBLOCK??0);
+  const fd=openSync(path,flags);
   try{
    const opened=fstatSync(fd,{bigint:true});
    if(!opened.isFile())return {ok:false,actual,reason:'pin-unreadable'};
-   if(initial.dev!==opened.dev||initial.ino!==opened.ino)return {ok:false,actual,reason:'pin-invalid'};
+   // Windows pathname stat may omit the volume serial; confirm with a second handle below.
+   const missingDevice=process.platform==='win32'&&initial.dev===0n&&opened.dev!==0n;
+   if((!missingDevice&&initial.dev!==opened.dev)||initial.ino!==opened.ino)return {ok:false,actual,reason:'pin-invalid'};
    if(initial.size!==opened.size||initial.mtimeNs!==opened.mtimeNs||initial.ctimeNs!==opened.ctimeNs)return {ok:false,actual,reason:'pin-invalid'};
    if(opened.size>128n)return {ok:false,actual,reason:'pin-invalid'};
    const bytes=Buffer.alloc(129);
@@ -82,6 +85,15 @@ function checkNodeVersion(){
    const final=statSync(path,{bigint:true});
    if(!final.isFile()||final.dev!==initial.dev||final.ino!==initial.ino)return {ok:false,actual,reason:'pin-invalid'};
    if(final.size!==after.size||final.mtimeNs!==after.mtimeNs||final.ctimeNs!==after.ctimeNs)return {ok:false,actual,reason:'pin-invalid'};
+   if(missingDevice){
+    const verifyFd=openSync(path,flags);
+    try{
+     const verify=fstatSync(verifyFd,{bigint:true});
+     if(!verify.isFile()||['dev','ino','size','mtimeNs','ctimeNs'].some(field=>verify[field]!==after[field]))return {ok:false,actual,reason:'pin-invalid'};
+     const confirmed=statSync(path,{bigint:true});
+     if(!confirmed.isFile()||['dev','ino','size','mtimeNs','ctimeNs'].some(field=>confirmed[field]!==final[field]))return {ok:false,actual,reason:'pin-invalid'};
+    }finally{closeSync(verifyFd)}
+   }
    required=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,count)).trim();
   }finally{closeSync(fd)}
  }catch{
