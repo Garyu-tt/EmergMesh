@@ -1382,6 +1382,16 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   [Buffer.from(actual.slice(0,1)+'\ufeff'+actual.slice(1)),'pin-invalid'],
   [Buffer.from(actual+'\u200b'),'pin-invalid'],
  ];
+ // Integrate the remaining malformed scalar classes from #1270 into the
+ // bytewise witness, including precedence of the byte budget over decoding.
+ for(const sequence of [[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80]]){
+  const malformed=Buffer.concat([Buffer.from(actual.slice(0,1)),Buffer.from(sequence),Buffer.from(actual.slice(1))]);
+  cases.push(
+   [malformed,'pin-unreadable'],
+   [Buffer.concat([Buffer.alloc(128-malformed.length,0x20),malformed]),'pin-unreadable'],
+   [Buffer.concat([Buffer.alloc(129-malformed.length,0x20),malformed]),'pin-invalid'],
+  );
+ }
  for(const [bytes,reason] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
   assert.deepEqual(report(run([],process.env,['--require',hook]),reason?1:0),{
