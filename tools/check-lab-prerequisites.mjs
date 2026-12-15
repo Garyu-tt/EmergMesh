@@ -1,7 +1,8 @@
 import {spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {readSync,mkdtempSync,rmSync,statSync,openSync,fstatSync,closeSync,constants} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
+import {createHash} from 'node:crypto';
 
 function runCommand(command,args,options={}){
  return spawnSync(command,args,{
@@ -11,33 +12,49 @@ function runCommand(command,args,options={}){
 function failureReason(result){
  return result.error?.code??(result.signal?'signal-'+result.signal:'exit-'+result.status);
 }
-function checkCommand(command){
- const result=runCommand(command,['--version']);
+function checkCommand(command,options){
+ const result=runCommand(command,['--version'],options);
  if(result.error||result.status!==0)return {ok:false,reason:failureReason(result)};
  const version=result.stdout.trim().split(/\r?\n/)[0];
  return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
 }
 
 // The candidate roundtrip gate uses both Git object formats. A version string
-// alone cannot establish that a locally installed Git supports SHA-256.
+// alone cannot establish that a locally installed Git supports both formats.
 function checkGit(){
- const version=checkCommand('git');
- if(!version.ok)return version;
+ let version;
  try{
-  const dir=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-'));
+  const dir=mkdtempSync(resolve(tmpdir(),'emergmesh-git-probe-'));
   try{
-   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
-   const options={cwd:dir,env:{...env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
+   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
+   // Preserve POSIX PATH lookup semantics when the probe changes its cwd.
+   if(process.platform!=='win32'&&env.PATH!==undefined)env.PATH=env.PATH.split(':').map(entry=>entry.startsWith('/')?entry:process.cwd()+'/'+entry).join(':');
+   const options={cwd:dir,env:{...env,HOME:dir,XDG_CONFIG_HOME:dir,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
+   // Git --version can read configuration before reporting its version.
+   version=checkCommand('git',{...options,env:{...options.env,GIT_DIR:dir}});
+   if(!version.ok)return version;
    const fail=reason=>({...version,ok:false,reason});
-   const init=runCommand('git',['init','--bare','--object-format=sha256','--template=','.'],options);
-   if(init.error||init.status!==0)return fail('sha256-init-'+failureReason(init));
-   const format=runCommand('git',['rev-parse','--show-object-format'],options);
-   if(format.error||format.status!==0)return fail('sha256-format-'+failureReason(format));
-   if(format.stdout.trim()!=='sha256')return fail('sha256-format-mismatch');
+   for(const objectFormat of ['sha1','sha256']){
+    const repo=join(dir,objectFormat);
+    const init=runCommand('git',['init','--bare',`--object-format=${objectFormat}`,'--template=',repo],options);
+    if(init.error||init.status!==0)return fail(objectFormat+'-init-'+failureReason(init));
+    const format=runCommand('git',['rev-parse','--show-object-format'],{...options,cwd:repo});
+    if(format.error||format.status!==0)return fail(objectFormat+'-format-'+failureReason(format));
+    if(format.stdout.trim()!==objectFormat)return fail(objectFormat+'-format-mismatch');
+    // A usable object database must write and read actual objects in that format.
+    const payload='emergmesh-offline-preflight\n';
+    const expected=createHash(objectFormat).update(`blob ${Buffer.byteLength(payload)}\0`).update(payload).digest('hex');
+    const written=runCommand('git',['hash-object','-w','--stdin'],{...options,cwd:repo,input:payload});
+    if(written.error||written.status!==0)return fail(objectFormat+'-hash-'+failureReason(written));
+    if(written.stdout.trim()!==expected)return fail(objectFormat+'-hash-mismatch');
+    const read=runCommand('git',['cat-file','blob',expected],{...options,cwd:repo});
+    if(read.error||read.status!==0)return fail(objectFormat+'-read-'+failureReason(read));
+    if(read.stdout!==payload)return fail(objectFormat+'-read-mismatch');
+   }
    return version;
   }finally{rmSync(dir,{recursive:true,force:true})}
  }catch(error){
-  return {...version,ok:false,reason:'sha256-probe-'+(error.code??'failed')};
+  return {...version,ok:false,reason:'object-format-probe-'+(error.code??'failed')};
  }
 }
 
@@ -58,11 +75,30 @@ function checkNodeVersion(){
  const actual=process.versions.node;
  let required;
  try{
-  required=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
+  const pin=new URL('../.node-version',import.meta.url);
+  if(!statSync(pin).isFile())return {ok:false,actual,reason:'pin-unreadable'};
+  // Nonblocking open also covers a regular file replaced by a FIFO after stat.
+  const fd=openSync(pin,constants.O_RDONLY|(constants.O_NONBLOCK??0));
+  try{
+   const stat=fstatSync(fd);
+   if(!stat.isFile())return {ok:false,actual,reason:'pin-unreadable'};
+   // The version pin is a small text file. Bound both allocation and actual reads.
+   const limit=4096;
+   if(stat.size>limit)return {ok:false,actual,reason:'pin-invalid'};
+   const bytes=Buffer.alloc(limit+1);
+   let total=0;
+   while(total<bytes.length){
+    const n=readSync(fd,bytes,total,bytes.length-total,null);
+    if(n===0)break;
+    total+=n;
+   }
+   if(total>limit)return {ok:false,actual,reason:'pin-invalid'};
+   required=bytes.subarray(0,total).toString('utf8').trim();
+  }finally{closeSync(fd)}
  }catch{
   return {ok:false,actual,reason:'pin-unreadable'};
  }
- if(!/^\d+\.\d+\.\d+$/.test(required))return {ok:false,actual,reason:'pin-invalid'};
+ if(!/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(required))return {ok:false,actual,reason:'pin-invalid'};
  return {ok:actual===required,required,actual};
 }
 
