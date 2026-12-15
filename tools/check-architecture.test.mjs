@@ -562,3 +562,21 @@ test('mixed quoted and template dependencies report every forbidden literal exac
  f.source('core/store.mjs',calls.slice(-2).map(([fn,quote,spec])=>fn+'('+quote+spec+quote+');').join('\n'));
  const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);
 });
+
+test('resolver literals retain escape refusal across quoted and template calls',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('sim/model.mjs');
+ const tick=String.fromCharCode(96),slash=String.fromCharCode(92);
+ const escaped=['../'+slash+'u0073im/model.mjs','../'+slash+'x73im/model.mjs','../s'+slash+'\u2028im/model.mjs'];
+ const prefix=join('core','store.mjs')+' -> ';
+ for(const fn of ['require.resolve','require["resolve"]','require?.resolve?.','import.meta.resolve',"import.meta['resolve']",'import.meta.resolve?.'])for(const quote of ["'",'"',tick]){
+  const call=spec=>fn+'(/*gap*/('+quote+spec+quote+'));';
+  f.source('core/store.mjs',escaped.map(call).join('\n'));
+  const result=f.run();rejected(result,/Forbidden production dependencies/);
+  const diagnostics=result.stderr.split(/\r?\n/).filter(line=>line.startsWith(prefix));
+  assert.deepEqual(diagnostics,escaped.map(()=>prefix+'escaped dependency literal'),result.stderr);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  f.source('core/store.mjs',call('./helper.mjs'));
+  const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);
+ }
+});
