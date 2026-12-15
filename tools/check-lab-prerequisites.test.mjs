@@ -1158,3 +1158,54 @@ test('preflight reports every combination of independent probe failures',{skip:p
  assert.deepEqual(report(run([],env),0),control);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('preflight preserves independent dual-fault cleanup diagnostics in one run',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-combined-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),preload=join(root,'inject.cjs');
+ mkdirSync(scratch);
+ writeFileSync(preload,`
+  const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+  const cp=require('node:child_process'),{DatabaseSync}=require('node:sqlite');
+  const mask=Number(process.env.CLEANUP_MASK),spawn=cp.spawnSync,remove=fs.rmSync;
+  const prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close,targets=new WeakSet();
+  const fail=code=>{throw Object.assign(new Error(code),{code});};
+  DatabaseSync.prototype.prepare=function(sql,...args){
+   if((mask&1)&&sql==='SELECT sqlite_version() AS version'){targets.add(this);fail('TEST_PREPARE');}
+   return prepare.call(this,sql,...args);
+  };
+  DatabaseSync.prototype.close=function(...args){
+   const result=close.call(this,...args);
+   if(targets.has(this)){assert.throws(()=>prepare.call(this,'SELECT 1'),{code:'ERR_INVALID_STATE'});console.error('sqlite-cleaned');fail('TEST_CLOSE');}
+   return result;
+  };
+  cp.spawnSync=function(command,args,...rest){
+   if(command==='git'&&(mask&2)&&args[0]==='init'){console.error('git-init-failed');return {status:7,stdout:'',stderr:'',signal:null};}
+   if(command==='tar'&&(mask&4)){assert.deepEqual(args,['--version']);console.error('tar-launch-failed');fail('EACCES');}
+   return spawn.call(this,command,args,...rest);
+  };
+  fs.rmSync=function(p,...args){
+   const result=remove.call(this,p,...args);
+   if((mask&2)&&typeof p==='string'&&path.dirname(p)===process.env.TMPDIR&&path.basename(p).startsWith('emergmesh-git-probe-')){console.error('git-cleaned');fail('EIO');}
+   return result;
+  };
+  require('node:module').syncBuiltinESMExports();
+ `);
+ const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ for(let mask=0;mask<8;mask++){
+  const result=run([],{...env,CLEANUP_MASK:String(mask)},['--require',preload]);
+  assert.deepEqual(report(result,mask?1:0),{
+   ...control,
+   sqlite:mask&1?{ok:false,reason:'TEST_PREPARE'}:control.sqlite,
+   git:mask&2?{...control.git,ok:false,reason:'sha256-init-exit-7;sha256-cleanup-EIO'}:control.git,
+   tar:mask&4?{ok:false,reason:'EACCES'}:control.tar,
+  },`mask ${mask}`);
+  for(const [flag,label] of [[1,'sqlite-cleaned'],[2,'git-init-failed'],[2,'git-cleaned'],[4,'tar-launch-failed']]){
+   assert.equal(result.stderr.split(/\r?\n/).filter(line=>line===label).length,mask&flag?1:0,`mask ${mask}: ${label}`);
+  }
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
