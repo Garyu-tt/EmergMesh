@@ -973,3 +973,24 @@ test('direct validation refuses transparent, hostile and revoked proxies without
   }
  }
 });
+
+test('direct validation requires own data for every mandatory report and stage field',()=>{
+ const rootFields=[['schemaVersion',/expected a version-1 synthetic offline report/],['mode',/expected a version-1 synthetic offline report/],['node',/report Node version does not match the trusted pin/],['exitCode',/report exit code is not zero/],['stages',/report does not cover exactly seven stages/]];
+ const fields=[...rootFields.map(([key,expected])=>[null,key,expected]),...Array.from({length:7},(_,i)=>['name','status'].map(key=>[i,key,/expected passed stage:/])).flat()];
+ for(const [index,key,expected] of fields){
+  for(const mode of ['missing','inherited-data','inherited-getter','own-getter']){
+   const r=record(),target=index===null?r:r.stages[index],value=target[key];
+   let calls=0;
+   delete target[key];
+   const descriptor={get(){calls++;return value},configurable:true};
+   if(mode==='inherited-data'||mode==='inherited-getter'){
+    const proto=Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(proto,key,mode==='inherited-data'?{value}:descriptor);
+    Object.setPrototypeOf(target,proto);
+   }else if(mode==='own-getter')Object.defineProperty(target,key,descriptor);
+   assert.throws(()=>checkReport(r,pin),expected,`${index}:${key}:${mode}`);
+   assert.equal(calls,0);
+   assert.deepEqual(checkReport(record(),pin),{ok:true,node:pin,passedStages:7});
+  }
+ }
+});
