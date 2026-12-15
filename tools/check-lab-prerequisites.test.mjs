@@ -1421,6 +1421,12 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   for(const size of [bytes.length,128,129])
    cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':null,required]);
  }
+ // Canonical syntax remains mandatory even when each byte arrives separately.
+ for(const value of ['01.2.3','1.02.3','1.2.03','00.0.0','0.00.0','0.0.00','1. 2.3','1.\u00a02.3']){
+  const bytes=Buffer.from(value);
+  for(const size of [bytes.length,128,129])
+   cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),'pin-invalid']);
+ }
  for(const [bytes,reason,required] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
   assert.deepEqual(report(run([],process.env,['--require',hook]),reason||required?1:0),{
