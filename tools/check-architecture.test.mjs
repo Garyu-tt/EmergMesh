@@ -930,7 +930,7 @@ fs.lstatSync=function(path,...args){
 };
 syncBuiltinESMExports();
 process.on('exit',()=>{
- assert.equal(checks,1);
+ assert.ok(checks===1||(mode==='clean'&&process.platform==='win32'&&checks===2));
  assert.throws(()=>fstatSync(fd),{code:'EBADF'});
  console.error('final pathname checked once and descriptor closed');
 });`);
@@ -964,6 +964,7 @@ import {syncBuiltinESMExports} from 'node:module';
 const target=resolve(process.env.TARGET),mode=process.env.MUTATION;
 const {openSync,fstatSync,lstatSync}=fs;
 const fds=[];
+let pathChecks=0;
 Object.defineProperty(process,'platform',{value:'win32'});
 fs.openSync=function(path,...args){
  if(typeof path!=='string'||resolve(path)!==target)return openSync.call(this,path,...args);
@@ -984,18 +985,26 @@ fs.fstatSync=function(fd,...args){
 fs.lstatSync=function(path,...args){
  const v=lstatSync.call(this,path,...args);
  if(typeof path==='string'&&resolve(path)===target){
+  pathChecks++;
   v.dev=mode==='path-dev'?43:0;
   if(mode==='path-ino')v.ino+=1;
+  if(pathChecks===2){
+   if(mode==='late-missing')return undefined;
+   if(mode==='late-error')throw Error('injected second lookup');
+   if(mode==='late-type')v.isFile=()=>false;
+   if(['late-dev','late-ino','late-size','late-mtimeMs','late-ctimeMs'].includes(mode))v[mode.slice(5)]+=1;
+  }
  }
  return v;
 };
 syncBuiltinESMExports();
 process.on('exit',()=>{
  assert.equal(fds.length,['reopen-error','path-dev','path-ino'].includes(mode)?1:2);
+ assert.equal(pathChecks,mode==='clean'||mode.startsWith('late-')?2:1);
  for(const fd of fds)assert.throws(()=>fstatSync(fd),{code:'EBADF'});
  console.error('volume handles closed');
 });`);
- for(const mode of ['clean','dev','ino','size','mtimeMs','ctimeMs','type','reopen-error','stat-error','path-dev','path-ino']){
+ for(const mode of ['clean','dev','ino','size','mtimeMs','ctimeMs','type','reopen-error','stat-error','path-dev','path-ino','late-missing','late-error','late-type','late-dev','late-ino','late-size','late-mtimeMs','late-ctimeMs']){
   const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'volume-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
    env:{...process.env,TARGET:target,MUTATION:mode},encoding:'utf8',timeout:10000
   });
