@@ -1264,3 +1264,32 @@ test('CLI prioritizes decoded duplicate keys over header and stage timing litera
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+
+test('CLI keeps decoded duplicate tracking local to sibling objects at depth',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-sibling-keys-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record());
+ for(const depth of [1,6000])for(const first of [true,false]){
+  const build=leaf=>{
+   const diagnostic='"diagnostics":'+'['.repeat(depth)+leaf+']'.repeat(depth);
+   return first?'{'+diagnostic+','+base.slice(1):base.slice(0,-1)+','+diagnostic+'}';
+  };
+  const valid=build('[{"key":1},{"k\\u0065y":2}]');
+  const duplicate=build('{"key":1,"k\\u0065y":2}');
+  for(const [source,pass] of [[valid,true],[duplicate,false],[valid,true]]){
+   assert.ok(Buffer.byteLength(source)<=16_384);
+   assert.doesNotThrow(()=>JSON.parse(source));
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);
+   assert.equal(result.status,pass?0:1,result.stderr);
+   if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
