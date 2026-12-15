@@ -748,6 +748,7 @@ test('preflight reports Git scratch acquisition failure without launching Git',{
  fs.mkdtempSync=function(prefix,...args){
   if(String(prefix).startsWith(${JSON.stringify(join(scratch,'emergmesh-git-probe-'))})){
    console.error('git-scratch-attempt');
+   if(process.env.PROBE_MODE==='control')return create.call(this,prefix,...args);
    if(process.env.PROBE_MODE==='null')throw null;
    if(process.env.PROBE_MODE==='undefined')throw undefined;
    const error=new Error('injected scratch acquisition failure');
@@ -763,6 +764,12 @@ test('preflight reports Git scratch acquisition failure without launching Git',{
  require('node:module').syncBuiltinESMExports();`);
  const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch};
  const control=report(run([],env),0);
+ // The negative assertions below are meaningful only if this preload sees real launches.
+ const observed=run([],{...env,PROBE_MODE:'control'},['--require',preload]);
+ assert.deepEqual(report(observed,0),control);
+ assert.equal(observed.stderr.split(/\r?\n/).filter(line=>line==='git-scratch-attempt').length,1);
+ assert.equal(observed.stderr.split(/\r?\n/).filter(line=>line==='unexpected-git-launch').length,3);
+ assert.deepEqual(readdirSync(scratch),[]);
  for(const [mode,reason] of [['coded','sha256-probe-EACCES'],['uncoded','sha256-probe-failed'],['null','sha256-probe-failed'],['undefined','sha256-probe-failed']]){
   const result=run([],{...env,PROBE_MODE:mode},['--require',preload]);
   const checks=report(result,1);
