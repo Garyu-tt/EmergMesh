@@ -117,3 +117,25 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI accepts only canonical zero sidecar bytes',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-sidecar-byte-matrix-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const valid=Buffer.from(JSON.stringify(record())+'\n');
+ writeFileSync(file,valid);
+ function check(bytes,pass){
+  writeFileSync(side,bytes);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  const label=bytes.toString('hex');
+  assert.ifError(result.error);
+  assert.equal(result.status,pass?0:1,label+': '+result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else assert.equal(result.stdout,'',label);
+  assert.deepEqual(readFileSync(side),bytes);
+  assert.deepEqual(readFileSync(file),valid);
+ }
+ for(let byte=0;byte<256;byte++)check(Buffer.from([0x30,byte]),byte===0x0a);
+ for(const value of ['','0','0\r\n','\u00a00','0\u00a0','０','0\u2028','\ufeff0','0\ufeff'])
+  check(Buffer.from(value),value==='0'||value==='0\r\n');
+});
