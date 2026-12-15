@@ -905,3 +905,30 @@ test('Git preflight reports physical scratch resolution failures without launchi
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git preflight preserves mixed PATH precedence and empty entries on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-path-order-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const relative=join(root,'relative bin'),absolute=join(root,'absolute bin'),scratch=join(root,'scratch'),tools=join(root,'tools'),log=join(root,'calls');
+ for(const dir of [relative,absolute,scratch,tools])mkdirSync(dir);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ for(const [dir,label] of [[root,'empty'],[relative,'relative'],[absolute,'absolute']]){
+  writeFileSync(join(dir,'git'),`#!${process.execPath}\nconst fs=require('node:fs');\nfs.appendFileSync(${JSON.stringify(log)},JSON.stringify([${JSON.stringify(label)},process.argv.slice(2)])+'\\n');\nif(process.argv[2]==='--version')console.log('git version '+${JSON.stringify(label)});\nelse if(process.argv[2]==='rev-parse')console.log('sha256');\n`,{mode:0o700});
+  writeFileSync(join(dir,'tar'),`#!${process.execPath}\nconsole.log('tar version '+${JSON.stringify(label)});\n`,{mode:0o700});
+ }
+ for(const [path,expected] of [['relative bin:'+absolute,'relative'],[absolute+':relative bin','absolute'],[':'+absolute+':relative bin','empty'],['missing::'+absolute,'empty'],[absolute+':','absolute'],['relative bin::'+absolute,'relative']]){
+  writeFileSync(log,'');
+  const result=spawnSync(process.execPath,[script],{cwd:root,env:{...process.env,PATH:path,TMPDIR:scratch},encoding:'utf8',timeout:30000});
+  assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,0,result.stdout+result.stderr);
+  const checks=JSON.parse(result.stdout).checks;
+  assert.deepEqual(checks.git,{ok:true,version:'git version '+expected});
+  assert.deepEqual(checks.tar,{ok:true,version:'tar version '+expected});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line)),[
+   [expected,['--version']],[expected,['init','--bare','--object-format=sha256','--template=','.']],[expected,['rev-parse','--show-object-format']]
+  ]);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
