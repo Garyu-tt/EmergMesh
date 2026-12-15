@@ -837,3 +837,45 @@ test('CLI completes short trusted pin reads and refuses premature EOF before evi
  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+test('CLI refuses a trusted pin pathname replacement with the original descriptor unchanged',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-parent-replaced-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const parent=join(dir,'active'),old=join(dir,'old'),next=join(dir,'next');
+ const tools=join(parent,'tools');mkdirSync(parent);mkdirSync(tools);mkdirSync(next);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(parent,'.node-version'),nextPin=join(next,'.node-version');
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const pinBytes=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,pinBytes);writeFileSync(nextPin,pinBytes);
+ writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ const before=lstatSync(pinFile,{bigint:true}),replacement=lstatSync(nextPin,{bigint:true});
+ assert.notEqual(before.ino,replacement.ino);
+ writeFileSync(hook,[
+  "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync,lstat=fs.lstatSync,fstat=fs.fstatSync;",
+  "const pin="+JSON.stringify(pinFile)+",parent="+JSON.stringify(parent)+",old="+JSON.stringify(old)+",next="+JSON.stringify(next)+",targets="+JSON.stringify([file,side])+";let fd,changed=false;",
+  "const guard=path=>{if(targets.includes(path))throw Error('unexpected evidence access');};",
+  "fs.lstatSync=(path,...args)=>{guard(path);return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{guard(path);const result=open(path,...args);if(path===pin)fd=result;return result;};",
+  "fs.readSync=(handle,...args)=>{const count=read(handle,...args);if(handle===fd&&count>0&&!changed){changed=true;const prior=fstat(handle,{bigint:true});fs.renameSync(parent,old);fs.renameSync(next,parent);const after=fstat(handle,{bigint:true});for(const key of ['dev','ino','size','mtimeNs','ctimeNs'])if(prior[key]!==after[key])throw Error('descriptor metadata changed');process.stderr.write('pin pathname replaced\\n');}return count;};",
+  "fs.closeSync=handle=>{close(handle);if(handle===fd){fd=undefined;process.stderr.write('pin closed\\n');}};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const result=spawnSync(process.execPath,['--require',hook,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,1,result.stderr);
+ assert.equal(result.stdout,'');assert.match(result.stderr,/pin pathname replaced/);
+ assert.match(result.stderr,/invalid trusted Node pin: evidence file changed or was incompletely read/);
+ assert.doesNotMatch(result.stderr,/unexpected evidence access|descriptor metadata changed/);
+ assert.equal((result.stderr.match(/pin closed/g)||[]).length,1);
+ assert.equal(lstatSync(pinFile,{bigint:true}).ino,replacement.ino);
+ assert.equal(lstatSync(join(old,'.node-version'),{bigint:true}).ino,before.ino);
+ assert.equal(readFileSync(pinFile,'utf8'),pinBytes);
+ assert.equal(readFileSync(join(old,'.node-version'),'utf8'),pinBytes);
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ // The original tree was moved intact; a clean invocation there must succeed.
+ const retryCli=join(old,'tools','check-saved-lab-report.mjs');
+ const retry=spawnSync(process.execPath,[retryCli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+});
