@@ -900,3 +900,33 @@ test('Git preflight reports physical scratch resolution failures without launchi
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git preflight selects physical TMPDIR even when lexical alternative exists',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-collision-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const nested=join(root,'nested'),child=join(nested,'child'),physical=join(nested,'scratch'),lexical=join(root,'scratch');
+ mkdirSync(child,{recursive:true});mkdirSync(physical);mkdirSync(lexical);symlinkSync(child,join(root,'link'));
+ const marker=join(lexical,'sentinel');writeFileSync(marker,'unchanged');
+ const tools=join(root,'tools');mkdirSync(tools);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ const preload=join(root,'inject.cjs');
+ writeFileSync(preload,`const cp=require('node:child_process'),path=require('node:path'),spawn=cp.spawnSync;
+ cp.spawnSync=function(command,args,options){
+  if(command==='git')console.error('git-probe-parent:'+path.dirname(options.cwd));
+  return spawn.call(this,command,args,options);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ let control;
+ for(const temp of [physical,'link/../scratch',root+'/link/../scratch']){
+  const result=spawnSync(process.execPath,['--require',preload,script],{cwd:root,env:{...process.env,TMPDIR:temp},encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  const checks=report(result,0);
+  if(control)assert.deepEqual(checks,control);else control=checks;
+  assert.deepEqual(result.stderr.split(/\r?\n/).filter(line=>line.startsWith('git-probe-parent:')),Array(3).fill('git-probe-parent:'+physical));
+  assert.deepEqual(readdirSync(physical),[]);
+  assert.deepEqual(readdirSync(lexical),['sentinel']);
+  assert.equal(readFileSync(marker,'utf8'),'unchanged');
+ }
+});
