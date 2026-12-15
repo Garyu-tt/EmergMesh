@@ -838,3 +838,25 @@ test('receipt identifier aliases still obey cross-row observation time consisten
   }
  }
 });
+
+test('Gregorian century leap-day rules apply to every receipt timestamp',()=>{
+ for(const [year,leap] of [['1900',false],['2000',true],['2100',false],['2400',true]]){
+  const before=year+'-02-28T00:00:00.000Z',day=year+'-02-29T00:00:00.000Z',after=year+'-03-02T00:00:00.000Z';
+  for(const name of rowNames){
+   const [r,row]=receiptWithRow(name);
+   r.start=before;r.end=after;
+   for(const entry of [...Object.values(r.rows),...(r.sip.required?[r.sip]:[])])entry.evidence[0].observedAt=before;
+   row.evidence[0].observedAt=day;
+   assert.deepEqual(check(r),leap?{consistent:true,allRowsReportedPass:true,errors:[]}:{consistent:false,allRowsReportedPass:false,errors:[name+': observation outside session']},year+': '+name);
+  }
+  for(const key of ['start','end']){
+   const [r]=receiptWithRow('SIP');
+   r.start=before;r.end=after;
+   for(const entry of [...Object.values(r.rows),r.sip])entry.evidence[0].observedAt=year+'-03-01T00:00:00.000Z';
+   if(key==='end')for(const entry of [...Object.values(r.rows),r.sip])entry.evidence[0].observedAt=before;
+   r[key]=day;
+   const expected=leap?{consistent:true,allRowsReportedPass:true,errors:[]}:{consistent:false,allRowsReportedPass:false,errors:['invalid UTC interval',...rowNames.map(name=>name+': observation outside session')]};
+   assert.deepEqual(check(r),expected,year+': '+key);
+  }
+ }
+});
