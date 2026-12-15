@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,readFileSync,statSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,readFileSync,statSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -281,4 +281,40 @@ test('preflight refuses a different regular pin substituted at descriptor acquis
  assert.equal(readFileSync(events,'utf8'),'open\nclose\n');
  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
  assert.equal(report(run(),0).node.ok,true);
+});
+
+test('preflight rejects a pin pathname changed during the descriptor read',{skip:process.platform!=='linux'},t=>{
+ for(const mode of ['retarget','remove','directory']){
+  let pin,original,other,hook,events;
+  const run=fixture(t,path=>{
+   pin=path;original=join(path,'..','original');other=join(path,'..','other');
+   hook=join(path,'..','change-path.cjs');events=join(path,'..','events');
+   writeFileSync(original,process.versions.node);
+   writeFileSync(other,process.versions.node);
+   symlinkSync(original,pin);
+   writeFileSync(hook,[
+    "const fs=require('node:fs');",
+    "const {fileURLToPath}=require('node:url');",
+    "const {syncBuiltinESMExports}=require('node:module');",
+    "const pin="+JSON.stringify(pin)+",other="+JSON.stringify(other)+",events="+JSON.stringify(events)+",mode="+JSON.stringify(mode)+";",
+    "const open=fs.openSync,read=fs.readSync,close=fs.closeSync;",
+    "let target,changed=false;",
+    "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path instanceof URL&&fileURLToPath(path)===pin)target=fd;return fd;};",
+    "fs.readSync=function(fd,...args){const n=read.call(this,fd,...args);if(fd===target&&n>0&&!changed){changed=true;fs.unlinkSync(pin);if(mode==='retarget')fs.symlinkSync(other,pin);if(mode==='directory')fs.mkdirSync(pin);fs.appendFileSync(events,'changed\\n');}return n;};",
+    "fs.closeSync=function(fd){if(fd===target){close.call(this,fd);target=undefined;fs.appendFileSync(events,'close\\n');return;}return close.call(this,fd);};",
+    "syncBuiltinESMExports();"
+   ].join('\n'));
+  });
+  const before=statSync(original,{bigint:true});
+  const checks=report(run([],process.env,['--require',hook]),1);
+  assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason:mode==='remove'?'pin-unreadable':'pin-invalid'});
+  assert.equal(readFileSync(events,'utf8'),'changed\nclose\n');
+  const after=statSync(original,{bigint:true});
+  for(const field of ['dev','ino','size','mtimeNs','ctimeNs'])assert.equal(after[field],before[field]);
+  assert.equal(readFileSync(original,'utf8'),process.versions.node);
+  assert.equal(readFileSync(other,'utf8'),process.versions.node);
+  if(mode!=='remove')rmSync(pin,{recursive:true});
+  symlinkSync(original,pin);
+  assert.equal(report(run(),0).node.ok,true);
+ }
 });
