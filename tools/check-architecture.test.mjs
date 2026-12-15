@@ -1017,3 +1017,34 @@ process.on('exit',()=>{
   assert.match(result.stderr,/volume handles closed/);
  }
 });
+
+
+test('production directory additions during enumeration fail closed',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ f.source('addition-hook.mjs',`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+const target=resolve(process.env.TARGET),original=fs.readdirSync;
+let mutated=false;
+fs.readdirSync=function(path,...args){
+ const entries=original.call(this,path,...args);
+ if(!mutated&&typeof path==='string'&&resolve(path)===target){
+  mutated=true;fs.writeFileSync(resolve(target,'late.mjs'),'export const late=true;');
+  // Force a distinct timestamp even on filesystems with coarse clock precision.
+  fs.utimesSync(target,1000000000,1000000000);
+ }
+ return entries;
+};
+syncBuiltinESMExports();`);
+ for(const target of ['api','api/nested']){
+  f.dir(target);f.source(target+'/service.mjs');
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'addition-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,target)},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);rejected(result,/changed directory in production tree/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/3 production source files checked/);
+  rmSync(join(f.root,'api'),{recursive:true});
+ }
+});
