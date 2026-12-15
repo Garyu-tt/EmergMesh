@@ -287,3 +287,50 @@ test('CLI closes evidence descriptors on successful reads and injected I/O error
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+test('CLI completes short reads but rejects premature EOF even for a valid prefix',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-short-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'read.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side]){
+  const good=target===file?valid:'0\n';
+  const hook=cap=>writeFileSync(preload,[
+   "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync;let watched,remaining="+cap+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path==="+JSON.stringify(target)+")watched=fd;else if(fd===watched)watched=undefined;return fd;};",
+   "fs.readSync=(fd,buf,off,len,pos)=>{if(fd!==watched)return read(fd,buf,off,len,pos);if(remaining===0)return 0;const n=read(fd,buf,off,Math.min(len,3,remaining),pos);remaining-=n;return n;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  writeFileSync(file,valid);writeFileSync(side,'0\n');
+  hook('Infinity');const ok=invoke();assert.ifError(ok.error);assert.equal(ok.status,0,ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).processExitVerified,true);
+  const bad=good+'x';writeFileSync(target,bad);hook(String(Buffer.byteLength(good)));
+  const refused=invoke();assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,/evidence file changed/);
+  assert.equal(readFileSync(target,'utf8'),bad);
+ }
+});
+
+
+test('CLI assembles UTF-8 across short reads and rejects malformed diagnostic bytes',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'read.cjs');
+ const r=record();r.stages[0].futureDiagnostic={note:'é漢😀'};
+ const valid=Buffer.from(JSON.stringify(r)+'\n');
+ const broken=Buffer.from(valid),offset=valid.indexOf(Buffer.from('é'));
+ assert.ok(offset>=0);broken[offset]=0xff;
+ writeFileSync(side,'0\n');
+ writeFileSync(preload,[
+  "const fs=require('node:fs');const open=fs.openSync,read=fs.readSync;let watched;",
+  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path==="+JSON.stringify(file)+")watched=fd;else if(fd===watched)watched=undefined;return fd;};",
+  "fs.readSync=(fd,buf,off,len,pos)=>read(fd,buf,off,fd===watched?Math.min(len,1):len,pos);",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ writeFileSync(file,valid);const ok=invoke();assert.ifError(ok.error);assert.equal(ok.status,0,ok.stderr);
+ assert.equal(JSON.parse(ok.stdout).processExitVerified,true);assert.deepEqual(readFileSync(file),valid);
+ writeFileSync(file,broken);const refused=invoke();assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+ assert.equal(refused.stdout,'');assert.deepEqual(readFileSync(file),broken);assert.equal(readFileSync(side,'utf8'),'0\n');
+});
