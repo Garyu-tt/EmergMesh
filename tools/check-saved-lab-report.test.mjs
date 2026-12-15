@@ -727,6 +727,24 @@ test('CLI bounds the trusted pin and refuses nonregular pin files before reading
  assert.equal(readFileSync(pinFile,'utf8'),changedPin);
  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
  writeFileSync(pinFile,canonical+'\n');
+ // A syntactically valid pin growing during the descriptor read must also fail.
+ const readHook=join(dir,'read-pin.cjs');
+ writeFileSync(readHook,[
+  "const fs=require('node:fs'),open=fs.openSync,lstat=fs.lstatSync,read=fs.readSync,append=fs.appendFileSync;",
+  "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+";",
+  "let fd,changed=false;",
+  "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');const result=open(path,...args);if(path===pin)fd=result;return result;};",
+  "fs.readSync=(handle,...args)=>{const count=read(handle,...args);if(handle===fd&&count>0&&!changed){changed=true;append(pin,' ');}return count;};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const during=invoke('--require',readHook);
+ assert.ifError(during.error);assert.equal(during.status,1,during.stderr);assert.equal(during.stdout,'');
+ assert.match(during.stderr,/invalid trusted Node pin: evidence file changed or was incompletely read/);
+ assert.doesNotMatch(during.stderr,/unexpected evidence access/);
+ assert.equal(readFileSync(pinFile,'utf8'),canonical+'\n ');
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ writeFileSync(pinFile,canonical+'\n');
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
