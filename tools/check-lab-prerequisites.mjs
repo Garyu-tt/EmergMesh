@@ -61,6 +61,7 @@ function checkNodeVersion(){
   const path=new URL('../.node-version',import.meta.url);
   const initial=statSync(path,{bigint:true});
   if(!initial.isFile())return {ok:false,actual,reason:'pin-unreadable'};
+  if(initial.size>128n)return {ok:false,actual,reason:'pin-invalid'};
   const fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0));
   try{
    const opened=fstatSync(fd,{bigint:true});
