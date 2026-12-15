@@ -995,3 +995,30 @@ test('direct validation never inspects unknown diagnostic values or accessors',(
   assert.equal(calls,0);
  }
 });
+
+test('direct validation requires own non-executable data at every mandatory evidence location',()=>{
+ const roots=[['schemaVersion','expected a version-1 synthetic offline report'],['mode','expected a version-1 synthetic offline report'],['node','report Node version does not match the trusted pin'],['exitCode','report exit code is not zero'],['stages','report does not cover exactly seven stages']];
+ const cases=roots.map(([key,message])=>[r=>r,key,()=>message]);
+ for(let i=0;i<7;i++){
+  const message=r=>'expected passed stage: '+r.stages[i].name;
+  cases.push([r=>r.stages,String(i),message]);
+  for(const key of ['name','status'])cases.push([r=>r.stages[i],key,message]);
+ }
+ for(const [locate,key,message] of cases)for(const mode of ['inherited-data','inherited-accessor','own-accessor']){
+  const r=record(),target=locate(r),value=target[key],expected=message(r);
+  let calls=0;
+  const getter=()=>{calls++;return value};
+  delete target[key];
+  if(mode==='own-accessor')Object.defineProperty(target,key,{get:getter,configurable:true});
+  else {
+   const prototype=Object.create(Object.getPrototypeOf(target));
+   Object.defineProperty(prototype,key,mode==='inherited-data'?{value}:{get:getter});
+   Object.setPrototypeOf(target,prototype);
+  }
+  assert.throws(()=>checkReport(r,pin),error=>error.message===expected,`${key}: ${mode}`);
+  assert.equal(calls,0);
+  Object.defineProperty(target,key,{value,writable:true,enumerable:true,configurable:true});
+  assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7});
+  assert.equal(calls,0);
+ }
+});
