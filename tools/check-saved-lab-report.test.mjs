@@ -973,3 +973,25 @@ test('direct validation refuses transparent, hostile and revoked proxies without
   }
  }
 });
+
+test('CLI rejects malformed UTF-8 even inside ignored diagnostics and exit evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-fatal-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const valid=Buffer.from(JSON.stringify({...record(),diagnostics:{note:'MARKER'}})+'\n');
+ const status=Buffer.from('0\n'),marker=valid.indexOf('MARKER');
+ assert.ok(marker>=0);
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const bytes of [[0xff],[0x80],[0xc0,0xaf],[0xe2,0x82],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80]]){
+  const malformed=Buffer.from(bytes);
+  for(const [report,exit] of [[Buffer.concat([valid.subarray(0,marker),malformed,valid.subarray(marker+6)]),status],[valid,Buffer.concat([status,malformed])]]){
+   writeFileSync(file,report);writeFileSync(side,exit);
+   const result=invoke();assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+   assert.match(result.stderr,/UTF-8/i);
+   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),exit);
+   writeFileSync(file,valid);writeFileSync(side,status);
+   const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  }
+ }
+});
