@@ -857,3 +857,52 @@ process.on('exit',()=>{
   assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('source descriptor stat errors before and after reading fail closed',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ const target=join(f.root,'core','store.mjs');
+ f.source('stat-fault-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {syncBuiltinESMExports} from 'node:module';
+const target=resolve(process.env.TARGET),phase=process.env.PHASE,code=process.env.FAULT;
+const {openSync,fstatSync,readFileSync,closeSync}=fs;
+let fd,stats=0,reads=0,closes=0;
+fs.openSync=function(path,...args){
+ const result=openSync.call(this,path,...args);
+ if(typeof path==='string'&&resolve(path)===target)fd=result;
+ return result;
+};
+fs.fstatSync=function(n,...args){
+ if(fd!==undefined&&n===fd&&++stats===(phase==='before'?1:2))
+  throw Object.assign(Error('injected source stat '+code),{code});
+ return fstatSync.call(this,n,...args);
+};
+fs.readFileSync=function(n,...args){
+ if(fd!==undefined&&n===fd)reads++;
+ return readFileSync.call(this,n,...args);
+};
+fs.closeSync=function(n,...args){
+ if(fd!==undefined&&n===fd)closes++;
+ return closeSync.call(this,n,...args);
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{
+ assert.equal(stats,phase==='before'?1:2);
+ assert.equal(reads,phase==='before'?0:1);
+ assert.equal(closes,1);
+ assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ console.error('source stat fault reached and descriptor closed once');
+});`);
+ for(const phase of ['before','after'])for(const code of ['EIO','EACCES']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'stat-fault-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:target,PHASE:phase,FAULT:code},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);
+  rejected(result,new RegExp('injected source stat '+code));
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  assert.match(result.stderr,/source stat fault reached and descriptor closed once/);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
