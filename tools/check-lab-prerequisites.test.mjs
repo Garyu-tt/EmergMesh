@@ -145,3 +145,25 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('preflight rejects a failed Git capability probe even with plausible stdout on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sha256-failure-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const stage of ['init','rev-parse'])for(const [failure,reason] of [
+  ['process.exitCode=7','exit-7'],['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],['','']
+ ]){
+  put('git',"const {writeFileSync}=require('node:fs');\nconst stage=process.argv[2];\nif(stage==='--version')console.log('synthetic git version');\nelse {writeFileSync('probe-marker','x'); if(stage==='rev-parse')console.log('sha256'); if(stage==="+JSON.stringify(stage)+"){"+failure+"}}");
+  const checks=report(run([],env),reason?1:0);
+  const prefix=stage==='init'?'sha256-init-':'sha256-format-';
+  assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason:prefix+reason}:{ok:true,version:'synthetic git version'});
+  assert.equal(checks.tar.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
