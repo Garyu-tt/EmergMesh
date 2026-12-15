@@ -942,6 +942,9 @@ process.on('exit',()=>{
   if(mode==='clean')assert.equal(result.status,0,result.stderr);
   else{
    rejected(result,mode==='EACCES'||mode==='EIO'?new RegExp('injected final lstat '+mode):/changed production source path during read/);
+   if(mode!=='EACCES'&&mode!=='EIO'){
+    assert.match(result.stderr,new RegExp('fields: '+mode+(mode==='type'?'':' \\(path=') ));
+   }
    assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
   }
   assert.match(result.stderr,/final pathname checked once and descriptor closed/);
