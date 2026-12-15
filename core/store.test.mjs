@@ -583,6 +583,46 @@ if(process.argv[2]==='race-child'){
     assert.equal(value,42);
    }finally{reopened.close()}
   });
+
+ // Mixed arrays and objects (including an own __proto__ key) must be
+ // walked without recursion, prototype mutation, or dropping siblings.
+ for(const target of ['state','result'])test('deep mixed persisted '+target+' rejects overflow and permits clean retry',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  const depth=6000,prefix=[],suffix=[];
+  for(let i=0;i<depth;i++){
+   if(i%2===0){prefix.push('{"__proto__":');suffix.push(',"finite":7}')}
+   else{prefix.push('[');suffix.push(',9]')}
+  }
+  const head='{"ok":true,"nested":'+prefix.join(''),tail=suffix.reverse().join('')+'}';
+  const write=leaf=>{
+   const db=new DatabaseSync(path);
+   try{
+    db.exec('PRAGMA journal_mode=DELETE');
+    db.prepare(target==='state'?'UPDATE control_state SET payload=?':'UPDATE operations SET result=?').run(head+leaf+tail);
+   }finally{db.close()}
+  };
+  for(const leaf of ['1e400','-1e400']){
+   write(leaf);
+   const bytes=readFileSync(path);
+   assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+   assert.deepEqual(readFileSync(path),bytes);
+  }
+  write('-1e308');
+  const reopened=new ControlStore(path,handlers);
+  try{
+   const data=target==='state'?reopened.snapshot().state:reopened.execute(actor,req()).result;
+   let value=data.nested;
+   for(let i=0;i<depth;i++){
+    if(i%2===0){
+     assert.equal(Object.hasOwn(value,'__proto__'),true);
+     assert.equal(Object.getPrototypeOf(value),Object.prototype);
+     assert.equal(value.finite,7);value=value['__proto__'];
+    }else{assert.equal(Array.isArray(value),true);assert.equal(value[1],9);value=value[0]}
+   }
+   assert.equal(value,-1e308);
+  }finally{reopened.close()}
+ });
  // SQLite's TEXT binding may decode malformed byte sequences as a different
  // valid string. Inject raw encoded bytes without going through JS strings.
  function encodedText(encoding,text){
