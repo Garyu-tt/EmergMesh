@@ -439,3 +439,36 @@ syncBuiltinESMExports();`;
   for(const key of ['git','tar','sqlite'])assert.equal(checks[key].ok,true);
  }
 });
+
+test('dual-format Git preflight isolates version discovery and fallback global config',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-dual-git-discovery-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const caller=join(root,'caller'),scratch=join(caller,'scratch'),home=join(root,'home'),bin=join(root,'bin');
+ mkdirSync(caller);mkdirSync(scratch);mkdirSync(home);mkdirSync(bin);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
+ const real=spawnSync('sh',['-c','command -v git'],{env:clean,encoding:'utf8'});
+ assert.equal(real.status,0);const git=real.stdout.trim();assert.ok(git.startsWith('/'));
+ const setupHome=join(root,'setup-home');mkdirSync(setupHome);
+ const init=spawnSync(git,['init','--quiet',caller],{cwd:setupHome,env:{...clean,HOME:setupHome,XDG_CONFIG_HOME:setupHome,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(root,'no-config')},encoding:'utf8'});
+ assert.equal(init.status,0,init.stderr);
+ const bad='[unterminated\n',local=join(caller,'.git','config'),global=join(home,'.gitconfig');
+ writeFileSync(local,bad);writeFileSync(global,bad);
+ // Model a Git build that reads configuration during --version and ignores GIT_CONFIG_GLOBAL.
+ writeFileSync(join(bin,'git'),`#!${process.execPath}
+const {spawnSync}=require('node:child_process');
+const env={...process.env};delete env.GIT_CONFIG_GLOBAL;
+if(process.argv[2]==='--version'){
+ const config=spawnSync(${JSON.stringify(git)},['config','--list'],{env,stdio:'ignore'});
+ if(config.status!==0)process.exit(config.status??1);
+}
+const result=spawnSync(${JSON.stringify(git)},process.argv.slice(2),{env,stdio:'inherit'});
+process.exitCode=result.status??1;
+`,{mode:0o700});
+ const run=fixture(t,process.versions.node);
+ for(const [temp,userHome] of [[scratch,root],[root,home],[scratch,home]]){
+  const checks=report(run([],{...clean,PATH:bin+':'+clean.PATH,TMPDIR:temp,HOME:userHome,XDG_CONFIG_HOME:userHome}),0);
+  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+  assert.equal(readFileSync(local,'utf8'),bad);assert.equal(readFileSync(global,'utf8'),bad);
+  assert.deepEqual(readdirSync(temp).filter(name=>name.startsWith('emergmesh-git-probe-')),[]);
+ }
+});
