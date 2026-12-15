@@ -673,3 +673,42 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  }
  assert.deepEqual(report(run(),0),control);
 });
+
+test('preflight isolates Git probe directory allocation failures on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-allocation-error-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const preload=join(root,'allocation.cjs');
+ writeFileSync(preload,`
+  const fs=require('node:fs'),cp=require('node:child_process');
+  const assert=require('node:assert/strict');
+  const prefix=${JSON.stringify(join(scratch,'emergmesh-git-probe-'))};
+  const allocate=fs.mkdtempSync,remove=fs.rmSync,spawn=cp.spawnSync;
+  let attempts=0;
+  fs.mkdtempSync=function(p,...args){
+   if(p===prefix){attempts++;throw Object.assign(new Error('injected allocation failure'),{code:'ENOSPC'});}
+   return allocate.call(this,p,...args);
+  };
+  fs.rmSync=function(p,...args){
+   assert.ok(typeof p!=='string'||!p.startsWith(prefix),'unexpected cleanup after failed allocation');
+   return remove.call(this,p,...args);
+  };
+  cp.spawnSync=function(command,args,...rest){
+   assert.ok(command!=='git'||args[0]==='--version','unexpected Git capability probe');
+   return spawn.call(this,command,args,...rest);
+  };
+  require('node:module').syncBuiltinESMExports();
+  process.on('exit',()=>{assert.equal(attempts,1);process.stderr.write('allocation fault verified\\n');});
+ `);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ const result=run([],env,['--require',preload]);
+ const checks=report(result,1);
+ assert.match(result.stderr,/allocation fault verified/);
+ assert.deepEqual(checks.git,{...control.git,ok:false,reason:'sha256-probe-ENOSPC'});
+ for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+ assert.deepEqual(readdirSync(scratch),[]);
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
