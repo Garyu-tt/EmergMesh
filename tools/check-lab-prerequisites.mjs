@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync,statSync,openSync,fstatSync,closeSync,constants} from 'node:fs';
+import {readSync,mkdtempSync,rmSync,statSync,openSync,fstatSync,closeSync,constants} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -80,8 +80,20 @@ function checkNodeVersion(){
   // Nonblocking open also covers a regular file replaced by a FIFO after stat.
   const fd=openSync(pin,constants.O_RDONLY|(constants.O_NONBLOCK??0));
   try{
-   if(!fstatSync(fd).isFile())return {ok:false,actual,reason:'pin-unreadable'};
-   required=readFileSync(fd,'utf8').trim();
+   const stat=fstatSync(fd);
+   if(!stat.isFile())return {ok:false,actual,reason:'pin-unreadable'};
+   // The version pin is a small text file. Bound both allocation and actual reads.
+   const limit=4096;
+   if(stat.size>limit)return {ok:false,actual,reason:'pin-invalid'};
+   const bytes=Buffer.alloc(limit+1);
+   let total=0;
+   while(total<bytes.length){
+    const n=readSync(fd,bytes,total,bytes.length-total,null);
+    if(n===0)break;
+    total+=n;
+   }
+   if(total>limit)return {ok:false,actual,reason:'pin-invalid'};
+   required=bytes.subarray(0,total).toString('utf8').trim();
   }finally{closeSync(fd)}
  }catch{
   return {ok:false,actual,reason:'pin-unreadable'};
