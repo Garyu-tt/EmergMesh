@@ -60,7 +60,7 @@ async function checkSQLite(){
   try{
    const row=db.prepare('SELECT sqlite_version() AS version').get();
    const version=row?.version;
-   return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
+   return typeof version==='string'&&version.trim()?{ok:true,version}:{ok:false,reason:'missing-version-output'};
   }catch(error){
    probeFailed=true;
    throw error;
