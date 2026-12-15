@@ -431,3 +431,31 @@ test('preflight refuses oversized pin before descriptor acquisition',t=>{
  writeFileSync(pin,version+' '.repeat(128-Buffer.byteLength(version)));
  assert.equal(report(run(),0).node.ok,true);
 });
+
+test('preflight reports pin metadata mismatch phase without leaking paths',t=>{
+ const version=process.versions.node;
+ let pin,hook;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','metadata-diagnostic.cjs');
+  writeFileSync(pin,version);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{fileURLToPath}=require('node:url');",
+   "const pin="+JSON.stringify(pin)+",phase=process.env.PIN_TEST_PHASE;",
+   "const open=fs.openSync,fstat=fs.fstatSync,stat=fs.statSync;let target,calls=0,paths=0;",
+   "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path instanceof URL&&fileURLToPath(path)===pin)target=fd;return fd;};",
+   "fs.fstatSync=function(fd,...args){const r=fstat.call(this,fd,...args);if(fd===target){++calls;if(calls===1&&phase==='open identity')r.dev+=1n;if(calls===1&&phase==='open metadata')r.mtimeNs+=1n;if(calls===2&&phase==='read metadata')r.ctimeNs+=1n;}return r;};",
+   "fs.statSync=function(path,...args){const r=stat.call(this,path,...args);if(path instanceof URL&&fileURLToPath(path)===pin&&++paths===2){if(phase==='final identity')r.ino+=1n;if(phase==='final metadata')r.size+=1n;}return r;};",
+   "require('node:module').syncBuiltinESMExports();"
+  ].join('\n'));
+ });
+ for(const [phase,field] of [['open identity','dev'],['open metadata','mtimeNs'],['read metadata','ctimeNs'],['final identity','ino'],['final metadata','size']]){
+  const result=run([],{...process.env,PIN_TEST_PHASE:phase},['--require',hook]);
+  assert.deepEqual(report(result,1).node,{ok:false,actual:version,reason:'pin-invalid'});
+  assert.ok(result.stderr.includes('Node pin metadata mismatch ('+phase+'): '+field),result.stderr);
+  assert.ok(!result.stderr.includes(pin),result.stderr);
+  assert.equal(readFileSync(pin,'utf8'),version);
+ }
+ const clean=run();
+ assert.equal(report(clean,0).node.ok,true);
+ assert.doesNotMatch(clean.stderr,/Node pin metadata mismatch/);
+});
