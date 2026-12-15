@@ -1056,3 +1056,44 @@ test('direct validation refuses invalid trust pins before examining report evide
  }
  assert.deepEqual(checkReport(record(),pin),{ok:true,node:pin,passedStages:7});
 });
+
+test('CLI completes report validation before touching the process exit sidecar',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-before-sidecar-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='7\n';
+ writeFileSync(side,status);
+ writeFileSync(hook,[
+  "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+  "const side="+JSON.stringify(side)+",lstat=fs.lstatSync,open=fs.openSync;",
+  "fs.lstatSync=(path,...args)=>{if(path===side)process.stderr.write('sidecar lstat\\n');return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(path===side)process.stderr.write('sidecar open\\n');return open(path,...args);};",
+  'syncBuiltinESMExports();',
+ ].join('\n'));
+ const invoke=()=>spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const failed=record();failed.exitCode='1';
+ const wrongStage=record();wrongStage.stages[6].status='fail';
+ const wrongNode=record();wrongNode.node=pin==='v0.0.0'?'v1.0.0':'v0.0.0';
+ for(const [source,diagnostic] of [
+  [valid.slice(0,-1)+',"exitCode":0}','duplicate report key'],
+  [JSON.stringify(failed),'report exit code is not zero'],
+  [JSON.stringify(wrongStage),'expected passed stage: candidate evidence'],
+  [JSON.stringify(wrongNode),'report Node version does not match the trusted pin'],
+ ]){
+  writeFileSync(file,source);
+  const result=invoke();assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.equal(result.stderr.replace(/\r\n/g,'\n'),'Saved lab report not accepted: '+diagnostic+'\n');
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),status);
+ }
+ writeFileSync(file,valid);
+ const refusal=invoke();assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+ assert.equal(refusal.stdout,'');
+ assert.equal(refusal.stderr.replace(/\r\n/g,'\n'),'sidecar lstat\nsidecar open\nsidecar lstat\nSaved lab report not accepted: saved process exit code is not canonical zero\n');
+ assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ writeFileSync(side,'0\n');
+ const recovery=invoke();assert.ifError(recovery.error);assert.equal(recovery.status,0,recovery.stderr);
+ assert.equal(recovery.stderr.replace(/\r\n/g,'\n'),'sidecar lstat\nsidecar open\nsidecar lstat\n');
+ assert.deepEqual(JSON.parse(recovery.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+});
