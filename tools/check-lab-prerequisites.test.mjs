@@ -1535,3 +1535,42 @@ else if(phase==='rev-parse')console.log('sha256');
  assert.deepEqual(report(run([],{...process.env,TMPDIR:scratch}),0),baseline);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('Git object probes count UTF-8 bytes rather than decoded characters',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-utf8-output-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const found=spawnSync('sh',['-c','command -v tar'],{encoding:'utf8'});
+ assert.equal(found.status,0);assert.ok(found.stdout.trim().startsWith('/'));
+ symlinkSync(found.stdout.trim(),join(bin,'tar'));
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ const baseline=report(run([],{...process.env,TMPDIR:scratch}),0);
+ for(const phase of ['init','rev-parse'])for(const stream of ['stdout','stderr'])for(const size of [65535,65536,65537]){
+  writeFileSync(log,'');
+  const prefix=phase==='rev-parse'&&stream==='stdout'?'sha256':'';
+  const budget=size-(phase==='rev-parse'&&stream==='stderr'?7:0)-prefix.length;
+  const payload=prefix+'\u00a0'.repeat(Math.floor(budget/2))+' '.repeat(budget%2);
+  assert.equal(Buffer.byteLength(payload)+(phase==='rev-parse'&&stream==='stderr'?7:0),size);
+  assert.ok(payload.length<65536);
+  writeFileSync(join(bin,'git'),`#!${process.execPath}
+const fs=require('node:fs');
+const phase=process.argv[2];fs.appendFileSync(${JSON.stringify(log)},phase+String.fromCharCode(10));
+if(phase==='--version')console.log('synthetic git version');
+else if(phase===${JSON.stringify(phase)}){
+ const prefix=${JSON.stringify(prefix)},budget=${budget};
+ fs.writeFileSync(${stream==='stdout'?1:2},prefix+String.fromCharCode(160).repeat(Math.floor(budget/2))+' '.repeat(budget%2));
+ if(phase==='rev-parse'&&${JSON.stringify(stream)}==='stderr')console.log('sha256');
+}else if(phase==='rev-parse')console.log('sha256');
+`,{mode:0o700});
+  const reason=size>65536?'sha256-'+(phase==='init'?'init':'format')+'-ENOBUFS':null;
+  const checks=report(run([],env),reason?1:0);
+  assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
+  for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],baseline[key]);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split(String.fromCharCode(10)),phase==='init'&&reason?['--version','init']:['--version','init','rev-parse']);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ assert.deepEqual(report(run([],{...process.env,TMPDIR:scratch}),0),baseline);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
