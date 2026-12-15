@@ -1414,6 +1414,12 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   for(const size of [bytes.length,128,129])
    cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':reason]);
  }
+ // Reject noncanonical version syntax even when the bytes arrive one at a time.
+ for(const value of ['01.2.3','1.02.3','1.2.03','+1.2.3','1.2.3-rc.1','1.2.3+build','1.2','1.2.3.4']){
+  const bytes=Buffer.from(value);
+  for(const size of [bytes.length,128,129])
+   cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),'pin-invalid']);
+ }
  // Preserve the exact required version string on a syntactically valid mismatch.
  const other=actual==='0.0.0'?'0.0.1':'0.0.0';
  for(const required of [other,'9'.repeat(120)+'.0.0']){
