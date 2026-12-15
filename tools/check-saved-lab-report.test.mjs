@@ -973,3 +973,26 @@ test('direct validation refuses transparent, hostile and revoked proxies without
   }
  }
 });
+
+test('direct validation requires own data at every required field and stage index',()=>{
+ const targets=[
+  ...['schemaVersion','mode','node','exitCode','stages'].map(key=>[r=>r,key]),
+  ...Array.from({length:7},(_,i)=>[r=>r.stages,String(i)]),
+  ...Array.from({length:7},(_,i)=>['name','status'].map(key=>[r=>r.stages[i],key])).flat(),
+ ];
+ for(const [locate,key] of targets)for(const mode of ['inherited-data','inherited-getter','own-getter']){
+  const r=record(),object=locate(r),value=object[key];let calls=0;
+  delete object[key];
+  const prototype=Object.create(Object.getPrototypeOf(object));
+  const getter={get(){calls++;return value;},configurable:true};
+  if(mode==='own-getter')Object.defineProperty(object,key,getter);
+  else {
+   Object.defineProperty(prototype,key,mode==='inherited-data'?{value}:getter);
+   Object.setPrototypeOf(object,prototype);
+  }
+  assert.throws(()=>checkReport(r,pin),/expected a version-1|does not match|exit code is not zero|exactly seven stages|expected passed stage/);
+  assert.equal(calls,0);
+  Object.defineProperty(object,key,{value,configurable:true,writable:true,enumerable:false});
+  assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7});
+ }
+});
