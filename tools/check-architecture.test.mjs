@@ -803,3 +803,33 @@ syncBuiltinESMExports();`);
   rmSync(join(f.root,'api'),{recursive:true});
  }
 });
+
+test('ancestor replacement while visiting child fails closed',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ f.source('late-hook.mjs',`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+const target=resolve(process.env.TARGET),child=resolve(process.env.CHILD),saved=resolve(process.env.SAVED),original=fs.readdirSync;
+let replaced=false;
+fs.readdirSync=function(path,...args){
+ if(!replaced&&typeof path==='string'&&resolve(path)===child){
+  replaced=true;fs.renameSync(target,saved);
+  fs.symlinkSync(saved,target,process.platform==='win32'?'junction':'dir');
+ }
+ return original.call(this,path,...args);
+};
+syncBuiltinESMExports();`);
+ for(const name of ['api','api/nested']){
+  f.dir(name+'/child');f.source(name+'/child/service.mjs');
+  const target=join(f.root,name),child=join(target,'child'),saved=join(f.root,'saved');
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'late-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:target,CHILD:child,SAVED:saved},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);rejected(result,/changed directory in production tree/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  rmSync(target,{recursive:true});renameSync(saved,target);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/2 production source files checked/);
+  rmSync(join(f.root,'api'),{recursive:true});
+ }
+});
