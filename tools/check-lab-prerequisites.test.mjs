@@ -1281,3 +1281,37 @@ test('preflight counts UTF-8 pin bytes rather than JavaScript string length',t=>
   assert.deepEqual(report(run(),0),control);
  }
 });
+
+test('preflight bounds actual pin reads despite stale size snapshots',{skip:process.platform!=='linux'},t=>{
+ let pin,hook;
+ const actual=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','stale-pin-size.cjs');writeFileSync(pin,actual);
+  writeFileSync(hook,`
+   const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');
+   const pin=${JSON.stringify(pin)},reported=BigInt(process.env.PIN_REPORTED_SIZE);
+   const {statSync,fstatSync,openSync,readSync,closeSync}=fs;
+   const target=p=>p instanceof URL&&fileURLToPath(p)===pin;
+   let fd,opened=0,closed=0,total=0;
+   fs.statSync=function(p,...args){const info=statSync.call(this,p,...args);if(target(p))info.size=reported;return info;};
+   fs.openSync=function(p,...args){const n=openSync.call(this,p,...args);if(target(p)){fd=n;opened++;}return n;};
+   fs.fstatSync=function(n,...args){const info=fstatSync.call(this,n,...args);if(n===fd&&!closed)info.size=reported;return info;};
+   fs.readSync=function(n,buffer,offset,length,position){if(n!==fd||closed)return readSync.call(this,n,buffer,offset,length,position);assert.equal(offset,total);assert.ok(length<=129-total);const count=readSync.call(this,n,buffer,offset,Math.min(length,7),position);total+=count;return count;};
+   fs.closeSync=function(n,...args){const result=closeSync.call(this,n,...args);if(n===fd&&!closed){closed++;assert.throws(()=>fstatSync(n),{code:'EBADF'});}return result;};
+   require('node:module').syncBuiltinESMExports();
+   process.on('exit',()=>{assert.equal(opened,1);assert.equal(closed,1);console.error('pin bytes read: '+total);});
+  `);
+ });
+ const control=report(run(),0);
+ for(const [reported,size] of [[128,127],[128,128],[128,129],[128,130],[127,128]]){
+  const bytes=Buffer.from(actual.padEnd(size,' '));
+  writeFileSync(pin,bytes);
+  const valid=reported===size&&size<=128;
+  const result=run([],{...process.env,PIN_REPORTED_SIZE:String(reported)},['--require',hook]);
+  assert.deepEqual(report(result,valid?0:1),{...control,node:valid?control.node:{ok:false,actual,reason:'pin-invalid'}},`${reported}/${size}`);
+  assert.match(result.stderr,new RegExp('pin bytes read: '+Math.min(size,129)+'\\b'));
+  assert.deepEqual(readFileSync(pin),bytes);
+  writeFileSync(pin,actual);
+  assert.deepEqual(report(run(),0),control);
+ }
+});
