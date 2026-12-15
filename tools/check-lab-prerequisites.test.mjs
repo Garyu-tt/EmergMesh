@@ -577,3 +577,31 @@ test('preflight refuses malformed UTF-8 sequences without modifying the pin',t=>
   assert.deepEqual(report(run(),0).node,{ok:true,actual,required:actual},name);
  }
 });
+
+test('preflight rejects pin growth beyond the byte limit during read',t=>{
+ let pin,hook;
+ const actual=process.versions.node;
+ const original=actual+' '.repeat(128-Buffer.byteLength(actual));
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','grow-pin.cjs');
+  writeFileSync(pin,original);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+   "const pin="+JSON.stringify(pin)+";const {openSync,fstatSync,readSync,closeSync}=fs;let fd,reads=0,closed=0,snapshots=0;",
+   "fs.openSync=function(p,...a){const n=openSync.call(this,p,...a);if(p instanceof URL&&fileURLToPath(p)===pin)fd=n;return n;};",
+   "fs.fstatSync=function(n,...a){if(n===fd)snapshots++;return fstatSync.call(this,n,...a);};",
+   "fs.readSync=function(n,buffer,offset,length,position){if(n!==fd)return readSync.call(this,n,buffer,offset,length,position);reads++;assert.equal(length,129);fs.appendFileSync(pin,' ');const count=readSync.call(this,n,buffer,offset,length,position);assert.equal(count,129);return count;};",
+   "fs.closeSync=function(n,...a){const result=closeSync.call(this,n,...a);if(n===fd){closed++;assert.throws(()=>fstatSync(n),{code:'EBADF'});}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+   "process.on('exit',()=>{assert.equal(reads,1);assert.equal(snapshots,1);assert.equal(closed,1);process.stderr.write('growth guard verified\\n');});"
+  ].join('\n'));
+ });
+ const result=run([],process.env,['--require',hook]);
+ const checks=report(result,1);
+ assert.deepEqual(checks.node,{ok:false,actual,reason:'pin-invalid'});
+ for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+ assert.match(result.stderr,/growth guard verified/);
+ assert.equal(readFileSync(pin,'utf8'),original+' ');
+ writeFileSync(pin,original);
+ assert.deepEqual(report(run(),0).node,{ok:true,actual,required:actual});
+});
