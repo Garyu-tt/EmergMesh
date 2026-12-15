@@ -983,3 +983,39 @@ test('preflight retains structured readiness when tar launch throws',{skip:proce
   assert.equal(count(retry),1);
  }
 });
+
+test('preflight refuses SQLite acquisition faults before owning a descriptor',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-acquire-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'inject.cjs');
+ writeFileSync(preload,`const sqlite=require('node:sqlite'),original=sqlite.DatabaseSync;
+ const close=original.prototype.close;
+ original.prototype.close=function(...args){console.error('sqlite-close');return close.apply(this,args);};
+ sqlite.DatabaseSync=function(...args){
+  console.error('sqlite-acquire');
+  if(process.env.PROBE_MODE==='coded')throw Object.assign(new Error('injected constructor failure'),{code:'TEST_CONSTRUCTOR'});
+  if(process.env.PROBE_MODE==='null')throw null;
+  if(process.env.PROBE_MODE==='undefined')throw undefined;
+  return new original(...args);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node);
+ const control=report(run(),0);
+ const trace=(result,label)=>result.stderr.split(/\r?\n/).filter(line=>line===label).length;
+ const invoke=mode=>run([],{...process.env,PROBE_MODE:mode},['--require',preload]);
+ const observed=invoke('control');
+ assert.deepEqual(report(observed,0),control);
+ assert.equal(trace(observed,'sqlite-acquire'),1);
+ assert.equal(trace(observed,'sqlite-close'),1);
+ for(const [mode,reason] of [['coded','TEST_CONSTRUCTOR'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable']]){
+  const result=invoke(mode),checks=report(result,1);
+  assert.deepEqual(checks.sqlite,{ok:false,reason});
+  for(const key of ['node','git','tar'])assert.deepEqual(checks[key],control[key]);
+  assert.equal(trace(result,'sqlite-acquire'),1);
+  assert.equal(trace(result,'sqlite-close'),0);
+  const retry=invoke('control');
+  assert.deepEqual(report(retry,0),control);
+  assert.equal(trace(retry,'sqlite-acquire'),1);
+  assert.equal(trace(retry,'sqlite-close'),1);
+ }
+});
