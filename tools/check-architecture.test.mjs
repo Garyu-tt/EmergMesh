@@ -943,6 +943,7 @@ process.on('exit',()=>{
   else{
    rejected(result,mode==='EACCES'||mode==='EIO'?new RegExp('injected final lstat '+mode):/changed production source path during read/);
    assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+   if(mode!=='EACCES'&&mode!=='EIO')assert.ok(result.stderr.includes('('+mode+')'),result.stderr);
   }
   assert.match(result.stderr,/final pathname checked once and descriptor closed/);
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);
