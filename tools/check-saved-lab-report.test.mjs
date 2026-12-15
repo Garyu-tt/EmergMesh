@@ -271,13 +271,13 @@ test('CLI closes evidence descriptors on successful reads and injected I/O error
   "fs.fstatSync=(value,...args)=>{if(value===fd&&((++stats===1&&mode==='first-stat')||(stats===2&&mode==='last-stat')))fault();return fstat(value,...args)};",
   "fs.readSync=(value,...args)=>{if(value===fd){if(mode==='read')fault();if(mode==='partial'){if(++reads===1)return read(value,args[0],args[1],1,args[3]);fault()}}return read(value,...args)};",
   "fs.lstatSync=(path,...args)=>{if(path===target&&++paths===2&&mode==='path')fault();return lstat(path,...args)};",
-  "fs.closeSync=value=>{close(value);if(value===fd){try{fstat(value);throw Error('descriptor still open')}catch(e){if(e.code!=='EBADF')throw e}process.stderr.write('evidence descriptor closed\\n');fd=-1}};",
+  "fs.closeSync=value=>{close(value);if(value===fd){try{fstat(value);throw Error('descriptor still open')}catch(e){if(e.code!=='EBADF')throw e}process.stderr.write('evidence descriptor closed\\n');fd=-1;if(mode==='close-error')fault()}};",
   "syncBuiltinESMExports();",
  ].join('\n'));
  const invoke=(path,mode)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
   encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_CLOSE_PATH:path,EM_CLOSE_MODE:mode}
  });
- for(const path of [file,side])for(const mode of ['first-stat','read','partial','path','last-stat','clean']){
+ for(const path of [file,side])for(const mode of ['first-stat','read','partial','path','last-stat','close-error','clean']){
   const result=invoke(path,mode);
   assert.ifError(result.error);
   assert.equal(result.status,mode==='clean'?0:1,result.stderr);
