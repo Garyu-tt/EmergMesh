@@ -837,3 +837,35 @@ test('CLI completes short trusted pin reads and refuses premature EOF before evi
  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+test('CLI refuses trusted pin descriptor cleanup failure before evidence access',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-cleanup-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const pinBytes=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,pinBytes);writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ for(const mode of ['close','read-close']){
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),open=fs.openSync,lstat=fs.lstatSync,read=fs.readSync,close=fs.closeSync;",
+   "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+",mode="+JSON.stringify(mode)+";let fd;",
+   "const guard=path=>{if(targets.includes(path))throw Error('unexpected evidence access');};",
+   "fs.lstatSync=(path,...args)=>{guard(path);return lstat(path,...args);};",
+   "fs.openSync=(path,...args)=>{guard(path);const result=open(path,...args);if(path===pin)fd=result;return result;};",
+   "fs.readSync=(handle,...args)=>{if(handle===fd&&mode==='read-close')throw Error('injected pin read failure');return read(handle,...args);};",
+   "fs.closeSync=handle=>{close(handle);if(handle===fd){fd=undefined;process.stderr.write('pin closed\\n');throw Error('injected pin close failure');}};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=spawnSync(process.execPath,['--require',hook,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,mode==='close'?/invalid trusted Node pin: injected pin close failure/:/invalid trusted Node pin: injected pin read failure; evidence descriptor cleanup failed: injected pin close failure/);
+  assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+  assert.equal((result.stderr.match(/pin closed/g)||[]).length,1);
+  assert.equal(readFileSync(pinFile,'utf8'),pinBytes);
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  const retry=spawnSync(process.execPath,[isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
