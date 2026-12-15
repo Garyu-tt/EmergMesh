@@ -635,3 +635,41 @@ test('preflight refuses Git readiness when probe cleanup reports failure on Linu
  assert.deepEqual(report(run([],env),0),control);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('preflight closes the SQLite version probe on query and close faults',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-version-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'inject.mjs');
+ writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ const prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close;
+ const targets=new WeakSet(),mode=process.env.PROBE_MODE;
+ const fail=code=>{throw Object.assign(new Error('injected'),{code});};
+ DatabaseSync.prototype.prepare=function(sql){
+  if(sql!=='SELECT sqlite_version() AS version')return prepare.call(this,sql);
+  targets.add(this);
+  if(mode==='prepare')fail('TEST_PREPARE');
+  const stmt=prepare.call(this,sql);
+  if(mode==='get')return {get:()=>fail('TEST_GET')};
+  if(mode==='missing')return {get:()=>undefined};
+  return stmt;
+ };
+ DatabaseSync.prototype.close=function(){
+  const value=close.call(this);
+  if(targets.has(this)){
+   console.error('version-probe-closed');
+   if(mode==='close')fail('TEST_CLOSE');
+  }
+  return value;
+ };`);
+ const run=fixture(t,process.versions.node);
+ const control=report(run(),0);
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['get','TEST_GET'],['missing','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
+  const result=run([],{...process.env,PROBE_MODE:mode},['--import',preload]);
+  const checks=report(result,reason?1:0);
+  if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
+  else assert.deepEqual(checks.sqlite,control.sqlite);
+  for(const key of ['node','git','tar'])assert.deepEqual(checks[key],control[key]);
+  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-closed').length,1);
+ }
+ assert.deepEqual(report(run(),0),control);
+});
