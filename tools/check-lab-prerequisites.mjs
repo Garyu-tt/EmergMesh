@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {constants,statSync,openSync,fstatSync,readSync,closeSync,mkdtempSync,rmSync} from 'node:fs';
+import {constants,statSync,openSync,fstatSync,readSync,closeSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 
@@ -23,7 +23,9 @@ function checkCommand(command,options){
 function checkGit(){
  let version;
  try{
-  const dir=mkdtempSync(resolve(tmpdir(),'emergmesh-git-probe-'));
+  // Resolve POSIX symlinks before lexical normalization of '..'.
+  const temp=process.platform==='win32'?tmpdir():realpathSync.native(tmpdir());
+  const dir=mkdtempSync(resolve(temp,'emergmesh-git-probe-'));
   try{
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
    // Preserve POSIX PATH lookup semantics when the probe changes its cwd.
