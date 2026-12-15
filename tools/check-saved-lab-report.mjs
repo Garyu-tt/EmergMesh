@@ -13,7 +13,7 @@ const maxBytes=16_384;
 function ownData(object,key){
  if(!object||typeof object!=='object'||types.isProxy(object))return undefined;
  const descriptor=Object.getOwnPropertyDescriptor(object,key);
- return descriptor&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
+ return descriptor&&(Array.isArray(object)||descriptor.enumerable)&&Object.hasOwn(descriptor,'value')?descriptor.value:undefined;
 }
 export function checkReport(report,expectedNode) {
  if(typeof expectedNode!=='string' || !/^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(expectedNode)) throw Error('invalid trusted Node version');
