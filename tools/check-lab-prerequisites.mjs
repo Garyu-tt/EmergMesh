@@ -59,11 +59,13 @@ function checkNodeVersion(){
  let required;
  try{
   const path=new URL('../.node-version',import.meta.url);
-  if(!statSync(path).isFile())return {ok:false,actual,reason:'pin-unreadable'};
+  const initial=statSync(path,{bigint:true});
+  if(!initial.isFile())return {ok:false,actual,reason:'pin-unreadable'};
   const fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0));
   try{
    const opened=fstatSync(fd,{bigint:true});
    if(!opened.isFile())return {ok:false,actual,reason:'pin-unreadable'};
+   if(initial.dev!==opened.dev||initial.ino!==opened.ino)return {ok:false,actual,reason:'pin-invalid'};
    if(opened.size>128n)return {ok:false,actual,reason:'pin-invalid'};
    const bytes=Buffer.alloc(129);
    let count=0;
