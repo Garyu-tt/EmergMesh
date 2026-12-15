@@ -580,3 +580,20 @@ test('resolver literals retain escape refusal across quoted and template calls',
   const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);
  }
 });
+
+test('CommonJS package aliases check external package export targets without loading them',t=>{
+ const f=fixture(t);f.dir('core');f.dir('node_modules/probe/tests');
+ f.source('package.json',JSON.stringify({imports:{'#dep':'probe'}}));
+ f.source('node_modules/probe/package.json',JSON.stringify({exports:{require:'./tests/model.cjs',default:'./safe.cjs'}}));
+ f.source('node_modules/probe/tests/model.cjs','throw Error("must not execute forbidden export");');
+ f.source('node_modules/probe/safe.cjs','throw Error("must not execute safe export");');
+ for(const fn of ['require','require.resolve','require["resolve"]'])for(const quote of ["'",'"',String.fromCharCode(96)]){
+  f.source('core/entry.cjs',fn+'('+quote+'#dep'+quote+');');
+  const bad=f.run();rejected(bad,/Forbidden production dependencies/);
+  assert.match(bad.stderr,/#dep/);
+  assert.doesNotMatch(bad.stderr,/must not execute/);
+  f.source('node_modules/probe/package.json',JSON.stringify({exports:{require:'./safe.cjs',default:'./tests/model.cjs'}}));
+  const good=f.run();assert.equal(good.status,0,good.stderr);
+  f.source('node_modules/probe/package.json',JSON.stringify({exports:{require:'./tests/model.cjs',default:'./safe.cjs'}}));
+ }
+});
