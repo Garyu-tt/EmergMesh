@@ -1392,6 +1392,19 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
    [Buffer.concat([Buffer.alloc(129-malformed.length,0x20),malformed]),'pin-invalid'],
   );
  }
+ // Additional malformed sequence classes and a well-formed supplementary
+ // scalar distinguish decoding failures from semantic version rejection.
+ for(const [sequence,reason] of [
+  [[0xe0,0x80,0xae],'pin-unreadable'],
+  [[0xf0,0x80,0x80,0xae],'pin-unreadable'],
+  [[0xff],'pin-unreadable'],
+  [[0xe2,0x28,0xa1],'pin-unreadable'],
+  [[0xf0,0x9f,0x98,0x80],'pin-invalid'],
+ ]){
+  const bytes=Buffer.concat([Buffer.from(actual.slice(0,1)),Buffer.from(sequence),Buffer.from(actual.slice(1))]);
+  for(const size of [bytes.length,128,129])
+   cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':reason]);
+ }
  for(const [bytes,reason] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
   assert.deepEqual(report(run([],process.env,['--require',hook]),reason?1:0),{
