@@ -743,3 +743,26 @@ process.on('exit',()=>{assert.equal(attempts,1);console.error('single tree opera
   assert.match(retry.stdout,/2 production source files checked/);
  }
 });
+
+
+test('vanished enumerated directory fails closed while absent optional roots remain allowed',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');f.dir('api/nested');f.source('api/nested/service.mjs');
+ f.source('vanish-hook.mjs',`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve,join} from 'node:path';
+const target=resolve(process.env.TARGET),original=fs.readdirSync;
+fs.readdirSync=function(path,...args){
+ const entries=original.call(this,path,...args);
+ if(typeof path==='string'&&resolve(path)===target)fs.rmSync(join(target,'nested'),{recursive:true});
+ return entries;
+};
+syncBuiltinESMExports();`);
+ const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'vanish-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+  env:{...process.env,TARGET:join(f.root,'api')},encoding:'utf8',timeout:10000
+ });
+ assert.ifError(result.error);rejected(result,/missing enumerated production directory/);
+ assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+ f.dir('api/nested');f.source('api/nested/service.mjs');
+ const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+ assert.match(retry.stdout,/2 production source files checked/);
+});
