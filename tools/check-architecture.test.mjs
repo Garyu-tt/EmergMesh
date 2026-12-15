@@ -628,3 +628,47 @@ syncBuiltinESMExports();`);
   assert.equal(f.run().status,0);
  }
 });
+
+test('closes opened source after success or descriptor failure',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ f.source('close-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+const target=fs.realpathSync(process.env.TARGET);
+const {openSync,fstatSync,readFileSync,closeSync}=fs;
+let fd,closed=0;
+fs.openSync=function(path,...args){
+ const result=openSync.call(this,path,...args);
+ if(typeof path==='string'&&path===target)fd=result;
+ return result;
+};
+fs.fstatSync=function(n,...args){
+ if(fd!==undefined&&n===fd&&process.env.FAILURE==='stat')throw Error('injected stat failure');
+ if(fd!==undefined&&n===fd&&process.env.FAILURE==='type')return {isFile:()=>false};
+ return fstatSync.call(this,n,...args);
+};
+fs.readFileSync=function(n,...args){
+ if(fd!==undefined&&n===fd&&process.env.FAILURE==='read')throw Error('injected read failure');
+ return readFileSync.call(this,n,...args);
+};
+fs.closeSync=function(n,...args){
+ if(fd!==undefined&&n===fd)closed++;
+ return closeSync.call(this,n,...args);
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{
+ assert.notEqual(fd,undefined);
+ assert.equal(closed,1);
+ assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ console.error('source descriptor closed');
+});`);
+ for(const [kind,reason] of [['stat',/injected stat failure/],['type',/nonregular production source/],['read',/injected read failure/],['ok',null]]){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'close-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,'core','store.mjs'),FAILURE:kind},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);
+  if(reason)rejected(result,reason);
+  else assert.equal(result.status,0,result.stderr);
+  assert.match(result.stderr,/source descriptor closed/);
+ }
+});
