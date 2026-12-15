@@ -973,3 +973,23 @@ test('direct validation refuses transparent, hostile and revoked proxies without
   }
  }
 });
+
+test('direct validation refuses missing, inherited and accessor-backed stage slots',()=>{
+ for(let index=0;index<7;index++){
+  for(const mode of ['hole','inherited-data','inherited-getter','own-getter']){
+   const r=record(),entry=r.stages[index];let calls=0;
+   const getter=()=>{calls++;return entry};
+   delete r.stages[index];
+   if(mode==='own-getter')Object.defineProperty(r.stages,index,{get:getter,configurable:true});
+   if(mode.startsWith('inherited-')){
+    const proto=Object.create(Array.prototype);
+    Object.defineProperty(proto,index,mode==='inherited-data'?{value:entry}:{get:getter});
+    Object.setPrototypeOf(r.stages,proto);
+   }
+   assert.equal(r.stages.length,7);
+   assert.throws(()=>checkReport(r,pin),error=>error.message==='expected passed stage: '+entry.name);
+   assert.equal(calls,0);
+   assert.deepEqual(checkReport(record(),pin),{ok:true,node:pin,passedStages:7});
+  }
+ }
+});
