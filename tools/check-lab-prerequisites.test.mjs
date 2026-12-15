@@ -1392,6 +1392,15 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
    [Buffer.concat([Buffer.alloc(129-malformed.length,0x20),malformed]),'pin-invalid'],
   );
  }
+ // A complete supplementary scalar is valid UTF-8 but not a version; each
+ // proper prefix is malformed UTF-8 when the stream ends at that byte.
+ const supplementary=Buffer.from([0xf0,0x9f,0x98,0x80]);
+ for(let length=1;length<=supplementary.length;length++){
+  const bytes=Buffer.concat([Buffer.from(actual),supplementary.subarray(0,length)]);
+  const reason=length===supplementary.length?'pin-invalid':'pin-unreadable';
+  cases.push([bytes,reason]);
+  for(const size of [128,129])cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size===129?'pin-invalid':reason]);
+ }
  for(const [bytes,reason] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
   assert.deepEqual(report(run([],process.env,['--require',hook]),reason?1:0),{
