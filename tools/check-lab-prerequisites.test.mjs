@@ -1414,6 +1414,12 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   for(const size of [bytes.length,128,129])
    cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':reason]);
  }
+ // An empty or entirely trimmable pin is still invalid, not a version mismatch.
+ for(const value of ['', '\t\r\n','\u00a0\u3000','\ufeff']){
+  const bytes=Buffer.from(value);
+  for(const size of [bytes.length,128,129])
+   cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),'pin-invalid']);
+ }
  // Preserve the exact required version string on a syntactically valid mismatch.
  const other=actual==='0.0.0'?'0.0.1':'0.0.0';
  for(const required of [other,'9'.repeat(120)+'.0.0']){
