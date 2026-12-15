@@ -973,3 +973,26 @@ test('direct validation refuses transparent, hostile and revoked proxies without
   }
  }
 });
+
+test('direct validation refuses inherited and accessor-backed required report fields',()=>{
+ const cases=[
+  ...[['schemaVersion',/expected a version-1/],['mode',/expected a version-1/],['node',/Node version does not match/],['exitCode',/exit code is not zero/],['stages',/exactly seven stages/]].map(([key,error])=>[r=>r,key,error]),
+  ...Array.from({length:7},(_,i)=>[
+   [r=>r.stages,String(i),/expected passed stage:/],
+   [r=>r.stages[i],'name',/expected passed stage:/],
+   [r=>r.stages[i],'status',/expected passed stage:/],
+  ]).flat(),
+ ];
+ for(const [select,key,error] of cases)for(const mode of ['own-accessor','inherited-accessor','inherited-data']){
+  const r=record(),target=select(r),value=target[key];let calls=0;
+  const descriptor=mode==='inherited-data'?{value}:{get(){calls++;return value}};
+  if(mode==='own-accessor')Object.defineProperty(target,key,descriptor);
+  else{
+   delete target[key];
+   Object.setPrototypeOf(target,Object.create(Object.getPrototypeOf(target),{[key]:descriptor}));
+  }
+  assert.throws(()=>checkReport(r,pin),error,`${mode}: ${key}`);
+  assert.equal(calls,0);
+  assert.deepEqual(checkReport(record(),pin),{ok:true,node:pin,passedStages:7});
+ }
+});
