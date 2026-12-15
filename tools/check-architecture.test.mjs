@@ -912,27 +912,32 @@ import {resolve} from 'node:path';
 import {syncBuiltinESMExports} from 'node:module';
 const target=resolve(process.env.TARGET),mode=process.env.MUTATION;
 const {openSync,fstatSync,lstatSync}=fs;
-let fd,checks=0;
+const fds=[];let checks=0;
 fs.openSync=function(path,...args){
  const result=openSync.call(this,path,...args);
- if(typeof path==='string'&&resolve(path)===target)fd=result;
+ if(typeof path==='string'&&resolve(path)===target)fds.push(result);
  return result;
 };
 fs.lstatSync=function(path,...args){
  if(typeof path!=='string'||resolve(path)!==target)return lstatSync.call(this,path,...args);
  checks++;
- assert.notEqual(fd,undefined);
+ assert.ok(fds.length>0);
  if(mode==='EACCES'||mode==='EIO')throw Object.assign(Error('injected final lstat '+mode),{code:mode});
  const current=lstatSync.call(this,path,...args);
  if(mode==='type')current.isFile=()=>false;
- else if(mode!=='clean')current[mode]+=1;
+ else if(mode!=='clean'){
+  // Choose a nonzero value distinct from the descriptor, even for rounded inodes.
+  const value=fstatSync(fds[0])[mode];
+  current[mode]=value===1?2:1;
+ }
  return current;
 };
 syncBuiltinESMExports();
 process.on('exit',()=>{
  assert.ok(checks===1||(mode==='clean'&&process.platform==='win32'&&checks===2));
- assert.throws(()=>fstatSync(fd),{code:'EBADF'});
- console.error('final pathname checked once and descriptor closed');
+ assert.equal(fds.length,checks);
+ for(const fd of fds)assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ console.error('final pathname checked and descriptors closed');
 });`);
  for(const mode of ['dev','ino','size','mtimeMs','ctimeMs','type','EACCES','EIO','clean']){
   const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'final-stat-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
@@ -947,7 +952,7 @@ process.on('exit',()=>{
    }
    assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
   }
-  assert.match(result.stderr,/final pathname checked once and descriptor closed/);
+  assert.match(result.stderr,/final pathname checked and descriptors closed/);
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);
   assert.match(retry.stdout,/1 production source files checked/);
  }
@@ -978,7 +983,7 @@ fs.fstatSync=function(fd,...args){
  if(fd===fds[1]){
   if(mode==='stat-error')throw Error('injected second stat');
   if(mode==='type')v.isFile=()=>false;
-  if(['dev','ino','size','mtimeMs','ctimeMs'].includes(mode))v[mode]+=1;
+  if(['dev','ino','size','mtimeMs','ctimeMs'].includes(mode))v[mode]=v[mode]===1?2:1;
  }
  return v;
 };
@@ -987,12 +992,14 @@ fs.lstatSync=function(path,...args){
  if(typeof path==='string'&&resolve(path)===target){
   pathChecks++;
   v.dev=mode==='path-dev'?43:0;
-  if(mode==='path-ino')v.ino+=1;
+  if(mode==='path-ino')v.ino=v.ino===1?2:1;
   if(pathChecks===2){
    if(mode==='late-missing')return undefined;
    if(mode==='late-error')throw Error('injected second lookup');
    if(mode==='late-type')v.isFile=()=>false;
-   if(['late-dev','late-ino','late-size','late-mtimeMs','late-ctimeMs'].includes(mode))v[mode.slice(5)]+=1;
+   if(['late-dev','late-ino','late-size','late-mtimeMs','late-ctimeMs'].includes(mode)){
+    const field=mode.slice(5);v[field]=v[field]===1?2:1;
+   }
   }
  }
  return v;
