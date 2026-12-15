@@ -888,6 +888,11 @@ test('Git preflight reports physical scratch resolution failures without launchi
  const run=fixture(t,process.versions.node);
  const env={...process.env,TMPDIR:scratch};
  const control=report(run([],env),0);
+ // Prove the same preload observes all three real Git subprocesses.
+ const observed=run([],env,['--require',preload]);
+ assert.deepEqual(report(observed,0),control);
+ assert.equal(observed.stderr.split(/\r?\n/).filter(line=>line==='unexpected-git-launch').length,3);
+ assert.deepEqual(readdirSync(scratch),[]);
  for(const [temp,code] of [[missing,'ENOENT'],[join(file,'child'),'ENOTDIR'],[dangling,'ENOENT'],[cycle,'ELOOP']]){
   const result=run([],{...env,TMPDIR:temp},['--require',preload]);
   const checks=report(result,1);
