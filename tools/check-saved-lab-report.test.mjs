@@ -1290,3 +1290,34 @@ test('CLI distinguishes sibling diagnostic scopes from direct stage timing',t=>{
   }
  }
 });
+
+
+test('CLI preserves UTF-8 decoding failure when descriptor close also fails',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-decode-cleanup-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())),status=Buffer.from('0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const invalid of [Buffer.from([0xc3,0x28]),Buffer.from([0xed,0xa0,0x80])])for(const dual of [false,true]){
+  const badReport=target===file?Buffer.concat([report.subarray(0,-1),Buffer.from(',"diagnostic":"'),invalid,Buffer.from('"}')]):report;
+  const badStatus=target===side?Buffer.concat([Buffer.from('0'),invalid]):status;
+  writeFileSync(file,badReport);writeFileSync(side,badStatus);
+  let diagnostic;
+  assert.throws(()=>new TextDecoder('utf-8',{fatal:true}).decode(invalid),error=>{diagnostic=error.message;return true});
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync;let watched;",
+   "const target="+JSON.stringify(target)+",side="+JSON.stringify(side)+",dual="+dual+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===side)process.stderr.write('sidecar opened\\n');if(path===target)watched=fd;return fd;};",
+   "fs.closeSync=fd=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');if(dual)throw Error('synthetic close failure');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),(target===side?'sidecar opened\n':'')+'descriptor closed\nSaved lab report not accepted: '+diagnostic+(dual?'; evidence descriptor cleanup failed: synthetic close failure':'')+'\n');
+  assert.deepEqual(readFileSync(file),badReport);assert.deepEqual(readFileSync(side),badStatus);
+  writeFileSync(file,report);writeFileSync(side,status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
