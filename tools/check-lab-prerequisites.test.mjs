@@ -905,3 +905,40 @@ test('Git preflight reports physical scratch resolution failures without launchi
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git preflight retains readiness evidence when a launch throws and cleans scratch',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-launch-throw-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),preload=join(root,'inject.cjs');
+ mkdirSync(scratch);
+ writeFileSync(preload,`const cp=require('node:child_process'),spawn=cp.spawnSync;
+ cp.spawnSync=function(command,args,...rest){
+  if(command==='git'){
+   console.error('git-attempt:'+args[0]);
+   if(args[0]===process.env.FAIL_STAGE){
+    if(process.env.FAIL_MODE==='null')throw null;
+    const error=new Error('injected launch failure');error.code='EIO';throw error;
+   }
+  }
+  return spawn.call(this,command,args,...rest);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch,FAIL_STAGE:''};
+ const stages=['--version','init','rev-parse'];
+ const attempts=result=>result.stderr.split(/\r?\n/).filter(line=>line.startsWith('git-attempt:')).map(line=>line.slice('git-attempt:'.length));
+ const control=report(run([],env),0);
+ for(const [index,stage] of stages.entries()){
+  for(const [mode,reason] of [['coded','sha256-probe-EIO'],['null','sha256-probe-failed']]){
+   const result=run([],{...env,FAIL_STAGE:stage,FAIL_MODE:mode},['--require',preload]);
+   const checks=report(result,1);
+   assert.deepEqual(checks.git,{...(index?control.git:{}),ok:false,reason});
+   for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+   assert.deepEqual(attempts(result),stages.slice(0,index+1));
+   assert.deepEqual(readdirSync(scratch),[]);
+   const retry=run([],env,['--require',preload]);
+   assert.deepEqual(report(retry,0),control);
+   assert.deepEqual(attempts(retry),stages);
+   assert.deepEqual(readdirSync(scratch),[]);
+  }
+ }
+});
