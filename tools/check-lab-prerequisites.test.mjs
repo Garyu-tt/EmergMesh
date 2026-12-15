@@ -415,3 +415,27 @@ fs.statSync=function(path,...args){
  check(['--import=data:text/javascript,'+encodeURIComponent(preload)],1);
  rmSync(pin);writeFileSync(pin,process.versions.node+'\n');check([],0);
 });
+
+test('preflight bounds pin bytes, including growth beyond the stat size',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-pin-budget-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),pin=join(root,'.node-version');mkdirSync(tools);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ const version=process.versions.node;
+ const preload=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';
+const stat=fs.fstatSync;
+fs.fstatSync=function(fd,...args){const result=stat.call(this,fd,...args);if(result.isFile())result.size=1;return result};
+syncBuiltinESMExports();`;
+ for(const [size,stale] of [[version.length,false],[4095,false],[4096,false],[4097,false],[65536,false],[4096,true],[4097,true]]){
+  writeFileSync(pin,version+' '.repeat(size-version.length));
+  const args=stale?['--import=data:text/javascript,'+encodeURIComponent(preload),script]:[script];
+  const p=spawnSync(process.execPath,args,{cwd:root,encoding:'utf8',timeout:30000,windowsHide:true});
+  assert.ifError(p.error);assert.equal(p.signal,null);
+  const expected=size<=4096;
+  assert.equal(p.status,expected?0:1,p.stderr+p.stdout);
+  const checks=JSON.parse(p.stdout).checks;
+  assert.deepEqual(checks.node,expected?{ok:true,required:version,actual:version}:{ok:false,actual:version,reason:'pin-invalid'});
+  for(const key of ['git','tar','sqlite'])assert.equal(checks[key].ok,true);
+ }
+});
