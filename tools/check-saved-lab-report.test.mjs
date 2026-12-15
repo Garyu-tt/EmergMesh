@@ -952,3 +952,30 @@ test('POSIX refuses trusted pin FIFO and symlink substitution at open before evi
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('POSIX rejects equal-byte regular trusted pin substitution despite matching size and times',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-identity-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),replacement=join(dir,'replacement'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const version=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,version);writeFileSync(replacement,version);writeFileSync(file,source);writeFileSync(side,'0\n');
+ assert.notEqual(lstatSync(pinFile,{bigint:true}).ino,lstatSync(replacement,{bigint:true}).ino);
+ writeFileSync(hook,[
+  "const fs=require('node:fs'),lstat=fs.lstatSync,open=fs.openSync,fstat=fs.fstatSync;",
+  "const pin="+JSON.stringify(pinFile)+",replacement="+JSON.stringify(replacement)+",targets="+JSON.stringify([file,side])+";",
+  "let fd;const expected=lstat(pin,{bigint:true});",
+  "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');if(path===pin){fd=open(replacement,...args);return fd;}return open(path,...args);};",
+  "fs.fstatSync=(handle,...args)=>{const actual=fstat(handle,...args);if(handle===fd){actual.size=expected.size;actual.mtimeNs=expected.mtimeNs;actual.ctimeNs=expected.ctimeNs;}return actual;};",
+  "require('node:module').syncBuiltinESMExports();"
+ ].join('\n'));
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',timeout:5000});
+ const refused=invoke('--require',hook);
+ assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+ assert.match(refused.stderr,/^Saved lab report not accepted: invalid trusted Node pin: evidence file changed before reading\r?\n$/);
+ assert.equal(readFileSync(pinFile,'utf8'),version);assert.equal(readFileSync(replacement,'utf8'),version);assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
