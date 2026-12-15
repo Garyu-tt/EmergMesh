@@ -226,6 +226,19 @@ test('CLI treats prototype-like JSON keys as ordinary names in independent scope
   ['{"constructor":0,"child":[{"other":1}],"constr\\u0075ctor":2}',false],
   ['[{"toString":0,"to\\u0053tring":1}]',false],
   ['{"a":{"__proto__":0,"__proto__":1},"b":0}',false],
+  ['{"é":1,"e\\u0301":2}',true],
+  ['{"😀":1,"\\ud83d\\ude00":2}',false],
+  ['{"é":1,"\\u00e9":2}',false],
+  ['{"\\ud800":1,"\\uD800":2}',false],
+  ['{"\\ud800":1,"\\ud801":2}',true],
+  ['{"\\u0000":1,"\\u0000":2}',false],
+  ['{"\\u0000":1,"":2}',true],
+  ['{"/":1,"\\/":2}',false],
+  ['{"😀":1,"child":{"\\ud83d\\ude00":2}}',true],
+  ['{"key" \t\r\n :1,"k\\u0065y":2}',false],
+  ['{"a\\"b":1,"a\\u0022b":2}',false],
+  ['{"a\\\\b":1,"a\\u005cb":2}',false],
+  ['[{"😀":1},{"\\ud83d\\ude00":2}]',true],
  ];
  for(const [diagnostics,pass] of cases){
   const source=base+',"diagnostics":'+diagnostics+'}\n';
