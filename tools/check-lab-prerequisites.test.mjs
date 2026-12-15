@@ -648,18 +648,18 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  DatabaseSync.prototype.prepare=function(sql){
   if(sql!=='SELECT sqlite_version() AS version')return prepare.call(this,sql);
   targets.add(this);
-  if(['prepare','prepare-close'].includes(mode))fail('TEST_PREPARE');
+  if(['prepare','prepare-close','prepare-close-null','prepare-close-undefined'].includes(mode))fail('TEST_PREPARE');
   if(['null','null-close'].includes(mode))throw null;
   if(['undefined','undefined-close'].includes(mode))throw undefined;
   const stmt=prepare.call(this,sql);
   if(['get','get-close'].includes(mode))return {get:()=>fail('TEST_GET')};
-  if(['missing','missing-close'].includes(mode))return {get:()=>undefined};
+  if(['missing','missing-close','missing-close-null','missing-close-undefined'].includes(mode))return {get:()=>undefined};
   const invalidVersions={'getter-number':42,'getter-number-close':42,'getter-blank-close':'   ','getter-boolean':true,'getter-object':{},'getter-array':['3.0.0'],'getter-blank':'   ','getter-bigint':1n,'getter-value-null':null,'getter-value-undefined':undefined};
   if(Object.hasOwn(invalidVersions,mode))return {get:()=>({get version(){
    console.error('version-probe-accessed');
    return invalidVersions[mode];
   }})};
-  if(['getter-once','getter-empty','getter-empty-close'].includes(mode)){
+  if(['getter-once','getter-empty','getter-empty-close','getter-empty-close-null','getter-empty-close-undefined'].includes(mode)){
    const row=stmt.get();let accessed=false;
    return {get:()=>({get version(){
     console.error('version-probe-accessed');
@@ -681,13 +681,15 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   if(targets.has(this)){
    assert.throws(()=>prepare.call(this,'SELECT 1'),{code:'ERR_INVALID_STATE'});
    console.error('version-probe-closed');
+   if(['close-null','missing-close-null','prepare-close-null','getter-empty-close-null'].includes(mode))throw null;
+   if(['close-undefined','missing-close-undefined','prepare-close-undefined','getter-empty-close-undefined'].includes(mode))throw undefined;
    if(['close','prepare-close','null-close','undefined-close','get-close','getter-close','getter-null-close','getter-undefined-close','missing-close','getter-empty-close','getter-blank-close','getter-number-close'].includes(mode))fail('TEST_CLOSE');
   }
   return value;
  };`);
  const run=fixture(t,process.versions.node);
  const control=report(run(),0);
- for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter-once',null],['getter-empty','missing-version-output'],['getter-number','missing-version-output'],['getter-boolean','missing-version-output'],['getter-object','missing-version-output'],['getter-array','missing-version-output'],['getter-blank','missing-version-output'],['getter-bigint','missing-version-output'],['getter-value-null','missing-version-output'],['getter-value-undefined','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['prepare-close','TEST_PREPARE'],['null-close','sqlite-unavailable'],['undefined-close','sqlite-unavailable'],['get-close','TEST_GET'],['getter-close','TEST_VERSION'],['getter-null-close','sqlite-unavailable'],['getter-undefined-close','sqlite-unavailable'],['missing-close','missing-version-output'],['getter-empty-close','missing-version-output'],['getter-blank-close','missing-version-output'],['getter-number-close','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter-once',null],['getter-empty','missing-version-output'],['getter-number','missing-version-output'],['getter-boolean','missing-version-output'],['getter-object','missing-version-output'],['getter-array','missing-version-output'],['getter-blank','missing-version-output'],['getter-bigint','missing-version-output'],['getter-value-null','missing-version-output'],['getter-value-undefined','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['prepare-close','TEST_PREPARE'],['null-close','sqlite-unavailable'],['undefined-close','sqlite-unavailable'],['get-close','TEST_GET'],['getter-close','TEST_VERSION'],['getter-null-close','sqlite-unavailable'],['getter-undefined-close','sqlite-unavailable'],['missing-close','missing-version-output'],['getter-empty-close','missing-version-output'],['getter-blank-close','missing-version-output'],['getter-number-close','missing-version-output'],['close-null','sqlite-unavailable'],['close-undefined','sqlite-unavailable'],['missing-close-null','missing-version-output'],['missing-close-undefined','missing-version-output'],['prepare-close-null','TEST_PREPARE'],['prepare-close-undefined','TEST_PREPARE'],['getter-empty-close-null','missing-version-output'],['getter-empty-close-undefined','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
   const result=run([],{...process.env,PROBE_MODE:mode},['--import',preload]);
   const checks=report(result,reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
@@ -1095,4 +1097,64 @@ test('preflight preserves primary Git diagnostics when cleanup also fails',{skip
  assert.deepEqual(trace(cleanupOnly),all);
  assert.deepEqual(readdirSync(scratch),[]);
  assert.deepEqual(report(invoke('',false),0),control);
+});
+
+test('preflight reports every combination of independent probe failures',{skip:process.platform!=='linux'},t=>{
+ let pin,hook,scratch;
+ const actual=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','combined-fault.cjs');scratch=join(path,'..','scratch');
+  mkdirSync(scratch);writeFileSync(pin,actual);
+  writeFileSync(hook,`
+   const assert=require('node:assert/strict');
+   const cp=require('node:child_process'),{DatabaseSync}=require('node:sqlite');
+   const mask=Number(process.env.PROBE_MASK);
+   const spawn=cp.spawnSync,prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close;
+   const targets=new WeakSet();
+   cp.spawnSync=function(command,args,...rest){
+    if(command==='git'&&(mask&4)){
+     assert.deepEqual(args,['--version']);return {status:7,stdout:'',stderr:'',signal:null};
+    }
+    if(command==='tar'&&(mask&8)){
+     assert.deepEqual(args,['--version']);return {status:9,stdout:'',stderr:'',signal:null};
+    }
+    return spawn.call(this,command,args,...rest);
+   };
+   DatabaseSync.prototype.prepare=function(sql,...rest){
+    if((mask&2)&&sql==='SELECT sqlite_version() AS version'){
+     targets.add(this);return {get:()=>undefined};
+    }
+    return prepare.call(this,sql,...rest);
+   };
+   DatabaseSync.prototype.close=function(...args){
+    const result=close.call(this,...args);
+    if(targets.has(this)){
+     assert.throws(()=>prepare.call(this,'SELECT 1'),{code:'ERR_INVALID_STATE'});
+     console.error('combined SQLite closed');
+    }
+    return result;
+   };
+   require('node:module').syncBuiltinESMExports();
+  `);
+ });
+ const env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ for(let mask=0;mask<16;mask++){
+  const text=mask&1?'not-a-version':actual;
+  writeFileSync(pin,text);
+  const result=run([],{...env,PROBE_MASK:String(mask)},['--require',hook]);
+  const checks=report(result,mask?1:0);
+  assert.deepEqual(checks,{
+   node:mask&1?{ok:false,actual,reason:'pin-invalid'}:control.node,
+   sqlite:mask&2?{ok:false,reason:'missing-version-output'}:control.sqlite,
+   git:mask&4?{ok:false,reason:'exit-7'}:control.git,
+   tar:mask&8?{ok:false,reason:'exit-9'}:control.tar,
+  },`mask ${mask}`);
+  assert.equal((result.stderr.match(/combined SQLite closed/g)||[]).length,mask&2?1:0);
+  assert.equal(readFileSync(pin,'utf8'),text);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ writeFileSync(pin,actual);
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),[]);
 });
