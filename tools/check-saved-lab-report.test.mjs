@@ -1347,3 +1347,32 @@ test('CLI compares decoded Unicode key identity without normalization',t=>{
   }
  }
 });
+
+
+test('CLI preserves decoded duplicate-key refusal at the report byte ceiling',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-key-byte-ceiling-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const prefix=JSON.stringify(record()).slice(0,-1)+',"padding":"';
+ for(const [key,escaped] of [['a','\\u0061'],['é','\\u00e9'],['😀','\\ud83d\\ude00']]){
+  for(const size of [16383,16384,16385])for(const duplicate of [false,true]){
+   const tail='","boundaryDiagnostic":{"'+key+'":1,"'+(duplicate?escaped:'other')+'":2}}';
+   const source=prefix+'x'.repeat(size-Buffer.byteLength(prefix+tail))+tail;
+   assert.equal(Buffer.byteLength(source),size);
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);
+   const diagnostic=size>16384?'within 16384 bytes':duplicate?'duplicate report key':null;
+   assert.equal(result.status,diagnostic?1:0,result.stderr);
+   if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+   else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+ const valid=JSON.stringify(record());writeFileSync(file,valid);
+ const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+});
