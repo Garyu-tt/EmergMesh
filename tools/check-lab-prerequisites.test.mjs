@@ -673,3 +673,31 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  }
  assert.deepEqual(report(run(),0),control);
 });
+
+test('preflight refuses SQLite constructor faults without closing an unacquired handle',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-constructor-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const hook=join(root,'constructor.cjs');
+ writeFileSync(hook,`const sqlite=require('node:sqlite'),assert=require('node:assert/strict');
+ const Original=sqlite.DatabaseSync;let attempts=0,closes=0;
+ const close=Original.prototype.close;
+ Original.prototype.close=function(...args){closes++;return close.apply(this,args);};
+ sqlite.DatabaseSync=new Proxy(Original,{construct(target,args,newTarget){
+  assert.equal(args[0],':memory:');attempts++;
+  if(process.env.PROBE_MODE==='coded')throw Object.assign(new Error('injected constructor failure'),{code:'TEST_CONSTRUCTOR'});
+  if(process.env.PROBE_MODE==='uncoded')throw new Error('injected constructor failure');
+  return Reflect.construct(target,args,newTarget);
+ }});
+ require('node:module').syncBuiltinESMExports();
+ process.on('exit',()=>{assert.equal(attempts,1);assert.equal(closes,process.env.PROBE_MODE==='control'?1:0);console.error('constructor-probe-verified');});`);
+ const run=fixture(t,process.versions.node);
+ const control=report(run(),0);
+ for(const [mode,reason] of [['coded','TEST_CONSTRUCTOR'],['uncoded','sqlite-unavailable'],['control',null]]){
+  const result=run([],{...process.env,PROBE_MODE:mode},['--require',hook]);
+  const checks=report(result,reason?1:0);
+  assert.deepEqual(checks.sqlite,reason?{ok:false,reason}:control.sqlite);
+  for(const key of ['node','git','tar'])assert.deepEqual(checks[key],control[key]);
+  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='constructor-probe-verified').length,1);
+ }
+ assert.deepEqual(report(run(),0),control);
+});
