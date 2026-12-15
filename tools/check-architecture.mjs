@@ -44,15 +44,25 @@ function readSource(path){
    throw Error('changed production source during read: '+path);
   // Verify that the pathname still names the descriptor just inspected.
   const current=lstatSync(path,{throwIfNoEntry:false});
-  // Keep the refusal strict; identify platform-dependent metadata discrepancies.
+  // Windows path stat can omit the volume serial (dev=0). Confirm the
+  // device via a second handle instead of accepting an unverified identity.
+  const missingDevice=process.platform==='win32'&&current?.isFile()&&current.dev===0&&after.dev!==0;
   const changed=!current?['missing']:[
    ...(!current.isFile()?['type']:[]),
    ...['dev','ino','size','mtimeMs','ctimeMs']
-    .filter(field=>current[field]!==after[field])
+    .filter(field=>current[field]!==after[field]&&!(field==='dev'&&missingDevice))
     .map(field=>field+' (path='+current[field]+', descriptor='+after[field]+')')
   ];
   if(changed.length)
    throw Error('changed production source path during read: '+path+' (fields: '+changed.join(', ')+')');
+  if(missingDevice){
+   const verifyFd=openSync(path,flags);
+   try{
+    const verify=fstatSync(verifyFd);
+    if(!verify.isFile()||['dev','ino','size','mtimeMs','ctimeMs'].some(field=>verify[field]!==after[field]))
+     throw Error('changed production source path during read: '+path+' (descriptor confirmation failed)');
+   }finally{closeSync(verifyFd)}
+  }
   return bytes;
  }finally{closeSync(fd)}
 }

@@ -881,7 +881,7 @@ fs.openSync=function(path,...args){
 };
 syncBuiltinESMExports();
 process.on('exit',()=>{
- assert.equal(opens,1);
+ assert.ok(opens===1||(mode==='clean'&&process.platform==='win32'&&opens===2));
  assert.throws(()=>fstatSync(fd),{code:'EBADF'});
  console.error('source descriptor closed');
 });`);
@@ -950,5 +950,61 @@ process.on('exit',()=>{
   assert.match(result.stderr,/final pathname checked once and descriptor closed/);
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);
   assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
+
+
+test('Windows missing path volume serial requires matching second descriptor',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ const target=join(f.root,'core','store.mjs');
+ f.source('volume-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {syncBuiltinESMExports} from 'node:module';
+const target=resolve(process.env.TARGET),mode=process.env.MUTATION;
+const {openSync,fstatSync,lstatSync}=fs;
+const fds=[];
+Object.defineProperty(process,'platform',{value:'win32'});
+fs.openSync=function(path,...args){
+ if(typeof path!=='string'||resolve(path)!==target)return openSync.call(this,path,...args);
+ if(mode==='reopen-error'&&fds.length===1)throw Error('injected second open');
+ const fd=openSync.call(this,path,...args);fds.push(fd);return fd;
+};
+fs.fstatSync=function(fd,...args){
+ const v=fstatSync.call(this,fd,...args);
+ if(!fds.includes(fd))return v;
+ v.dev=42;
+ if(fd===fds[1]){
+  if(mode==='stat-error')throw Error('injected second stat');
+  if(mode==='type')v.isFile=()=>false;
+  if(['dev','ino','size','mtimeMs','ctimeMs'].includes(mode))v[mode]+=1;
+ }
+ return v;
+};
+fs.lstatSync=function(path,...args){
+ const v=lstatSync.call(this,path,...args);
+ if(typeof path==='string'&&resolve(path)===target){
+  v.dev=mode==='path-dev'?43:0;
+  if(mode==='path-ino')v.ino+=1;
+ }
+ return v;
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{
+ assert.equal(fds.length,['reopen-error','path-dev','path-ino'].includes(mode)?1:2);
+ for(const fd of fds)assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ console.error('volume handles closed');
+});`);
+ for(const mode of ['clean','dev','ino','size','mtimeMs','ctimeMs','type','reopen-error','stat-error','path-dev','path-ino']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'volume-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:target,MUTATION:mode},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);
+  if(mode==='clean')assert.equal(result.status,0,result.stderr);
+  else{
+   rejected(result,/changed production source path during read|injected second/);
+   assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  }
+  assert.match(result.stderr,/volume handles closed/);
  }
 });
