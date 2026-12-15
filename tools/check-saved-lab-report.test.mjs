@@ -451,3 +451,15 @@ test('CLI compares decoded JSON keys exactly without Unicode normalization',t=>{
   assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+
+test('direct stage timing rejects signed zero while retaining positive boundaries',()=>{
+ for(let i=0;i<7;i++){
+  const r=record();r.stages[i].durationMs=-0;
+  assert.throws(()=>checkReport(r,pin),/invalid stage duration/);
+  for(const value of [0,Number.MAX_SAFE_INTEGER]){
+   r.stages[i].durationMs=value;
+   assert.equal(checkReport(r,pin).passedStages,7);
+  }
+ }
+});
