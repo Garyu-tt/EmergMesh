@@ -734,3 +734,40 @@ test('Git preflight retains caller-relative PATH lookup after changing cwd',{ski
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+
+test('preflight reports Git scratch acquisition failure without launching Git',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-acquire-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),preload=join(root,'inject.cjs');
+ mkdirSync(scratch);
+ writeFileSync(preload,`const fs=require('node:fs'),cp=require('node:child_process');
+ const create=fs.mkdtempSync,spawn=cp.spawnSync;
+ fs.mkdtempSync=function(prefix,...args){
+  if(String(prefix).startsWith(${JSON.stringify(join(scratch,'emergmesh-git-probe-'))})){
+   console.error('git-scratch-attempt');
+   const error=new Error('injected scratch acquisition failure');
+   if(process.env.PROBE_MODE==='coded')error.code='EACCES';
+   throw error;
+  }
+  return create.call(this,prefix,...args);
+ };
+ cp.spawnSync=function(command,...args){
+  if(command==='git')console.error('unexpected-git-launch');
+  return spawn.call(this,command,...args);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ for(const [mode,reason] of [['coded','sha256-probe-EACCES'],['uncoded','sha256-probe-failed']]){
+  const result=run([],{...env,PROBE_MODE:mode},['--require',preload]);
+  const checks=report(result,1);
+  assert.deepEqual(checks.git,{ok:false,reason});
+  for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='git-scratch-attempt').length,1);
+  assert.doesNotMatch(result.stderr,/unexpected-git-launch/);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
