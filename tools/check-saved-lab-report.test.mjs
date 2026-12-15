@@ -1022,3 +1022,18 @@ test('direct validation requires own non-executable data at every mandatory evid
   assert.equal(calls,0);
  }
 });
+
+test('direct validation rejects coercible evidence values without executing conversion hooks',()=>{
+ const cases=[['schemaVersion','expected a version-1 synthetic offline report'],['mode','expected a version-1 synthetic offline report'],['node','report Node version does not match the trusted pin'],['exitCode','report exit code is not zero']].map(([key,message])=>[r=>r,key,()=>message]);
+ for(let i=0;i<7;i++)for(const [key,prefix] of [['name','expected passed stage: '],['status','expected passed stage: '],['durationMs','invalid stage duration: '],['timeoutMs','invalid stage timeout: ']])cases.push([r=>r.stages[i],key,r=>prefix+r.stages[i].name]);
+ for(const [locate,key,message] of cases){
+  const r=record(),target=locate(r),original=target[key],expected=message(r);
+  let calls=0;
+  const convert=()=>{calls++;return original};
+  target[key]={[Symbol.toPrimitive]:convert,valueOf:convert,toString:convert};
+  assert.throws(()=>checkReport(r,pin),error=>error.message===expected,key);
+  assert.equal(calls,0,key);
+  target[key]=original;
+  assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7});
+ }
+});
