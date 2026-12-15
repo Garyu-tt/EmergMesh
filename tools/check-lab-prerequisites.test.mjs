@@ -1043,3 +1043,56 @@ test('preflight refuses SQLite acquisition faults before owning a descriptor',{s
   assert.equal(trace(retry,'sqlite-close'),1);
  }
 });
+
+test('preflight preserves primary Git diagnostics when cleanup also fails',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-dual-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const preload=join(root,'inject.cjs');
+ writeFileSync(preload,`const cp=require('node:child_process'),fs=require('node:fs'),path=require('node:path');
+ const spawn=cp.spawnSync,remove=fs.rmSync;
+ cp.spawnSync=function(command,args,...rest){
+  if(command==='git'){
+   console.error('git-attempt:'+args[0]);
+   if(args[0]===process.env.FAIL_STAGE){
+    if(args[0]==='rev-parse')throw Object.assign(new Error('injected launch failure'),{code:'EACCES'});
+    return {status:7,stdout:'',signal:null};
+   }
+  }
+  return spawn.call(this,command,args,...rest);
+ };
+ fs.rmSync=function(p,...args){
+  const value=remove.call(this,p,...args);
+  if(typeof p==='string'&&path.dirname(p)===${JSON.stringify(scratch)}&&path.basename(p).startsWith('emergmesh-git-probe-')){
+   console.error('git-cleanup');
+   if(process.env.FAIL_CLEANUP==='yes')throw Object.assign(new Error('injected cleanup failure'),{code:'EIO'});
+  }
+  return value;
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch,FAIL_STAGE:'',FAIL_CLEANUP:''};
+ const control=report(run([],env),0);
+ const stages=['--version','init','rev-parse'];
+ const invoke=(stage,dual)=>run([],{...env,FAIL_STAGE:stage,FAIL_CLEANUP:dual?'yes':''},['--require',preload]);
+ const trace=result=>result.stderr.split(/\r?\n/).filter(line=>line.startsWith('git-attempt:')||line==='git-cleanup');
+ const all=stages.map(stage=>'git-attempt:'+stage).concat('git-cleanup');
+ for(const [index,reason] of ['exit-7','sha256-init-exit-7','sha256-probe-EACCES'].entries()){
+  for(const dual of [false,true]){
+   const result=invoke(stages[index],dual);
+   const checks=report(result,1);
+   assert.deepEqual(checks.git,{...(index?control.git:{}),ok:false,reason:reason+(dual?';sha256-cleanup-EIO':'')});
+   for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+   assert.deepEqual(trace(result),all.slice(0,index+1).concat('git-cleanup'));
+   assert.deepEqual(readdirSync(scratch),[]);
+   const retry=invoke('',false);
+   assert.deepEqual(report(retry,0),control);
+   assert.deepEqual(trace(retry),all);
+   assert.deepEqual(readdirSync(scratch),[]);
+  }
+ }
+ const cleanupOnly=invoke('',true);
+ assert.deepEqual(report(cleanupOnly,1),{...control,git:{...control.git,ok:false,reason:'sha256-probe-EIO'}});
+ assert.deepEqual(trace(cleanupOnly),all);
+ assert.deepEqual(readdirSync(scratch),[]);
+ assert.deepEqual(report(invoke('',false),0),control);
+});
