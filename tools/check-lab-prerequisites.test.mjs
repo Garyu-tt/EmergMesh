@@ -577,3 +577,29 @@ test('preflight refuses malformed UTF-8 sequences without modifying the pin',t=>
   assert.deepEqual(report(run(),0).node,{ok:true,actual,required:actual},name);
  }
 });
+
+
+test('preflight does not normalize internal Unicode separators or lookalikes in the pin',t=>{
+ const actual=process.versions.node;
+ const [major,minor,patch]=actual.split('.');
+ let pin;
+ const run=fixture(t,path=>{pin=path;writeFileSync(pin,actual);});
+ for(const [name,value] of [
+  ['internal BOM',major+'\ufeff.'+minor+'.'+patch],
+  ['internal Unicode space',major+'.\u2003'+minor+'.'+patch],
+  ['zero-width space',major+'.'+minor+'\u200b.'+patch],
+  ['internal newline',major+'.\n'+minor+'.'+patch],
+  ['fullwidth dot',major+'\uff0e'+minor+'.'+patch],
+  ['fullwidth digits',actual.replace(/[0-9]/g,c=>String.fromCharCode(c.charCodeAt(0)+0xfee0))],
+  ['embedded NUL',major+'.'+minor+'.\u0000'+patch],
+ ]){
+  const bytes=Buffer.from(value,'utf8');
+  writeFileSync(pin,bytes);
+  const checks=report(run(),1);
+  assert.deepEqual(checks.node,{ok:false,actual,reason:'pin-invalid'},name);
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,name+': '+key);
+  assert.deepEqual(readFileSync(pin),bytes,name);
+  writeFileSync(pin,'\ufeff'+actual+'\u2003\r\n');
+  assert.deepEqual(report(run(),0).node,{ok:true,actual,required:actual},name);
+ }
+});
