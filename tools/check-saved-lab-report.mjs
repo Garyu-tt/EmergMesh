@@ -126,7 +126,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
  }else{
   try{
    const pin=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
-   if(!/^\d+\.\d+\.\d+$/.test(pin))throw Error('invalid trusted Node pin');
+   if(!/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(pin))throw Error('invalid trusted Node pin');
    const result=checkReport(parseReport(readText(path,maxBytes)),'v'+pin);
    if(statusPath!==undefined){
     if(!['0','0\n','0\r\n'].includes(readText(statusPath,32,true)))throw Error('saved process exit code is not canonical zero');
