@@ -18,6 +18,11 @@ function checkCommand(command,options){
  return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
 }
 
+function checkTar(){
+ try{return checkCommand('tar')}
+ catch(error){return {ok:false,reason:error?.code??'tar-probe-failed'}}
+}
+
 // The candidate roundtrip gate uses both Git object formats. A version string
 // alone cannot establish that a locally installed Git supports SHA-256.
 function checkGit(){
@@ -115,7 +120,7 @@ if(process.argv.length!==2){
  process.exitCode=2;
 }else{
  const node=checkNodeVersion();
- const checks={node,sqlite:await checkSQLite(),git:checkGit(),tar:checkCommand('tar')};
+ const checks={node,sqlite:await checkSQLite(),git:checkGit(),tar:checkTar()};
  const ok=Object.values(checks).every(check=>check.ok);
  console.log(JSON.stringify({schemaVersion:1,mode:'synthetic-offline-preflight',ok,checks},null,2));
  if(!ok)process.exitCode=1;
