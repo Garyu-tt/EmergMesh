@@ -1035,3 +1035,34 @@ test('preflight refuses SQLite acquisition faults before owning a descriptor',{s
   assert.equal(trace(retry,'sqlite-close'),1);
  }
 });
+
+test('preflight rejects non-text and blank SQLite version evidence without losing its report',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-version-type-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'inject.mjs');
+ writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ const prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close;
+ const targets=new WeakSet();
+ const values=[1,1n,true,[],{},'   ','',null,undefined];
+ DatabaseSync.prototype.prepare=function(sql){
+  const stmt=prepare.call(this,sql);
+  if(sql!=='SELECT sqlite_version() AS version')return stmt;
+  targets.add(this);
+  return {get:()=>({version:values[Number(process.env.PROBE_VALUE)]})};
+ };
+ DatabaseSync.prototype.close=function(){
+  const value=close.call(this);
+  if(targets.has(this))console.error('version-probe-closed');
+  return value;
+ };`);
+ const run=fixture(t,process.versions.node);
+ const control=report(run(),0);
+ for(let index=0;index<9;index++){
+  const result=run([],{...process.env,PROBE_VALUE:String(index)},['--import',preload]);
+  const checks=report(result,1);
+  assert.deepEqual(checks.sqlite,{ok:false,reason:'missing-version-output'});
+  for(const key of ['node','git','tar'])assert.deepEqual(checks[key],control[key]);
+  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-closed').length,1);
+  assert.deepEqual(report(run(),0),control);
+ }
+});
