@@ -973,3 +973,25 @@ test('direct validation refuses transparent, hostile and revoked proxies without
   }
  }
 });
+
+test('direct validation never inspects unknown diagnostic values or accessors',()=>{
+ for(const location of ['report','stages',...Array.from({length:7},(_,i)=>i)]){
+  const r=record();let calls=0;
+  const trap=()=>{calls++;throw Error('unexpected diagnostic access')};
+  const target=location==='report'?r:location==='stages'?r.stages:r.stages[location];
+  const {proxy,revoke}=Proxy.revocable({},{});revoke();
+  const hostile=new Proxy({},{get:trap,getOwnPropertyDescriptor:trap,has:trap,ownKeys:trap,getPrototypeOf:trap});
+  Object.defineProperties(target,{
+   futureGetter:{get:trap,enumerable:true},
+   futureHidden:{get:trap},
+   futureProxy:{value:hostile,enumerable:true},
+   futureRevoked:{value:proxy,enumerable:true},
+   [Symbol('future diagnostic')]:{get:trap,enumerable:true},
+  });
+  assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7},String(location));
+  assert.equal(calls,0);
+  r.exitCode=1;
+  assert.throws(()=>checkReport(r,pin),/report exit code is not zero/);
+  assert.equal(calls,0);
+ }
+});
