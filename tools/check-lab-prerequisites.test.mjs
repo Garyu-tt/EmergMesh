@@ -526,3 +526,31 @@ for(const field of ['type','dev','ino'])test(`preflight refuses post-read pin de
  assert.equal(readFileSync(pin,'utf8'),version);
  assert.equal(report(run(),0).node.ok,true);
 });
+
+test('preflight closes the pin descriptor on snapshot and cleanup faults',t=>{
+ for(const mode of ['first-stat','second-stat','close']){
+  let pin,hook;
+  const run=fixture(t,path=>{
+   pin=path;hook=join(path,'..','descriptor-fault.cjs');
+   writeFileSync(pin,process.versions.node);
+   writeFileSync(hook,[
+    "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+    "const pin="+JSON.stringify(pin)+",mode="+JSON.stringify(mode)+";",
+    "const {openSync,fstatSync,readSync,closeSync}=fs;let fd,stats=0,reads=0,closes=0;",
+    "fs.openSync=function(p,...args){const result=openSync.call(this,p,...args);if(p instanceof URL&&fileURLToPath(p)===pin)fd=result;return result;};",
+    "fs.fstatSync=function(n,...args){if(n===fd&&++stats===(mode==='first-stat'?1:mode==='second-stat'?2:0))throw Error('injected stat');return fstatSync.call(this,n,...args);};",
+    "fs.readSync=function(n,...args){if(n===fd)reads++;return readSync.call(this,n,...args);};",
+    "fs.closeSync=function(n,...args){if(n===fd){closes++;const result=closeSync.call(this,n,...args);if(mode==='close')throw Error('injected close');return result;}return closeSync.call(this,n,...args);};",
+    "require('node:module').syncBuiltinESMExports();",
+    "process.on('exit',()=>{assert.equal(closes,1);assert.equal(stats,mode==='first-stat'?1:2);assert.equal(reads===0,mode==='first-stat');assert.throws(()=>fstatSync(fd),{code:'EBADF'});process.stderr.write('pin fault verified\\n');});"
+   ].join('\n'));
+  });
+  const result=run([],process.env,['--require',hook]);
+  const checks=report(result,1);
+  assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason:'pin-unreadable'});
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+  assert.match(result.stderr,/pin fault verified/);
+  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+  assert.equal(report(run(),0).node.ok,true);
+ }
+});
