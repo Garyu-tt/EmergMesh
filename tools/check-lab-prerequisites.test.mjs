@@ -650,7 +650,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   targets.add(this);
   if(['prepare','prepare-close'].includes(mode))fail('TEST_PREPARE');
   if(['null','null-close'].includes(mode))throw null;
-  if(mode==='undefined')throw undefined;
+  if(['undefined','undefined-close'].includes(mode))throw undefined;
   const stmt=prepare.call(this,sql);
   if(['get','get-close'].includes(mode))return {get:()=>fail('TEST_GET')};
   if(mode==='missing')return {get:()=>undefined};
@@ -668,10 +668,10 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
     return mode==='getter-empty'?'':row.version;
    }})};
   }
-  if(['getter','getter-null','getter-undefined','getter-close'].includes(mode))return {get:()=>({get version(){
+  if(['getter','getter-null','getter-undefined','getter-close','getter-null-close','getter-undefined-close'].includes(mode))return {get:()=>({get version(){
    console.error('version-probe-accessed');
-   if(mode==='getter-null')throw null;
-   if(mode==='getter-undefined')throw undefined;
+   if(['getter-null','getter-null-close'].includes(mode))throw null;
+   if(['getter-undefined','getter-undefined-close'].includes(mode))throw undefined;
    fail('TEST_VERSION');
   }})};
   return stmt;
@@ -681,13 +681,13 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   if(targets.has(this)){
    assert.throws(()=>prepare.call(this,'SELECT 1'),{code:'ERR_INVALID_STATE'});
    console.error('version-probe-closed');
-   if(['close','prepare-close','null-close','get-close','getter-close'].includes(mode))fail('TEST_CLOSE');
+   if(['close','prepare-close','null-close','undefined-close','get-close','getter-close','getter-null-close','getter-undefined-close'].includes(mode))fail('TEST_CLOSE');
   }
   return value;
  };`);
  const run=fixture(t,process.versions.node);
  const control=report(run(),0);
- for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter-once',null],['getter-empty','missing-version-output'],['getter-number','missing-version-output'],['getter-boolean','missing-version-output'],['getter-object','missing-version-output'],['getter-array','missing-version-output'],['getter-blank','missing-version-output'],['getter-bigint','missing-version-output'],['getter-value-null','missing-version-output'],['getter-value-undefined','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['prepare-close','TEST_PREPARE'],['null-close','sqlite-unavailable'],['get-close','TEST_GET'],['getter-close','TEST_VERSION'],['close','TEST_CLOSE'],['control',null]]){
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter-once',null],['getter-empty','missing-version-output'],['getter-number','missing-version-output'],['getter-boolean','missing-version-output'],['getter-object','missing-version-output'],['getter-array','missing-version-output'],['getter-blank','missing-version-output'],['getter-bigint','missing-version-output'],['getter-value-null','missing-version-output'],['getter-value-undefined','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['prepare-close','TEST_PREPARE'],['null-close','sqlite-unavailable'],['undefined-close','sqlite-unavailable'],['get-close','TEST_GET'],['getter-close','TEST_VERSION'],['getter-null-close','sqlite-unavailable'],['getter-undefined-close','sqlite-unavailable'],['close','TEST_CLOSE'],['control',null]]){
   const result=run([],{...process.env,PROBE_MODE:mode},['--import',preload]);
   const checks=report(result,reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
