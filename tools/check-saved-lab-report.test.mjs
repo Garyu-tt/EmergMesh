@@ -311,6 +311,20 @@ test('CLI validates deeply nested diagnostics without recursive traversal',t=>{
  }
 });
 
+test('direct report and stage records cannot be arrays with named properties',()=>{
+ const root=record();
+ assert.throws(()=>checkReport(Object.assign([],root),pin),/expected a version-1/);
+ assert.equal(checkReport(Object.assign(Object.create(null),root),pin).passedStages,7);
+ for(let i=0;i<7;i++){
+  const r=record(),entry=r.stages[i];
+  r.stages[i]=Object.assign([],entry);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  r.stages[i]=Object.assign(Object.create(null),entry);
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+});
+
+
 test('CLI scopes escaped canonical header literals and preserves duplicate precedence',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-escaped-root-literals-'));
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -339,6 +353,70 @@ test('CLI scopes escaped canonical header literals and preserves duplicate prece
  }
 });
 
+
+test('direct validation rejects negative zero but accepts canonical positive zero',()=>{
+ for(const exitCode of [-0,JSON.parse('-0'),-1e-999,JSON.parse('-1e-999')]){
+  assert.ok(Object.is(exitCode,-0));
+  assert.throws(()=>checkReport({...record(),exitCode},pin),/report exit code is not zero/);
+ }
+ for(const exitCode of [0,JSON.parse('0')]){
+  assert.equal(checkReport({...record(),exitCode},pin).passedStages,7);
+ }
+});
+
+test('known optional stage diagnostics must not contradict success or execute accessors',()=>{
+ let calls=0;
+ for(let i=0;i<7;i++){
+  for(const [key,values] of [
+   ['failureKind',['timeout','exit','launch','signal',null,undefined]],
+   ['durationMs',[-1,0.5,'1',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+   ['timeoutMs',[0,-1,0.5,'60000',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+  ]){
+   for(const value of values){const r=record();r.stages[i][key]=value;assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);}
+   const r=record();Object.defineProperty(r.stages[i],key,{get(){calls++;return 1;}});
+   assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+  }
+  const r=record(),entry=r.stages[i];delete entry.durationMs;delete entry.timeoutMs;
+  Object.setPrototypeOf(entry,{get failureKind(){calls++;return 'timeout';},get durationMs(){calls++;return -1;}});
+  Object.defineProperty(entry,'futureDiagnostic',{get(){calls++;return 'ignored';}});
+  assert.equal(checkReport(r,pin).passedStages,7);
+  Object.defineProperty(entry,'durationMs',{value:0});entry.timeoutMs=Number.MAX_SAFE_INTEGER;
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(calls,0);
+});
+
+test('CLI scopes canonical timing literals to direct root stage records',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-timing-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const check=(source,diagnostic)=>{
+  writeFileSync(file,source);
+  const result=invoke();
+  assert.equal(result.status,diagnostic?1:0,result.stderr);
+  if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+  assert.equal(readFileSync(file,'utf8'),source);
+ };
+ for(const [key,escaped] of [['durationMs','dur\\u0061tionMs'],['timeoutMs','time\\u006futMs']]){
+  const r=record();r.stages[0][key]=123456789;
+  const valid=JSON.stringify(r);
+  for(const name of [key,escaped])for(const gap of ['',' \t\r\n'])for(const raw of ['1.0000000000000001','1e-999','1.0','1e0','-0','0.00000000000000001']){
+   const source=valid.replace('"'+key+'":123456789','"'+name+'"'+gap+':'+gap+raw);
+   assert.notEqual(source,valid);
+   check(source,'invalid stage timing literal');
+  }
+  check(valid.replace('"'+key+'":123456789','"'+key+'":1e0,"'+escaped+'":1'),'duplicate report key');
+  check(valid,null);
+ }
+ const r=record();r.stages[0].durationMs=0;r.stages[0].timeoutMs=1;
+ const valid=JSON.stringify(r);
+ check(valid.slice(0,-1)+',"diagnostics":{"stages":[{"durationMs":1.0}],"exitCode":0e0}}',null);
+ const stageNested=valid.replace('"durationMs":0','"durationMs":0,"futureDiagnostic":[{"durationMs":1e0}]');
+ assert.notEqual(stageNested,valid);
+ check(stageNested,null);
+ check(valid.slice(0,-1)+',"deep":'+'['.repeat(7000)+'{"durationMs":1.0}'+']'.repeat(7000)+'}',null);
+});
 
 test('CLI compares decoded JSON keys exactly without Unicode normalization',t=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-unicode-'));
