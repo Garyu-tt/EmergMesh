@@ -647,3 +647,46 @@ test('direct validation requires a canonical trusted Node version even when repo
  assert.throws(()=>checkReport(missing,pin),/does not match/);
  assert.equal(checkReport(record(),pin).passedStages,7);
 });
+
+test('CLI bounds the trusted pin and refuses nonregular pin files before reading evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-bounded-pin-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');
+ writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),preload=join(dir,'hook.cjs');
+ const source=JSON.stringify(record())+'\n';writeFileSync(file,source);
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),lstat=fs.lstatSync,open=fs.openSync;",
+  "const target="+JSON.stringify(file)+";",
+  "for(const name of ['lstatSync','openSync']){const original=name==='lstatSync'?lstat:open;fs[name]=(path,...args)=>{if(path===target)throw Error('unexpected evidence access');return original(path,...args);};}",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const canonical=pin.slice(1);
+ for(const [bytes,valid] of [[Buffer.from(canonical+'\n'),true],[Buffer.from(canonical+'\r\n'),true],[Buffer.from(canonical.padEnd(128,' ')),true],[Buffer.from(canonical.padEnd(129,' ')),false],[Buffer.concat([Buffer.from([255]),Buffer.from(canonical)]),false]]){
+  writeFileSync(pinFile,bytes);
+  const result=valid?invoke():invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,valid?0:1,result.stderr);
+  if(valid)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);}
+  assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
+ }
+ rmSync(pinFile);mkdirSync(pinFile);
+ const directory=invoke('--require',preload);
+ assert.ifError(directory.error);assert.equal(directory.status,1,directory.stderr);
+ assert.match(directory.stderr,/invalid trusted Node pin/);assert.equal(directory.stdout,'');
+ rmSync(pinFile,{recursive:true});
+ if(process.platform!=='win32'){
+  const target=join(dir,'real-pin');writeFileSync(target,canonical+'\n');
+  symlinkSync(target,pinFile);
+  const linked=invoke('--require',preload);
+  assert.ifError(linked.error);assert.equal(linked.status,1,linked.stderr);
+  assert.match(linked.stderr,/invalid trusted Node pin/);assert.equal(linked.stdout,'');
+  assert.equal(readFileSync(target,'utf8'),canonical+'\n');rmSync(pinFile);
+ }
+ writeFileSync(pinFile,canonical+'\n');
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7});
+ assert.equal(readFileSync(file,'utf8'),source);
+});
