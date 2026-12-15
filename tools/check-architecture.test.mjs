@@ -119,3 +119,37 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('architecture tripwire covers standard JS and TS source suffixes across all production roots',t=>{
+ const f=fixture(t);
+ f.dir('sim');f.source('sim/model.mjs');
+ const roots=['core','domain','adapters','api','ui'];
+ const suffixes=['js','mjs','cjs','jsx','ts','mts','cts','tsx'];
+ const forms=["import '../sim/model.mjs';","export {x} from '../sim/model.mjs';",
+  "import('../sim/model.mjs');","require('../sim/model.mjs');"];
+ let count=0;
+ for(const root of roots){
+  f.dir(root);
+  for(const suffix of suffixes){
+   // Distinct filenames also work on case-insensitive filesystems.
+   for(const [variant,ext] of [suffix,suffix.toUpperCase()].entries()){
+    const name=`${root}/source-${variant}-${suffix}.${ext}`;
+    f.source(name,forms[count%forms.length]);
+    f.source(`${root}/excluded-${variant}-${suffix}.TEST.${ext}`,forms[0]);
+    f.source(`${root}/excluded-${variant}-${suffix}.spec.${ext}`,forms[1]);
+    count++;
+   }
+  }
+ }
+ const denied=f.run();rejected(denied,/Forbidden production dependencies/);
+ // Require a diagnostic for each production file, not merely one global failure.
+ for(const root of roots)for(const suffix of suffixes){
+  for(const [variant,ext] of [suffix,suffix.toUpperCase()].entries()){
+   const name=`source-${variant}-${suffix}.${ext}`;
+   assert.ok(denied.stderr.includes(`${join(root,name)} -> ../sim/model.mjs`),join(root,name));
+   f.source(`${root}/${name}`);
+  }
+ }
+ const allowed=f.run();assert.equal(allowed.status,0,allowed.stderr);
+ assert.match(allowed.stdout,new RegExp(`\\b${count} production source files checked`));
+});
