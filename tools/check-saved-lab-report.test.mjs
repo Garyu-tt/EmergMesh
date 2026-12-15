@@ -952,3 +952,24 @@ test('POSIX refuses trusted pin FIFO and symlink substitution at open before evi
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('direct validation refuses transparent, hostile and revoked proxies without traps',()=>{
+ for(const location of ['report','stages',...Array.from({length:7},(_,i)=>i)]){
+  for(const mode of ['transparent','hostile','revoked']){
+   const r=record();let calls=0;
+   const trap=()=>{calls++;throw Error('unexpected proxy trap')};
+   const handler=mode==='hostile'?{get:trap,getOwnPropertyDescriptor:trap,has:trap,ownKeys:trap,getPrototypeOf:trap}:{};
+   const target=location==='report'?r:location==='stages'?r.stages:r.stages[location];
+   const {proxy,revoke}=Proxy.revocable(target,handler);
+   if(mode==='revoked')revoke();
+   let candidate=r;
+   if(location==='report')candidate=proxy;
+   else if(location==='stages')r.stages=proxy;
+   else r.stages[location]=proxy;
+   const expected=location==='report'?/expected a version-1 synthetic offline report/:location==='stages'?/report does not cover exactly seven stages/:/expected passed stage:/;
+   assert.throws(()=>checkReport(candidate,pin),expected);
+   assert.equal(calls,0);
+   assert.deepEqual(checkReport(record(),pin),{ok:true,node:pin,passedStages:7});
+  }
+ }
+});
