@@ -700,3 +700,43 @@ test('CLI bounds the trusted pin and refuses nonregular pin files before reading
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7});
  assert.equal(readFileSync(file,'utf8'),source);
 });
+
+
+test('CLI completes fragmented pin reads and rejects a valid-looking premature EOF',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-short-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const hook=join(dir,'hook.cjs'),closed=join(dir,'closed');
+ const pinBytes=pin.slice(1)+'\n',source=JSON.stringify(record());
+ writeFileSync(pinFile,pinBytes);writeFileSync(file,source);writeFileSync(side,'0\n');
+ writeFileSync(hook,[
+  "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync,lstat=fs.lstatSync;",
+  "const pin="+JSON.stringify(pinFile)+",report="+JSON.stringify(file)+",side="+JSON.stringify(side)+",closed="+JSON.stringify(closed)+";",
+  "const premature=process.env.EMERG_PIN_READ_MODE==='premature';let fd,remaining="+(Buffer.byteLength(pinBytes)-1)+";",
+  "fs.lstatSync=(path,...args)=>{if(premature&&(path===report||path===side))throw Error('unexpected evidence access');return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(premature&&(path===report||path===side))throw Error('unexpected evidence access');const n=open(path,...args);if(path===pin)fd=n;return n;};",
+  "fs.readSync=(n,buf,offset,length,position)=>{if(n!==fd)return read(n,buf,offset,length,position);if(premature&&remaining===0)return 0;const got=read(n,buf,offset,Math.min(length,premature?remaining:1),position);remaining-=got;return got;};",
+  "fs.closeSync=n=>{close(n);if(n===fd){fd=undefined;fs.appendFileSync(closed,'closed\\n');}};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ for(const mode of ['premature','fragmented']){
+  rmSync(closed,{force:true});
+  const result=spawnSync(process.execPath,['--require',hook,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EMERG_PIN_READ_MODE:mode}});
+  assert.ifError(result.error);
+  if(mode==='premature'){
+   assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+   assert.match(result.stderr,/invalid trusted Node pin:.*incompletely read/);
+   assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+  }else{
+   assert.equal(result.status,0,result.stderr);assert.equal(result.stderr,'');
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  }
+  assert.equal(readFileSync(closed,'utf8'),'closed\n');
+  assert.equal(readFileSync(pinFile,'utf8'),pinBytes);assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+ const retry=spawnSync(process.execPath,[isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
