@@ -119,3 +119,29 @@ test('scans case-variant source extensions but skips case-variant test extension
  f.source('core/helper.TEST.JS',"require('../sim/model.mjs');");
  const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/2 production source files checked/);
 });
+
+test('JSON import attributes preserve the production dependency boundary',t=>{
+ const f=fixture(t);
+ for(const dir of ['core','sim','lab','fixtures','tests','legacy']){
+  f.dir(dir);f.source(dir+'/data.json','{}');
+ }
+ const forms=[
+  spec=>`import data from '${spec}' with {type:'json'};`,
+  spec=>`export {default as data} from '${spec}' with {type:'json'};`,
+  spec=>`await import('${spec}', {with:{type:'json'}});`
+ ];
+ for(const dir of ['core','sim','lab','fixtures','tests','legacy'])for(const form of forms){
+  const spec='../'+dir+'/data.json';
+  f.source('core/store.mjs',form(spec));
+  const syntax=spawnSync(process.execPath,['--check',join(f.root,'core','store.mjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(syntax.error);assert.equal(syntax.status,0,syntax.stderr);
+  const result=f.run();
+  if(dir==='core'){
+   assert.equal(result.status,0,result.stderr);
+   assert.match(result.stdout,/1 production source files checked/);
+  }else{
+   rejected(result,/Forbidden production dependencies/);
+   assert.ok(result.stderr.includes(spec));
+  }
+ }
+});
