@@ -596,3 +596,25 @@ test('direct and CLI validation reject zero-padded Node version components',t=>{
   assert.equal(readFileSync(pinFile,'utf8'),version+'\n');
  }
 });
+
+test('required report and stage fields must be own data without invoking accessors',()=>{
+ let calls=0;
+ function refuse(r,object,key,pattern,kind){
+  const value=object[key];delete object[key];
+  const getter=()=>{calls++;return value;};
+  if(kind==='own getter')Object.defineProperty(object,key,{get:getter});
+  if(kind==='inherited getter')Object.setPrototypeOf(object,Object.create(Object.getPrototypeOf(object),{[key]:{get:getter}}));
+  if(kind==='inherited data')Object.setPrototypeOf(object,Object.create(Object.getPrototypeOf(object),{[key]:{value}}));
+  assert.throws(()=>checkReport(r,pin),pattern,`${kind}: ${key}`);
+ }
+ for(const kind of ['own getter','inherited getter','inherited data']){
+  for(const [key,pattern] of [['schemaVersion',/expected a version-1/],['mode',/expected a version-1/],['node',/trusted pin/],['exitCode',/exit code is not zero/],['stages',/exactly seven stages/]]){
+   const r=record();refuse(r,r,key,pattern,kind);
+  }
+  for(let i=0;i<7;i++)for(const key of ['name','status']){
+   const r=record();refuse(r,r.stages[i],key,/expected passed stage/,kind);
+  }
+ }
+ assert.equal(calls,0);
+ assert.equal(checkReport(record(),pin).passedStages,7);
+});
