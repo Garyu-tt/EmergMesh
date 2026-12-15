@@ -1431,3 +1431,35 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   writeFileSync(pin,actual);assert.deepEqual(report(run(),0),control);
  }
 });
+
+test('Git preflight preserves multi-entry PATH order and fallback after changing cwd',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-path-fallback-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const blocked=join(root,'blocked'),bin=join(root,'bin space'),scratch=join(root,'scratch'),tools=join(root,'tools'),late=join(root,'late');
+ for(const dir of [blocked,bin,scratch,tools,late])mkdirSync(dir);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ const pin=join(root,'.node-version');writeFileSync(pin,process.versions.node);
+ for(const command of ['git','tar']){
+  const found=spawnSync('sh',['-c','command -v '+command],{encoding:'utf8'});
+  assert.equal(found.status,0);const executable=found.stdout.trim();assert.ok(executable.startsWith('/'));
+  symlinkSync(executable,join(bin,command));symlinkSync(executable,join(root,command));
+  writeFileSync(join(blocked,command),'not executable',{mode:0o600});
+  writeFileSync(join(late,command),'#!/bin/sh\nexit 23\n',{mode:0o700});
+ }
+ const paths=[bin,'missing:blocked:bin space:late','blocked:'+bin,'missing:blocked::late',':blocked','blocked:missing:./bin space'];
+ let control;
+ for(const path of paths){
+  const result=spawnSync(process.execPath,[script],{cwd:root,env:{...process.env,PATH:path,TMPDIR:scratch},encoding:'utf8',timeout:30_000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  const value=JSON.parse(result.stdout);
+  assert.equal(value.ok,true,path);
+  for(const key of ['node','sqlite','git','tar'])assert.equal(value.checks[key].ok,true,path+': '+key);
+  assert.match(value.checks.git.version,/^git version /);
+  if(control===undefined)control=value;else assert.deepEqual(value,control,path);
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+  for(const command of ['git','tar'])assert.equal(readFileSync(join(blocked,command),'utf8'),'not executable');
+ }
+});
