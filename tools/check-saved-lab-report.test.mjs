@@ -1077,3 +1077,18 @@ test('direct validation preserves stage diagnostic precedence without invoking h
   assert.equal(calls,0);
  }
 });
+
+test('direct validation reports the earliest invalid stage before a later status failure',()=>{
+ for(let first=0;first<7;first++)for(let later=first+1;later<7;later++){
+  const r=record(),early=r.stages[first],late=r.stages[later];
+  let calls=0;
+  Object.defineProperty(early,'timeoutMs',{get(){calls++;throw Error('unexpected getter')},configurable:true});
+  late.status='fail';
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='invalid stage timeout: '+early.name);
+  Object.defineProperty(early,'timeoutMs',{value:1});
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='expected passed stage: '+late.name);
+  late.status='pass';
+  assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7});
+  assert.equal(calls,0);
+ }
+});
