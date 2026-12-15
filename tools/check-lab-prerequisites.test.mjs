@@ -949,3 +949,37 @@ test('Git preflight retains readiness evidence when a launch throws and cleans s
   }
  }
 });
+
+test('preflight preserves other readiness evidence when tar launch throws',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-launch-throw-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'inject.cjs');
+ writeFileSync(preload,`const cp=require('node:child_process'),spawn=cp.spawnSync;
+ cp.spawnSync=function(command,...args){
+  if(command==='tar'){
+   console.error('tar-attempt');
+   if(process.env.PROBE_MODE==='null')throw null;
+   if(process.env.PROBE_MODE==='undefined')throw undefined;
+   if(process.env.PROBE_MODE==='coded')throw Object.assign(new Error('injected'),{code:'EIO'});
+   if(process.env.PROBE_MODE==='uncoded')throw new Error('injected');
+  }
+  return spawn.call(this,command,...args);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node);
+ const baseline=report(run(),0);
+ const observe=mode=>run([],{...process.env,PROBE_MODE:mode},['--require',preload]);
+ const attempts=result=>result.stderr.split(/\r?\n/).filter(line=>line==='tar-attempt').length;
+ const control=observe('control');
+ assert.deepEqual(report(control,0),baseline);
+ assert.equal(attempts(control),1);
+ for(const [mode,reason] of [['coded','EIO'],['uncoded','tar-probe-failed'],['null','tar-probe-failed'],['undefined','tar-probe-failed']]){
+  const result=observe(mode),checks=report(result,1);
+  assert.deepEqual(checks.tar,{ok:false,reason});
+  for(const key of ['node','sqlite','git'])assert.deepEqual(checks[key],baseline[key]);
+  assert.equal(attempts(result),1);
+  const retry=observe('control');
+  assert.deepEqual(report(retry,0),baseline);
+  assert.equal(attempts(retry),1);
+ }
+});
