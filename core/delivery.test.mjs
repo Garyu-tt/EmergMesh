@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Worker} from 'node:worker_threads';
+
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
 const digest='a'.repeat(64);
 const verify=()=>true;
@@ -88,3 +93,72 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+// A reservation check must not replace a pending claim or resurrect a completed
+// one. Exercise both serialized orders and a genuine cross-thread race.
+for(const consumer of ['worker','other'])for(const order of ['reserve-first','finish-first','race']){
+ test(`reservation versus receipt completion: ${consumer} ${order}`,{timeout:15000},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'delivery-race-'));
+  const path=join(dir,'control.sqlite');
+  let db,worker,timer;
+  try{
+   db=new DatabaseSync(path);
+   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000');
+   db.exec("CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)");
+   db.exec(deliverySql);
+   db.exec("INSERT INTO outbox VALUES ('first','t1','move',1,0),('second','t2','move',2,0)");
+   assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+   let calls=0,finished;
+   const finish=()=>{
+    finished=finishDelivery(db,e=>{calls++;assert.deepEqual(e,{...event,consumer:'worker',digest});return true},event,'worker',digest);
+   };
+   worker=new Worker(`
+    const {parentPort,workerData}=require('node:worker_threads');
+    const {DatabaseSync}=require('node:sqlite');
+    (async()=>{
+     const {reserveDelivery}=await import(workerData.module);
+     const db=new DatabaseSync(workerData.path);
+     db.exec('PRAGMA busy_timeout=5000');
+     parentPort.once('message',()=>{
+      try{parentPort.postMessage(reserveDelivery(db,()=>{throw Error('unexpected verifier')},workerData.event,workerData.consumer))}
+      finally{db.close();parentPort.close()}
+     });
+     parentPort.postMessage('ready');
+    })().catch(e=>{throw e});
+   `,{eval:true,workerData:{module:new URL('./delivery.mjs',import.meta.url).href,path,event,consumer}});
+   const reservation=await new Promise((resolve,reject)=>{
+    timer=setTimeout(()=>reject(Error('reservation worker timed out')),10000);
+    let ready=false,result;
+    worker.on('message',message=>{
+     try{
+      if(message==='ready'){
+       assert.equal(ready,false);ready=true;
+       if(order==='finish-first')finish();
+       worker.postMessage('go');
+       if(order==='race')finish();
+      }else{assert.equal(ready,true);assert.equal(result,undefined);result=message}
+     }catch(e){reject(e)}
+    });
+    worker.once('error',reject);
+    worker.once('exit',code=>{
+     if(code!==0||!ready||result===undefined)reject(Error('reservation worker failed: '+code));
+     else resolve(result);
+    });
+   });
+   if(order==='reserve-first')finish();
+   assert.deepEqual(finished,{ok:true,replayed:false});
+   assert.equal(calls,1);
+   assert.equal(reservation.ok,true);
+   if(order==='race')assert.ok(['reconcile','delivered'].includes(reservation.state));
+   else assert.equal(reservation.state,order==='reserve-first'?'reconcile':'delivered');
+   db.close();db=new DatabaseSync(path);
+   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts ORDER BY id').all().map(r=>[r.id,r.consumer,r.receipt_digest]),[['first','worker',digest]]);
+   assert.deepEqual(db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(r=>[r.id,r.delivered]),[['first',1],['second',0]]);
+   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'delivered'});
+   assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  }finally{
+   clearTimeout(timer);
+   try{if(worker)await worker.terminate()}finally{if(db?.isOpen)db.close();rmSync(dir,{recursive:true,force:true})}
+  }
+ });
+}
