@@ -1196,13 +1196,16 @@ test('preflight preserves independent dual-fault cleanup diagnostics in one run'
  const run=fixture(t,path=>{pin=path;writeFileSync(pin,actual)}),env={...process.env,TMPDIR:scratch};
  const control=report(run([],env),0);
  const mismatch=actual==='0.0.0'?'0.0.1':'0.0.0';
- for(const pinText of [actual,'not-a-version',mismatch,undefined])for(let mask=0;mask<8;mask++){
-  if(pinText===undefined)rmSync(pin,{force:true});else writeFileSync(pin,pinText);
+ const exact=actual.padEnd(128,' '),oversized=actual.padEnd(129,' '),directoryPin=Symbol('directory');
+ for(const pinText of [actual,'not-a-version',mismatch,undefined,exact,oversized,directoryPin])for(let mask=0;mask<8;mask++){
+  if(pinText===directoryPin){rmSync(pin,{force:true});mkdirSync(pin);writeFileSync(join(pin,'sentinel'),'unchanged');}
+  else if(pinText===undefined)rmSync(pin,{force:true});else writeFileSync(pin,pinText);
   const result=run([],{...env,CLEANUP_MASK:String(mask)},['--require',preload]);
-  const scenario=`pin ${pinText??'missing'}, mask ${mask}`;
-  assert.deepEqual(report(result,mask||pinText!==actual?1:0),{
+  const scenario=`pin ${pinText===directoryPin?'directory':pinText===exact?'128 bytes':pinText===oversized?'129 bytes':pinText??'missing'}, mask ${mask}`;
+  const validPin=pinText===actual||pinText===exact;
+  assert.deepEqual(report(result,mask||!validPin?1:0),{
    ...control,
-   node:pinText===undefined?{ok:false,actual,reason:'pin-unreadable'}:pinText===mismatch?{ok:false,actual,required:mismatch}:pinText!==actual?{ok:false,actual,reason:'pin-invalid'}:control.node,
+   node:pinText===undefined||pinText===directoryPin?{ok:false,actual,reason:'pin-unreadable'}:pinText===mismatch?{ok:false,actual,required:mismatch}:!validPin?{ok:false,actual,reason:'pin-invalid'}:control.node,
    sqlite:mask&1?{ok:false,reason:'TEST_PREPARE'}:control.sqlite,
    git:mask&2?{...control.git,ok:false,reason:'sha256-init-exit-7;sha256-cleanup-EIO'}:control.git,
    tar:mask&4?{ok:false,reason:'EACCES'}:control.tar,
@@ -1210,10 +1213,48 @@ test('preflight preserves independent dual-fault cleanup diagnostics in one run'
   for(const [flag,label] of [[1,'sqlite-cleaned'],[2,'git-init-failed'],[2,'git-cleaned'],[4,'tar-launch-failed']]){
    assert.equal(result.stderr.split(/\r?\n/).filter(line=>line===label).length,mask&flag?1:0,`${scenario}: ${label}`);
   }
-  if(pinText===undefined)assert.equal(existsSync(pin),false,scenario);else assert.equal(readFileSync(pin,'utf8'),pinText,scenario);
+  if(pinText===directoryPin){
+   assert.equal(statSync(pin).isDirectory(),true,scenario);
+   assert.deepEqual(readdirSync(pin),['sentinel'],scenario);
+   assert.equal(readFileSync(join(pin,'sentinel'),'utf8'),'unchanged',scenario);
+   rmSync(pin,{recursive:true});
+  }else if(pinText===undefined)assert.equal(existsSync(pin),false,scenario);else assert.equal(readFileSync(pin,'utf8'),pinText,scenario);
   assert.deepEqual(readdirSync(scratch),[],scenario);
  }
  writeFileSync(pin,actual);
  assert.deepEqual(report(run([],env),0),control);
  assert.deepEqual(readdirSync(scratch),[]);
+});
+
+test('preflight keeps tar and pin I/O faults independent and closes the pin once',{skip:process.platform!=='linux'},t=>{
+ let pin,hook;
+ const actual=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','pin-tar-fault.cjs');writeFileSync(pin,actual);
+  writeFileSync(hook,`
+   const fs=require('node:fs'),cp=require('node:child_process'),assert=require('node:assert/strict');
+   const {fileURLToPath}=require('node:url');
+   const mask=Number(process.env.PIN_TAR_MASK),pin=${JSON.stringify(pin)};
+   const {openSync,readSync,closeSync,fstatSync}=fs,spawn=cp.spawnSync;
+   let fd,opened=0,reads=0,closed=0,tar=0;
+   fs.openSync=function(p,...args){const n=openSync.call(this,p,...args);if(p instanceof URL&&fileURLToPath(p)===pin){fd=n;opened++;}return n;};
+   fs.readSync=function(n,...args){if(n===fd&&closed===0){reads++;if(mask&1)throw Error('injected read');}return readSync.call(this,n,...args);};
+   fs.closeSync=function(n,...args){if(n===fd&&closed===0){const result=closeSync.call(this,n,...args);closed++;assert.throws(()=>fstatSync(n),{code:'EBADF'});if(mask&2)throw Error('injected close');return result;}return closeSync.call(this,n,...args);};
+   cp.spawnSync=function(command,args,...rest){if(command==='tar'){tar++;if(mask&4)return {status:9,stdout:'',stderr:'',signal:null};}return spawn.call(this,command,args,...rest);};
+   require('node:module').syncBuiltinESMExports();
+   process.on('exit',()=>{assert.equal(opened,1);assert.ok(reads>0);assert.equal(closed,1);assert.equal(tar,1);console.error('pin-tar ownership verified');});
+  `);
+ });
+ const control=report(run(),0);
+ for(let mask=0;mask<8;mask++){
+  const result=run([],{...process.env,PIN_TAR_MASK:String(mask)},['--require',hook]);
+  assert.deepEqual(report(result,mask?1:0),{
+   ...control,
+   node:mask&3?{ok:false,actual,reason:'pin-unreadable'}:control.node,
+   tar:mask&4?{ok:false,reason:'exit-9'}:control.tar,
+  },`mask ${mask}`);
+  assert.match(result.stderr,/pin-tar ownership verified/,`mask ${mask}`);
+  assert.equal(readFileSync(pin,'utf8'),actual);
+ }
+ assert.deepEqual(report(run(),0),control);
 });
