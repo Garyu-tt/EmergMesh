@@ -40,6 +40,12 @@ export function checkReport(report,expectedNode) {
  return {ok:true,node:expectedNode,passedStages:stages.length};
 }
 
+// JavaScript permits throwing values other than Error, including null.
+function errorMessage(error) {
+ try {return typeof error?.message==='string'?error.message:String(error)}
+ catch {return '<unprintable thrown value>'}
+}
+
 function readText(path,limit,ignoreBOM=false) {
  const stat=lstatSync(path,{bigint:true});
  if (!stat.isFile() || stat.size>BigInt(limit)) throw Error('expected a regular evidence file within '+limit+' bytes');
@@ -48,6 +54,7 @@ function readText(path,limit,ignoreBOM=false) {
  if(posix&&(!constants.O_NOFOLLOW||!constants.O_NONBLOCK))throw Error('safe evidence open flags unavailable');
  const flags=posix?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
  const fd=openSync(path,flags);
+ let primary,failed=false;
  try {
   const opened=fstatSync(fd,{bigint:true});
   const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
@@ -65,7 +72,15 @@ function readText(path,limit,ignoreBOM=false) {
   const pathAfter=lstatSync(path,{bigint:true});
   if(BigInt(size)!==opened.size||!same(opened,fstatSync(fd,{bigint:true}))||!pathAfter.isFile()||!same(stat,pathAfter))throw Error('evidence file changed or was incompletely read');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
- } finally {closeSync(fd)}
+ } catch(error) {
+  primary=error;failed=true;
+  throw error;
+ } finally {
+  try {closeSync(fd)} catch(cleanup) {
+   if(failed)throw new AggregateError([primary,cleanup],`${errorMessage(primary)}; evidence descriptor cleanup failed: ${errorMessage(cleanup)}`,{cause:primary});
+   throw cleanup;
+  }
+ }
 }
 
 function parseReport(source){
@@ -119,7 +134,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
    }
    console.log(JSON.stringify(result));
   }catch(error){
-   console.error('Saved lab report not accepted: '+error.message);
+   console.error('Saved lab report not accepted: '+errorMessage(error));
    process.exitCode=1;
   }
  }
