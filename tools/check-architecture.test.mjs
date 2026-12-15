@@ -745,5 +745,21 @@ process.on('exit',()=>{assert.ok(attempts>0);console.error('canonical lookup exe
    assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
   }
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/1 production source files checked/);
  }
+ // Absence permits lexical fallback, not a bypass of forbidden path policy.
+ f.dir('sim');f.source('sim/model.mjs');
+ f.source('core/store.mjs',"import '../sim/model.mjs';");
+ for(const code of ['ENOENT','ENOTDIR']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'canonical-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,'sim','model.mjs'),FAILURE:code},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);assert.match(result.stderr,/canonical lookup exercised/);
+  rejected(result,/Forbidden production dependencies/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  rejected(f.run(),/Forbidden production dependencies/);
+ }
+ f.source('core/store.mjs',"import '../shared/helper.mjs';");
+ const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);
+ assert.match(recovered.stdout,/1 production source files checked/);
 });
