@@ -1405,6 +1405,15 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   for(const size of [bytes.length,128,129])
    cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':reason]);
  }
+ // ECMAScript trim accepts BOM but not NEL, even with fragmented UTF-8.
+ for(const [value,reason] of [
+  ['\ufeff'+actual,null],[actual+'\ufeff',null],
+  ['\u0085'+actual,'pin-invalid'],[actual+'\u0085','pin-invalid'],
+ ]){
+  const bytes=Buffer.from(value);
+  for(const size of [bytes.length,128,129])
+   cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':reason]);
+ }
  for(const [bytes,reason] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
   assert.deepEqual(report(run([],process.env,['--require',hook]),reason?1:0),{
