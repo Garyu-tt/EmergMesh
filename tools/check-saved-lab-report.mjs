@@ -42,7 +42,7 @@ export function checkReport(report,expectedNode) {
 
 // JavaScript permits throwing values other than Error, including null.
 function errorMessage(error) {
- try {return typeof error?.message==='string'?error.message:String(error)}
+ try {const message=error?.message;return typeof message==='string'?message:String(error)}
  catch {return '<unprintable thrown value>'}
 }
 
