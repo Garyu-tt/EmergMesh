@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
+import {existsSync,lstatSync,mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -677,7 +677,17 @@ test('CLI bounds the trusted pin and refuses nonregular pin files before reading
  assert.ifError(directory.error);assert.equal(directory.status,1,directory.stderr);
  assert.match(directory.stderr,/invalid trusted Node pin/);assert.equal(directory.stdout,'');
  rmSync(pinFile,{recursive:true});
+ const rejectPin=()=>{
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);
+  assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+ };
+ rejectPin();assert.equal(existsSync(pinFile),false);
  if(process.platform!=='win32'){
+  const created=spawnSync('mkfifo',[pinFile],{encoding:'utf8',timeout:5000});
+  assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+  rejectPin();assert.equal(lstatSync(pinFile).isFIFO(),true);rmSync(pinFile);
   const target=join(dir,'real-pin');writeFileSync(target,canonical+'\n');
   symlinkSync(target,pinFile);
   const linked=invoke('--require',preload);
