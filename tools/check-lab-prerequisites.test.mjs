@@ -648,6 +648,8 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   if(sql!=='SELECT sqlite_version() AS version')return prepare.call(this,sql);
   targets.add(this);
   if(mode==='prepare')fail('TEST_PREPARE');
+  if(mode==='null')throw null;
+  if(mode==='undefined')throw undefined;
   const stmt=prepare.call(this,sql);
   if(mode==='get')return {get:()=>fail('TEST_GET')};
   if(mode==='missing')return {get:()=>undefined};
@@ -663,7 +665,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  };`);
  const run=fixture(t,process.versions.node);
  const control=report(run(),0);
- for(const [mode,reason] of [['prepare','TEST_PREPARE'],['get','TEST_GET'],['missing','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
   const result=run([],{...process.env,PROBE_MODE:mode},['--import',preload]);
   const checks=report(result,reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
@@ -746,6 +748,8 @@ test('preflight reports Git scratch acquisition failure without launching Git',{
  fs.mkdtempSync=function(prefix,...args){
   if(String(prefix).startsWith(${JSON.stringify(join(scratch,'emergmesh-git-probe-'))})){
    console.error('git-scratch-attempt');
+   if(process.env.PROBE_MODE==='null')throw null;
+   if(process.env.PROBE_MODE==='undefined')throw undefined;
    const error=new Error('injected scratch acquisition failure');
    if(process.env.PROBE_MODE==='coded')error.code='EACCES';
    throw error;
@@ -759,7 +763,7 @@ test('preflight reports Git scratch acquisition failure without launching Git',{
  require('node:module').syncBuiltinESMExports();`);
  const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch};
  const control=report(run([],env),0);
- for(const [mode,reason] of [['coded','sha256-probe-EACCES'],['uncoded','sha256-probe-failed']]){
+ for(const [mode,reason] of [['coded','sha256-probe-EACCES'],['uncoded','sha256-probe-failed'],['null','sha256-probe-failed'],['undefined','sha256-probe-failed']]){
   const result=run([],{...env,PROBE_MODE:mode},['--require',preload]);
   const checks=report(result,1);
   assert.deepEqual(checks.git,{ok:false,reason});
