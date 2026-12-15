@@ -526,3 +526,33 @@ for(const field of ['type','dev','ino'])test(`preflight refuses post-read pin de
  assert.equal(readFileSync(pin,'utf8'),version);
  assert.equal(report(run(),0).node.ok,true);
 });
+
+test('preflight closes each pin handle on snapshot and cleanup faults',t=>{
+ for(const simulate of [false,true])for(const mode of ['first-stat','second-stat','close-first',...(simulate?['close-second']:[])]){
+  let pin,hook;
+  const run=fixture(t,path=>{
+   pin=path;hook=join(path,'..','descriptor-fault.cjs');
+   writeFileSync(pin,process.versions.node);
+   writeFileSync(hook,[
+    "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+    "const pin="+JSON.stringify(pin)+",mode="+JSON.stringify(mode)+",simulate="+JSON.stringify(simulate)+";",
+    "const {statSync,openSync,fstatSync,readSync,closeSync}=fs;const fds=[],closed=[],stats=[];let initial,reads=0,needsVerify=false,injected=false;",
+    "const platform=Object.getOwnPropertyDescriptor(process,'platform');const target=p=>p instanceof URL&&fileURLToPath(p)===pin;",
+    "fs.statSync=function(p,...args){const v=statSync.call(this,p,...args);if(target(p)){if(simulate){Object.defineProperty(process,'platform',{value:'win32'});v.dev=0n;}if(initial===undefined)initial=v.dev;}return v;};",
+    "fs.openSync=function(p,...args){const fd=openSync.call(this,p,...args);if(target(p)){fds.push(fd);stats.push(0);}return fd;};",
+    "fs.fstatSync=function(fd,...args){const i=fds.indexOf(fd);if(i<0||closed.includes(fd))return fstatSync.call(this,fd,...args);stats[i]++;if(i===0&&stats[i]===(mode==='first-stat'?1:mode==='second-stat'?2:0)){injected=true;throw Error('injected stat');}const v=fstatSync.call(this,fd,...args);if(simulate)v.dev=42n;if(i===0&&stats[i]===1)needsVerify=process.platform==='win32'&&initial===0n&&v.dev!==0n;return v;};",
+    "fs.readSync=function(fd,...args){if(fds.includes(fd)&&!closed.includes(fd))reads++;return readSync.call(this,fd,...args);};",
+    "fs.closeSync=function(fd,...args){const i=fds.indexOf(fd);if(i<0||closed.includes(fd))return closeSync.call(this,fd,...args);try{const result=closeSync.call(this,fd,...args);assert.throws(()=>fstatSync(fd),{code:'EBADF'});closed.push(fd);if(mode===(i===0?'close-first':'close-second')){injected=true;throw Error('injected close');}return result;}finally{if(i===0)Object.defineProperty(process,'platform',platform);}};",
+    "require('node:module').syncBuiltinESMExports();",
+    "process.on('exit',()=>{const two=mode.startsWith('close-')&&needsVerify;assert.equal(injected,true);assert.equal(fds.length,two?2:1);assert.deepEqual(closed,[...fds].reverse());assert.deepEqual(stats,two?[2,1]:[mode==='first-stat'?1:2]);assert.equal(reads===0,mode==='first-stat');assert.equal(process.platform,platform.value);if(simulate&&mode.startsWith('close-'))assert.equal(two,true);process.stderr.write('pin fault verified\\n');});"
+   ].join('\n'));
+  });
+  const result=run([],process.env,['--require',hook]);
+  const checks=report(result,1);
+  assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason:'pin-unreadable'},`${simulate}: ${mode}`);
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+  assert.match(result.stderr,/pin fault verified/,`${simulate}: ${mode}: ${result.stderr}`);
+  assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+  assert.equal(report(run(),0).node.ok,true);
+ }
+});
