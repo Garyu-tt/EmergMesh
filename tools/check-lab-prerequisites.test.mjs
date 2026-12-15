@@ -351,3 +351,32 @@ test('preflight handles fragmented pin reads and rejects premature EOF',t=>{
   assert.equal(report(run(),0).node.ok,true);
  }
 });
+
+test('preflight rejects metadata changes between final descriptor and pathname snapshots',t=>{
+ let pin,hook,events;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','late-touch.cjs');events=join(path,'..','events');
+  writeFileSync(pin,process.versions.node);
+  writeFileSync(hook,[
+   "const fs=require('node:fs');",
+   "const {fileURLToPath}=require('node:url');",
+   "const {syncBuiltinESMExports}=require('node:module');",
+   "const pin="+JSON.stringify(pin)+",events="+JSON.stringify(events)+";",
+   "const open=fs.openSync,fstat=fs.fstatSync,close=fs.closeSync;",
+   "let target,calls=0;",
+   "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path instanceof URL&&fileURLToPath(path)===pin)target=fd;return fd;};",
+   "fs.fstatSync=function(fd,...args){const result=fstat.call(this,fd,...args);if(fd===target&&++calls===2){fs.utimesSync(pin,1,1);fs.appendFileSync(events,'changed\\n');}return result;};",
+   "fs.closeSync=function(fd){if(fd===target){close.call(this,fd);target=undefined;fs.appendFileSync(events,'close\\n');return;}return close.call(this,fd);};",
+   "syncBuiltinESMExports();"
+  ].join('\n'));
+ });
+ const before=statSync(pin,{bigint:true});
+ assert.deepEqual(report(run([],process.env,['--require',hook]),1).node,
+  {ok:false,actual:process.versions.node,reason:'pin-invalid'});
+ assert.equal(readFileSync(events,'utf8'),'changed\nclose\n');
+ const after=statSync(pin,{bigint:true});
+ assert.equal(after.size,before.size);
+ assert.notEqual(after.mtimeNs,before.mtimeNs);
+ assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+ assert.equal(report(run(),0).node.ok,true);
+});
