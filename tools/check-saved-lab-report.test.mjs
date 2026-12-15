@@ -712,3 +712,36 @@ test('CLI bounds the trusted pin and refuses nonregular pin files before reading
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
 });
+
+test('CLI refuses trusted pin cleanup failures before either evidence access',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-cleanup-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const pinBytes=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,pinBytes);writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const mode of ['read','close','both']){
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync,lstat=fs.lstatSync,fstat=fs.fstatSync;let fd;",
+   "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+",mode="+JSON.stringify(mode)+";",
+   "const guard=path=>{if(targets.includes(path))throw Error('unexpected evidence access');};",
+   "fs.lstatSync=(path,...args)=>{guard(path);return lstat(path,...args);};",
+   "fs.openSync=(path,...args)=>{guard(path);const result=open(path,...args);if(path===pin)fd=result;return result;};",
+   "fs.readSync=(value,...args)=>{if(value===fd&&mode!=='close')throw Error('synthetic pin read failure');return read(value,...args);};",
+   "fs.closeSync=value=>{const result=close(value);if(value===fd){fd=undefined;try{fstat(value);throw Error('pin descriptor still open');}catch(e){if(e.code!=='EBADF')throw e;}process.stderr.write('pin descriptor closed\\n');if(mode!=='read')throw Error('synthetic pin close failure');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=invoke('--require',hook);assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);
+  assert.equal((result.stderr.match(/pin descriptor closed/g)||[]).length,1);
+  assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+  if(mode!=='close')assert.match(result.stderr,/synthetic pin read failure/);
+  if(mode!=='read')assert.match(result.stderr,/synthetic pin close failure/);
+  if(mode==='both')assert.match(result.stderr,/synthetic pin read failure; evidence descriptor cleanup failed: synthetic pin close failure/);
+  assert.equal(readFileSync(pinFile,'utf8'),pinBytes);assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
