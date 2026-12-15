@@ -1405,6 +1405,13 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   for(const size of [bytes.length,128,129])
    cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':reason]);
  }
+ // A complete version followed by a partial UTF-8 sequence must not
+ // be accepted at EOF; the byte cap still takes precedence over decoding.
+ for(const sequence of [[0xc2],[0xe2],[0xf0],[0xf0,0x9f],[0xf0,0x9f,0x98]]){
+  const bytes=Buffer.concat([Buffer.from(actual),Buffer.from(sequence)]);
+  for(const size of [bytes.length,128,129])
+   cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':'pin-unreadable']);
+ }
  for(const [bytes,reason] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
   assert.deepEqual(report(run([],process.env,['--require',hook]),reason?1:0),{
