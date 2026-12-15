@@ -46,6 +46,18 @@ async function exportCandidate(commit) {
       (/^[a-z]:/i.test(attributes) && !isAbsolute(attributes))))) {
   throw Error('expected an unambiguous repository attributes path');
  }
+ // Git can resolve the final attributes symlink when returning --git-path.
+ // Inspect the directory entry itself using the shared metadata directory.
+ const commonDir = git(['rev-parse','--path-format=relative','--git-common-dir']).replace(/\r?\n$/,'');
+ if (!commonDir || (process.platform === 'win32' &&
+     ((isAbsolute(commonDir) && parse(commonDir).root.length === 1) ||
+      (/^[a-z]:/i.test(commonDir) && !isAbsolute(commonDir))))) {
+  throw Error('expected an unambiguous repository common directory');
+ }
+ const entryStat = lstatSync(resolve(cwd,commonDir,'info','attributes'),{throwIfNoEntry:false});
+ if (entryStat && (!entryStat.isFile() || entryStat.size !== 0)) {
+  throw Error('repository info/attributes must be absent or empty');
+ }
  const attrStat = lstatSync(resolve(cwd,attributes),{throwIfNoEntry:false});
  if (attrStat && (!attrStat.isFile() || attrStat.size !== 0)) {
   throw Error('repository info/attributes must be absent or empty');
