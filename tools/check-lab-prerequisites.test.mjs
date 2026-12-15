@@ -1421,6 +1421,12 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   for(const size of [bytes.length,128,129])
    cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':null,required]);
  }
+ // ASCII canonical components are required even when every byte is read separately.
+ for(const value of ['01.2.3','1.02.3','1.2.03','\u0661.2.3','1.\uff12.3','1.2.\u{1d7db}']){
+  const bytes=Buffer.from(value);
+  for(const size of [bytes.length,128,129])
+   cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),'pin-invalid']);
+ }
  for(const [bytes,reason,required] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
   assert.deepEqual(report(run([],process.env,['--require',hook]),reason||required?1:0),{
