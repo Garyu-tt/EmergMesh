@@ -253,3 +253,37 @@ test('CLI requires exact root version and exit-code literals',t=>{
  writeFileSync(file,escaped);
  assert.equal(invoke().status,1);
 });
+
+test('CLI closes evidence descriptors on successful reads and injected I/O errors',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-close-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ writeFileSync(preload,[
+  "import fs from 'node:fs';",
+  "import {syncBuiltinESMExports} from 'node:module';",
+  "const open=fs.openSync,close=fs.closeSync,fstat=fs.fstatSync,read=fs.readSync,lstat=fs.lstatSync;",
+  "const target=process.env.EM_CLOSE_PATH,mode=process.env.EM_CLOSE_MODE;",
+  "let fd=-1,stats=0,paths=0,reads=0;",
+  "const fault=()=>{throw Error('injected evidence I/O error')};",
+  "fs.openSync=(path,...args)=>{const value=open(path,...args);if(path===target)fd=value;return value};",
+  "fs.fstatSync=(value,...args)=>{if(value===fd&&((++stats===1&&mode==='first-stat')||(stats===2&&mode==='last-stat')))fault();return fstat(value,...args)};",
+  "fs.readSync=(value,...args)=>{if(value===fd){if(mode==='read')fault();if(mode==='partial'){if(++reads===1)return read(value,args[0],args[1],1,args[3]);fault()}}return read(value,...args)};",
+  "fs.lstatSync=(path,...args)=>{if(path===target&&++paths===2&&mode==='path')fault();return lstat(path,...args)};",
+  "fs.closeSync=value=>{close(value);if(value===fd){try{fstat(value);throw Error('descriptor still open')}catch(e){if(e.code!=='EBADF')throw e}process.stderr.write('evidence descriptor closed\\n');fd=-1}};",
+  "syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(path,mode)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_CLOSE_PATH:path,EM_CLOSE_MODE:mode}
+ });
+ for(const path of [file,side])for(const mode of ['first-stat','read','partial','path','last-stat','clean']){
+  const result=invoke(path,mode);
+  assert.ifError(result.error);
+  assert.equal(result.status,mode==='clean'?0:1,result.stderr);
+  assert.equal((result.stderr.match(/evidence descriptor closed/g)||[]).length,1,result.stderr);
+  if(mode==='clean')assert.equal(JSON.parse(result.stdout).processExitVerified,true);
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/injected evidence I\/O error/)}
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
