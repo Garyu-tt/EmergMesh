@@ -266,3 +266,41 @@ test('all dual-format Git object stages bound both output streams on Linux',{ski
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('dual-format Git init accepts exact output limit and rejects one extra byte on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-cap-edge-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ const stages=['sha1','sha256'].flatMap(format=>['init','format','hash','read'].map(stage=>format+'-'+stage));
+ for(const target of ['sha1-init','sha256-init'])for(const stream of [1,2])for(const bytes of [65536,65537]){
+  writeFileSync(log,'');
+  put('git',`
+   const fs=require('node:fs'),path=require('node:path');
+   const args=process.argv.slice(2);
+   if(args[0]==='--version')console.log('synthetic git version');
+   else{
+    const init=args[0]==='init',format=init?args[2].split('=')[1]:path.basename(process.cwd());
+    const stage=format+'-'+({init:'init','rev-parse':'format','hash-object':'hash','cat-file':'read'})[args[0]];
+    fs.appendFileSync(${JSON.stringify(log)},stage+'\\n');
+    if(init)fs.mkdirSync(args[4]);
+    else if(args[0]==='rev-parse')console.log(format);
+    else if(args[0]==='hash-object'){
+     fs.readFileSync(0);
+     console.log(({sha1:'3916f684e86f74f3afae1cb356db6fa61a6f31a6',sha256:'79a4a6a127e49fcd831b26fa62a1b8d6239ad766753fc2869b7c2cc39f8731a7'})[format]);
+    }else if(args[0]==='cat-file')console.log('emergmesh-offline-preflight');
+    if(stage===${JSON.stringify(target)})fs.writeFileSync(${stream},Buffer.alloc(${bytes},120));
+   }
+  `);
+  const overflow=bytes>65536;
+  const checks=report(run([],env),overflow?1:0);
+  assert.deepEqual(checks.git,overflow?{ok:false,version:'synthetic git version',reason:target+'-ENOBUFS'}:{ok:true,version:'synthetic git version'});
+  assert.equal(checks.sqlite.ok,true);assert.equal(checks.tar.ok,true);assert.equal(checks.node.ok,true);
+  assert.deepEqual(readFileSync(log,'utf8').trim().split('\n'),overflow?stages.slice(0,stages.indexOf(target)+1):stages);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
