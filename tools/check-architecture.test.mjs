@@ -803,3 +803,57 @@ syncBuiltinESMExports();`);
   rmSync(join(f.root,'api'),{recursive:true});
  }
 });
+
+test('source mutation during descriptor read fails closed and clean retry succeeds',t=>{
+ const f=fixture(t);f.dir('core');
+ const source='export const ok=true;',target=join(f.root,'core','store.mjs');
+ f.source('read-stability-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {syncBuiltinESMExports} from 'node:module';
+const target=resolve(process.env.TARGET),mode=process.env.MUTATION;
+const {openSync,readFileSync,fstatSync}=fs;
+let fd,reads=0;
+fs.openSync=function(path,...args){
+ const result=openSync.call(this,path,...args);
+ if(typeof path==='string'&&resolve(path)===target)fd=result;
+ return result;
+};
+fs.readFileSync=function(n,...args){
+ const bytes=readFileSync.call(this,n,...args);
+ if(fd!==undefined&&n===fd){
+  reads++;
+  if(mode==='append')fs.appendFileSync(target,'\\n');
+  if(mode==='truncate')fs.truncateSync(target,0);
+  if(mode==='mtime'){
+   const before=fstatSync(n);
+   fs.writeFileSync(target,'x'.repeat(bytes.length));
+   fs.utimesSync(target,1,1);
+   assert.notEqual(fstatSync(n).mtimeMs,before.mtimeMs);
+  }
+ }
+ return bytes;
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{
+ assert.equal(reads,1);
+ assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ console.error('source read once and descriptor closed');
+});`);
+ for(const mode of ['append','truncate','mtime','ok']){
+  f.source('core/store.mjs',source);
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'read-stability-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:target,MUTATION:mode},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);
+  if(mode==='ok')assert.equal(result.status,0,result.stderr);
+  else{
+   rejected(result,/changed production source during read/);
+   assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  }
+  assert.match(result.stderr,/source read once and descriptor closed/);
+  f.source('core/store.mjs',source);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
