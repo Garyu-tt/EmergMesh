@@ -905,3 +905,28 @@ test('Git preflight reports physical scratch resolution failures without launchi
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git preflight preserves mixed PATH ordering and empty components',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-path-order-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),fallback=join(root,'fallback'),missing=join(root,'missing'),tools=join(root,'tools');
+ mkdirSync(scratch);mkdirSync(fallback);mkdirSync(tools);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ for(const command of ['git','tar']){
+  const found=spawnSync('sh',['-c','command -v '+command],{encoding:'utf8'});
+  assert.equal(found.status,0);const executable=found.stdout.trim();assert.ok(executable.startsWith('/'));
+  symlinkSync(executable,join(fallback,command));
+ }
+ writeFileSync(join(root,'git'),'#!'+process.execPath+'\nprocess.exitCode=77;\n',{mode:0o700});
+ for(const [path,reason] of [[':'+fallback,'exit-77'],[fallback+':',null],[missing+'::'+fallback,'exit-77'],[missing+':'+fallback+':',null]]){
+  const result=spawnSync(process.execPath,[script],{cwd:root,env:{...process.env,PATH:path,TMPDIR:scratch},encoding:'utf8',timeout:30_000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  const checks=report(result,reason?1:0);
+  if(reason)assert.deepEqual(checks.git,{ok:false,reason});
+  else{assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);}
+  for(const key of ['node','sqlite','tar'])assert.equal(checks[key].ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
