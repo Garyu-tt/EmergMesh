@@ -1258,3 +1258,26 @@ test('preflight keeps tar and pin I/O faults independent and closes the pin once
  }
  assert.deepEqual(report(run(),0),control);
 });
+
+test('preflight counts UTF-8 pin bytes rather than JavaScript string length',t=>{
+ let pin;
+ const actual=process.versions.node;
+ const padding=128-Buffer.byteLength(actual);
+ const exact=actual+'\u00a0'.repeat(Math.floor(padding/2))+' '.repeat(padding%2);
+ const oversized=exact+' ';
+ assert.equal(Buffer.byteLength(exact),128);
+ assert.equal(Buffer.byteLength(oversized),129);
+ assert.ok(oversized.length<128);
+ const run=fixture(t,path=>{pin=path;writeFileSync(pin,actual);});
+ const control=report(run(),0);
+ for(const [text,valid] of [[exact,true],[oversized,false]]){
+  const bytes=Buffer.from(text,'utf8');
+  writeFileSync(pin,bytes);
+  assert.deepEqual(report(run(),valid?0:1),{
+   ...control,node:valid?control.node:{ok:false,actual,reason:'pin-invalid'},
+  });
+  assert.deepEqual(readFileSync(pin),bytes);
+  writeFileSync(pin,actual);
+  assert.deepEqual(report(run(),0),control);
+ }
+});
