@@ -1076,6 +1076,12 @@ test('CLI completes report validation before touching the process exit sidecar',
  const wrongNode=record();wrongNode.node=pin==='v0.0.0'?'v1.0.0':'v0.0.0';
  for(const [source,diagnostic] of [
   [valid.slice(0,-1)+',"exitCode":0}','duplicate report key'],
+  [valid.replace('"exitCode":0','"exitCode":0e0'),'invalid report header literal'],
+  [valid.replace(/"durationMs":\d+/,'"durationMs":1e0'),'invalid stage timing literal'],
+  [valid.replace('"schemaVersion":1','"schemaVersion":1e0'),'invalid report header literal'],
+  [valid.replace(/"timeoutMs":\d+/,'"timeoutMs":1e0'),'invalid stage timing literal'],
+  [valid.replace('"schemaVersion":1','"schemaVersion":1e0').replace(/"timeoutMs":\d+/,'"timeoutMs":1e0'),'invalid report header literal'],
+  [' '.repeat(16385),'expected a regular evidence file within 16384 bytes'],
   [JSON.stringify(failed),'report exit code is not zero'],
   [JSON.stringify(wrongStage),'expected passed stage: candidate evidence'],
   [JSON.stringify(wrongNode),'report Node version does not match the trusted pin'],
