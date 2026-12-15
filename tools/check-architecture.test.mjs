@@ -714,3 +714,36 @@ process.on('exit',()=>{assert.equal(attempts,1);console.error('single source ope
   assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('canonical dependency lookup errors fail closed except missing paths',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.mjs');f.source('sim/helper.mjs');
+ f.source('realpath-hook.mjs',`import fs from 'node:fs';
+import {resolve} from 'node:path';
+const native=fs.realpathSync.native;
+const target=resolve(process.env.TARGET);
+fs.realpathSync.native=function(path,...args){
+ if(typeof path==='string'&&resolve(path)===target){
+  console.error('injected canonical lookup '+process.env.FAILURE);
+  throw Object.assign(Error('injected canonical lookup '+process.env.FAILURE),{code:process.env.FAILURE});
+ }
+ return native.call(this,path,...args);
+};`);
+ for(const [spec,target,forbidden] of [['./helper.mjs','core/helper.mjs',false],['../sim/helper.mjs','sim/helper.mjs',true]]){
+  f.source('core/store.mjs',"import '"+spec+"';");
+  for(const code of ['EACCES','EIO','ENOENT','ENOTDIR']){
+   const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'realpath-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+    env:{...process.env,TARGET:join(f.root,target),FAILURE:code},encoding:'utf8',timeout:10000
+   });
+   assert.ifError(result.error);
+   assert.match(result.stderr,new RegExp('injected canonical lookup '+code));
+   if(code==='EACCES'||code==='EIO')rejected(result,new RegExp('injected canonical lookup '+code));
+   else if(forbidden)rejected(result,/Forbidden production dependencies/);
+   else assert.equal(result.status,0,result.stderr);
+   if(result.status!==0)assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  }
+  const retry=f.run();
+  if(forbidden)rejected(retry,/Forbidden production dependencies/);
+  else assert.equal(retry.status,0,retry.stderr);
+ }
+});
