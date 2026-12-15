@@ -44,9 +44,9 @@ function readSource(path){
    throw Error('changed production source during read: '+path);
   // Verify that the pathname still names the descriptor just inspected.
   const current=lstatSync(path,{throwIfNoEntry:false});
-  if(!current||!current.isFile()||current.dev!==after.dev||current.ino!==after.ino||
-     current.size!==after.size||current.mtimeMs!==after.mtimeMs||current.ctimeMs!==after.ctimeMs)
-   throw Error('changed production source path during read: '+path);
+  const mismatches=!current?['missing']:['dev','ino','size','mtimeMs','ctimeMs'].filter(key=>current[key]!==after[key]);
+  if(current&&!current.isFile())mismatches.unshift('type');
+  if(mismatches.length)throw Error('changed production source path during read: '+path+' ('+mismatches.join(', ')+')');
   return bytes;
  }finally{closeSync(fd)}
 }
