@@ -1054,6 +1054,8 @@ test('preflight preserves primary Git diagnostics when cleanup also fails',{skip
  cp.spawnSync=function(command,args,...rest){
   if(command==='git'){
    console.error('git-attempt:'+args[0]);
+   if(args[0]==='rev-parse'&&process.env.FAIL_STAGE==='format-mismatch')return {status:0,stdout:'sha1\\n',signal:null};
+   if(args[0]==='rev-parse'&&process.env.FAIL_STAGE==='format-empty')return {status:0,stdout:'',signal:null};
    if(args[0]===process.env.FAIL_STAGE){
     if(args[0]==='rev-parse')throw Object.assign(new Error('injected launch failure'),{code:'EACCES'});
     return {status:7,stdout:'',signal:null};
@@ -1083,6 +1085,20 @@ test('preflight preserves primary Git diagnostics when cleanup also fails',{skip
    assert.deepEqual(checks.git,{...(index?control.git:{}),ok:false,reason:reason+(dual?';sha256-cleanup-EIO':'')});
    for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
    assert.deepEqual(trace(result),all.slice(0,index+1).concat('git-cleanup'));
+   assert.deepEqual(readdirSync(scratch),[]);
+   const retry=invoke('',false);
+   assert.deepEqual(report(retry,0),control);
+   assert.deepEqual(trace(retry),all);
+   assert.deepEqual(readdirSync(scratch),[]);
+  }
+ }
+ for(const stage of ['format-mismatch','format-empty']){
+  for(const dual of [false,true]){
+   const result=invoke(stage,dual);
+   const checks=report(result,1);
+   assert.deepEqual(checks.git,{...control.git,ok:false,reason:'sha256-format-mismatch'+(dual?';sha256-cleanup-EIO':'')});
+   for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+   assert.deepEqual(trace(result),all);
    assert.deepEqual(readdirSync(scratch),[]);
    const retry=invoke('',false);
    assert.deepEqual(report(retry,0),control);
