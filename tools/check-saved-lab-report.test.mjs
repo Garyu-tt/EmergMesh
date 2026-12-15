@@ -677,3 +677,21 @@ test('direct report validation refuses inherited and accessor evidence without e
  assert.equal(checkReport(valid,pin).passedStages,7);
  assert.equal(calls,0);
 });
+
+test('all seven stage slots require own data without invoking inherited or own getters',()=>{
+ let calls=0;
+ for(let i=0;i<7;i++){
+  const r=record(),entry=r.stages[i];
+  delete r.stages[i];
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  const proto=Object.create(Array.prototype);
+  Object.defineProperty(proto,String(i),{get(){calls++;return entry}});
+  Object.setPrototypeOf(r.stages,proto);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  Object.defineProperty(r.stages,String(i),{get(){calls++;return entry},configurable:true});
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  Object.defineProperty(r.stages,String(i),{value:entry});
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(calls,0);
+});
