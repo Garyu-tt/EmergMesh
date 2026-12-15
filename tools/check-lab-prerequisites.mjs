@@ -56,11 +56,18 @@ async function checkSQLite(){
  try{
   const {DatabaseSync}=await import('node:sqlite');
   const db=new DatabaseSync(':memory:');
+  let probeFailed=false;
   try{
    const row=db.prepare('SELECT sqlite_version() AS version').get();
    const version=row?.version;
-   return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
-  }finally{db.close()}
+   return typeof version==='string'&&version.trim()?{ok:true,version}:{ok:false,reason:'missing-version-output'};
+  }catch(error){
+   probeFailed=true;
+   throw error;
+  }finally{
+   // Preserve the primary query failure if cleanup also throws.
+   try{db.close()}catch(error){if(!probeFailed)throw error}
+  }
  }catch(error){
   return {ok:false,reason:error?.code??'sqlite-unavailable'};
  }
