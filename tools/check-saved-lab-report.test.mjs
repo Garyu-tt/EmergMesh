@@ -575,3 +575,29 @@ test('CLI retains printable diagnostics when the other thrown value cannot be fo
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+test('direct report validation refuses proxies and inherited or accessor stage slots without executing traps',()=>{
+ let calls=0;
+ const traps={get(){calls++;throw Error('unexpected get');},getOwnPropertyDescriptor(){calls++;throw Error('unexpected descriptor');}};
+ const proxy=value=>new Proxy(value,traps);
+ const revoked=value=>{const pair=Proxy.revocable(value,traps);pair.revoke();return pair.proxy;};
+ for(const wrap of [proxy,revoked]){
+  assert.throws(()=>checkReport(wrap(record()),pin),/expected a version-1/);
+  const r=record();r.stages=wrap(r.stages);
+  assert.throws(()=>checkReport(r,pin),/exactly seven stages/);
+  for(let i=0;i<7;i++){
+   const r=record();r.stages[i]=wrap(r.stages[i]);
+   assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  }
+ }
+ for(let i=0;i<7;i++){
+  const r=record(),entry=r.stages[i];
+  delete r.stages[i];
+  Object.setPrototypeOf(r.stages,Object.create(Array.prototype,{[i]:{get(){calls++;return entry;}}}));
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  Object.defineProperty(r.stages,String(i),{configurable:true,get(){calls++;return entry;}});
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+ }
+ assert.equal(calls,0);
+ assert.equal(checkReport(record(),pin).passedStages,7);
+});
