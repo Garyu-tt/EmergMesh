@@ -900,3 +900,29 @@ test('Git preflight reports physical scratch resolution failures without launchi
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('Git preflight selects physical scratch even when lexical alternative exists',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-decoy-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const nested=join(root,'nested'),child=join(nested,'child'),physical=join(nested,'scratch'),lexical=join(root,'scratch');
+ mkdirSync(nested);mkdirSync(child);mkdirSync(physical);mkdirSync(lexical);
+ symlinkSync(child,join(root,'link'));
+ const marker=join(lexical,'sentinel');writeFileSync(marker,'unchanged');
+ const preload=join(root,'observe.cjs');
+ writeFileSync(preload,`const cp=require('node:child_process'),spawn=cp.spawnSync,path=require('node:path');
+ cp.spawnSync=function(command,args,options){
+  if(command==='git')console.error('git-scratch-parent:'+path.dirname(options.cwd));
+  return spawn.call(this,command,args,options);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:physical};
+ const control=report(run([],env),0);
+ for(const temp of [root+'/link/../scratch',physical]){
+  const result=run([],{...env,TMPDIR:temp},['--require',preload]);
+  assert.deepEqual(report(result,0),control);
+  assert.deepEqual(result.stderr.split(/\r?\n/).filter(line=>line.startsWith('git-scratch-parent:')),Array(3).fill('git-scratch-parent:'+physical));
+  assert.deepEqual(readdirSync(physical),[]);
+  assert.deepEqual(readdirSync(lexical),['sentinel']);
+  assert.equal(readFileSync(marker,'utf8'),'unchanged');
+ }
+});
