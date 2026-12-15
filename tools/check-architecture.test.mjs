@@ -868,10 +868,12 @@ import {syncBuiltinESMExports} from 'node:module';
 const target=resolve(process.env.TARGET),saved=resolve(process.env.SAVED),mode=process.env.MUTATION;
 const {openSync,fstatSync}=fs;
 let fd,opens=0;
+const descriptors=[];let needsDeviceCheck=false;
 fs.openSync=function(path,...args){
  const result=openSync.call(this,path,...args);
  if(typeof path==='string'&&resolve(path)===target){
-  fd=result;opens++;
+  fd=result;opens++;descriptors.push(result);
+  if(opens===1){const current=fs.lstatSync(target),actual=fstatSync(result);needsDeviceCheck=process.platform==='win32'&&current.dev===0&&actual.dev!==0;}
   if(mode!=='clean'){
    fs.renameSync(target,saved);
    if(mode==='replace')fs.writeFileSync(target,"import '../sim/model.mjs';");
@@ -881,8 +883,8 @@ fs.openSync=function(path,...args){
 };
 syncBuiltinESMExports();
 process.on('exit',()=>{
- assert.equal(opens,1);
- assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ assert.equal(opens,mode==='clean'&&needsDeviceCheck?2:1);
+ for(const descriptor of descriptors)assert.throws(()=>fstatSync(descriptor),{code:'EBADF'});
  console.error('source descriptor closed');
 });`);
  for(const mode of ['replace','missing','clean']){
@@ -913,9 +915,10 @@ import {syncBuiltinESMExports} from 'node:module';
 const target=resolve(process.env.TARGET),mode=process.env.MUTATION;
 const {openSync,fstatSync,lstatSync}=fs;
 let fd,checks=0;
+const descriptors=[];
 fs.openSync=function(path,...args){
  const result=openSync.call(this,path,...args);
- if(typeof path==='string'&&resolve(path)===target)fd=result;
+ if(typeof path==='string'&&resolve(path)===target){fd=result;descriptors.push(result);}
  return result;
 };
 fs.lstatSync=function(path,...args){
@@ -931,7 +934,7 @@ fs.lstatSync=function(path,...args){
 syncBuiltinESMExports();
 process.on('exit',()=>{
  assert.equal(checks,1);
- assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ for(const descriptor of descriptors)assert.throws(()=>fstatSync(descriptor),{code:'EBADF'});
  console.error('final pathname checked once and descriptor closed');
 });`);
  for(const mode of ['dev','ino','size','mtimeMs','ctimeMs','type','EACCES','EIO','clean']){
@@ -950,5 +953,58 @@ process.on('exit',()=>{
   assert.match(result.stderr,/final pathname checked once and descriptor closed/);
   const retry=f.run();assert.equal(retry.status,0,retry.stderr);
   assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
+
+test('Windows zero pathname device is verified through a second descriptor',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ const target=join(f.root,'core','store.mjs');
+ f.source('device-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {syncBuiltinESMExports} from 'node:module';
+const target=resolve(process.env.TARGET),mode=process.env.MUTATION;
+const {openSync,fstatSync,lstatSync}=fs;
+const descriptors=[];
+Object.defineProperty(process,'platform',{value:'win32'});
+fs.openSync=function(path,...args){
+ if(typeof path!=='string'||resolve(path)!==target)return openSync.call(this,path,...args);
+ if(descriptors.length===1&&mode==='open-error')throw Error('injected verification open error');
+ const fd=openSync.call(this,path,...args);descriptors.push(fd);return fd;
+};
+fs.fstatSync=function(fd,...args){
+ const result=fstatSync.call(this,fd,...args);
+ if(descriptors.includes(fd)){
+  result.dev=123;
+  if(descriptors[1]===fd){
+   if(mode==='device')result.dev=456;
+   if(mode==='inode')result.ino++;
+   if(mode==='stat-error')throw Error('injected verification stat error');
+  }
+ }
+ return result;
+};
+fs.lstatSync=function(path,...args){
+ const result=lstatSync.call(this,path,...args);
+ if(typeof path==='string'&&resolve(path)===target&&result)result.dev=0;
+ return result;
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{
+ assert.equal(descriptors.length,mode==='open-error'?1:2);
+ for(const fd of descriptors)assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ console.error('verification descriptors closed');
+});`);
+ for(const mode of ['clean','device','inode','open-error','stat-error']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'device-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:target,MUTATION:mode},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);
+  if(mode==='clean')assert.equal(result.status,0,result.stderr);
+  else{
+   rejected(result,mode.endsWith('-error')?/injected verification/:/reopened descriptor identity/);
+   assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  }
+  assert.match(result.stderr,/verification descriptors closed/);
  }
 });
