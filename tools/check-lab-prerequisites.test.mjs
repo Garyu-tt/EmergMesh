@@ -701,3 +701,25 @@ test('preflight refuses SQLite constructor faults without closing an unacquired 
  }
  assert.deepEqual(report(run(),0),control);
 });
+
+
+test('preflight isolates the real Git SHA-256 probe from caller repository settings on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-real-isolation-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),caller=join(root,'caller');
+ mkdirSync(scratch);mkdirSync(caller);
+ const config=join(caller,'config'),gitDir=join(caller,'repo.git'),objects=join(caller,'objects');
+ const original='[init]\n\tdefaultObjectFormat = sha1\n';
+ writeFileSync(config,original);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const run=fixture(t,process.versions.node);
+ const control=report(run([],{...clean,TMPDIR:scratch}),0);
+ const env={...clean,TMPDIR:scratch,GIT_DIR:gitDir,GIT_OBJECT_DIRECTORY:objects,
+  GIT_DEFAULT_HASH:'sha1',GIT_CONFIG_GLOBAL:config};
+ const result=report(run([],env),0);
+ assert.deepEqual(result,control);
+ assert.deepEqual(readdirSync(caller),['config']);
+ assert.equal(readFileSync(config,'utf8'),original);
+ assert.deepEqual(readdirSync(scratch),[]);
+ assert.deepEqual(report(run([],{...clean,TMPDIR:scratch}),0),control);
+});
