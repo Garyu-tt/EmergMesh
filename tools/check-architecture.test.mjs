@@ -803,3 +803,37 @@ syncBuiltinESMExports();`);
   rmSync(join(f.root,'api'),{recursive:true});
  }
 });
+
+test('production directory identities retain all 64 bits',t=>{
+ const f=fixture(t);f.dir('api/nested');f.source('api/nested/service.mjs');
+ f.source('identity-hook.mjs',`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+const target=resolve(process.env.TARGET),field=process.env.FIELD,original=fs.lstatSync;
+let calls=0;
+fs.lstatSync=function(path,options,...args){
+ const result=original.call(this,path,options,...args);
+ if(result&&typeof path==='string'&&resolve(path)===target){
+  calls++;
+  const identity=9007199254740992n+BigInt(process.env.CHANGE==='yes'&&calls===2?1:0);
+  result[field]=options?.bigint?identity:Number(identity);
+ }
+ return result;
+};
+syncBuiltinESMExports();`);
+ for(const target of ['api','api/nested'])for(const field of ['dev','ino']){
+  for(const change of ['yes','no']){
+   const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'identity-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+    env:{...process.env,TARGET:join(f.root,target),FIELD:field,CHANGE:change},encoding:'utf8',timeout:10000
+   });
+   assert.ifError(result.error);
+   if(change==='yes'){
+    rejected(result,/changed directory in production tree/);
+    assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+   }else{
+    assert.equal(result.status,0,result.stderr);
+    assert.match(result.stdout,/1 production source files checked/);
+   }
+  }
+ }
+});
