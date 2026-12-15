@@ -949,3 +949,37 @@ test('Git preflight retains readiness evidence when a launch throws and cleans s
   }
  }
 });
+
+test('preflight retains structured readiness when tar launch throws',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-tar-launch-throw-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const preload=join(root,'inject.cjs');
+ writeFileSync(preload,`const cp=require('node:child_process'),spawn=cp.spawnSync;
+ cp.spawnSync=function(command,args,...rest){
+  if(command==='tar'){
+   console.error('tar-attempt');
+   if(process.env.TAR_FAIL_MODE==='null')throw null;
+   if(process.env.TAR_FAIL_MODE==='coded'||process.env.TAR_FAIL_MODE==='uncoded'){
+    const error=new Error('injected tar launch failure');
+    if(process.env.TAR_FAIL_MODE==='coded')error.code='EIO';
+    throw error;
+   }
+  }
+  return spawn.call(this,command,args,...rest);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node),env={...process.env,TAR_FAIL_MODE:''};
+ const control=report(run([],env),0);
+ const count=result=>result.stderr.split(/\r?\n/).filter(line=>line==='tar-attempt').length;
+ const observed=run([],env,['--require',preload]);
+ assert.deepEqual(report(observed,0),control);
+ assert.equal(count(observed),1);
+ for(const [mode,reason] of [['coded','EIO'],['uncoded','probe-failed'],['null','probe-failed']]){
+  const result=run([],{...env,TAR_FAIL_MODE:mode},['--require',preload]);
+  assert.deepEqual(report(result,1),{...control,tar:{ok:false,reason}});
+  assert.equal(count(result),1);
+  const retry=run([],env,['--require',preload]);
+  assert.deepEqual(report(retry,0),control);
+  assert.equal(count(retry),1);
+ }
+});
