@@ -648,6 +648,8 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   if(sql!=='SELECT sqlite_version() AS version')return prepare.call(this,sql);
   targets.add(this);
   if(mode==='prepare')fail('TEST_PREPARE');
+  if(mode==='null')throw null;
+  if(mode==='undefined')throw undefined;
   const stmt=prepare.call(this,sql);
   if(mode==='get')return {get:()=>fail('TEST_GET')};
   if(mode==='missing')return {get:()=>undefined};
@@ -663,7 +665,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  };`);
  const run=fixture(t,process.versions.node);
  const control=report(run(),0);
- for(const [mode,reason] of [['prepare','TEST_PREPARE'],['get','TEST_GET'],['missing','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
   const result=run([],{...process.env,PROBE_MODE:mode},['--import',preload]);
   const checks=report(result,reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
@@ -690,4 +692,161 @@ test('real Git preflight isolates version lookup from caller configuration on Li
  assert.equal(readFileSync(config,'utf8'),'[unterminated\n');
  assert.deepEqual(readdirSync(scratch),[]);
  assert.deepEqual(report(run(),0),control);
+});
+
+test('real Git preflight resolves relative temporary directories before changing cwd',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-relative-tmp-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),cwd=join(root,'other cwd'),scratch=join(cwd,'scratch space');
+ mkdirSync(tools);mkdirSync(cwd);mkdirSync(scratch);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ for(const temp of ['scratch space','./scratch space',scratch]){
+  const result=spawnSync(process.execPath,[script],{cwd,env:{...process.env,TMPDIR:temp},encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  const checks=report(result,0);
+  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
+
+test('Git preflight retains caller-relative PATH lookup after changing cwd',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-relative-path-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin space'),scratch=join(root,'scratch'),tools=join(root,'tools');
+ mkdirSync(bin);mkdirSync(scratch);mkdirSync(tools);
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ for(const command of ['git','tar']){
+  const found=spawnSync('sh',['-c','command -v '+command],{encoding:'utf8'});
+  assert.equal(found.status,0);const executable=found.stdout.trim();assert.ok(executable.startsWith('/'));
+  symlinkSync(executable,join(bin,command));
+ }
+ const nested=join(root,'nested');mkdirSync(nested);mkdirSync(join(nested,'child'));symlinkSync(join(nested,'child'),join(root,'link'));symlinkSync(bin,join(nested,'other bin'));
+ for(const path of ['bin space','./bin space',bin,'link/../other bin','']){
+  const cwd=path===''?bin:root;
+  const result=spawnSync(process.execPath,[script],{cwd,env:{...process.env,PATH:path,TMPDIR:scratch},encoding:'utf8',timeout:30_000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  const checks=JSON.parse(result.stdout).checks;
+  assert.equal(checks.git.ok,true);assert.match(checks.git.version,/^git version /);
+  assert.equal(checks.tar.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
+
+
+test('preflight reports Git scratch acquisition failure without launching Git',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-acquire-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),preload=join(root,'inject.cjs');
+ mkdirSync(scratch);
+ writeFileSync(preload,`const fs=require('node:fs'),cp=require('node:child_process');
+ const create=fs.mkdtempSync,spawn=cp.spawnSync;
+ fs.mkdtempSync=function(prefix,...args){
+  if(String(prefix).startsWith(${JSON.stringify(join(scratch,'emergmesh-git-probe-'))})){
+   console.error('git-scratch-attempt');
+   if(process.env.PROBE_MODE==='null')throw null;
+   if(process.env.PROBE_MODE==='undefined')throw undefined;
+   const error=new Error('injected scratch acquisition failure');
+   if(process.env.PROBE_MODE==='coded')error.code='EACCES';
+   throw error;
+  }
+  return create.call(this,prefix,...args);
+ };
+ cp.spawnSync=function(command,...args){
+  if(command==='git')console.error('unexpected-git-launch');
+  return spawn.call(this,command,...args);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ for(const [mode,reason] of [['coded','sha256-probe-EACCES'],['uncoded','sha256-probe-failed'],['null','sha256-probe-failed'],['undefined','sha256-probe-failed']]){
+  const result=run([],{...env,PROBE_MODE:mode},['--require',preload]);
+  const checks=report(result,1);
+  assert.deepEqual(checks.git,{ok:false,reason});
+  for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='git-scratch-attempt').length,1);
+  assert.doesNotMatch(result.stderr,/unexpected-git-launch/);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
+
+test('isolated Git version failures stop before object commands and clean scratch on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-version-failures-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const config=join(root,'caller-config');writeFileSync(config,'[unterminated\n');
+ const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_CONFIG_GLOBAL:config,GIT_DIR:join(root,'caller.git')};
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ for(const [body,reason] of [
+  ['console.log("git version 9.9");process.exitCode=7','exit-7'],
+  ['process.kill(process.pid,"SIGTERM")','signal-SIGTERM'],
+  ['console.log("   ")','missing-version-output'],
+  ['process.stderr.write("x".repeat(131072))','ENOBUFS'],
+  ['process.stdout.write("x".repeat(131072))','ENOBUFS']
+ ]){
+  writeFileSync(log,'');
+  put('git',`
+   const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+   fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(process.argv.slice(2))+'\\n');
+   assert.equal(path.dirname(process.cwd()),${JSON.stringify(scratch)});
+   assert.deepEqual(Object.keys(process.env).filter(key=>/^GIT_/i.test(key)).sort(),['GIT_CONFIG_GLOBAL','GIT_CONFIG_NOSYSTEM','GIT_DIR']);
+   assert.equal(process.env.GIT_CONFIG_GLOBAL,path.join(process.cwd(),'no-global-config'));
+   assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
+   assert.equal(process.env.GIT_DIR,process.cwd());
+   assert.equal(process.env.HOME,process.cwd());
+   assert.equal(process.env.XDG_CONFIG_HOME,process.cwd());
+   ${body}
+  `);
+  const checks=report(run([],env),1);
+  assert.deepEqual(checks.git,{ok:false,reason});
+  assert.equal(checks.node.ok,true);assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(checks.tar,{ok:true,version:'synthetic tar version'});
+  assert.equal(readFileSync(log,'utf8'),JSON.stringify(['--version'])+'\n');
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(readFileSync(config,'utf8'),'[unterminated\n');
+  assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
+
+test('preflight cleans partially initialized Git repositories on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-partial-git-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const [initExit,formatExit,format,reason] of [[7,0,'sha256','sha256-init-exit-7'],[0,3,'sha256','sha256-format-exit-3'],[0,0,'sha1','sha256-format-mismatch'],[0,0,'sha256',null]]){
+  const marker=join(root,'executed');
+  rmSync(marker,{force:true});
+  put('git',`
+   const fs=require('node:fs');
+   if(process.argv[2]==='--version')console.log('synthetic git version');
+   else if(process.argv[2]==='init'){
+    fs.mkdirSync('objects/pack',{recursive:true});
+    fs.writeFileSync('objects/pack/partial','synthetic');
+    fs.writeFileSync(${JSON.stringify(marker)},'init');
+    process.exitCode=${initExit};
+   }else{
+    if(!fs.existsSync('objects/pack/partial'))process.exit(99);
+    fs.appendFileSync(${JSON.stringify(marker)},' format');
+    console.log(${JSON.stringify(format)});process.exitCode=${formatExit};
+   }
+  `);
+  const checks=report(run([],env),reason?1:0);
+  assert.deepEqual(checks.git,reason?{ok:false,version:'synthetic git version',reason}:{ok:true,version:'synthetic git version'});
+  assert.equal(readFileSync(marker,'utf8'),initExit?'init':'init format');
+  assert.deepEqual(readdirSync(scratch),[]);
+  for(const key of ['node','sqlite','tar'])assert.equal(checks[key].ok,true);
+ }
 });

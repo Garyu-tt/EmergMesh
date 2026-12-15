@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {constants,statSync,openSync,fstatSync,readSync,closeSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 
 function runCommand(command,args,options={}){
  return spawnSync(command,args,{
@@ -23,9 +23,11 @@ function checkCommand(command,options){
 function checkGit(){
  let version;
  try{
-  const dir=mkdtempSync(join(tmpdir(),'emergmesh-git-probe-'));
+  const dir=mkdtempSync(resolve(tmpdir(),'emergmesh-git-probe-'));
   try{
    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
+   // Preserve POSIX PATH lookup semantics when the probe changes its cwd.
+   if(process.platform!=='win32'&&env.PATH!==undefined)env.PATH=env.PATH.split(':').map(entry=>entry.startsWith('/')?entry:process.cwd()+'/'+entry).join(':');
    const options={cwd:dir,env:{...env,GIT_DIR:dir,HOME:dir,XDG_CONFIG_HOME:dir,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
    // Even git --version may parse the caller's Git configuration.
    version=checkCommand('git',options);
@@ -39,7 +41,7 @@ function checkGit(){
    return version;
   }finally{rmSync(dir,{recursive:true,force:true})}
  }catch(error){
-  return {...version,ok:false,reason:'sha256-probe-'+(error.code??'failed')};
+  return {...version,ok:false,reason:'sha256-probe-'+(error?.code??'failed')};
  }
 }
 
@@ -52,7 +54,7 @@ async function checkSQLite(){
    return row?.version?{ok:true,version:row.version}:{ok:false,reason:'missing-version-output'};
   }finally{db.close()}
  }catch(error){
-  return {ok:false,reason:error.code??'sqlite-unavailable'};
+  return {ok:false,reason:error?.code??'sqlite-unavailable'};
  }
 }
 
