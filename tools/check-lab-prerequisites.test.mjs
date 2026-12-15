@@ -1316,7 +1316,7 @@ test('preflight bounds actual pin reads despite stale size snapshots',{skip:proc
  }
 });
 
-test('preflight rejects a read error after a valid version prefix', {skip:process.platform!=='linux'},t=>{
+test('preflight distinguishes premature EOF from late read and close failures', {skip:process.platform!=='linux'},t=>{
  let pin,hook,events;
  const actual=process.versions.node, bytes=Buffer.from(actual+'\n');
  const run=fixture(t,path=>{
@@ -1332,18 +1332,20 @@ test('preflight rejects a read error after a valid version prefix', {skip:proces
    fs.statSync=function(p,...a){if(target(p))note('stat');return statSync.call(this,p,...a);};
    fs.openSync=function(p,...a){const n=openSync.call(this,p,...a);if(target(p)){fd=n;note('open');}return n;};
    fs.fstatSync=function(n,...a){if(n===fd)note('fstat');return fstatSync.call(this,n,...a);};
-   fs.readSync=function(n,buffer,offset,length,position){if(n!==fd)return readSync.call(this,n,buffer,offset,length,position);if(++reads===1){const count=readSync.call(this,n,buffer,offset,Math.min(limit,length),position);note('read:'+count);return count;}if(process.env.PIN_READ_ERROR==='1'){note('error');throw Object.assign(Error('injected late read'),{code:'EIO'});}const count=readSync.call(this,n,buffer,offset,length,position);note('read:'+count);return count;};
+   fs.readSync=function(n,buffer,offset,length,position){if(n!==fd)return readSync.call(this,n,buffer,offset,length,position);if(++reads===1){const count=readSync.call(this,n,buffer,offset,Math.min(limit,length),position);note('read:'+count);return count;}if(process.env.PIN_READ_ERROR==='1'){note('error');throw Object.assign(Error('injected late read'),{code:'EIO'});}if(process.env.PIN_READ_ERROR==='eof'){note('early-eof');return 0;}const count=readSync.call(this,n,buffer,offset,length,position);note('read:'+count);return count;};
    fs.closeSync=function(n,...a){const result=closeSync.call(this,n,...a);if(n===fd){assert.throws(()=>fstatSync(n),{code:'EBADF'});note('closed');fd=undefined;if(process.env.PIN_CLOSE_ERROR==='1'){note('close-error');throw Object.assign(Error('injected close'),{code:'EIO'});}}return result;};
    require('node:module').syncBuiltinESMExports();
   `);
  });
  const control=report(run(),0);
- for(const readError of ['0','1'])for(const closeError of ['0','1'])for(const limit of [1,Buffer.byteLength(actual),bytes.length]){
+ for(const readError of ['0','1','eof'])for(const closeError of ['0','1'])for(const limit of [1,Buffer.byteLength(actual),bytes.length]){
+  if(readError==='eof'&&limit===bytes.length)continue;
   writeFileSync(events,'');
   const valid=readError==='0'&&closeError==='0';
+  const reason=readError==='eof'&&closeError==='0'?'pin-invalid':'pin-unreadable';
   assert.deepEqual(report(run([],{...process.env,PIN_PREFIX_LIMIT:String(limit),PIN_READ_ERROR:readError,PIN_CLOSE_ERROR:closeError},['--require',hook]),valid?0:1),
-   {...control,node:valid?control.node:{ok:false,actual,reason:'pin-unreadable'}});
-  const readTrace=readError==='1'?'error\n':(limit<bytes.length?`read:${bytes.length-limit}\n`:'')+'read:0\nfstat\nstat\n';
+   {...control,node:valid?control.node:{ok:false,actual,reason}});
+  const readTrace=readError==='1'?'error\n':readError==='eof'?'early-eof\n':(limit<bytes.length?`read:${bytes.length-limit}\n`:'')+'read:0\nfstat\nstat\n';
   assert.equal(readFileSync(events,'utf8'),`stat\nopen\nfstat\nread:${limit}\n`+readTrace+'closed\n'+(closeError==='1'?'close-error\n':''));
   assert.deepEqual(readFileSync(pin),bytes);
   assert.deepEqual(report(run(),0),control);
