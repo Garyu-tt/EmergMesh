@@ -168,3 +168,26 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('non-success spawn evidence takes precedence over a zero status at every gate',()=>{
+ const failures=[
+  [{status:0,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'}),signal:'SIGKILL'},'timeout'],
+  [{status:0,error:Object.assign(Error('launch failed'),{code:'ENOENT'}),signal:'SIGTERM'},'launch'],
+  [{status:0,signal:'SIGTERM'},'signal']
+ ];
+ for(const [failure,kind] of failures)for(let at=0;at<7;at++){
+  let calls=0;
+  const reports=[],logs=[],errors=[];
+  const status=runAcceptance({runStage:()=>calls++===at?failure:{status:0},
+   log:x=>logs.push(x),error:x=>errors.push(x),report:x=>reports.push(x)});
+  assert.equal(status,1);
+  assert.equal(calls,at+1);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[at].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),
+   [...Array(at).fill('pass'),'fail',...Array(6-at).fill('not_run')]);
+  assert.equal(errors.length,1);
+  assert.ok(!logs.some(x=>x.startsWith('PASS:')));
+ }
+});
