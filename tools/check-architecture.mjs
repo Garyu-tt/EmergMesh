@@ -18,7 +18,7 @@ function walk(path,optional=true){
  const current=lstatSync(path,{throwIfNoEntry:false});
  if(!current||!current.isDirectory()||current.dev!==entry.dev||current.ino!==entry.ino)
   throw Error('changed directory in production tree: '+path);
- return entries.flatMap(e=>{
+ const files=entries.flatMap(e=>{
   const p=resolve(path,e.name);
   if(e.isSymbolicLink())throw Error('symlink in production tree: '+p);
   if(e.isDirectory())return walk(p,false);
@@ -26,6 +26,10 @@ function walk(path,optional=true){
   if(source&&!e.isFile())throw Error('nonregular production source: '+p);
   return source?[p]:[];
  });
+ const after=lstatSync(path,{throwIfNoEntry:false});
+ if(!after||!after.isDirectory()||after.dev!==entry.dev||after.ino!==entry.ino)
+  throw Error('changed directory in production tree: '+path);
+ return files;
 }
 // Recheck the opened object: a source can change after directory enumeration.
 function readSource(path){
