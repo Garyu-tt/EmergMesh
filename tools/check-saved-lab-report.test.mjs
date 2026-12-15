@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,lstatSync,mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {checkReport} from './check-saved-lab-report.mjs';
 import {runAcceptance} from './run-lab-checks.mjs';
 
@@ -115,5 +115,840 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   }
   assert.deepEqual(readFileSync(file),Buffer.from(source));
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
+
+test('CLI rejects premature EOF on either evidence file but accepts short reads',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-saved-short-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'preload.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ // Inject only the reads of the chosen evidence descriptor, not module loading.
+ writeFileSync(preload,`import fs from 'node:fs';
+ import {syncBuiltinESMExports} from 'node:module';
+ const open=fs.openSync,read=fs.readSync;
+ let target=-1;
+ fs.openSync=function(path,...args){const fd=open.call(this,path,...args);if(path===process.env.EM_TEST_PATH)target=fd;return fd};
+ fs.readSync=function(fd,data,offset,length,position){
+  if(fd!==target)return read.call(this,fd,data,offset,length,position);
+  if(process.env.EM_TEST_READ==='short')return read.call(this,fd,data,offset,Math.min(3,length),position);
+  if(offset)return 0;
+  return read.call(this,fd,data,offset,Math.min(length,Number(process.env.EM_TEST_PREFIX)),position);
+ };
+ syncBuiltinESMExports();
+ `);
+ const invoke=(path,mode,prefix)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,
+  env:{...process.env,EM_TEST_PATH:path,EM_TEST_READ:mode,EM_TEST_PREFIX:String(prefix)}
+ });
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ for(const path of [file,side]){
+  const result=invoke(path,'short',0);
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).processExitVerified,true);
+ }
+ for(const [path,prefix,invalid] of [[file,valid,valid+'INVALID'],[side,'0\n','0\n7\n']]){
+  writeFileSync(path,invalid);
+  const result=invoke(path,'eof',Buffer.byteLength(prefix));
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,/incompletely read/);
+  assert.equal(readFileSync(path,'utf8'),invalid);
+  writeFileSync(path,prefix);
+  assert.equal(invoke(path,'short',0).status,0);
+ }
+});
+
+test('POSIX refuses FIFO and symlink substitution at open for both saved inputs',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-safe-open-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),fifo=join(dir,'fifo'),link=join(dir,'link'),preload=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ const created=spawnSync('mkfifo',[fifo],{encoding:'utf8',timeout:5000});
+ assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+ symlinkSync(file,link);
+ writeFileSync(preload,[
+  "const fs=require('node:fs');const open=fs.openSync;",
+  "fs.openSync=(path,...args)=>open(path===process.env.EM_TEST_PATH?process.env.EM_TEST_REPLACEMENT:path,...args);",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(path,replacement)=>spawnSync(process.execPath,['--require',preload,cli,file,side],{
+  encoding:'utf8',timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_REPLACEMENT:replacement}
+ });
+ for(const target of [file,side])for(const replacement of [fifo,link]){
+  const result=invoke(target,replacement);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.match(result.stderr,replacement===fifo?/evidence file changed/:/ELOOP|too many symbolic links/i);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke('','');assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
+
+test('CLI rejects early or late descriptor and path metadata changes without losing evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-late-stat-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ // Inject one mismatch in the chosen stat; the evidence bytes remain real.
+ writeFileSync(preload,[
+ "import fs from 'node:fs';",
+ "import {syncBuiltinESMExports} from 'node:module';",
+ "const open=fs.openSync,lstat=fs.lstatSync,fstat=fs.fstatSync,read=fs.readSync;",
+ "let targetFd=-1,pathCalls=0,fdCalls=0;",
+ // Exercise adjacent 64-bit identities and nanosecond changes without Number rounding.
+ "const field=process.env.EM_TEST_FIELD;",
+ "const sample=stat=>{if(field==='ino'||field==='dev')stat[field]=2n**60n;return stat};",
+ "const change=stat=>{stat[field]+=1n;return stat};",
+ "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===process.env.EM_TEST_PATH)targetFd=fd;return fd};",
+ "fs.lstatSync=(path,...args)=>{const stat=lstat(path,...args);if(path===process.env.EM_TEST_PATH){sample(stat);if(++pathCalls===2&&process.env.EM_TEST_STAT==='path')return change(stat)}return stat};",
+ "fs.fstatSync=(fd,...args)=>{const stat=fstat(fd,...args);if(fd===targetFd){sample(stat);++fdCalls;if((fdCalls===1&&process.env.EM_TEST_STAT==='opened')||(fdCalls===2&&process.env.EM_TEST_STAT==='descriptor'))return change(stat)}return stat};",
+ "fs.readSync=(fd,...args)=>{if(fd===targetFd&&process.env.EM_TEST_STAT==='opened')throw Error('unexpected read before metadata agreement');return read(fd,...args)};",
+ "syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(path,kind,field)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_STAT:kind,EM_TEST_FIELD:field}
+ });
+ for(const path of [file,side])for(const kind of ['path','descriptor','opened'])for(const field of ['size','mtimeNs','ctimeNs','dev','ino']){
+  // Windows path and handle identities are not comparable; late same-kind checks still are.
+  if(kind==='opened'&&process.platform==='win32'&&(field==='dev'||field==='ino'))continue;
+  const result=invoke(path,kind,field);
+  assert.ifError(result.error);assert.equal(result.status,1,`${kind}/${field}: ${result.stderr}`);
+  assert.equal(result.stdout,'');assert.match(result.stderr,kind==='opened'?/changed before reading/:/changed or was incompletely read/);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+  const retry=invoke('','','');assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
+ }
+});
+
+test('CLI requires exact root version and exit-code literals',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-root-literals-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const valid=JSON.stringify(record());
+ for(const [key,raws] of [
+  ['schemaVersion',['1.0000000000000001','1.0','1e0']],
+  ['exitCode',['1e-999','-1e-999','-0','0.0','0e0']],
+ ]) for(const raw of raws){
+  const source=valid.replace('"'+key+'":'+(key==='schemaVersion'?1:0),'"'+key+'":'+raw);
+  assert.notEqual(source,valid);
+  writeFileSync(file,source);
+  const refused=invoke();
+  assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,/invalid report header literal/);
+  assert.equal(readFileSync(file,'utf8'),source);
+ }
+ const r=record();
+ r.stages[0].futureDiagnostic={exitCode:1.5,schemaVersion:2};
+ for(const source of [valid,JSON.stringify(r),valid.replace('"schemaVersion"','"\\u0073chemaVersion"')]){
+  writeFileSync(file,source);
+  const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
+ }
+ const escaped=valid.replace('"schemaVersion":1','"\\u0073chemaVersion":1e0');
+ writeFileSync(file,escaped);
+ assert.equal(invoke().status,1);
+});
+
+test('CLI closes evidence descriptors on successful reads and injected I/O errors',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-close-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.mjs');
+ const valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);writeFileSync(side,'0\n');
+ writeFileSync(preload,[
+  "import fs from 'node:fs';",
+  "import {syncBuiltinESMExports} from 'node:module';",
+  "const open=fs.openSync,close=fs.closeSync,fstat=fs.fstatSync,read=fs.readSync,lstat=fs.lstatSync;",
+  "const target=process.env.EM_CLOSE_PATH,mode=process.env.EM_CLOSE_MODE;",
+  "let fd=-1,stats=0,paths=0,reads=0;",
+  "const fault=()=>{throw Error('injected evidence I/O error')};",
+  "fs.openSync=(path,...args)=>{const value=open(path,...args);if(path===target)fd=value;return value};",
+  "fs.fstatSync=(value,...args)=>{if(value===fd&&((++stats===1&&mode==='first-stat')||(stats===2&&mode==='last-stat')))fault();return fstat(value,...args)};",
+  "fs.readSync=(value,...args)=>{if(value===fd){if(mode==='read')fault();if(mode==='partial'){if(++reads===1)return read(value,args[0],args[1],1,args[3]);fault()}}return read(value,...args)};",
+  "fs.lstatSync=(path,...args)=>{if(path===target&&++paths===2&&mode==='path')fault();return lstat(path,...args)};",
+  "fs.closeSync=value=>{close(value);if(value===fd){try{fstat(value);throw Error('descriptor still open')}catch(e){if(e.code!=='EBADF')throw e}process.stderr.write('evidence descriptor closed\\n');fd=-1}};",
+  "syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(path,mode)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
+  encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_CLOSE_PATH:path,EM_CLOSE_MODE:mode}
+ });
+ for(const path of [file,side])for(const mode of ['first-stat','read','partial','path','last-stat','clean']){
+  const result=invoke(path,mode);
+  assert.ifError(result.error);
+  assert.equal(result.status,mode==='clean'?0:1,result.stderr);
+  assert.equal((result.stderr.match(/evidence descriptor closed/g)||[]).length,1,result.stderr);
+  if(mode==='clean')assert.equal(JSON.parse(result.stdout).processExitVerified,true);
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/injected evidence I\/O error/)}
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
+
+
+test('CLI validates deeply nested diagnostics without recursive traversal',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-depth-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record());
+ for(const [open,close,depth] of [['[',']',7000],['{"child":','}',1400]]){
+  for(const [leaf,pass] of [['{"key":1}',true],['{"key":1,"k\\u0065y":2}',false]]){
+   const source=base.slice(0,-1)+',"diagnostics":'+open.repeat(depth)+leaf+close.repeat(depth)+'}\n';
+   assert.ok(Buffer.byteLength(source)<=16_384);
+   assert.doesNotThrow(()=>JSON.parse(source));
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,pass?0:1,result.stderr);
+   if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
+
+test('direct report and stage records cannot be arrays with named properties',()=>{
+ const root=record();
+ assert.throws(()=>checkReport(Object.assign([],root),pin),/expected a version-1/);
+ assert.equal(checkReport(Object.assign(Object.create(null),root),pin).passedStages,7);
+ for(let i=0;i<7;i++){
+  const r=record(),entry=r.stages[i];
+  r.stages[i]=Object.assign([],entry);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  r.stages[i]=Object.assign(Object.create(null),entry);
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+});
+
+
+test('CLI scopes escaped canonical header literals and preserves duplicate precedence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-escaped-root-literals-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const valid=JSON.stringify(record());
+ for(const [key,escaped,canonical,invalid] of [
+  ['schemaVersion','sch\\u0065maVersion','1',['1.0','1e0','1.0000000000000001']],
+  ['exitCode','exitC\\u006fde','0',['-0','0e0','1e-999']],
+ ]) for(const gap of ['',' \t\r\n']) for(const literal of invalid){
+  const header='"'+escaped+'"'+gap+':'+gap;
+  const replace=value=>valid.replace('"'+key+'":'+canonical,header+value);
+  assert.notEqual(replace(canonical),valid);
+  const nested=replace(canonical).slice(0,-1)+',"diagnostics":{'+header+literal+'}}\n';
+  const bad=replace(literal);
+  const duplicate=bad.slice(0,-1)+',"'+key+'":'+canonical+'}\n';
+  for(const [source,diagnostic] of [[nested,null],[bad,'invalid report header literal'],[duplicate,'duplicate report key']]){
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.equal(result.status,diagnostic?1:0,result.stderr);
+   if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+   else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(file,'utf8'),source);
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
+
+
+test('direct validation rejects negative zero but accepts canonical positive zero',()=>{
+ for(const exitCode of [-0,JSON.parse('-0'),-1e-999,JSON.parse('-1e-999')]){
+  assert.ok(Object.is(exitCode,-0));
+  assert.throws(()=>checkReport({...record(),exitCode},pin),/report exit code is not zero/);
+ }
+ for(const exitCode of [0,JSON.parse('0')]){
+  assert.equal(checkReport({...record(),exitCode},pin).passedStages,7);
+ }
+});
+
+test('known optional stage diagnostics must not contradict success or execute accessors',()=>{
+ let calls=0;
+ for(let i=0;i<7;i++){
+  for(const [key,values] of [
+   ['failureKind',['timeout','exit','launch','signal',null,undefined]],
+   ['durationMs',[-1,0.5,'1',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+   ['timeoutMs',[0,-1,0.5,'60000',null,undefined,Number.MAX_SAFE_INTEGER+1]],
+  ]){
+   for(const value of values){const r=record();r.stages[i][key]=value;assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);}
+   const r=record();Object.defineProperty(r.stages[i],key,{get(){calls++;return 1;}});
+   assert.throws(()=>checkReport(r,pin),/passed stage contains failureKind|invalid stage duration|invalid stage timeout/);
+  }
+  const r=record(),entry=r.stages[i];delete entry.durationMs;delete entry.timeoutMs;
+  Object.setPrototypeOf(entry,{get failureKind(){calls++;return 'timeout';},get durationMs(){calls++;return -1;}});
+  Object.defineProperty(entry,'futureDiagnostic',{get(){calls++;return 'ignored';}});
+  assert.equal(checkReport(r,pin).passedStages,7);
+  Object.defineProperty(entry,'durationMs',{value:0});entry.timeoutMs=Number.MAX_SAFE_INTEGER;
+  assert.equal(checkReport(r,pin).passedStages,7);
+ }
+ assert.equal(calls,0);
+});
+
+test('CLI scopes canonical timing literals to direct root stage records',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-timing-scope-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const check=(source,diagnostic)=>{
+  writeFileSync(file,source);
+  const result=invoke();
+  assert.equal(result.status,diagnostic?1:0,result.stderr);
+  if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+  assert.equal(readFileSync(file,'utf8'),source);
+ };
+ for(const [key,escaped] of [['durationMs','dur\\u0061tionMs'],['timeoutMs','time\\u006futMs']]){
+  const r=record();r.stages[0][key]=123456789;
+  const valid=JSON.stringify(r);
+  for(const name of [key,escaped])for(const gap of ['',' \t\r\n'])for(const raw of ['1.0000000000000001','1e-999','1.0','1e0','-0','0.00000000000000001']){
+   const source=valid.replace('"'+key+'":123456789','"'+name+'"'+gap+':'+gap+raw);
+   assert.notEqual(source,valid);
+   check(source,'invalid stage timing literal');
+  }
+  check(valid.replace('"'+key+'":123456789','"'+key+'":1e0,"'+escaped+'":1'),'duplicate report key');
+  check(valid,null);
+ }
+ const r=record();r.stages[0].durationMs=0;r.stages[0].timeoutMs=1;
+ const valid=JSON.stringify(r);
+ check(valid.slice(0,-1)+',"diagnostics":{"stages":[{"durationMs":1.0}],"exitCode":0e0}}',null);
+ const stageNested=valid.replace('"durationMs":0','"durationMs":0,"futureDiagnostic":[{"durationMs":1e0}]');
+ assert.notEqual(stageNested,valid);
+ check(stageNested,null);
+ check(valid.slice(0,-1)+',"deep":'+'['.repeat(7000)+'{"durationMs":1.0}'+']'.repeat(7000)+'}',null);
+});
+
+test('CLI compares decoded JSON keys exactly without Unicode normalization',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-unicode-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record());
+ const cases=[
+  ['{"é":1,"e\\u0301":2}',true],
+  ['{"😀":1,"\\ud83d\\ude00":2}',false],
+  ['{"é":1,"\\u00e9":2}',false],
+  ['{"\\ud800":1,"\\uD800":2}',false],
+  ['{"\\ud800":1,"\\ud801":2}',true],
+  ['{"\\u0000":1,"\\u0000":2}',false],
+  ['{"\\u0000":1,"":2}',true],
+  ['{"/":1,"\\/":2}',false],
+  ['{"__proto__":1,"constructor":2,"toString":3}',true],
+  ['{"__proto__":1,"\\u005f_proto__":2}',false],
+  ['{"😀":1,"child":{"\\ud83d\\ude00":2}}',true],
+  ['{"key" \t\r\n :1,"k\\u0065y":2}',false],
+ ];
+ for(const [diagnostics,pass] of cases){
+  const source=base.slice(0,-1)+',"diagnostics":'+diagnostics+'}\n';
+  assert.ok(Buffer.byteLength(source)<=16_384);
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
+
+
+test('direct stage timing rejects signed zero while retaining positive boundaries',()=>{
+ for(let i=0;i<7;i++){
+  const r=record();r.stages[i].durationMs=-0;
+  assert.throws(()=>checkReport(r,pin),/invalid stage duration/);
+  for(const value of [0,Number.MAX_SAFE_INTEGER]){
+   r.stages[i].durationMs=value;
+   assert.equal(checkReport(r,pin).passedStages,7);
+  }
+ }
+});
+
+test('CLI retains evidence read and close diagnostics on simultaneous failure',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-dual-error-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const dual of [true,false]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched;",
+   "const target="+JSON.stringify(target)+",dual="+dual+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&dual)throw Error('synthetic evidence read failure');return read(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');throw Error('synthetic evidence close failure');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'), 'descriptor closed\nSaved lab report not accepted: '+(dual?'synthetic evidence read failure; evidence descriptor cleanup failed: ':'')+'synthetic evidence close failure\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
+
+
+test('CLI refuses primitive read and cleanup throws without losing diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-primitive-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const values=[['null','null'],['undefined','undefined'],['false','false'],['0','0'],['"read failure"','read failure'],['Symbol("fault")','Symbol(fault)']];
+ for(const target of [file,side])for(const [expr,message] of values)for(const mode of ['read','close','both']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched;",
+   "const target="+JSON.stringify(target)+",mode="+JSON.stringify(mode)+";",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&mode!=='close')throw "+expr+";return read(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');if(mode!=='read')throw "+expr+";}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'descriptor closed\nSaved lab report not accepted: '+message+(mode==='both'?'; evidence descriptor cleanup failed: '+message:'')+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
+
+
+test('CLI reads a thrown diagnostic accessor once and preserves distinct cleanup failure',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-diagnostic-accessor-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const mode of ['read','close','both']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched;",
+   "const target="+JSON.stringify(target)+",mode="+JSON.stringify(mode)+";",
+   "const fault=(name)=>{let reads=0;return {get message(){return ++reads===1?name:Symbol('second read')}}};",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&mode!=='close')throw fault('read fault');return read(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');if(mode!=='read')throw fault('close fault');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  const expected=mode==='close'?'close fault':mode==='read'?'read fault':'read fault; evidence descriptor cleanup failed: close fault';
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'descriptor closed\nSaved lab report not accepted: '+expected+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
+
+
+test('CLI retains printable diagnostics when the other thrown value cannot be formatted',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-unprintable-fault-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const fallback='<unprintable thrown value>';
+ for(const target of [file,side])for(const shape of ['getter','coercion'])for(const mode of ['read','close','both']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched;",
+   "const target="+JSON.stringify(target)+",shape="+JSON.stringify(shape)+",mode="+JSON.stringify(mode)+";",
+   "const fault=()=>shape==='getter'?{get message(){throw Error('getter failure')}}:{[Symbol.toPrimitive](){throw Error('coercion failure')}};",
+   "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched)throw mode==='close'?Error('read fault'):fault();return read(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');throw mode==='read'?Error('close fault'):fault();}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'descriptor closed\nSaved lab report not accepted: '+(mode==='close'?'read fault':fallback)+'; evidence descriptor cleanup failed: '+(mode==='read'?'close fault':fallback)+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
+
+test('direct and CLI validation reject zero-padded Node version components',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-pin-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');
+ writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json');
+ for(const [version,valid] of [['022.16.0',false],['22.016.0',false],['22.16.00',false],['00.0.0',false],['0.00.0',false],['0.0.00',false],['0.0.0',true],['22.16.0',true],['102.103.104',true]]){
+  const r=record();r.node='v'+version;
+  if(valid)assert.equal(checkReport(r,r.node).passedStages,7);
+  else assert.throws(()=>checkReport(r,r.node),/invalid trusted Node version/);
+  const source=JSON.stringify(r)+'\n';writeFileSync(pinFile,version+'\n');writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[isolated,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,valid?0:1,result.stderr);
+  if(valid)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:r.node,passedStages:7});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);}
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(pinFile,'utf8'),version+'\n');
+ }
+});
+
+test('saved report CLI enforces safe integer timing boundaries in every stage',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-timing-safe-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ for(let i=0;i<7;i++)for(const [key,label] of [['durationMs','duration'],['timeoutMs','timeout']]){
+  const r=record();r.stages[i][key]=123456789;
+  const template=JSON.stringify(r);
+  for(const [raw,ok] of [['9007199254740991',true],['9007199254740992',false],['9007199254740993',false],['99999999999999999999999999999999999999',false]]){
+   const source=template.replace('"'+key+'":123456789','"'+key+'":'+raw);
+   assert.notEqual(source,template);writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,ok?0:1,result.stderr);
+   if(ok){
+    assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+    assert.equal(result.stderr,'');
+   }else{
+    assert.equal(result.stdout,'');
+    assert.ok(result.stderr.includes('invalid stage '+label+': '+r.stages[i].name),result.stderr);
+   }
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  }
+ }
+});
+
+test('direct validation binds each report to the supplied canonical pin',()=>{
+ const versions=['v0.0.0','v1.2.3','v22.16.0','v22.16.1','v123.456.789'];
+ for(const expected of versions){
+  for(const actual of versions){
+   const r={...record(),node:actual};
+   if(actual===expected){
+    assert.deepEqual(checkReport(r,expected),{ok:true,node:expected,passedStages:7});
+   }else{
+    assert.throws(()=>checkReport(r,expected),/does not match the trusted pin/);
+   }
+  }
+ }
+});
+
+test('direct validation requires a canonical trusted Node version even when report agrees',()=>{
+ const invalid=[undefined,null,0,{},[],new String(pin),'','22.16.0','v22.16','v22.16.0\n','v22.16.0-rc.1','v22.16.0 '];
+ for(const value of invalid){
+  const r=record();r.node=value;
+  assert.throws(()=>checkReport(r,value),/invalid trusted Node version/);
+ }
+ const missing=record();delete missing.node;
+ assert.throws(()=>checkReport(missing,undefined),/invalid trusted Node version/);
+ assert.throws(()=>checkReport(missing,pin),/does not match/);
+ assert.equal(checkReport(record(),pin).passedStages,7);
+});
+
+test('CLI bounds the trusted pin and refuses nonregular pin files before reading evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-bounded-pin-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');
+ writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),preload=join(dir,'hook.cjs');
+ const side=join(dir,'exit-code.txt');
+ const source=JSON.stringify(record())+'\n';writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),lstat=fs.lstatSync,open=fs.openSync;",
+  "const targets="+JSON.stringify([file,side])+";",
+  "for(const name of ['lstatSync','openSync']){const original=name==='lstatSync'?lstat:open;fs[name]=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return original(path,...args);};}",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const canonical=pin.slice(1);
+ for(const [bytes,valid] of [[Buffer.from(canonical+'\n'),true],[Buffer.from(canonical+'\r\n'),true],[Buffer.from(canonical.padEnd(128,' ')),true],[Buffer.from(canonical.padEnd(129,' ')),false],[Buffer.concat([Buffer.from([255]),Buffer.from(canonical)]),false]]){
+  writeFileSync(pinFile,bytes);
+  const result=valid?invoke():invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,valid?0:1,result.stderr);
+  if(valid)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);}
+  assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
+ }
+ // Distinguish the byte limit from a character/code-unit limit.
+ const padding=128-Buffer.byteLength(canonical);
+ const atLimit=canonical+'\u00a0'.repeat(Math.floor(padding/2))+' '.repeat(padding%2);
+ for(const [raw,valid] of [[atLimit,true],[atLimit+' ',false]]){
+  const bytes=Buffer.from(raw);assert.equal(bytes.length,valid?128:129);assert.ok(raw.length<128);
+  writeFileSync(pinFile,bytes);
+  const result=valid?invoke():invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,valid?0:1,result.stderr);
+  if(valid)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin:.*within 128 bytes/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);}
+  assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+ // The fatal decoder must reject malformed UTF-8, not merely let the syntax guard
+ // reject a replacement character. Keep both evidence files byte-identical.
+ for(const invalid of [[0xff],[0xc0,0xaf],[0xe2,0x82],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80],[0x80]]){
+  const bytes=Buffer.concat([Buffer.from(canonical),Buffer.from(invalid)]);
+  writeFileSync(pinFile,bytes);
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin:.*UTF-8/i);
+  assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+  assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+ // Valid UTF-8 regular pins with invalid syntax must fail before either evidence input.
+ for(const malformed of ['', ' \r\n', 'v'+canonical,canonical+'-rc.1',canonical+'.0',canonical.replace('.',' .'),canonical+'\0','２２.16.0','0'+canonical]){
+  const bytes=Buffer.from(malformed);writeFileSync(pinFile,bytes);
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,/invalid trusted Node pin/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+  assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+ rmSync(pinFile);mkdirSync(pinFile);
+ const directory=invoke('--require',preload);
+ assert.ifError(directory.error);assert.equal(directory.status,1,directory.stderr);
+ assert.match(directory.stderr,/invalid trusted Node pin/);assert.equal(directory.stdout,'');
+ assert.doesNotMatch(directory.stderr,/unexpected evidence access/);
+ rmSync(pinFile,{recursive:true});
+ const rejectPin=()=>{
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);
+  assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+ };
+ rejectPin();assert.equal(existsSync(pinFile),false);
+ if(process.platform!=='win32'){
+  const created=spawnSync('mkfifo',[pinFile],{encoding:'utf8',timeout:5000});
+  assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+  rejectPin();assert.equal(lstatSync(pinFile).isFIFO(),true);rmSync(pinFile);
+  const target=join(dir,'real-pin');writeFileSync(target,canonical+'\n');
+  symlinkSync(target,pinFile);
+  const linked=invoke('--require',preload);
+  assert.ifError(linked.error);assert.equal(linked.status,1,linked.stderr);
+  assert.match(linked.stderr,/invalid trusted Node pin/);assert.equal(linked.stdout,'');
+  assert.doesNotMatch(linked.stderr,/unexpected evidence access/);
+  assert.equal(readFileSync(target,'utf8'),canonical+'\n');rmSync(pinFile);
+ }
+ writeFileSync(pinFile,canonical+'\n');
+ // Positive controls: both evidence paths must really be trapped when the pin is valid.
+ const sidePreload=join(dir,'side-hook.cjs');
+ const hookSource=readFileSync(preload,'utf8');
+ const sideHook=hookSource.replace(JSON.stringify([file,side]),JSON.stringify([side]));
+ assert.notEqual(sideHook,hookSource);writeFileSync(sidePreload,sideHook);
+ for(const hook of [preload,sidePreload]){
+  const control=invoke('--require',hook);assert.ifError(control.error);assert.equal(control.status,1,control.stderr);
+  assert.equal(control.stdout,'');assert.match(control.stderr,/unexpected evidence access/);
+ }
+ // A syntactically valid pin growing between lstat and open must fail preflight.
+ const changedPin=canonical+'\n ';
+ const changeHook=join(dir,'change-pin.cjs');
+ writeFileSync(changeHook,[
+  "const fs=require('node:fs'),open=fs.openSync,lstat=fs.lstatSync,append=fs.appendFileSync;",
+  "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+";",
+  "let changed=false;",
+  "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');if(path===pin&&!changed){changed=true;append(pin,' ');}return open(path,...args);};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ writeFileSync(pinFile,canonical+'\n');
+ const changed=invoke('--require',changeHook);
+ assert.ifError(changed.error);assert.equal(changed.status,1,changed.stderr);assert.equal(changed.stdout,'');
+ assert.match(changed.stderr,/invalid trusted Node pin: evidence file changed before reading/);
+ assert.doesNotMatch(changed.stderr,/unexpected evidence access/);
+ assert.equal(readFileSync(pinFile,'utf8'),changedPin);
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ writeFileSync(pinFile,canonical+'\n');
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+});
+
+test('CLI refuses metadata-only trusted pin change during read before evidence access',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-metadata-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const pinBytes=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,pinBytes);writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ const prior=lstatSync(pinFile,{bigint:true});
+ writeFileSync(hook,[
+  "const fs=require('node:fs'),open=fs.openSync,lstat=fs.lstatSync,read=fs.readSync,close=fs.closeSync;",
+  "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+";let fd,changed=false;",
+  "const guard=path=>{if(targets.includes(path))throw Error('unexpected evidence access');};",
+  "fs.lstatSync=(path,...args)=>{guard(path);return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{guard(path);const result=open(path,...args);if(path===pin)fd=result;return result;};",
+  "fs.readSync=(handle,...args)=>{const count=read(handle,...args);if(handle===fd&&count>0&&!changed){changed=true;const prior=lstat(pin);fs.utimesSync(pin,prior.atime,new Date(prior.mtimeMs-10000));}return count;};",
+  "fs.closeSync=handle=>{close(handle);if(handle===fd){fd=undefined;process.stderr.write('pin closed\\n');}};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const result=invoke('--require',hook);
+ assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+ assert.match(result.stderr,/invalid trusted Node pin: evidence file changed or was incompletely read/);
+ assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+ assert.equal((result.stderr.match(/pin closed/g)||[]).length,1);
+ const after=lstatSync(pinFile,{bigint:true});
+ assert.notEqual(after.mtimeNs,prior.mtimeNs);assert.equal(after.size,prior.size);
+ assert.equal(readFileSync(pinFile,'utf8'),pinBytes);
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
+
+test('CLI completes short trusted pin reads and refuses premature EOF before evidence access',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-short-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const pinBytes=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,pinBytes);writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ for(const mode of ['partial','eof']){
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),open=fs.openSync,lstat=fs.lstatSync,read=fs.readSync,close=fs.closeSync;",
+   "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+",mode="+JSON.stringify(mode)+";let fd,reads=0;",
+   "const guard=path=>{if(mode==='eof'&&targets.includes(path))throw Error('unexpected evidence access');};",
+   "fs.lstatSync=(path,...args)=>{guard(path);return lstat(path,...args);};",
+   "fs.openSync=(path,...args)=>{guard(path);const result=open(path,...args);if(path===pin)fd=result;return result;};",
+   "fs.readSync=(handle,buffer,offset,length,position)=>{if(handle!==fd)return read(handle,buffer,offset,length,position);reads++;if(mode==='eof'&&reads===2)return 0;return read(handle,buffer,offset,Math.min(2,length),position);};",
+   "fs.closeSync=handle=>{close(handle);if(handle===fd){fd=undefined;process.stderr.write('pin closed after '+reads+' reads\\n');}};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const result=spawnSync(process.execPath,['--require',hook,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  assert.equal(result.status,mode==='partial'?0:1,result.stderr);
+  if(mode==='partial'){
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.match(result.stderr,new RegExp('pin closed after '+(Math.ceil(Buffer.byteLength(pinBytes)/2)+1)+' reads'));
+  }else{
+   assert.equal(result.stdout,'');assert.match(result.stderr,/pin closed after 2 reads/);
+   assert.match(result.stderr,/invalid trusted Node pin: evidence file changed or was incompletely read/);
+   assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+  }
+  assert.equal((result.stderr.match(/pin closed after/g)||[]).length,1);
+  assert.equal(readFileSync(pinFile,'utf8'),pinBytes);
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+ const retry=spawnSync(process.execPath,[isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
+
+test('CLI preserves trusted pin read and cleanup failures before evidence access',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-cleanup-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const version=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,version);writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const [mode,thrown,description] of [['read',"Error('pin read fault')",'pin read fault'],['close','undefined','undefined'],['both',"Error('pin read fault')",'pin read fault'],...['undefined','null','false','0',"''",'NaN'].map(value=>['both',value,value==="''"?'':value])]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync,lstat=fs.lstatSync;let watched;",
+   "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+",mode="+JSON.stringify(mode)+";",
+   "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return lstat(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');const fd=open(path,...args);if(path===pin)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&mode!=='close')throw "+thrown+";return read(fd,...args);};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('pin descriptor closed\\n');if(mode!=='read')throw Error('pin close fault');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  const expected=mode==='read'?description:mode==='close'?'pin close fault':description+'; evidence descriptor cleanup failed: pin close fault';
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'pin descriptor closed\nSaved lab report not accepted: invalid trusted Node pin: '+expected+'\n');
+  assert.equal(readFileSync(pinFile,'utf8'),version);assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
+
+test('CLI closes the trusted pin descriptor after metadata lookup faults',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-stat-faults-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const version=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,version);writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const mode of ['initial-fstat','final-lstat','final-fstat']){
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync,close=fs.closeSync;let watched,fdStats=0,pathStats=0;",
+   "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+",mode="+JSON.stringify(mode)+";",
+   "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');if(path===pin&&++pathStats===2&&mode==='final-lstat')throw Error(mode);return lstat(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');const fd=open(path,...args);if(path===pin)watched=fd;return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched){fdStats++;if((fdStats===1&&mode==='initial-fstat')||(fdStats===2&&mode==='final-fstat'))throw Error(mode);}return fstat(fd,...args);};",
+   "fs.closeSync=fd=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('pin descriptor closed\\n');}return result;};",
+   "require('node:module').syncBuiltinESMExports();"
+  ].join('\n'));
+  const refused=invoke('--require',hook);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'pin descriptor closed\nSaved lab report not accepted: invalid trusted Node pin: '+mode+'\n');
+  assert.equal(readFileSync(pinFile,'utf8'),version);assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
+
+test('CLI refuses trusted pin lookup and open faults before acquiring a descriptor',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-preopen-faults-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const version=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,version);writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const mode of ['lstat','open']){
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),lstat=fs.lstatSync,open=fs.openSync,close=fs.closeSync;let failed=false;",
+   "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+",mode="+JSON.stringify(mode)+";",
+   "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');if(path===pin){process.stderr.write('pin lstat\\n');if(mode==='lstat'){failed=true;throw Error('pin lstat fault');}}return lstat(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');if(path===pin){process.stderr.write('pin open\\n');if(mode==='open'){failed=true;throw Error('pin open fault');}}return open(path,...args);};",
+   "fs.closeSync=(fd)=>{if(failed)process.stderr.write('unexpected close after failed acquisition\\n');return close(fd);};",
+   "require('node:module').syncBuiltinESMExports();"
+  ].join('\n'));
+  const refused=invoke('--require',hook);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  const trace=mode==='lstat'?'pin lstat\n':'pin lstat\npin open\n';
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),trace+'Saved lab report not accepted: invalid trusted Node pin: pin '+mode+' fault\n');
+  assert.equal(readFileSync(pinFile,'utf8'),version);assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
+
+test('POSIX refuses trusted pin FIFO and symlink substitution at open before evidence access',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-safe-open-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),fifo=join(dir,'fifo'),link=join(dir,'link'),hook=join(dir,'hook.cjs');
+ const version=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,version);writeFileSync(file,source);writeFileSync(side,'0\n');
+ const created=spawnSync('mkfifo',[fifo],{encoding:'utf8',timeout:5000});
+ assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+ symlinkSync(pinFile,link);
+ for(const replacement of [fifo,link]){
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),lstat=fs.lstatSync,open=fs.openSync;",
+   "const pin="+JSON.stringify(pinFile)+",replacement="+JSON.stringify(replacement)+",targets="+JSON.stringify([file,side])+";",
+   "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return lstat(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return open(path===pin?replacement:path,...args);};",
+   "require('node:module').syncBuiltinESMExports();"
+  ].join('\n'));
+  const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',timeout:5000});
+  const refused=invoke('--require',hook);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,replacement===fifo?/^Saved lab report not accepted: invalid trusted Node pin: evidence file changed before reading\r?\n$/:/^Saved lab report not accepted: invalid trusted Node pin: .*?(ELOOP|too many symbolic links)/i);
+  assert.equal(readFileSync(pinFile,'utf8'),version);assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+  assert.equal(lstatSync(fifo).isFIFO(),true);assert.equal(lstatSync(link).isSymbolicLink(),true);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
