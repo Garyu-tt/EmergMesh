@@ -41,7 +41,7 @@ function checkGit(){
    return version;
   }finally{rmSync(dir,{recursive:true,force:true})}
  }catch(error){
-  return {...version,ok:false,reason:'sha256-probe-'+(error.code??'failed')};
+  return {...version,ok:false,reason:'sha256-probe-'+(error?.code??'failed')};
  }
 }
 
@@ -54,7 +54,7 @@ async function checkSQLite(){
    return row?.version?{ok:true,version:row.version}:{ok:false,reason:'missing-version-output'};
   }finally{db.close()}
  }catch(error){
-  return {ok:false,reason:error.code??'sqlite-unavailable'};
+  return {ok:false,reason:error?.code??'sqlite-unavailable'};
  }
 }
 
