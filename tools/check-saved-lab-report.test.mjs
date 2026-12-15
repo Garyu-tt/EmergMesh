@@ -673,6 +673,18 @@ test('CLI bounds the trusted pin and refuses nonregular pin files before reading
   else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);}
   assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
  }
+ // The fatal decoder must reject malformed UTF-8, not merely let the syntax guard
+ // reject a replacement character. Keep both evidence files byte-identical.
+ for(const invalid of [[0xff],[0xc0,0xaf],[0xe2,0x82],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80],[0x80]]){
+  const bytes=Buffer.concat([Buffer.from(canonical),Buffer.from(invalid)]);
+  writeFileSync(pinFile,bytes);
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin:.*UTF-8/i);
+  assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+  assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
  // Valid UTF-8 regular pins with invalid syntax must fail before either evidence input.
  for(const malformed of ['', ' \r\n', 'v'+canonical,canonical+'-rc.1',canonical+'.0',canonical.replace('.',' .'),canonical+'\0','２２.16.0','0'+canonical]){
   const bytes=Buffer.from(malformed);writeFileSync(pinFile,bytes);
