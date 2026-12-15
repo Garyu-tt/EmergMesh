@@ -679,3 +679,58 @@ process.on('exit',()=>{
   assert.match(result.stderr,/source descriptor closed/);
  }
 });
+
+test('rejects source changes observed during descriptor read',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ f.source('stability-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+const target=fs.realpathSync(process.env.TARGET);
+const {openSync,fstatSync,readFileSync,closeSync}=fs;
+const kind=process.env.CHANGE;
+let fd,stats=0,closed=0;
+fs.openSync=function(path,...args){
+ const result=openSync.call(this,path,...args);
+ if(typeof path==='string'&&path===target)fd=result;
+ return result;
+};
+fs.fstatSync=function(n,...args){
+ const result=fstatSync.call(this,n,...args);
+ if(fd!==undefined&&n===fd&&++stats===2){
+  if(kind==='stat-error')throw Error('injected post-read stat error');
+  if(['dev','ino','size','mtimeNs','ctimeNs'].includes(kind))result[kind]+=1n;
+ }
+ return result;
+};
+fs.readFileSync=function(n,...args){
+ const result=readFileSync.call(this,n,...args);
+ if(fd!==undefined&&n===fd){
+  if(kind==='append')fs.appendFileSync(target,' // changed');
+  if(kind==='short-read')return result.subarray(0,result.length-1);
+ }
+ return result;
+};
+fs.closeSync=function(n,...args){
+ if(fd!==undefined&&n===fd)closed++;
+ return closeSync.call(this,n,...args);
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{
+ assert.notEqual(fd,undefined);
+ assert.equal(closed,1);
+ assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ console.error('changed-source descriptor closed');
+});`);
+ for(const kind of ['append','short-read','dev','ino','size','mtimeNs','ctimeNs','stat-error']){
+  f.source('core/store.mjs');
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'stability-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,'core','store.mjs'),CHANGE:kind},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);
+  rejected(result,kind==='stat-error'?/injected post-read stat error/:/production source changed while reading/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  assert.match(result.stderr,/changed-source descriptor closed/);
+  f.source('core/store.mjs');
+  const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);
+ }
+});
