@@ -659,7 +659,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
    console.error('version-probe-accessed');
    return invalidVersions[mode];
   }})};
-  if(['getter-once','getter-empty','getter-empty-close'].includes(mode)){
+  if(['getter-once','getter-once-close','getter-once-close-null','getter-once-close-undefined','getter-empty','getter-empty-close'].includes(mode)){
    const row=stmt.get();let accessed=false;
    return {get:()=>({get version(){
     console.error('version-probe-accessed');
@@ -681,13 +681,16 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   if(targets.has(this)){
    assert.throws(()=>prepare.call(this,'SELECT 1'),{code:'ERR_INVALID_STATE'});
    console.error('version-probe-closed');
+   if(mode==='getter-once-close-null')throw null;
+   if(mode==='getter-once-close-undefined')throw undefined;
+   if(mode==='getter-once-close')fail('TEST_CLOSE');
    if(['close','prepare-close','null-close','undefined-close','get-close','getter-close','getter-null-close','getter-undefined-close','missing-close','getter-empty-close','getter-blank-close','getter-number-close'].includes(mode))fail('TEST_CLOSE');
   }
   return value;
  };`);
  const run=fixture(t,process.versions.node);
  const control=report(run(),0);
- for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter-once',null],['getter-empty','missing-version-output'],['getter-number','missing-version-output'],['getter-boolean','missing-version-output'],['getter-object','missing-version-output'],['getter-array','missing-version-output'],['getter-blank','missing-version-output'],['getter-bigint','missing-version-output'],['getter-value-null','missing-version-output'],['getter-value-undefined','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['prepare-close','TEST_PREPARE'],['null-close','sqlite-unavailable'],['undefined-close','sqlite-unavailable'],['get-close','TEST_GET'],['getter-close','TEST_VERSION'],['getter-null-close','sqlite-unavailable'],['getter-undefined-close','sqlite-unavailable'],['missing-close','missing-version-output'],['getter-empty-close','missing-version-output'],['getter-blank-close','missing-version-output'],['getter-number-close','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter-once',null],['getter-once-close','TEST_CLOSE'],['getter-once-close-null','sqlite-unavailable'],['getter-once-close-undefined','sqlite-unavailable'],['getter-empty','missing-version-output'],['getter-number','missing-version-output'],['getter-boolean','missing-version-output'],['getter-object','missing-version-output'],['getter-array','missing-version-output'],['getter-blank','missing-version-output'],['getter-bigint','missing-version-output'],['getter-value-null','missing-version-output'],['getter-value-undefined','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['prepare-close','TEST_PREPARE'],['null-close','sqlite-unavailable'],['undefined-close','sqlite-unavailable'],['get-close','TEST_GET'],['getter-close','TEST_VERSION'],['getter-null-close','sqlite-unavailable'],['getter-undefined-close','sqlite-unavailable'],['missing-close','missing-version-output'],['getter-empty-close','missing-version-output'],['getter-blank-close','missing-version-output'],['getter-number-close','missing-version-output'],['close','TEST_CLOSE'],['control',null]]){
   const result=run([],{...process.env,PROBE_MODE:mode},['--import',preload]);
   const checks=report(result,reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
