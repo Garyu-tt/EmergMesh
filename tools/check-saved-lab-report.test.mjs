@@ -1347,3 +1347,39 @@ test('CLI compares decoded Unicode key identity without normalization',t=>{
   }
  }
 });
+
+
+function* malformedStageScopeCases(valid){
+ const original=JSON.parse(valid);
+ for(const raw of ['{"durationMs":1e0}','{"timeoutMs":-0}','[[{"durationMs":1e0}]]']){
+  const root={...original,stages:'UNIQUE_ROOT_STAGE_MARKER'};
+  const source=JSON.stringify(root).replace('"UNIQUE_ROOT_STAGE_MARKER"',raw);
+  yield [source,'report does not cover exactly seven stages'];
+ }
+ for(const index of [0,6]){
+  const root=JSON.parse(valid);
+  const name=root.stages[index].name;
+  root.stages[index]='UNIQUE_STAGE_RECORD_MARKER';
+  for(const raw of ['[{"durationMs":1e0}]','[[{"timeoutMs":-0}]]','[{"schemaVersion":1e0}]','null']){
+   yield [JSON.stringify(root).replace('"UNIQUE_STAGE_RECORD_MARKER"',raw),'expected passed stage: '+name];
+  }
+  yield [JSON.stringify(root).replace('"UNIQUE_STAGE_RECORD_MARKER"','[{"durationMs":1e0,"dur\\u0061tionMs":1}]'),'duplicate report key'];
+  yield [valid,null];
+ }
+}
+
+test('CLI separates malformed stage containers from direct timing lexemes',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-stage-shape-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const valid=JSON.stringify(record());
+ for(const [source,diagnostic] of malformedStageScopeCases(valid)){
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);assert.equal(result.status,diagnostic?1:0,result.stderr);
+  if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+  else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
