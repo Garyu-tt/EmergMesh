@@ -653,6 +653,10 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   const stmt=prepare.call(this,sql);
   if(mode==='get')return {get:()=>fail('TEST_GET')};
   if(mode==='missing')return {get:()=>undefined};
+  if(['row-null','no-property','empty-version'].includes(mode))return {get:()=>{
+   console.error('version-probe-empty-row');
+   return mode==='row-null'?null:mode==='no-property'?{}:{version:''};
+  }};
   if(['getter','getter-null','getter-undefined'].includes(mode))return {get:()=>({get version(){
    console.error('version-probe-accessed');
    if(mode==='getter-null')throw null;
@@ -671,7 +675,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  };`);
  const run=fixture(t,process.versions.node);
  const control=report(run(),0);
- for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['close','TEST_CLOSE'],['control',null]]){
+ for(const [mode,reason] of [['prepare','TEST_PREPARE'],['null','sqlite-unavailable'],['undefined','sqlite-unavailable'],['get','TEST_GET'],['missing','missing-version-output'],['row-null','missing-version-output'],['no-property','missing-version-output'],['empty-version','missing-version-output'],['getter','TEST_VERSION'],['getter-null','sqlite-unavailable'],['getter-undefined','sqlite-unavailable'],['close','TEST_CLOSE'],['control',null]]){
   const result=run([],{...process.env,PROBE_MODE:mode},['--import',preload]);
   const checks=report(result,reason?1:0);
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
@@ -679,6 +683,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   for(const key of ['node','git','tar'])assert.deepEqual(checks[key],control[key]);
   assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-closed').length,1);
   assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-accessed').length,mode.startsWith('getter')?1:0);
+  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-empty-row').length,['row-null','no-property','empty-version'].includes(mode)?1:0);
  }
  assert.deepEqual(report(run(),0),control);
 });
