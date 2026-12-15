@@ -556,3 +556,24 @@ test('preflight closes each pin handle on snapshot and cleanup faults',t=>{
   assert.equal(report(run(),0).node.ok,true);
  }
 });
+
+test('preflight refuses malformed UTF-8 sequences without modifying the pin',t=>{
+ const actual=process.versions.node;
+ for(const [name,sequence] of [
+  ['isolated continuation',[0x80]],
+  ['overlong encoding',[0xc0,0xae]],
+  ['truncated multibyte',[0xe2,0x82]],
+  ['encoded surrogate',[0xed,0xa0,0x80]],
+  ['out of Unicode range',[0xf4,0x90,0x80,0x80]],
+ ]){
+  let pin;
+  const invalid=Buffer.concat([Buffer.from(actual),Buffer.from(sequence)]);
+  const run=fixture(t,path=>{pin=path;writeFileSync(pin,invalid);});
+  const checks=report(run(),1);
+  assert.deepEqual(checks.node,{ok:false,actual,reason:'pin-unreadable'},name);
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true, name+': '+key);
+  assert.deepEqual(readFileSync(pin),invalid,name);
+  writeFileSync(pin,actual+'\r\n');
+  assert.deepEqual(report(run(),0).node,{ok:true,actual,required:actual},name);
+ }
+});
