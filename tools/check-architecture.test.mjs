@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,lstatSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -561,4 +561,25 @@ test('mixed quoted and template dependencies report every forbidden literal exac
  }
  f.source('core/store.mjs',calls.slice(-2).map(([fn,quote,spec])=>fn+'('+quote+spec+quote+');').join('\n'));
  const recovered=f.run();assert.equal(recovered.status,0,recovered.stderr);
+});
+
+test('CommonJS resolver forms honor require conditions without executing targets',t=>{
+ const f=fixture(t);f.dir('core');f.dir('sim');
+ f.source('core/helper.cjs','throw Error("must not execute target");');
+ f.source('sim/model.cjs','throw Error("must not execute target");');
+ f.source('package.json',JSON.stringify({imports:{
+  '#blocked':{import:'./core/helper.cjs',require:'./sim/model.cjs'},
+  '#allowed':{import:'./sim/model.cjs',require:'./core/helper.cjs'}
+ }}));
+ const tick=String.fromCharCode(96);
+ for(const form of ['require.resolve','require["resolve"]','require?.resolve?.','require?.["resolve"]?.'])
+ for(const quote of ["'",'"',tick])for(const [spec,allowed] of [['#blocked',false],['#allowed',true]]){
+  f.source('core/entry.cjs','console.log('+form+'(/*gap*/('+quote+spec+quote+')));');
+  const actual=spawnSync(process.execPath,[join(f.root,'core','entry.cjs')],{encoding:'utf8',timeout:10000});
+  assert.ifError(actual.error);assert.equal(actual.status,0,actual.stderr);
+  assert.equal(actual.stdout.trim(),realpathSync(join(f.root,allowed?'core/helper.cjs':'sim/model.cjs')));
+  const result=f.run();
+  if(allowed)assert.equal(result.status,0,result.stderr);
+  else rejected(result,/Forbidden production dependencies/);
+ }
 });
