@@ -209,3 +209,34 @@ test('CLI validates deeply nested diagnostics without recursive traversal',t=>{
   }
  }
 });
+
+
+test('CLI treats prototype-like JSON keys as ordinary names in independent scopes',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-special-keys-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record()).slice(0,-1);
+ const cases=[
+  ['{"__proto__":0,"constructor":1,"toString":2}',true],
+  ['{"__proto__":0,"child":{"__proto__":1},"constructor":2}',true],
+  ['[{"constructor":1},{"constructor":2}]',true],
+  ['{"a":"} { \\"constructor\\":", "constructor":0}',true],
+  ['{"__proto__":0,"child":{"other":1},"\\u005f_proto__":2}',false],
+  ['{"constructor":0,"child":[{"other":1}],"constr\\u0075ctor":2}',false],
+  ['[{"toString":0,"to\\u0053tring":1}]',false],
+  ['{"a":{"__proto__":0,"__proto__":1},"b":0}',false],
+ ];
+ for(const [diagnostics,pass] of cases){
+  const source=base+',"diagnostics":'+diagnostics+'}\n';
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(result.error);
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
