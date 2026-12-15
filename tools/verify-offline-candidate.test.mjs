@@ -187,3 +187,17 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
 });
+
+test('rejects a failed embedded Git probe even with the exact trusted commit on stdout',{skip:process.platform!=='linux'},t=>{
+ const f=fixture(t),bin=join(f.dir,'bin');mkdirSync(bin);
+ const original=readFileSync(f.manifest),probe=join(bin,'git');
+ const env={...process.env,PATH:bin};
+ for(const failure of ['exit 1','exit 127','kill -TERM $$']){
+  writeFileSync(probe,`#!/bin/sh\nprintf '%s\\n' '${f.commit}'\n${failure}\n`,{mode:0o700});
+  f.refuse(f.run(undefined,undefined,{env}),/Offline candidate verification failed/);
+  assert.deepEqual(readFileSync(f.manifest),original);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(JSON.parse(valid.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+});
