@@ -1037,3 +1037,22 @@ test('direct validation rejects coercible evidence values without executing conv
   assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7});
  }
 });
+
+test('direct validation refuses invalid trust pins before examining report evidence',()=>{
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected access or conversion')};
+ const coercible={[Symbol.toPrimitive]:trap,valueOf:trap,toString:trap};
+ const hostile=new Proxy({},{get:trap,getOwnPropertyDescriptor:trap,has:trap,ownKeys:trap,getPrototypeOf:trap});
+ const {proxy:revoked,revoke}=Proxy.revocable({},{});revoke();
+ const values=[coercible,hostile,revoked,Symbol('pin'),1n,()=>pin];
+ const accessor=record();Object.defineProperty(accessor,'schemaVersion',{get:trap});
+ for(const value of values)for(const report of [accessor,hostile,revoked,record()]){
+  assert.throws(()=>checkReport(report,value),error=>error.message==='invalid trusted Node version');
+  assert.equal(calls,0);
+ }
+ for(const report of [accessor,hostile,revoked]){
+  assert.throws(()=>checkReport(report,pin),error=>error.message==='expected a version-1 synthetic offline report');
+  assert.equal(calls,0);
+ }
+ assert.deepEqual(checkReport(record(),pin),{ok:true,node:pin,passedStages:7});
+});
