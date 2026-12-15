@@ -162,3 +162,21 @@ test('preflight bounds pin bytes and rejects malformed UTF-8 and nonregular file
   assert.equal(report(run(),1).node.reason,'pin-unreadable');
  }
 });
+
+test('preflight measures the pin budget in bytes, not UTF-16 code units',t=>{
+ const version=process.versions.node;
+ for(const whitespace of ['\u00a0','\u2003','\u3000']){
+  const remaining=128-Buffer.byteLength(version);
+  const width=Buffer.byteLength(whitespace);
+  const exact=version+whitespace.repeat(Math.floor(remaining/width))+' '.repeat(remaining%width);
+  assert.equal(Buffer.byteLength(exact),128);
+  const over=exact+' ';
+  assert.equal(Buffer.byteLength(over),129);
+  assert.ok(over.length<128);
+  const accepted=report(fixture(t,exact)(),0);
+  assert.deepEqual(accepted.node,{ok:true,required:version,actual:version});
+  const rejected=report(fixture(t,over)(),1);
+  assert.deepEqual(rejected.node,{ok:false,actual:version,reason:'pin-invalid'});
+  for(const key of ['sqlite','git','tar'])assert.equal(rejected[key].ok,true);
+ }
+});
