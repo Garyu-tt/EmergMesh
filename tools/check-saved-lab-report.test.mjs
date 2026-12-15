@@ -186,3 +186,28 @@ test('POSIX refuses FIFO and symlink substitution at open for both saved inputs'
   assert.equal(JSON.parse(retry.stdout).processExitVerified,true);
  }
 });
+
+
+test('POSIX CLI refuses missing safe open flags before opening evidence',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-missing-open-flags-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),preload=join(dir,'hook.cjs'),valid=JSON.stringify(record())+'\n';
+ writeFileSync(file,valid);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file],{encoding:'utf8',timeout:5000});
+ const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+ for(const missing of ['O_NOFOLLOW','O_NONBLOCK','both']){
+  const replacement=[
+   "export * from 'node:fs'; import {constants as actual} from 'node:fs';",
+   "export const constants={...actual};",
+   ...(missing==='both'?['O_NOFOLLOW','O_NONBLOCK']:[missing]).map(key=>'delete constants.'+key+';'),
+   "export function openSync(){throw Error('unexpected evidence open');}",
+  ].join('\n');
+  const url='data:text/javascript,'+encodeURIComponent(replacement);
+  writeFileSync(preload,"const {registerHooks}=require('node:module');registerHooks({resolve(specifier,context,next){if(specifier==='node:fs'&&context.parentURL==="+JSON.stringify(pathToFileURL(cli).href)+")return {url:"+JSON.stringify(url)+",shortCircuit:true};return next(specifier,context);}});");
+  const result=invoke('--require',preload);assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');assert.equal(result.stderr.trim(),'Saved lab report not accepted: safe evidence open flags unavailable');
+  assert.equal(readFileSync(file,'utf8'),valid);
+ }
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7});
+});
