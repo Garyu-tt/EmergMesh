@@ -1421,6 +1421,14 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   for(const size of [bytes.length,128,129])
    cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),size>128?'pin-invalid':null,required]);
  }
+ // A version numerically equal to the runtime is still invalid if any
+ // component is zero-padded. Exercise this after a complete bytewise read.
+ for(const index of [0,1,2]){
+  const parts=actual.split('.');parts[index]='0'+parts[index];
+  const bytes=Buffer.from(parts.join('.'));
+  for(const size of [bytes.length,128,129])
+   cases.push([Buffer.concat([Buffer.alloc(size-bytes.length,0x20),bytes]),'pin-invalid']);
+ }
  for(const [bytes,reason,required] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
   assert.deepEqual(report(run([],process.env,['--require',hook]),reason||required?1:0),{
