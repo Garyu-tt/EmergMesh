@@ -8,16 +8,16 @@ const canonicalRoot=realpathSync.native(root);
 const production=['core','domain','adapters','api','ui'];
 // Reserve these names regardless of case for portable Windows/Linux checks.
 const forbidden=new Set(['sim','lab','fixtures','tests','legacy']);
-function walk(path){
+function walk(path,optional=true){
  // Inspect the directory itself, not just its children: existsSync follows links.
  const entry=lstatSync(path,{throwIfNoEntry:false});
- if(!entry)return [];
+ if(!entry){if(optional)return [];throw Error('missing directory in production tree: '+path);}
  if(entry.isSymbolicLink())throw Error('symlink in production tree: '+path);
  if(!entry.isDirectory())throw Error('non-directory in production tree: '+path);
  return readdirSync(path,{withFileTypes:true}).flatMap(e=>{
   const p=resolve(path,e.name);
   if(e.isSymbolicLink())throw Error('symlink in production tree: '+p);
-  if(e.isDirectory())return walk(p);
+  if(e.isDirectory())return walk(p,false);
   const source=/\.[cm]?[jt]sx?$/i.test(e.name)&&!/\.(test|spec)\.[cm]?[jt]sx?$/i.test(e.name);
   if(source&&!e.isFile())throw Error('nonregular production source: '+p);
   return source?[p]:[];
