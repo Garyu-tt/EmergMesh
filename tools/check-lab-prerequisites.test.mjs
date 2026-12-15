@@ -459,3 +459,34 @@ test('preflight confirms a missing Windows pathname volume serial using two hand
   assert.equal(readFileSync(pin,'utf8'),process.versions.node);
  }
 });
+
+test('preflight distinguishes malformed UTF-8 from valid non-version Unicode',t=>{
+ const version=process.versions.node;
+ const cases=[
+  ['overlong ASCII',[0xc0,0xb0],'pin-unreadable'],
+  ['lone continuation',[0x80],'pin-unreadable'],
+  ['encoded surrogate',[0xed,0xa0,0x80],'pin-unreadable'],
+  ['out of range scalar',[0xf4,0x90,0x80,0x80],'pin-unreadable'],
+  ['truncated two byte',[0xc2],'pin-unreadable'],
+  ['truncated three byte',[0xe2,0x80],'pin-unreadable'],
+  ['truncated four byte',[0xf0,0x9f,0x92],'pin-unreadable'],
+  ['literal replacement',[0xef,0xbf,0xbd],'pin-invalid'],
+  ['valid supplementary scalar',[0xf0,0x9f,0x92,0xa9],'pin-invalid'],
+  ['UTF-8 BOM',[0xef,0xbb,0xbf],null],
+  ['Unicode space',[0xe2,0x80,0x83],null],
+  ['CRLF',[13,10],null]
+ ];
+ for(const [label,tail,reason] of cases){
+  let pin;
+  const data=Buffer.concat([Buffer.from(version),Buffer.from(tail)]);
+  const run=fixture(t,path=>{pin=path;writeFileSync(path,data);});
+  const checks=report(run(),reason?1:0);
+  assert.deepEqual(checks.node,reason?{ok:false,actual:version,reason}:{ok:true,actual:version,required:version},label);
+  assert.equal(checks.sqlite.ok,true,label);
+  assert.equal(checks.git.ok,true,label);
+  assert.equal(checks.tar.ok,true,label);
+  assert.deepEqual(readFileSync(pin),data,label);
+  writeFileSync(pin,version+'\n');
+  assert.equal(report(run(),0).node.ok,true,label);
+ }
+});
