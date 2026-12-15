@@ -902,3 +902,50 @@ process.on('exit',()=>{
   assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('final source pathname check rejects each inconsistent field and lookup failure',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ const target=join(f.root,'core','store.mjs');
+ f.source('final-stat-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {syncBuiltinESMExports} from 'node:module';
+const target=resolve(process.env.TARGET),mode=process.env.MUTATION;
+const {openSync,fstatSync,lstatSync}=fs;
+let fd,checks=0;
+fs.openSync=function(path,...args){
+ const result=openSync.call(this,path,...args);
+ if(typeof path==='string'&&resolve(path)===target)fd=result;
+ return result;
+};
+fs.lstatSync=function(path,...args){
+ if(typeof path!=='string'||resolve(path)!==target)return lstatSync.call(this,path,...args);
+ checks++;
+ assert.notEqual(fd,undefined);
+ if(mode==='EACCES'||mode==='EIO')throw Object.assign(Error('injected final lstat '+mode),{code:mode});
+ const current=lstatSync.call(this,path,...args);
+ if(mode==='type')current.isFile=()=>false;
+ else if(mode!=='clean')current[mode]+=1;
+ return current;
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{
+ assert.equal(checks,1);
+ assert.throws(()=>fstatSync(fd),{code:'EBADF'});
+ console.error('final pathname checked once and descriptor closed');
+});`);
+ for(const mode of ['dev','ino','size','mtimeMs','ctimeMs','type','EACCES','EIO','clean']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'final-stat-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:target,MUTATION:mode},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);
+  if(mode==='clean')assert.equal(result.status,0,result.stderr);
+  else{
+   rejected(result,mode==='EACCES'||mode==='EIO'?new RegExp('injected final lstat '+mode):/changed production source path during read/);
+   assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  }
+  assert.match(result.stderr,/final pathname checked once and descriptor closed/);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/1 production source files checked/);
+ }
+});
