@@ -420,6 +420,10 @@ test('live receipt status includes bytes arriving after the first complete JSON 
  for(const [receiptStatus,tail,status,errors] of [
   [0,'',0,[]],[2,'',2,[]],[0,'{}',1,malformed],[2,'{}',1,malformed],
   [0,'\n',1,noncompact],[2,'\n',1,noncompact],
+  [0,'\r\n\t',1,noncompact],[2,'\r\n\t',1,noncompact],
+  [0,'\uFEFF',1,malformed],[2,'\uFEFF',1,malformed],
+  [0,'\0',1,malformed],[2,'\0',1,malformed],
+  [0,'😀',1,malformed],[2,'😀',1,malformed],
   [0,65535,1,noncompact],[2,65535,1,noncompact],
   [0,65536,1,noncompact],[2,65536,1,noncompact],
   [0,65537,1,transport],[2,65537,1,transport],
