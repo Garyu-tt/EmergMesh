@@ -743,3 +743,30 @@ process.on('exit',()=>{assert.equal(attempts,1);console.error('single tree opera
   assert.match(retry.stdout,/2 production source files checked/);
  }
 });
+
+test('enumerated production directories cannot disappear silently',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');
+ f.source('disappear-hook.mjs',`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+const target=resolve(process.env.TARGET),original=fs.lstatSync;
+let removed=false;
+fs.lstatSync=function(path,...args){
+ if(!removed&&typeof path==='string'&&resolve(path)===target&&args[0]?.throwIfNoEntry===false){
+  removed=true;fs.rmSync(target,{recursive:true});
+ }
+ return original.call(this,path,...args);
+};
+syncBuiltinESMExports();`);
+ for(const target of ['api/nested','api/nested/deep']){
+  f.dir('api/nested/deep');f.source('api/nested/deep/service.mjs');
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'disappear-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,target)},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);rejected(result,/missing directory in production tree/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  f.dir('api/nested/deep');f.source('api/nested/deep/service.mjs');
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/2 production source files checked/);
+ }
+});
