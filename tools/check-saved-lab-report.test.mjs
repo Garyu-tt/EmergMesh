@@ -673,6 +673,19 @@ test('CLI bounds the trusted pin and refuses nonregular pin files before reading
   else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);}
   assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
  }
+ // Distinguish the byte limit from a character/code-unit limit.
+ const padding=128-Buffer.byteLength(canonical);
+ const atLimit=canonical+'\u00a0'.repeat(Math.floor(padding/2))+' '.repeat(padding%2);
+ for(const [raw,valid] of [[atLimit,true],[atLimit+' ',false]]){
+  const bytes=Buffer.from(raw);assert.equal(bytes.length,valid?128:129);assert.ok(raw.length<128);
+  writeFileSync(pinFile,bytes);
+  const result=valid?invoke():invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,valid?0:1,result.stderr);
+  if(valid)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin:.*within 128 bytes/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);}
+  assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
  // The fatal decoder must reject malformed UTF-8, not merely let the syntax guard
  // reject a replacement character. Keep both evidence files byte-identical.
  for(const invalid of [[0xff],[0xc0,0xaf],[0xe2,0x82],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80],[0x80]]){
