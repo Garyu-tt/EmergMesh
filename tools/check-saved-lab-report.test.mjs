@@ -1290,3 +1290,60 @@ test('CLI distinguishes sibling diagnostic scopes from direct stage timing',t=>{
   }
  }
 });
+
+test('CLI refuses malformed UTF-8 inside otherwise valid report diagnostics',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-utf8-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=Buffer.from(JSON.stringify({...record(),futureDiagnostic:'valid'}));
+ const prefix=Buffer.from(JSON.stringify(record()).slice(0,-1)+',"futureDiagnostic":"');
+ const suffix=Buffer.from('"}');
+ writeFileSync(side,'0\n');
+ writeFileSync(hook,[
+  "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+  'const side='+JSON.stringify(side)+',lstat=fs.lstatSync,open=fs.openSync;',
+  "fs.lstatSync=(path,...args)=>{if(path===side)process.stderr.write('sidecar lookup\\n');return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(path===side)process.stderr.write('sidecar open\\n');return open(path,...args);};",
+  'syncBuiltinESMExports();',
+ ].join('\n'));
+ const invoke=()=>spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const bytes of [[0x80],[0xc0,0xaf],[0xe2,0x82],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80],[0xf0,0x9f,0x98]]){
+  const malformed=Buffer.concat([prefix,Buffer.from(bytes),suffix]);
+  // A replacement-character decoder would produce a valid, acceptable report.
+  assert.deepEqual(checkReport(JSON.parse(malformed.toString('utf8')),pin),{ok:true,node:pin,passedStages:7});
+  writeFileSync(file,malformed);
+  const refusal=invoke();assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+  assert.equal(refusal.stdout,'');assert.match(refusal.stderr,/^Saved lab report not accepted: .*utf-8/i);
+  assert.doesNotMatch(refusal.stderr,/sidecar (lookup|open)/);
+  assert.deepEqual(readFileSync(file),malformed);assert.equal(readFileSync(side,'utf8'),'0\n');
+  writeFileSync(file,valid);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(retry.stderr.replace(/\r\n/g,'\n'),'sidecar lookup\nsidecar open\nsidecar lookup\n');
+  assert.deepEqual(readFileSync(file),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
+
+
+test('CLI compares decoded Unicode key identity without normalization',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-unicode-key-identity-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const prefix=JSON.stringify(record()).slice(0,-1)+',"unicodeDiagnostic":';
+ for(const [first,second,distinct] of [['😀','\\ud83d\\ude00','\\ud83d\\ude01'],['é','\\u00e9','e\\u0301'],['a','\\u0061','A']]){
+  const a='"'+first+'":1',b='"'+second+'":2',c='"'+distinct+'":2';
+  const healthy=prefix+'{'+a+','+c+',"other":{'+b+'}}}';
+  const duplicate=prefix+'{'+a+','+b+'}}';
+  const both=duplicate.replace('"schemaVersion":1','"schemaVersion":1e0');
+  assert.notEqual(both,duplicate);
+  for(const [source,diagnostic] of [[healthy,null],[duplicate,'duplicate report key'],[both,'duplicate report key'],[healthy,null]]){
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.status,diagnostic?1:0,result.stderr);
+   if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+   else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
