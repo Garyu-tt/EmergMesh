@@ -54,6 +54,13 @@ async function checkSQLite(){
  }
 }
 
+// Report only mismatching field names, not local paths or identifiers.
+function pinMetadataChanged(phase,before,after,fields){
+ const changed=fields.filter(field=>before[field]!==after[field]);
+ if(changed.length)console.error('Node pin metadata mismatch ('+phase+'): '+changed.join(', '));
+ return changed.length!==0;
+}
+
 function checkNodeVersion(){
  const actual=process.versions.node;
  let required;
@@ -66,8 +73,8 @@ function checkNodeVersion(){
   try{
    const opened=fstatSync(fd,{bigint:true});
    if(!opened.isFile())return {ok:false,actual,reason:'pin-unreadable'};
-   if(initial.dev!==opened.dev||initial.ino!==opened.ino)return {ok:false,actual,reason:'pin-invalid'};
-   if(initial.size!==opened.size||initial.mtimeNs!==opened.mtimeNs||initial.ctimeNs!==opened.ctimeNs)return {ok:false,actual,reason:'pin-invalid'};
+   if(pinMetadataChanged('open identity',initial,opened,['dev','ino']))return {ok:false,actual,reason:'pin-invalid'};
+   if(pinMetadataChanged('open metadata',initial,opened,['size','mtimeNs','ctimeNs']))return {ok:false,actual,reason:'pin-invalid'};
    if(opened.size>128n)return {ok:false,actual,reason:'pin-invalid'};
    const bytes=Buffer.alloc(129);
    let count=0;
@@ -78,10 +85,10 @@ function checkNodeVersion(){
    }
    if(count>128||BigInt(count)!==opened.size)return {ok:false,actual,reason:'pin-invalid'};
    const after=fstatSync(fd,{bigint:true});
-   if(after.size!==opened.size||after.mtimeNs!==opened.mtimeNs||after.ctimeNs!==opened.ctimeNs)return {ok:false,actual,reason:'pin-invalid'};
+   if(pinMetadataChanged('read metadata',opened,after,['size','mtimeNs','ctimeNs']))return {ok:false,actual,reason:'pin-invalid'};
    const final=statSync(path,{bigint:true});
-   if(!final.isFile()||final.dev!==initial.dev||final.ino!==initial.ino)return {ok:false,actual,reason:'pin-invalid'};
-   if(final.size!==after.size||final.mtimeNs!==after.mtimeNs||final.ctimeNs!==after.ctimeNs)return {ok:false,actual,reason:'pin-invalid'};
+   if(!final.isFile()||pinMetadataChanged('final identity',initial,final,['dev','ino']))return {ok:false,actual,reason:'pin-invalid'};
+   if(pinMetadataChanged('final metadata',after,final,['size','mtimeNs','ctimeNs']))return {ok:false,actual,reason:'pin-invalid'};
    required=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,count)).trim();
   }finally{closeSync(fd)}
  }catch{
