@@ -61,6 +61,11 @@ function readSource(path){
     const verify=fstatSync(verifyFd);
     if(!verify.isFile()||['dev','ino','size','mtimeMs','ctimeMs'].some(field=>verify[field]!==after[field]))
      throw Error('changed production source path during read: '+path+' (descriptor confirmation failed)');
+    // The second open can follow a replacement link on Windows. Recheck
+    // pathname metadata while both descriptors remain open.
+    const confirmed=lstatSync(path,{throwIfNoEntry:false});
+    if(!confirmed||!confirmed.isFile()||['dev','ino','size','mtimeMs','ctimeMs'].some(field=>confirmed[field]!==current[field]))
+     throw Error('changed production source path during read: '+path+' (pathname confirmation failed)');
    }finally{closeSync(verifyFd)}
   }
   return bytes;
