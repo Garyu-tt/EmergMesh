@@ -1196,21 +1196,22 @@ test('preflight preserves independent dual-fault cleanup diagnostics in one run'
  const run=fixture(t,path=>{pin=path;writeFileSync(pin,actual)}),env={...process.env,TMPDIR:scratch};
  const control=report(run([],env),0);
  const mismatch=actual==='0.0.0'?'0.0.1':'0.0.0';
- for(const pinText of [actual,'not-a-version',mismatch])for(let mask=0;mask<8;mask++){
-  writeFileSync(pin,pinText);
+ for(const pinText of [actual,'not-a-version',mismatch,undefined])for(let mask=0;mask<8;mask++){
+  if(pinText===undefined)rmSync(pin,{force:true});else writeFileSync(pin,pinText);
   const result=run([],{...env,CLEANUP_MASK:String(mask)},['--require',preload]);
+  const scenario=`pin ${pinText??'missing'}, mask ${mask}`;
   assert.deepEqual(report(result,mask||pinText!==actual?1:0),{
    ...control,
-   node:pinText===mismatch?{ok:false,actual,required:mismatch}:pinText!==actual?{ok:false,actual,reason:'pin-invalid'}:control.node,
+   node:pinText===undefined?{ok:false,actual,reason:'pin-unreadable'}:pinText===mismatch?{ok:false,actual,required:mismatch}:pinText!==actual?{ok:false,actual,reason:'pin-invalid'}:control.node,
    sqlite:mask&1?{ok:false,reason:'TEST_PREPARE'}:control.sqlite,
    git:mask&2?{...control.git,ok:false,reason:'sha256-init-exit-7;sha256-cleanup-EIO'}:control.git,
    tar:mask&4?{ok:false,reason:'EACCES'}:control.tar,
-  },`mask ${mask}`);
+  },scenario);
   for(const [flag,label] of [[1,'sqlite-cleaned'],[2,'git-init-failed'],[2,'git-cleaned'],[4,'tar-launch-failed']]){
-   assert.equal(result.stderr.split(/\r?\n/).filter(line=>line===label).length,mask&flag?1:0,`mask ${mask}: ${label}`);
+   assert.equal(result.stderr.split(/\r?\n/).filter(line=>line===label).length,mask&flag?1:0,`${scenario}: ${label}`);
   }
-  assert.equal(readFileSync(pin,'utf8'),pinText);
-  assert.deepEqual(readdirSync(scratch),[]);
+  if(pinText===undefined)assert.equal(existsSync(pin),false,scenario);else assert.equal(readFileSync(pin,'utf8'),pinText,scenario);
+  assert.deepEqual(readdirSync(scratch),[],scenario);
  }
  writeFileSync(pin,actual);
  assert.deepEqual(report(run([],env),0),control);
