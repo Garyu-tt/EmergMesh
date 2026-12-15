@@ -1,4 +1,4 @@
-import {closeSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -24,10 +24,19 @@ export function checkReport(report,expectedNode) {
 }
 
 function readText(path,limit,ignoreBOM=false) {
- const stat=lstatSync(path);
- if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- const fd=openSync(path,'r');
+ const stat=lstatSync(path,{bigint:true});
+ if (!stat.isFile() || stat.size>BigInt(limit)) throw Error('expected a regular evidence file within '+limit+' bytes');
+ // Reuse #202: avoid following replacement symlinks or blocking on FIFOs.
+ const posix=process.platform!=='win32';
+ if(posix&&(!constants.O_NOFOLLOW||!constants.O_NONBLOCK))throw Error('safe evidence open flags unavailable');
+ const flags=posix?constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK:'r';
+ const fd=openSync(path,flags);
  try {
+  const opened=fstatSync(fd,{bigint:true});
+  const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
+  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&sameMetadata(a,b);
+  // Windows path and handle stat identities are not reliably comparable (#171/#202).
+  if(!opened.isFile()||!sameMetadata(stat,opened)||(process.platform!=='win32'&&!same(stat,opened)))throw Error('evidence file changed before reading');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
@@ -36,12 +45,21 @@ function readText(path,limit,ignoreBOM=false) {
    size+=count;
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
+  const pathAfter=lstatSync(path,{bigint:true});
+  if(BigInt(size)!==opened.size||!same(opened,fstatSync(fd,{bigint:true}))||!pathAfter.isFile()||!same(stat,pathAfter))throw Error('evidence file changed or was incompletely read');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }
 
 function parseReport(source){
-  const report=JSON.parse(source);
+  // Preserve the root literals before IEEE-754 rounding loses precision (#200, #1122).
+  const invalidHeader=new WeakSet();
+  const report=JSON.parse(source,function(key,value,context){
+   if(typeof value==='number'&&((key==='schemaVersion'&&context.source!=='1')||
+      (key==='exitCode'&&context.source!=='0')))invalidHeader.add(this);
+   return value;
+  });
+  if(invalidHeader.has(report))throw Error('invalid report header literal');
   // JSON.parse retains the last duplicate property. Reject ambiguity per object,
   // while allowing identical names in different stage or diagnostic objects.
   const objects=[];
