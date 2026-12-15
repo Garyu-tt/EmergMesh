@@ -26,22 +26,33 @@ function checkGit(){
   // Resolve POSIX symlinks before lexical normalization of '..'.
   const temp=process.platform==='win32'?tmpdir():realpathSync.native(tmpdir());
   const dir=mkdtempSync(resolve(temp,'emergmesh-git-probe-'));
+  let result;
   try{
-   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
-   // Preserve POSIX PATH lookup semantics when the probe changes its cwd.
-   if(process.platform!=='win32'&&env.PATH!==undefined)env.PATH=env.PATH.split(':').map(entry=>entry.startsWith('/')?entry:process.cwd()+'/'+entry).join(':');
-   const options={cwd:dir,env:{...env,GIT_DIR:dir,HOME:dir,XDG_CONFIG_HOME:dir,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
-   // Even git --version may parse the caller's Git configuration.
-   version=checkCommand('git',options);
-   if(!version.ok)return version;
-   const fail=reason=>({...version,ok:false,reason});
-   const init=runCommand('git',['init','--bare','--object-format=sha256','--template=','.'],options);
-   if(init.error||init.status!==0)return fail('sha256-init-'+failureReason(init));
-   const format=runCommand('git',['rev-parse','--show-object-format'],options);
-   if(format.error||format.status!==0)return fail('sha256-format-'+failureReason(format));
-   if(format.stdout.trim()!=='sha256')return fail('sha256-format-mismatch');
-   return version;
-  }finally{rmSync(dir,{recursive:true,force:true})}
+   result=(()=>{
+    const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(GIT_|HOME$|XDG_CONFIG_HOME$)/i.test(key)));
+    // Preserve POSIX PATH lookup semantics when the probe changes its cwd.
+    if(process.platform!=='win32'&&env.PATH!==undefined)env.PATH=env.PATH.split(':').map(entry=>entry.startsWith('/')?entry:process.cwd()+'/'+entry).join(':');
+    const options={cwd:dir,env:{...env,GIT_DIR:dir,HOME:dir,XDG_CONFIG_HOME:dir,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(dir,'no-global-config')}};
+    // Even git --version may parse the caller's Git configuration.
+    version=checkCommand('git',options);
+    if(!version.ok)return version;
+    const fail=reason=>({...version,ok:false,reason});
+    const init=runCommand('git',['init','--bare','--object-format=sha256','--template=','.'],options);
+    if(init.error||init.status!==0)return fail('sha256-init-'+failureReason(init));
+    const format=runCommand('git',['rev-parse','--show-object-format'],options);
+    if(format.error||format.status!==0)return fail('sha256-format-'+failureReason(format));
+    if(format.stdout.trim()!=='sha256')return fail('sha256-format-mismatch');
+    return version;
+   })();
+  }catch(error){
+   result={...version,ok:false,reason:'sha256-probe-'+(error?.code??'failed')};
+  }finally{
+   try{rmSync(dir,{recursive:true,force:true})}catch(error){
+    if(!result||result.ok)throw error;
+    result={...result,reason:result.reason+';sha256-cleanup-'+(error?.code??'failed')};
+   }
+  }
+  return result;
  }catch(error){
   return {...version,ok:false,reason:'sha256-probe-'+(error?.code??'failed')};
  }
