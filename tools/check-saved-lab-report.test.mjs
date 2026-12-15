@@ -575,3 +575,29 @@ test('CLI retains printable diagnostics when the other thrown value cannot be fo
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+test('CLI refuses unprintable initial metadata and open failures before obtaining a descriptor',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-preopen-fault-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const phase of ['lstat','open'])for(const shape of ['getter','coercion']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),lstat=fs.lstatSync,open=fs.openSync;",
+   "const target="+JSON.stringify(target)+",phase="+JSON.stringify(phase)+",shape="+JSON.stringify(shape)+";",
+   "const fault=()=>shape==='getter'?{get message(){throw Error('getter failure')}}:{[Symbol.toPrimitive](){throw Error('coercion failure')}};",
+   "fs.lstatSync=(path,...args)=>{if(path===target&&phase==='lstat'){process.stderr.write('initial metadata fault\\n');throw fault();}return lstat(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(path===target){process.stderr.write('open attempted\\n');if(phase==='open')throw fault();const fd=open(path,...args);process.stderr.write('unexpected descriptor\\n');return fd;}return open(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),(phase==='lstat'?'initial metadata fault':'open attempted')+'\nSaved lab report not accepted: <unprintable thrown value>\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
