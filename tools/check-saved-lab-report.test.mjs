@@ -379,7 +379,11 @@ test('known optional stage diagnostics must not contradict success or execute ac
   const r=record(),entry=r.stages[i];delete entry.durationMs;delete entry.timeoutMs;
   Object.setPrototypeOf(entry,{get failureKind(){calls++;return 'timeout';},get durationMs(){calls++;return -1;}});
   Object.defineProperty(entry,'futureDiagnostic',{get(){calls++;return 'ignored';}});
-  assert.equal(checkReport(r,pin).passedStages,7);
+  assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  for(const proto of [Object.prototype,null]){
+   Object.setPrototypeOf(entry,proto);
+   assert.equal(checkReport(r,pin).passedStages,7);
+  }
   Object.defineProperty(entry,'durationMs',{value:0});entry.timeoutMs=Number.MAX_SAFE_INTEGER;
   assert.equal(checkReport(r,pin).passedStages,7);
  }
@@ -620,4 +624,39 @@ test('saved report CLI enforces safe integer timing boundaries in every stage',t
    assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
   }
  }
+});
+
+test('direct report and stage records require a plain or null prototype',()=>{
+ class Custom {}
+ const factories=[()=>new Date(0),()=>new Map(),()=>new Set(),()=>new Uint8Array(1),()=>new Custom(),()=>Object.create({})];
+ for(const make of factories){
+  assert.throws(()=>checkReport(Object.assign(make(),record()),pin),/expected a version-1/);
+  for(let i=0;i<7;i++){
+   const r=record();
+   r.stages[i]=Object.assign(make(),r.stages[i]);
+   assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+  }
+ }
+ for(const make of [()=>({}),()=>Object.create(null)]){
+  assert.equal(checkReport(Object.assign(make(),record()),pin).passedStages,7);
+  for(let i=0;i<7;i++){
+   const r=record();
+   r.stages[i]=Object.assign(make(),r.stages[i]);
+   assert.equal(checkReport(r,pin).passedStages,7);
+  }
+ }
+ let calls=0;
+ const trap={getPrototypeOf(){calls++;throw Error('unexpected trap');}};
+ const revoked=value=>{const {proxy,revoke}=Proxy.revocable(value,{});revoke();return proxy;};
+ for(const wrap of [value=>new Proxy(value,trap),revoked]){
+  assert.throws(()=>checkReport(wrap(record()),pin),/expected a version-1/);
+  const wrapped=record();wrapped.stages=wrap(wrapped.stages);
+  assert.throws(()=>checkReport(wrapped,pin),/exactly seven stages/);
+  for(let i=0;i<7;i++){
+   const r=record();r.stages[i]=wrap(r.stages[i]);
+   assert.throws(()=>checkReport(r,pin),/expected passed stage/);
+   assert.equal(checkReport(record(),pin).passedStages,7);
+  }
+ }
+ assert.equal(calls,0);
 });
