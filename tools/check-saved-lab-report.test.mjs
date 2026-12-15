@@ -673,6 +673,15 @@ test('CLI bounds the trusted pin and refuses nonregular pin files before reading
   else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);}
   assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
  }
+ // A syntactically invalid but readable pin must fail before either evidence path.
+ for(const invalid of ['', ' \r\n', 'v22.16.0', '022.16.0', '22.016.0', '22.16.00', '22.16', '22.16.0-rc.1', '22.16.0\n22.16.0', '22.16.0\0']){
+  const bytes=Buffer.from(invalid);writeFileSync(pinFile,bytes);
+  const result=invoke('--require',preload);
+  assert.ifError(result.error);assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+  assert.match(result.stderr,/invalid trusted Node pin/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);
+  assert.deepEqual(readFileSync(pinFile),bytes);assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
  rmSync(pinFile);mkdirSync(pinFile);
  const directory=invoke('--require',preload);
  assert.ifError(directory.error);assert.equal(directory.status,1,directory.stderr);
