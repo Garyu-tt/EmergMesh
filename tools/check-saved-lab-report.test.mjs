@@ -952,3 +952,32 @@ test('POSIX refuses trusted pin FIFO and symlink substitution at open before evi
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('POSIX refuses identical trusted pin bytes on a distinct inode',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-inode-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),other=join(dir,'replacement'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const version=pin.slice(1)+'\n',source=JSON.stringify(record())+'\n';
+ writeFileSync(pinFile,version);writeFileSync(other,version);writeFileSync(file,source);writeFileSync(side,'0\n');
+ const original=lstatSync(pinFile,{bigint:true}),replacement=lstatSync(other,{bigint:true});
+ assert.equal(original.dev,replacement.dev);assert.notEqual(original.ino,replacement.ino);assert.equal(original.size,replacement.size);
+ // Normalize only timestamps in the injected descriptor stat to isolate the inode check.
+ writeFileSync(hook,[
+  "const fs=require('node:fs'),lstat=fs.lstatSync,open=fs.openSync,fstat=fs.fstatSync;",
+  "const pin="+JSON.stringify(pinFile)+",other="+JSON.stringify(other)+",targets="+JSON.stringify([file,side])+";let fd;",
+  "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');if(path===pin){fd=open(other,...args);return fd;}return open(path,...args);};",
+  "fs.fstatSync=(handle,...args)=>{const result=fstat(handle,...args);if(handle===fd){const expected=lstat(pin,{bigint:true});result.mtimeNs=expected.mtimeNs;result.ctimeNs=expected.ctimeNs;}return result;};",
+  "require('node:module').syncBuiltinESMExports();"
+ ].join('\n'));
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',timeout:5000});
+ const refused=invoke('--require',hook);
+ assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);assert.equal(refused.stdout,'');
+ assert.match(refused.stderr,/^Saved lab report not accepted: invalid trusted Node pin: evidence file changed before reading\r?\n$/);
+ assert.equal(readFileSync(pinFile,'utf8'),version);assert.equal(readFileSync(other,'utf8'),version);
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+ const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+ assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+});
