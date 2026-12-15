@@ -1,4 +1,4 @@
-import {readdirSync,readFileSync,lstatSync,realpathSync} from 'node:fs';
+import {readdirSync,readFileSync,lstatSync,realpathSync,openSync,fstatSync,closeSync,constants} from 'node:fs';
 import {resolve,relative,dirname,sep,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createRequire,isBuiltin} from 'node:module';
@@ -23,6 +23,19 @@ function walk(path){
   return source?[p]:[];
  });
 }
+// Recheck the opened object: a source can change after directory enumeration.
+function readSource(path){
+ let flags=constants.O_RDONLY;
+ if(process.platform!=='win32'){
+  if(!constants.O_NOFOLLOW||!constants.O_NONBLOCK)throw Error('safe source open flags unavailable');
+  flags|=constants.O_NOFOLLOW|constants.O_NONBLOCK;
+ }
+ const fd=openSync(path,flags);
+ try{
+  if(!fstatSync(fd).isFile())throw Error('nonregular production source: '+path);
+  return readFileSync(fd);
+ }finally{closeSync(fd)}
+}
 // JavaScript permits comments between import/require tokens. Keep the tripwire
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
@@ -32,7 +45,7 @@ const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|${liter
 const templatePattern=new RegExp(String.raw`\b${literalCall}\x60((?:\\(?:\r\n|[\s\S])|[^\\\x60$]|\$(?!\{))*)\x60`,'g');
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
- count++;const bytes=readFileSync(path);
+ count++;const bytes=readSource(path);
  let source;
  try{source=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}
  catch(error){throw Error('invalid UTF-8 production source: '+path,{cause:error})}
