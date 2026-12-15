@@ -1304,15 +1304,20 @@ test('preflight bounds actual pin reads despite stale size snapshots',{skip:proc
  });
  const control=report(run(),0);
  for(const [reported,size] of [[128,127],[128,128],[128,129],[128,130],[127,128]]){
-  const bytes=Buffer.from(actual.padEnd(size,' '));
-  writeFileSync(pin,bytes);
-  const valid=reported===size&&size<=128;
-  const result=run([],{...process.env,PIN_REPORTED_SIZE:String(reported)},['--require',hook]);
-  assert.deepEqual(report(result,valid?0:1),{...control,node:valid?control.node:{ok:false,actual,reason:'pin-invalid'}},`${reported}/${size}`);
-  assert.match(result.stderr,new RegExp('pin bytes read: '+Math.min(size,129)+'\\b'));
-  assert.deepEqual(readFileSync(pin),bytes);
-  writeFileSync(pin,actual);
-  assert.deepEqual(report(run(),0),control);
+  // Malformed UTF-8 must not mask a stale size or byte-budget refusal.
+  for(const malformed of [false,true]){
+   const bytes=Buffer.from(actual.padEnd(size,' '));
+   if(malformed)bytes[bytes.length-1]=0xff;
+   writeFileSync(pin,bytes);
+   const valid=reported===size&&size<=128&&!malformed;
+   const reason=malformed&&reported===size&&size<=128?'pin-unreadable':'pin-invalid';
+   const result=run([],{...process.env,PIN_REPORTED_SIZE:String(reported)},['--require',hook]);
+   assert.deepEqual(report(result,valid?0:1),{...control,node:valid?control.node:{ok:false,actual,reason}},`${reported}/${size}/${malformed}`);
+   assert.match(result.stderr,new RegExp('pin bytes read: '+Math.min(size,129)+'\\b'));
+   assert.deepEqual(readFileSync(pin),bytes);
+   writeFileSync(pin,actual);
+   assert.deepEqual(report(run(),0),control);
+  }
  }
 });
 
