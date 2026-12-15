@@ -1376,6 +1376,11 @@ test('preflight decodes fragmented multibyte pin bytes only after complete read'
   [Buffer.concat([Buffer.alloc(129-valid.length,0x20),valid.subarray(0,-1)]),'pin-unreadable'],
   [Buffer.concat([Buffer.alloc(129-valid.length,0x20),valid]),'pin-invalid'],
   [Buffer.from(actual+'\0'),'pin-invalid'],
+  [Buffer.concat([Buffer.from(actual.slice(0,1)),Buffer.from([0x80]),Buffer.from(actual.slice(1))]),'pin-unreadable'],
+  [Buffer.concat([Buffer.from(actual.slice(0,1)),Buffer.from([0xc0,0xae]),Buffer.from(actual.slice(1))]),'pin-unreadable'],
+  [Buffer.from(actual.slice(0,1)+'\ufffd'+actual.slice(1)),'pin-invalid'],
+  [Buffer.from(actual.slice(0,1)+'\ufeff'+actual.slice(1)),'pin-invalid'],
+  [Buffer.from(actual+'\u200b'),'pin-invalid'],
  ];
  for(const [bytes,reason] of cases){
   writeFileSync(pin,bytes);writeFileSync(events,'');
