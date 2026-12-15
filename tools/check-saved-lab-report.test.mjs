@@ -1235,3 +1235,30 @@ test('CLI binds escaped root stages keys to canonical timing validation',t=>{
   }
  }
 });
+
+
+test('CLI prioritizes duplicate keys over header and timing errors regardless of root order',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-combined-lexical-priority-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const r=record();r.stages[0].durationMs=123456789;
+ const {stages,...header}=r;
+ const stagePart='"st\\u0061ges":'+JSON.stringify(stages).replace('"durationMs":123456789','"dur\\u0061tionMs":123456789');
+ const headerPart=JSON.stringify(header).slice(1,-1).replace('"exitCode":0','"exitC\\u006fde":0');
+ for(const parts of [[headerPart,stagePart],[stagePart,headerPart]]){
+  const valid='{'+parts.join(',')+',"diagnostics":{"durationMs":1e0,"exitCode":0e0}}';
+  const timing=valid.replace('"dur\\u0061tionMs":123456789','"dur\\u0061tionMs":1e0');
+  const headerFault=timing.replace('"exitC\\u006fde":0','"exitC\\u006fde":0e0');
+  const duplicate=headerFault.replace('"diagnostics":{','"diagnostics":{"exitCode":0,');
+  assert.notEqual(timing,valid);assert.notEqual(headerFault,timing);assert.notEqual(duplicate,headerFault);
+  for(const [source,diagnostic] of [[valid,null],[timing,'invalid stage timing literal'],[headerFault,'invalid report header literal'],[duplicate,'duplicate report key'],[valid,null]]){
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.status,diagnostic?1:0,result.stderr);
+   if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+   else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
