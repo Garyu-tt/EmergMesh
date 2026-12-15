@@ -872,3 +872,31 @@ test('Git preflight preserves symlink traversal in POSIX TMPDIR',{skip:process.p
   assert.equal(existsSync(join(root,'scratch')),false);
  }
 });
+
+test('Git preflight reports physical scratch resolution failures without launching Git',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-realpath-fault-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),file=join(root,'file'),missing=join(root,'missing'),dangling=join(root,'dangling'),cycle=join(root,'cycle');
+ mkdirSync(scratch);writeFileSync(file,'unchanged');symlinkSync(missing,dangling);symlinkSync(cycle,cycle);
+ const preload=join(root,'inject.cjs');
+ writeFileSync(preload,`const cp=require('node:child_process'),spawn=cp.spawnSync;
+ cp.spawnSync=function(command,...args){
+  if(command==='git')console.error('unexpected-git-launch');
+  return spawn.call(this,command,...args);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ for(const [temp,code] of [[missing,'ENOENT'],[join(file,'child'),'ENOTDIR'],[dangling,'ENOENT'],[cycle,'ELOOP']]){
+  const result=run([],{...env,TMPDIR:temp},['--require',preload]);
+  const checks=report(result,1);
+  assert.deepEqual(checks.git,{ok:false,reason:'sha256-probe-'+code});
+  for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+  assert.doesNotMatch(result.stderr,/unexpected-git-launch/);
+  assert.equal(readFileSync(file,'utf8'),'unchanged');
+  assert.equal(existsSync(missing),false);
+  assert.deepEqual(report(run([],env),0),control);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+});
