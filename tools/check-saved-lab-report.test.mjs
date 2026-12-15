@@ -773,3 +773,40 @@ test('CLI refuses metadata-only trusted pin change during read before evidence a
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
 });
+
+test('CLI completes short trusted pin reads but rejects premature EOF before evidence access',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-read-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'evidence-hook.cjs');
+ const canonical=pin.slice(1),source=JSON.stringify(record())+'\n';writeFileSync(file,source);writeFileSync(side,'0\r\n');
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),lstat=fs.lstatSync,open=fs.openSync;",
+  "const targets="+JSON.stringify([file,side])+";",
+  "for(const name of ['lstatSync','openSync']){const original=name==='lstatSync'?lstat:open;fs[name]=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return original(path,...args);};}",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ // The trusted pin uses the same stable reader, but must fail before either evidence path.
+ const prefix=canonical+'\n';
+ const pinHook=join(dir,'pin-read.cjs');
+ for(const mode of ['short','eof']){
+  writeFileSync(pinHook,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let fd=-1,calls=0;",
+   "fs.openSync=(path,...args)=>{const result=open(path,...args);if(path==="+JSON.stringify(pinFile)+")fd=result;return result;};",
+   "fs.closeSync=(handle)=>{if(handle===fd)fd=-1;return close(handle);};",
+   "fs.readSync=(handle,data,offset,length,position)=>{if(handle!==fd)return read(handle,data,offset,length,position);calls++;return "+(mode==='short'?"read(handle,data,offset,Math.min(length,1),position)":"offset?0:read(handle,data,offset,Math.min(length,"+Buffer.byteLength(prefix)+"),position)")+";};",
+   "require('node:module').syncBuiltinESMExports();process.on('exit',()=>{if(calls<2)process.exitCode=99;});",
+  ].join('\n'));
+  const bytes=mode==='short'?prefix:prefix+'INVALID';writeFileSync(pinFile,bytes);
+  const result=mode==='short'?invoke('--require',pinHook):invoke('--require',preload,'--require',pinHook);
+  assert.ifError(result.error);assert.equal(result.status,mode==='short'?0:1,result.stderr);
+  if(mode==='short')assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else {assert.equal(result.stdout,'');assert.match(result.stderr,/invalid trusted Node pin:.*incompletely read/);assert.doesNotMatch(result.stderr,/unexpected evidence access/);}
+  assert.equal(readFileSync(pinFile,'utf8'),bytes);
+  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+ writeFileSync(pinFile,prefix);const recovered=invoke();assert.ifError(recovered.error);assert.equal(recovered.status,0,recovered.stderr);
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+});
