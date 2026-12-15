@@ -1218,9 +1218,15 @@ test('preflight preserves independent dual-fault cleanup diagnostics in one run'
    if(pinText===undefined)assert.equal(existsSync(pin),false);
    else assert.equal(readFileSync(pin,'utf8'),pinText);
    assert.deepEqual(readdirSync(scratch),[]);
+   // Recover immediately after every combination, using the same preload with faults disabled.
+   writeFileSync(pin,actual);
+   const recovered=run([],{...env,CLEANUP_MASK:'0'},['--require',preload]);
+   assert.deepEqual(report(recovered,0),control,`recovery pin ${pinText}, mask ${mask}`);
+   for(const label of ['sqlite-cleaned','git-init-failed','git-cleaned','tar-launch-failed']){
+    assert.equal(recovered.stderr.split(/\r?\n/).filter(line=>line===label).length,0,`recovery: ${label}`);
+   }
+   assert.equal(readFileSync(pin,'utf8'),actual);
+   assert.deepEqual(readdirSync(scratch),[]);
   }
-  writeFileSync(pin,actual);
-  assert.deepEqual(report(run([],env),0),control);
-  assert.deepEqual(readdirSync(scratch),[]);
  }
 });
