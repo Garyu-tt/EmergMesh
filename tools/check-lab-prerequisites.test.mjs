@@ -816,3 +816,25 @@ test('isolated Git version failures stop before object commands and clean scratc
   assert.equal(existsSync(env.GIT_DIR),false);
  }
 });
+
+test('Git preflight preserves symlink traversal in POSIX TMPDIR',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-symlink-tmp-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const tools=join(root,'tools'),nested=join(root,'nested'),child=join(nested,'child'),scratch=join(nested,'scratch');
+ mkdirSync(tools);mkdirSync(nested);mkdirSync(child);mkdirSync(scratch);
+ symlinkSync(child,join(root,'link'));
+ const script=join(tools,'check-lab-prerequisites.mjs');
+ copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
+ writeFileSync(join(root,'.node-version'),process.versions.node);
+ let control;
+ // Do not use path.join for the absolute case: it would remove the traversal.
+ for(const temp of [scratch,'link/../scratch',root+'/link/../scratch',scratch]){
+  const result=spawnSync(process.execPath,[script],{cwd:root,env:{...process.env,TMPDIR:temp},encoding:'utf8',timeout:30_000,windowsHide:true});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  const checks=report(result,0);
+  assert.match(checks.git.version,/^git version /);
+  if(control)assert.deepEqual(checks,control);else control=checks;
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.equal(existsSync(join(root,'scratch')),false);
+ }
+});
