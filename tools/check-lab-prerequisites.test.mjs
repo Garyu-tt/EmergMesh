@@ -603,3 +603,35 @@ test('preflight keeps Git and SQLite ready when tar alone fails on Linux',{skip:
   assert.deepEqual(readdirSync(scratch),[]);
  }
 });
+
+test('preflight refuses Git readiness when probe cleanup reports failure on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-cleanup-error-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const preload=join(root,'cleanup.cjs'),marker=join(root,'removed');
+ writeFileSync(preload,`
+  const fs=require('node:fs'),path=require('node:path');
+  const remove=fs.rmSync;
+  fs.rmSync=function(p,...args){
+   const result=remove.call(this,p,...args);
+   if(typeof p==='string'&&path.dirname(p)===${JSON.stringify(scratch)}&&path.basename(p).startsWith('emergmesh-git-probe-')){
+    fs.writeFileSync(${JSON.stringify(marker)},'removed');
+    throw Object.assign(new Error('injected cleanup failure'),{code:'EIO'});
+   }
+   return result;
+  };
+  require('node:module').syncBuiltinESMExports();
+ `);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const control=report(run([],env),0);
+ assert.equal(control.git.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ const checks=report(run([],env,['--require',preload]),1);
+ assert.deepEqual(checks.git,{...control.git,ok:false,reason:'sha256-probe-EIO'});
+ assert.equal(existsSync(marker),true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],control[key]);
+ assert.deepEqual(report(run([],env),0),control);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
