@@ -527,18 +527,16 @@ test('literal resolver calls retain lexical and canonical dependency policy',t=>
  f.source('core/helper.mjs');f.source('sim/model.mjs');
  f.source('package.json',JSON.stringify({imports:{'#bad':'./sim/model.mjs','#safe':'./core/helper.mjs'}}));
  const tick=String.fromCharCode(96);
- for(const [prefix,quote] of [['require.resolve',"'"],['require["resolve"]','"'],['require?.resolve?.',tick],["import.meta['resolve']","'"],['import.meta?.resolve?.','"'],['import.meta.resolve',tick]]){
-  for(const [spec,blocked] of [['../sim/model.mjs',true],['./helper.mjs',false]]){
-   f.source('core/store.mjs',prefix+'(/*gap*/('+quote+spec+quote+'));');
-   const result=f.run();
-   if(blocked)rejected(result,/Forbidden production dependencies/);
-   else assert.equal(result.status,0,result.stderr);
+ for(const prefix of ['require.resolve','require["resolve"]','require?.resolve?.',"import.meta['resolve']",'import.meta?.resolve?.','import.meta.resolve']){
+  for(const quote of ["'",'"',tick]){
+   const specs=[['../sim/model.mjs',true],['./helper.mjs',false]];
+   if(prefix.startsWith('require'))specs.push(['#bad',true],['#safe',false]);
+   for(const [spec,blocked] of specs){
+    f.source('core/store.mjs',prefix+'(/*gap*/('+quote+spec+quote+'));');
+    const result=f.run();
+    if(blocked)rejected(result,/Forbidden production dependencies/);
+    else assert.equal(result.status,0,result.stderr);
+   }
   }
- }
- for(const [spec,blocked] of [['#bad',true],['#safe',false]]){
-  f.source('core/store.mjs',"require.resolve('"+spec+"');");
-  const result=f.run();
-  if(blocked)rejected(result,/Forbidden production dependencies/);
-  else assert.equal(result.status,0,result.stderr);
  }
 });
