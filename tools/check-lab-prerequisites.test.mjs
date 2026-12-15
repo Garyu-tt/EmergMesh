@@ -1349,3 +1349,35 @@ test('preflight rejects a read error after a valid version prefix', {skip:proces
   assert.deepEqual(report(run(),0),control);
  }
 });
+
+test('preflight decodes fragmented multibyte pin bytes only after complete read',{skip:process.platform!=='linux'},t=>{
+ let pin,hook,events;
+ const actual=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','bytewise-pin.cjs');events=join(path,'..','events');
+  writeFileSync(pin,actual);
+  writeFileSync(hook,`
+   const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');
+   const pin=${JSON.stringify(pin)},events=${JSON.stringify(events)};
+   const {openSync,readSync,closeSync,fstatSync}=fs;
+   let fd,offset=0;
+   const note=s=>fs.appendFileSync(events,s+'\\n');
+   fs.openSync=function(p,...a){const n=openSync.call(this,p,...a);if(p instanceof URL&&fileURLToPath(p)===pin){fd=n;note('open');}return n;};
+   fs.readSync=function(n,buffer,start,length,position){if(n!==fd)return readSync.call(this,n,buffer,start,length,position);assert.equal(start,offset);assert.equal(position,null);const count=readSync.call(this,n,buffer,start,Math.min(1,length),position);offset+=count;note('read:'+count);return count;};
+   fs.closeSync=function(n,...a){const result=closeSync.call(this,n,...a);if(n===fd){assert.throws(()=>fstatSync(n),{code:'EBADF'});note('closed');fd=undefined;}return result;};
+   require('node:module').syncBuiltinESMExports();
+  `);
+ });
+ const control=report(run(),0);
+ const valid=Buffer.from('\u00a0'+actual+'\u3000');
+ const cases=[[valid,null],[valid.subarray(0,-1),'pin-unreadable'],[Buffer.from(actual+'\u00e9'),'pin-invalid']];
+ for(const [bytes,reason] of cases){
+  writeFileSync(pin,bytes);writeFileSync(events,'');
+  assert.deepEqual(report(run([],process.env,['--require',hook]),reason?1:0),{
+   ...control,node:reason?{ok:false,actual,reason}:control.node,
+  });
+  assert.equal(readFileSync(events,'utf8'),'open\n'+'read:1\n'.repeat(bytes.length)+'read:0\nclosed\n');
+  assert.deepEqual(readFileSync(pin),bytes);
+  writeFileSync(pin,actual);assert.deepEqual(report(run(),0),control);
+ }
+});
