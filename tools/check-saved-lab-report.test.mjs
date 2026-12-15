@@ -866,3 +866,30 @@ test('CLI preserves trusted pin read and cleanup failures before evidence access
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+test('CLI binds saved report to the isolated trusted pin rather than the running Node version',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-pin-binding-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const tools=join(dir,'tools');mkdirSync(tools);
+ const isolated=join(tools,'check-saved-lab-report.mjs');writeFileSync(isolated,readFileSync(cli));
+ const pinFile=join(dir,'.node-version'),file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ const versions=['v0.0.0','v1.2.3','v123.456.789'];
+ writeFileSync(side,'0\r\n');
+ for(const expected of versions){
+  const trusted=expected.slice(1)+'\n';writeFileSync(pinFile,trusted);
+  for(const actual of versions){
+   const source=JSON.stringify({...record(),node:actual})+'\n';writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[isolated,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.signal,null);
+   if(expected===actual){
+    assert.equal(result.status,0,result.stderr);assert.equal(result.stderr,'');
+    assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:expected,passedStages:7,processExitVerified:true});
+   }else{
+    assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+    assert.equal(result.stderr.replace(/\r\n/g,'\n'),'Saved lab report not accepted: report Node version does not match the trusted pin\n');
+   }
+   assert.equal(readFileSync(pinFile,'utf8'),trusted);
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+  }
+ }
+});
