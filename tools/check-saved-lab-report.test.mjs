@@ -1290,3 +1290,27 @@ test('CLI distinguishes sibling diagnostic scopes from direct stage timing',t=>{
   }
  }
 });
+
+
+test('CLI compares decoded Unicode key identity without normalization',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-unicode-key-identity-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const prefix=JSON.stringify(record()).slice(0,-1)+',"unicodeDiagnostic":';
+ for(const [first,second,distinct] of [['😀','\\ud83d\\ude00','\\ud83d\\ude01'],['é','\\u00e9','e\\u0301'],['a','\\u0061','A']]){
+  const a='"'+first+'":1',b='"'+second+'":2',c='"'+distinct+'":2';
+  const healthy=prefix+'{'+a+','+c+',"other":{'+b+'}}}';
+  const duplicate=prefix+'{'+a+','+b+'}}';
+  const both=duplicate.replace('"schemaVersion":1','"schemaVersion":1e0');
+  assert.notEqual(both,duplicate);
+  for(const [source,diagnostic] of [[healthy,null],[duplicate,'duplicate report key'],[both,'duplicate report key'],[healthy,null]]){
+   writeFileSync(file,source);
+   const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+   assert.ifError(result.error);assert.equal(result.status,diagnostic?1:0,result.stderr);
+   if(diagnostic){assert.equal(result.stdout,'');assert.ok(result.stderr.includes(diagnostic),result.stderr);}
+   else assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+   assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+});
