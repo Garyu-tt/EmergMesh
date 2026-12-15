@@ -1103,3 +1103,24 @@ test('CLI completes report validation before touching the process exit sidecar',
  assert.deepEqual(JSON.parse(recovery.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
 });
+
+test('direct validation preserves stage diagnostic precedence without invoking hidden getters',()=>{
+ let calls=0;
+ const trap=()=>{calls++;throw Error('unexpected diagnostic getter')};
+ for(let i=0;i<7;i++){
+  const r=record(),entry=r.stages[i],name=entry.name;
+  for(const key of ['failureKind','durationMs','timeoutMs'])
+   Object.defineProperty(entry,key,{get:trap,configurable:true,enumerable:false});
+  entry.status='fail';
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='expected passed stage: '+name);
+  entry.status='pass';
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='passed stage contains failureKind: '+name);
+  delete entry.failureKind;
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='invalid stage duration: '+name);
+  Object.defineProperty(entry,'durationMs',{value:0});
+  assert.throws(()=>checkReport(r,pin),e=>e.message==='invalid stage timeout: '+name);
+  Object.defineProperty(entry,'timeoutMs',{value:1});
+  assert.deepEqual(checkReport(r,pin),{ok:true,node:pin,passedStages:7});
+  assert.equal(calls,0);
+ }
+});
