@@ -714,3 +714,32 @@ process.on('exit',()=>{assert.equal(attempts,1);console.error('single source ope
   assert.match(retry.stdout,/1 production source files checked/);
  }
 });
+
+test('late production tree metadata and enumeration failures fail closed',t=>{
+ const f=fixture(t);f.dir('core');f.source('core/store.mjs');f.dir('api/nested');f.source('api/nested/service.mjs');
+ f.source('walk-hook.mjs',`import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {syncBuiltinESMExports} from 'node:module';
+import {resolve} from 'node:path';
+const target=resolve(process.env.TARGET),method=process.env.METHOD,original=fs[method];
+let attempts=0;
+fs[method]=function(path,...args){
+ if(typeof path==='string'&&resolve(path)===target){
+  attempts++;
+  throw Object.assign(Error('injected tree '+method+' '+process.env.FAILURE),{code:process.env.FAILURE});
+ }
+ return original.call(this,path,...args);
+};
+syncBuiltinESMExports();
+process.on('exit',()=>{assert.equal(attempts,1);console.error('single tree operation');});`);
+ for(const method of ['lstatSync','readdirSync'])for(const code of ['EACCES','EIO','ENOENT']){
+  const result=spawnSync(process.execPath,['--import',pathToFileURL(join(f.root,'walk-hook.mjs')).href,join(f.root,'tools','check-architecture.mjs')],{
+   env:{...process.env,TARGET:join(f.root,'api','nested'),METHOD:method,FAILURE:code},encoding:'utf8',timeout:10000
+  });
+  assert.ifError(result.error);rejected(result,new RegExp('injected tree '+method+' '+code));
+  assert.match(result.stderr,/single tree operation/);
+  assert.doesNotMatch(result.stdout,/Architecture tripwire:/);
+  const retry=f.run();assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stdout,/2 production source files checked/);
+ }
+});
