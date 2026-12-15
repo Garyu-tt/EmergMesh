@@ -32,8 +32,15 @@ function readSource(path){
  }
  const fd=openSync(path,flags);
  try{
-  if(!fstatSync(fd).isFile())throw Error('nonregular production source: '+path);
-  return readFileSync(fd);
+  const before=fstatSync(fd,{bigint:true});
+  if(!before.isFile())throw Error('nonregular production source: '+path);
+  const bytes=readFileSync(fd);
+  const after=fstatSync(fd,{bigint:true});
+  if(!after.isFile()||before.size!==BigInt(bytes.length)||
+     ['dev','ino','size','mtimeNs','ctimeNs'].some(key=>before[key]!==after[key])){
+   throw Error('production source changed while reading: '+path);
+  }
+  return bytes;
  }finally{closeSync(fd)}
 }
 // JavaScript permits comments between import/require tokens. Keep the tripwire
