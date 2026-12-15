@@ -1332,17 +1332,19 @@ test('preflight rejects a read error after a valid version prefix', {skip:proces
    fs.statSync=function(p,...a){if(target(p))note('stat');return statSync.call(this,p,...a);};
    fs.openSync=function(p,...a){const n=openSync.call(this,p,...a);if(target(p)){fd=n;note('open');}return n;};
    fs.fstatSync=function(n,...a){if(n===fd)note('fstat');return fstatSync.call(this,n,...a);};
-   fs.readSync=function(n,buffer,offset,length,position){if(n!==fd)return readSync.call(this,n,buffer,offset,length,position);if(++reads===1){const count=readSync.call(this,n,buffer,offset,Math.min(limit,length),position);note('read:'+count);return count;}note('error');throw Object.assign(Error('injected late read'),{code:'EIO'});};
-   fs.closeSync=function(n,...a){const result=closeSync.call(this,n,...a);if(n===fd){assert.throws(()=>fstatSync(n),{code:'EBADF'});note('closed');fd=undefined;}return result;};
+   fs.readSync=function(n,buffer,offset,length,position){if(n!==fd)return readSync.call(this,n,buffer,offset,length,position);if(++reads===1){const count=readSync.call(this,n,buffer,offset,Math.min(limit,length),position);note('read:'+count);return count;}if(process.env.PIN_READ_ERROR==='1'){note('error');throw Object.assign(Error('injected late read'),{code:'EIO'});}const count=readSync.call(this,n,buffer,offset,length,position);note('read:'+count);return count;};
+   fs.closeSync=function(n,...a){const result=closeSync.call(this,n,...a);if(n===fd){assert.throws(()=>fstatSync(n),{code:'EBADF'});note('closed');fd=undefined;if(process.env.PIN_CLOSE_ERROR==='1'){note('close-error');throw Object.assign(Error('injected close'),{code:'EIO'});}}return result;};
    require('node:module').syncBuiltinESMExports();
   `);
  });
  const control=report(run(),0);
- for(const limit of [1,Buffer.byteLength(actual),bytes.length]){
+ for(const readError of ['0','1'])for(const closeError of ['0','1'])for(const limit of [1,Buffer.byteLength(actual),bytes.length]){
   writeFileSync(events,'');
-  assert.deepEqual(report(run([],{...process.env,PIN_PREFIX_LIMIT:String(limit)},['--require',hook]),1),
-   {...control,node:{ok:false,actual,reason:'pin-unreadable'}});
-  assert.equal(readFileSync(events,'utf8'),`stat\nopen\nfstat\nread:${limit}\nerror\nclosed\n`);
+  const valid=readError==='0'&&closeError==='0';
+  assert.deepEqual(report(run([],{...process.env,PIN_PREFIX_LIMIT:String(limit),PIN_READ_ERROR:readError,PIN_CLOSE_ERROR:closeError},['--require',hook]),valid?0:1),
+   {...control,node:valid?control.node:{ok:false,actual,reason:'pin-unreadable'}});
+  const readTrace=readError==='1'?'error\n':(limit<bytes.length?`read:${bytes.length-limit}\n`:'')+'read:0\nfstat\nstat\n';
+  assert.equal(readFileSync(events,'utf8'),`stat\nopen\nfstat\nread:${limit}\n`+readTrace+'closed\n'+(closeError==='1'?'close-error\n':''));
   assert.deepEqual(readFileSync(pin),bytes);
   assert.deepEqual(report(run(),0),control);
  }
