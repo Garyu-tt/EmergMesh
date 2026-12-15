@@ -1586,3 +1586,26 @@ test('tar preflight enforces the combined output byte budget',{skip:process.plat
  assert.deepEqual(report(run([],env),0),control);
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('Git object probes enforce combined stdout and stderr byte budget',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-combined-budget-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),log=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const run=fixture(t,process.versions.node),env={...process.env,PATH:bin+':'+process.env.PATH,TMPDIR:scratch};
+ const baseline=report(run([],env),0),git=join(bin,'git');
+ for(const phase of ['init','rev-parse'])for(const size of [65535,65536,65537])for(const first of ['stdout','stderr']){
+  const writes=first==='stdout'?'process.stdout.write(v);process.stderr.write(e);':'process.stderr.write(e);process.stdout.write(v);';
+  writeFileSync(log,'');
+  writeFileSync(git,'#!'+process.execPath+'\nconst fs=require("node:fs");const p=process.argv[2];fs.appendFileSync('+JSON.stringify(log)+',p+"\\n");\nif(p==="--version")console.log("synthetic git version");else if(p==='+JSON.stringify(phase)+'){const v=p==="rev-parse"?"sha256\\n":"init\\n",e="x".repeat('+size+'-v.length);'+writes+'}else if(p==="rev-parse")console.log("sha256");\n',{mode:0o700});
+  const overflow=size>65536;
+  const checks=report(run([],env),overflow?1:0);
+  assert.deepEqual(checks.git,overflow?{ok:false,version:'synthetic git version',reason:'sha256-'+(phase==='init'?'init':'format')+'-ENOBUFS'}:{ok:true,version:'synthetic git version'});
+  for(const key of ['node','sqlite','tar'])assert.deepEqual(checks[key],baseline[key]);
+  assert.equal(readFileSync(log,'utf8'),overflow&&phase==='init'?'--version\ninit\n':'--version\ninit\nrev-parse\n');
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
+ rmSync(git);
+ assert.deepEqual(report(run([],env),0),baseline);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
