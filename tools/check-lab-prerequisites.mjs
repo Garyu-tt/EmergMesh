@@ -58,7 +58,8 @@ async function checkSQLite(){
   const db=new DatabaseSync(':memory:');
   try{
    const row=db.prepare('SELECT sqlite_version() AS version').get();
-   return row?.version?{ok:true,version:row.version}:{ok:false,reason:'missing-version-output'};
+   const version=row?.version;
+   return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
   }finally{db.close()}
  }catch(error){
   return {ok:false,reason:error?.code??'sqlite-unavailable'};
