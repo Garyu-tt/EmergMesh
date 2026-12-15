@@ -1552,12 +1552,15 @@ test('Git preflight preserves physical symlink traversal in PATH entries',{skip:
   writeFileSync(join(root,'bin',name),'#!/bin/sh\nexit 23\n',{mode:0o700});
  }
  symlinkSync(join(physical,'child'),join(root,'hop'));
+ symlinkSync(join(root,'missing-target'),join(root,'dangling'));
  const run=fixture(t,pin=>{
   writeFileSync(pin,process.versions.node);
   symlinkSync(root,join(pin,'..','other cwd','via'));
  });
  const baseline=report(run([],{...process.env,TMPDIR:scratch}),0);
- for(const path of ['via/hop/../bin',root+'/hop/../bin','missing:via/hop/../bin']){
+ for(const path of ['via/hop/../bin',root+'/hop/../bin','missing:via/hop/../bin',
+  'via/missing/../bin:via/hop/../bin','via/dangling/../bin:via/hop/../bin',
+  root+'/missing/../bin:'+root+'/hop/../bin',root+'/dangling/../bin:'+root+'/hop/../bin']){
   assert.deepEqual(report(run([],{...process.env,PATH:path,TMPDIR:scratch}),0),baseline);
   assert.deepEqual(readdirSync(scratch),[]);
  }
