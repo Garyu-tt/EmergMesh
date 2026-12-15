@@ -36,11 +36,11 @@ function readSource(path){
  }
  const fd=openSync(path,flags);
  try{
-  const before=fstatSync(fd);
+  const before=fstatSync(fd,{bigint:true});
   if(!before.isFile())throw Error('nonregular production source: '+path);
-  const bytes=readFileSync(fd),after=fstatSync(fd);
-  if(!after.isFile()||bytes.length!==before.size||after.size!==before.size||
-     after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs)
+  const bytes=readFileSync(fd),after=fstatSync(fd,{bigint:true});
+  if(!after.isFile()||BigInt(bytes.length)!==before.size||after.size!==before.size||
+     after.mtimeNs!==before.mtimeNs||after.ctimeNs!==before.ctimeNs)
    throw Error('changed production source during read: '+path);
   return bytes;
  }finally{closeSync(fd)}
