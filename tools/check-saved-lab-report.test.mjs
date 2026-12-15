@@ -699,6 +699,15 @@ test('CLI bounds the trusted pin and refuses nonregular pin files before reading
   assert.equal(readFileSync(target,'utf8'),canonical+'\n');rmSync(pinFile);
  }
  writeFileSync(pinFile,canonical+'\n');
+ // Positive controls: both evidence paths must really be trapped when the pin is valid.
+ const sidePreload=join(dir,'side-hook.cjs');
+ const hookSource=readFileSync(preload,'utf8');
+ const sideHook=hookSource.replace(JSON.stringify([file,side]),JSON.stringify([side]));
+ assert.notEqual(sideHook,hookSource);writeFileSync(sidePreload,sideHook);
+ for(const hook of [preload,sidePreload]){
+  const control=invoke('--require',hook);assert.ifError(control.error);assert.equal(control.status,1,control.stderr);
+  assert.equal(control.stdout,'');assert.match(control.stderr,/unexpected evidence access/);
+ }
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
