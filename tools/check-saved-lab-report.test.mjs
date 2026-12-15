@@ -727,6 +727,25 @@ test('CLI bounds the trusted pin and refuses nonregular pin files before reading
  assert.equal(readFileSync(pinFile,'utf8'),changedPin);
  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
  writeFileSync(pinFile,canonical+'\n');
+ // Mutate the same open pin after its first read, not merely before opening.
+ const readChangeHook=join(dir,'change-during-read.cjs');
+ writeFileSync(readChangeHook,[
+  "const fs=require('node:fs'),open=fs.openSync,lstat=fs.lstatSync,read=fs.readSync,append=fs.appendFileSync;",
+  "const pin="+JSON.stringify(pinFile)+",targets="+JSON.stringify([file,side])+";",
+  "let pinFd,changed=false;",
+  "fs.lstatSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');return lstat(path,...args);};",
+  "fs.openSync=(path,...args)=>{if(targets.includes(path))throw Error('unexpected evidence access');const fd=open(path,...args);if(path===pin)pinFd=fd;return fd;};",
+  "fs.readSync=(fd,...args)=>{const n=read(fd,...args);if(fd===pinFd&&n>0&&!changed){changed=true;append(pin,' ');}return n;};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const duringRead=invoke('--require',readChangeHook);
+ assert.ifError(duringRead.error);assert.equal(duringRead.status,1,duringRead.stderr);
+ assert.equal(duringRead.stdout,'');
+ assert.match(duringRead.stderr,/invalid trusted Node pin: evidence file changed or was incompletely read/);
+ assert.doesNotMatch(duringRead.stderr,/unexpected evidence access/);
+ assert.equal(readFileSync(pinFile,'utf8'),changedPin);
+ assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ writeFileSync(pinFile,canonical+'\n');
  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  assert.equal(readFileSync(file,'utf8'),source);assert.equal(readFileSync(side,'utf8'),'0\r\n');
