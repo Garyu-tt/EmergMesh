@@ -338,3 +338,38 @@ test('CLI scopes escaped canonical header literals and preserves duplicate prece
   }
  }
 });
+
+
+test('CLI compares decoded JSON keys exactly without Unicode normalization',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-unicode-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const base=JSON.stringify(record());
+ const cases=[
+  ['{"é":1,"e\\u0301":2}',true],
+  ['{"😀":1,"\\ud83d\\ude00":2}',false],
+  ['{"é":1,"\\u00e9":2}',false],
+  ['{"\\ud800":1,"\\uD800":2}',false],
+  ['{"\\ud800":1,"\\ud801":2}',true],
+  ['{"\\u0000":1,"\\u0000":2}',false],
+  ['{"\\u0000":1,"":2}',true],
+  ['{"/":1,"\\/":2}',false],
+  ['{"__proto__":1,"constructor":2,"toString":3}',true],
+  ['{"__proto__":1,"\\u005f_proto__":2}',false],
+  ['{"😀":1,"child":{"\\ud83d\\ude00":2}}',true],
+  ['{"key" \t\r\n :1,"k\\u0065y":2}',false],
+ ];
+ for(const [diagnostics,pass] of cases){
+  const source=base.slice(0,-1)+',"diagnostics":'+diagnostics+'}\n';
+  assert.ok(Buffer.byteLength(source)<=16_384);
+  assert.doesNotThrow(()=>JSON.parse(source));
+  writeFileSync(file,source);
+  const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(result.status,pass?0:1,result.stderr);
+  if(pass)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  else{assert.equal(result.stdout,'');assert.match(result.stderr,/duplicate report key/);}
+  assert.equal(readFileSync(file,'utf8'),source);
+  assert.equal(readFileSync(side,'utf8'),'0\n');
+ }
+});
