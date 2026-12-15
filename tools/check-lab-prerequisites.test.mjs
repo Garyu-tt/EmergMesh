@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,readFileSync,statSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -15,8 +15,8 @@ function fixture(t,pin){
  copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
  if(typeof pin==='function')pin(join(root,'.node-version'));
  else if(pin!==undefined)writeFileSync(join(root,'.node-version'),pin);
- return (args=[],env=process.env)=>{
-  const result=spawnSync(process.execPath,[script,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
+ return (args=[],env=process.env,nodeArgs=[])=>{
+  const result=spawnSync(process.execPath,[...nodeArgs,script,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
   assert.ifError(result.error);
   assert.equal(result.signal,null);
   return result;
@@ -161,4 +161,39 @@ test('preflight bounds pin bytes and rejects malformed UTF-8 and nonregular file
   });
   assert.equal(report(run(),1).node.reason,'pin-unreadable');
  }
+});
+
+test('preflight rejects pin metadata changes during a same-length read',t=>{
+ let pin,hook;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','touch-pin.cjs');
+  writeFileSync(pin,process.versions.node);
+  writeFileSync(hook,`
+   const fs=require('node:fs');
+   const {fileURLToPath}=require('node:url');
+   const {syncBuiltinESMExports}=require('node:module');
+   const pin=${JSON.stringify(pin)};
+   const open=fs.openSync,read=fs.readSync;
+   let target,touched=false;
+   fs.openSync=function(path,...args){
+    const fd=open.call(this,path,...args);
+    if(path instanceof URL&&fileURLToPath(path)===pin)target=fd;
+    return fd;
+   };
+   fs.readSync=function(fd,...args){
+    const n=read.call(this,fd,...args);
+    if(fd===target&&n>0&&!touched){
+     touched=true;fs.utimesSync(pin,1,1);
+    }
+    return n;
+   };
+   syncBuiltinESMExports();
+  `);
+ });
+ const before=statSync(pin,{bigint:true});
+ const checks=report(run([],process.env,['--require',hook]),1);
+ assert.deepEqual(checks.node,{ok:false,actual:process.versions.node,reason:'pin-invalid'});
+ assert.notEqual(statSync(pin,{bigint:true}).mtimeNs,before.mtimeNs);
+ assert.equal(readFileSync(pin,'utf8'),process.versions.node);
+ assert.equal(report(run(),0).node.ok,true);
 });

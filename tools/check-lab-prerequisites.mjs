@@ -62,9 +62,9 @@ function checkNodeVersion(){
   if(!statSync(path).isFile())return {ok:false,actual,reason:'pin-unreadable'};
   const fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0));
   try{
-   const opened=fstatSync(fd);
+   const opened=fstatSync(fd,{bigint:true});
    if(!opened.isFile())return {ok:false,actual,reason:'pin-unreadable'};
-   if(opened.size>128)return {ok:false,actual,reason:'pin-invalid'};
+   if(opened.size>128n)return {ok:false,actual,reason:'pin-invalid'};
    const bytes=Buffer.alloc(129);
    let count=0;
    while(count<bytes.length){
@@ -72,7 +72,9 @@ function checkNodeVersion(){
     if(n===0)break;
     count+=n;
    }
-   if(count>128||count!==opened.size)return {ok:false,actual,reason:'pin-invalid'};
+   if(count>128||BigInt(count)!==opened.size)return {ok:false,actual,reason:'pin-invalid'};
+   const after=fstatSync(fd,{bigint:true});
+   if(after.size!==opened.size||after.mtimeNs!==opened.mtimeNs||after.ctimeNs!==opened.ctimeNs)return {ok:false,actual,reason:'pin-invalid'};
    required=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,count)).trim();
   }finally{closeSync(fd)}
  }catch{
