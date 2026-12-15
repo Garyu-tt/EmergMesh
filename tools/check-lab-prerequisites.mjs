@@ -59,7 +59,7 @@ async function checkSQLite(){
   try{
    const row=db.prepare('SELECT sqlite_version() AS version').get();
    const version=row?.version;
-   return version?{ok:true,version}:{ok:false,reason:'missing-version-output'};
+   return typeof version==='string'&&version.trim()?{ok:true,version}:{ok:false,reason:'missing-version-output'};
   }finally{db.close()}
  }catch(error){
   return {ok:false,reason:error?.code??'sqlite-unavailable'};
