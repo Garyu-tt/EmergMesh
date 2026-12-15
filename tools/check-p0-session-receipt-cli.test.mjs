@@ -358,3 +358,34 @@ test('rebind every evidence item even within one gate',()=>{
   }
  }
 });
+
+test('stdin accepts read-only file descriptors and refuses a real directory read error', {skip:process.platform!=='linux'}, async t=>{
+ const {mkdtempSync,rmSync,writeFileSync,readFileSync,openSync,closeSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-fd-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const invoke=(path,args=[])=>{
+  const fd=openSync(path,'r');
+  try{return spawnSync(process.execPath,[cli,...args],{stdio:[fd,'pipe','pipe'],encoding:'utf8',timeout:5000});}
+  finally{closeSync(fd);}
+ };
+ const file=join(dir,'receipt.json'),receipt=make();
+ for(const [status,expected] of [['PASS',0],['FAIL',2],['NOT RUN',2]]){
+  if(status!=='PASS')receipt.rows.G={status,evidence:[]};
+  const json=JSON.stringify(receipt);writeFileSync(file,json);
+  const p=invoke(file);
+  assert.ifError(p.error);assert.equal(p.signal,null);assert.equal(p.status,expected);assert.equal(p.stderr,'');
+  assert.equal(p.stdout,JSON.stringify({consistent:true,allRowsReportedPass:expected===0,errors:[]})+'\n');
+  assert.equal(readFileSync(file,'utf8'),json);
+ }
+ const bad=invoke(dir);
+ assert.ifError(bad.error);assert.equal(bad.signal,null);assert.equal(bad.status,1);assert.equal(bad.stderr,'');
+ assert.equal(bad.stdout,JSON.stringify({consistent:false,allRowsReportedPass:false,errors:['unreadable, invalid UTF-8 or oversized receipt']})+'\n');
+ const usage=invoke(dir,['unexpected']);
+ assert.ifError(usage.error);assert.equal(usage.signal,null);assert.equal(usage.status,64);assert.equal(usage.stdout,'');assert.match(usage.stderr,/^Usage:/);
+ const json=JSON.stringify(make());writeFileSync(file,json);
+ const recovered=invoke(file);assert.ifError(recovered.error);assert.equal(recovered.signal,null);assert.equal(recovered.status,0);assert.equal(recovered.stderr,'');
+ assert.equal(recovered.stdout,JSON.stringify({consistent:true,allRowsReportedPass:true,errors:[]})+'\n');
+ assert.equal(readFileSync(file,'utf8'),json);
+});
