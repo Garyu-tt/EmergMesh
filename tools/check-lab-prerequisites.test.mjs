@@ -454,7 +454,10 @@ test('preflight confirms a missing Windows pathname volume serial using two hand
  for(const mode of ['clean','dev','ino','size','mtimeNs','ctimeNs','type','reopen-error','stat-error','late-dev','late-ino','late-size','late-mtimeNs','late-ctimeNs','late-type','late-error','path-dev']){
   const result=run([],{...process.env,PIN_VOLUME_TEST:mode},['--require',hook]);
   const checks=report(result,mode==='clean'?0:1);
-  assert.equal(checks.node.ok,mode==='clean',mode);
+  const actual=process.versions.node;
+  const reason=['reopen-error','stat-error','late-error'].includes(mode)?'pin-unreadable':'pin-invalid';
+  assert.deepEqual(checks.node,mode==='clean'?{ok:true,required:actual,actual}:{ok:false,actual,reason},mode);
+  for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,`${mode}: ${key}`);
   assert.match(result.stderr,/pin handles closed/);
   assert.equal(readFileSync(pin,'utf8'),process.versions.node);
  }
