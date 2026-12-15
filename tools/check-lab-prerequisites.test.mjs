@@ -490,3 +490,29 @@ test('preflight pin I/O failures respect descriptor ownership',t=>{
   assert.equal(report(run(),0).node.ok,true);
  }
 });
+
+for(const field of ['type','dev','ino'])test(`preflight refuses post-read pin descriptor ${field} drift`,t=>{
+ let pin,hook;
+ const version=process.versions.node;
+ const run=fixture(t,path=>{
+  pin=path;hook=join(path,'..','post-read-identity.cjs');
+  writeFileSync(pin,version);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),assert=require('node:assert/strict'),{fileURLToPath}=require('node:url');",
+   "const pin="+JSON.stringify(pin)+",field="+JSON.stringify(field)+";",
+   "const {openSync,fstatSync,closeSync}=fs;const fds=[];let snapshots=0,closed=0;",
+   "fs.openSync=function(p,...args){const fd=openSync.call(this,p,...args);if(p instanceof URL&&fileURLToPath(p)===pin)fds.push(fd);return fd;};",
+   "fs.fstatSync=function(fd,...args){const v=fstatSync.call(this,fd,...args);if(fd===fds[0]&&++snapshots===2){if(field==='type')v.isFile=()=>false;else v[field]+=1n;}return v;};",
+   "fs.closeSync=function(fd,...args){if(fd===fds[0])closed++;return closeSync.call(this,fd,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+   "process.on('exit',()=>{assert.equal(fds.length,1);assert.equal(snapshots,2);assert.equal(closed,1);assert.throws(()=>fstatSync(fds[0]),{code:'EBADF'});process.stderr.write('pin descriptor closed\\n');});"
+  ].join('\n'));
+ });
+ const result=run([],process.env,['--require',hook]);
+ const checks=report(result,1);
+ assert.deepEqual(checks.node,{ok:false,actual:version,reason:'pin-invalid'});
+ for(const key of ['sqlite','git','tar'])assert.equal(checks[key].ok,true,key);
+ assert.match(result.stderr,/pin descriptor closed/);
+ assert.equal(readFileSync(pin,'utf8'),version);
+ assert.equal(report(run(),0).node.ok,true);
+});
