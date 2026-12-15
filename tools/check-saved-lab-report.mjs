@@ -70,7 +70,8 @@ function readText(path,limit,ignoreBOM=false) {
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
   const pathAfter=lstatSync(path,{bigint:true});
-  if(BigInt(size)!==opened.size||!same(opened,fstatSync(fd,{bigint:true}))||!pathAfter.isFile()||!same(stat,pathAfter))throw Error('evidence file changed or was incompletely read');
+  const finished=fstatSync(fd,{bigint:true});
+  if(BigInt(size)!==opened.size||!finished.isFile()||!same(opened,finished)||!pathAfter.isFile()||!same(stat,pathAfter))throw Error('evidence file changed or was incompletely read');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } catch(error) {
   primary=error;failed=true;
