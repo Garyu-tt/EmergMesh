@@ -26,8 +26,10 @@ function walk(path){
 // JavaScript permits comments between import/require tokens. Keep the tripwire
 // literal-only, but treat these comments as lexical whitespace.
 const gap=String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\r\n\u2028\u2029]*[\r\n\u2028\u2029])*`;
-const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|(?:import|require|require${gap}(?:(?:\.|\?\.)${gap}resolve|(?:\?\.${gap})?\[${gap}(?:\x27resolve\x27|\x22resolve\x22|\x60resolve\x60)${gap}\])|import${gap}\.${gap}meta${gap}(?:(?:\.|\?\.)${gap}resolve|(?:\?\.${gap})?\[${gap}(?:\x27resolve\x27|\x22resolve\x22|\x60resolve\x60)${gap}\]))${gap}(?:\?\.${gap})?(?:\(${gap})+)(['"])((?:\\(?:\r\n|[\s\S])|(?!\1)[^\\\r\n\u2028\u2029])*)\1`,'g');
-const templatePattern=new RegExp(String.raw`\b(?:import|require|require${gap}(?:(?:\.|\?\.)${gap}resolve|(?:\?\.${gap})?\[${gap}(?:\x27resolve\x27|\x22resolve\x22|\x60resolve\x60)${gap}\])|import${gap}\.${gap}meta${gap}(?:(?:\.|\?\.)${gap}resolve|(?:\?\.${gap})?\[${gap}(?:\x27resolve\x27|\x22resolve\x22|\x60resolve\x60)${gap}\]))${gap}(?:\?\.${gap})?(?:\(${gap})+\x60((?:\\(?:\r\n|[\s\S])|[^\\\x60$]|\$(?!\{))*)\x60`,'g');
+// Keep quoted and template call recognition identical; no extra capture groups.
+const literalCall=String.raw`(?:import|require|require${gap}(?:(?:\.|\?\.)${gap}resolve|(?:\?\.${gap})?\[${gap}(?:\x27resolve\x27|\x22resolve\x22|\x60resolve\x60)${gap}\])|import${gap}\.${gap}meta${gap}(?:(?:\.|\?\.)${gap}resolve|(?:\?\.${gap})?\[${gap}(?:\x27resolve\x27|\x22resolve\x22|\x60resolve\x60)${gap}\]))${gap}(?:\?\.${gap})?(?:\(${gap})+`;
+const dependencyPattern=new RegExp(String.raw`\b(?:(?:from|import)${gap}|${literalCall})(['"])((?:\\(?:\r\n|[\s\S])|(?!\1)[^\\\r\n\u2028\u2029])*)\1`,'g');
+const templatePattern=new RegExp(String.raw`\b${literalCall}\x60((?:\\(?:\r\n|[\s\S])|[^\\\x60$]|\$(?!\{))*)\x60`,'g');
 let count=0;const violations=[];
 for(const dir of production)for(const path of walk(resolve(root,dir))){
  count++;const bytes=readFileSync(path);
