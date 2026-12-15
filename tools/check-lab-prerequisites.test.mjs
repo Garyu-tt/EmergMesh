@@ -1096,3 +1096,44 @@ test('preflight preserves primary Git diagnostics when cleanup also fails',{skip
  assert.deepEqual(readdirSync(scratch),[]);
  assert.deepEqual(report(invoke('',false),0),control);
 });
+
+test('preflight refuses Git cleanup failure before removal and isolates later retries',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-retained-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');mkdirSync(scratch);
+ const preload=join(root,'inject.cjs');
+ writeFileSync(preload,`const cp=require('node:child_process'),fs=require('node:fs'),path=require('node:path');
+ const spawn=cp.spawnSync,remove=fs.rmSync;
+ cp.spawnSync=function(command,args,...rest){
+  if(command==='git'&&args[0]==='init'&&process.env.FAIL_INIT==='yes')return {status:7,stdout:'',signal:null};
+  return spawn.call(this,command,args,...rest);
+ };
+ fs.rmSync=function(p,...args){
+  if(typeof p==='string'&&path.dirname(p)===${JSON.stringify(scratch)}&&path.basename(p).startsWith('emergmesh-git-probe-')){
+   console.error('git-cleanup:'+path.basename(p));
+   if(process.env.FAIL_CLEANUP==='yes'){
+    fs.writeFileSync(path.join(p,'retained-marker'),'retain');
+    throw Object.assign(new Error('injected removal failure'),{code:'EACCES'});
+   }
+  }
+  return remove.call(this,p,...args);
+ };
+ require('node:module').syncBuiltinESMExports();`);
+ const run=fixture(t,process.versions.node),env={...process.env,TMPDIR:scratch};
+ const invoke=(init,cleanup)=>run([],{...env,FAIL_INIT:init?'yes':'',FAIL_CLEANUP:cleanup?'yes':''},['--require',preload]);
+ const control=report(invoke(false,false),0);
+ assert.deepEqual(readdirSync(scratch),[]);
+ const retained=[];
+ for(const [init,reason] of [[false,'sha256-probe-EACCES'],[true,'sha256-init-exit-7;sha256-cleanup-EACCES']]){
+  const result=invoke(init,true);
+  assert.deepEqual(report(result,1),{...control,git:{...control.git,ok:false,reason}});
+  const attempts=result.stderr.split(/\r?\n/).filter(line=>line.startsWith('git-cleanup:'));
+  assert.equal(attempts.length,1);
+  const name=attempts[0].slice('git-cleanup:'.length);
+  assert.ok(!retained.includes(name));retained.push(name);
+  assert.deepEqual(readdirSync(scratch).sort(),[...retained].sort());
+  assert.deepEqual(report(invoke(false,false),0),control);
+  assert.deepEqual(readdirSync(scratch).sort(),[...retained].sort());
+  for(const item of retained)assert.equal(readFileSync(join(scratch,item,'retained-marker'),'utf8'),'retain');
+ }
+});
