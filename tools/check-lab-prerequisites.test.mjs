@@ -641,6 +641,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const preload=join(root,'inject.mjs');
  writeFileSync(preload,`import {DatabaseSync} from 'node:sqlite';
+ import assert from 'node:assert/strict';
  const prepare=DatabaseSync.prototype.prepare,close=DatabaseSync.prototype.close;
  const targets=new WeakSet(),mode=process.env.PROBE_MODE;
  const fail=code=>{throw Object.assign(new Error('injected'),{code});};
@@ -673,6 +674,7 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
  DatabaseSync.prototype.close=function(){
   const value=close.call(this);
   if(targets.has(this)){
+   assert.throws(()=>prepare.call(this,'SELECT 1'),{code:'ERR_INVALID_STATE'});
    console.error('version-probe-closed');
    if(mode==='close')fail('TEST_CLOSE');
   }
@@ -686,8 +688,9 @@ test('preflight closes the SQLite version probe on query and close faults',{skip
   if(reason)assert.deepEqual(checks.sqlite,{ok:false,reason});
   else assert.deepEqual(checks.sqlite,control.sqlite);
   for(const key of ['node','git','tar'])assert.deepEqual(checks[key],control[key]);
-  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-closed').length,1);
-  assert.equal(result.stderr.split(/\r?\n/).filter(line=>line==='version-probe-accessed').length,mode.startsWith('getter')?1:0);
+  assert.deepEqual(result.stderr.split(/\r?\n/).filter(line=>line.startsWith('version-probe-')),
+   mode.startsWith('getter')?['version-probe-accessed','version-probe-closed']:['version-probe-closed']);
+  assert.deepEqual(report(run(),0),control);
  }
  assert.deepEqual(report(run(),0),control);
 });
