@@ -1249,3 +1249,32 @@ test('invalid nested clock during logging leaves outer acceptance evidence intac
   assert.deepEqual(reports,baselineReports);
  }
 });
+
+test('clock callback reentry preserves the outer gate evidence and independent clock',()=>{
+ const baselineLogs=[],baselineReports=[];
+ const unexpected=m=>assert.fail(m);
+ let tick=0;
+ assert.equal(runAcceptance({now:()=>tick++,log:m=>baselineLogs.push(m),error:unexpected,
+  runStage:()=>({status:0}),report:r=>baselineReports.push(structuredClone(r))}),0);
+ for(let at=0;at<14;at++)for(const innerExit of [0,9]){
+  let outerTick=0,innerTick=0,outerCalls=0,innerCalls=0;
+  const logs=[],reports=[],innerReports=[],innerErrors=[];
+  assert.equal(runAcceptance({now:()=>{
+   const read=outerTick++;
+   if(read===at){
+    // Assertions stay outside the clock callback: its exceptions are converted to NaN.
+    const exit=runAcceptance({now:()=>1000+innerTick++,log:()=>{},error:m=>innerErrors.push(m),
+     runStage:()=>({status:++innerCalls===3?innerExit:0}),report:r=>innerReports.push(r)});
+    if(exit!==innerExit)return NaN;
+    if(innerReports.length!==1)return NaN;
+    innerReports[0].stages[0].name='mutated nested clock report';
+   }
+   return read;
+  },log:m=>logs.push(m),error:unexpected,runStage:()=>{outerCalls++;return {status:0}},report:r=>reports.push(r)}),0);
+  assert.equal(outerCalls,7);assert.equal(outerTick,14);
+  assert.equal(innerCalls,innerExit?3:7);assert.equal(innerTick,innerExit?6:14);
+  assert.equal(innerReports[0].exitCode,innerExit);
+  assert.deepEqual(innerErrors,innerExit?['FAILED: '+baselineReports[0].stages[2].name+' (exit 9)']:[]);
+  assert.deepEqual(logs,baselineLogs);assert.deepEqual(reports,baselineReports);
+ }
+});
