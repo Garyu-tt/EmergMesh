@@ -823,3 +823,23 @@ test('diagnostic cutoff counts UTF-16 units before escaping mixed scalars and co
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('simultaneous gate failure fields preserve diagnostic precedence and portable exit status',()=>{
+ const cases=[
+  [{error:Object.assign(Error('timed\n out'),{code:'ETIMEDOUT'}),signal:'ignored'},'timeout','timed\\u000a out'],
+  [{error:Error('launch\r failed'),signal:'ignored'},'launch','launch\\u000d failed'],
+  [{error:null,signal:'SIGTERM'},'signal','SIGTERM']
+ ];
+ for(let index=0;index<7;index++)for(const [fields,kind,detail] of cases)for(const [status,expected] of [[0,1],[7,7],[255,255],[256,1]]){
+  let calls=0,tick=0;const errors=[],reports=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status,...fields}:{status:0},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),expected);
+  assert.equal(calls,index+1);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,expected);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+detail+')']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
