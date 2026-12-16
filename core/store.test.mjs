@@ -733,6 +733,45 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL retains deadline BUSY and restoration failure together',t=>{
+  for(const phase of ['query','wake','setup'])for(const restore of [undefined,null,false,0,-0,NaN,'',Error('restore')]){
+   const db=new DatabaseSync(':memory:');
+   const first=Object.assign(Error('first busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const last=Object.assign(Error('last busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0,setups=0,restored=0;
+   const waits=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{
+    waits.push(ms);now=phase==='wake'?5000:now+ms;return 'timed-out';
+   });
+   try{
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){restored++;throw restore}
+     db.exec(sql);
+     if(++setups===2&&phase==='setup')now=5000;
+    },prepare(){return {get(){
+     if(++attempts===1)throw first;
+     now=5000;throw last;
+    }}}};
+    const expected=phase==='query'?last:first;
+    assert.throws(()=>requireWal(wrapped),error=>{
+     assert.ok(error instanceof AggregateError);
+     assert.ok(Object.hasOwn(error,'cause'));
+     assert.equal(error.cause,expected);
+     assert.equal(error.errors.length,2);
+     assert.equal(error.errors[0],expected);
+     assert.ok(Object.is(error.errors[1],restore));
+     return true;
+    });
+    assert.equal(attempts,phase==='query'?2:1);
+    assert.equal(setups,phase==='wake'?1:2);
+    assert.equal(restored,1);
+    assert.deepEqual(waits,[20]);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
