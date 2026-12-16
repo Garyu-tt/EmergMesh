@@ -1,6 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {performance} from 'node:perf_hooks';
+import {isNativeError} from 'node:util/types';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -34,7 +35,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   const started=now();
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
-  catch(cause){result={status:null,error:cause instanceof Error?cause:Error('stage runner threw')};}
+  catch(cause){result={status:null,error:isNativeError(cause)?cause:Error('stage runner threw')};}
   if(result===null||typeof result!=='object')result={status:null,error:Error('invalid stage runner result')};
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
