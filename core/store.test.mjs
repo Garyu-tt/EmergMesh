@@ -488,6 +488,36 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore()}
   }
  });
+ test('WAL uses a zero SQLite timeout for a positive sub-millisecond budget',t=>{
+  for(const phase of ['initial','retry'])for(const fraction of [0.25,0.75])for(const success of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const first=Object.assign(Error('first busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const last=Object.assign(Error('last busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,reads=0,attempts=0;const timeouts=[],pauses=[];
+   const clock=t.mock.method(performance,'now',()=>{
+    if(++reads===2&&phase==='initial')now=5000-fraction;
+    return now;
+   });
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{pauses.push(ms);now+=ms;return 'timed-out'});
+   try{
+    const wrapped={exec(sql){db.exec(sql);timeouts.push(db.prepare('PRAGMA busy_timeout').get().timeout)},prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     return {get(){
+      if(++attempts===1&&phase==='retry'){now=4980-fraction;throw first}
+      assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,0);
+      if(!success)throw last;
+      return {journal_mode:'wal'};
+     }};
+    }};
+    if(success)requireWal(wrapped);
+    else assert.throws(()=>requireWal(wrapped),e=>e===last);
+    assert.equal(attempts,phase==='retry'?2:1);
+    assert.deepEqual(timeouts,phase==='retry'?[20,0,5000]:[0,5000]);
+    assert.deepEqual(pauses,[...(phase==='retry'?[20]:[]),...(!success?[fraction]:[])]);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
