@@ -955,3 +955,26 @@ test('simultaneous gate failure fields preserve diagnostic precedence and portab
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('bounded diagnostic snapshot survives simultaneous failure and end-clock mutation',()=>{
+ const prefix='x'.repeat(1022)+'\n';
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout'])for(const [status,expected] of [[0,1],[7,7],[255,255],[256,1]]){
+  const failure=Object.assign(Error(prefix+'😀tail'),{code:kind==='timeout'?'ETIMEDOUT':'ENOENT'});
+  const outcome={status,error:failure,signal:'SIGTERM'};
+  let calls=0,tick=0,hooks=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?outcome:{status:0},now:()=>{
+   if(tick===2*index+1){
+    failure.code=kind==='timeout'?'ENOENT':'ETIMEDOUT';
+    Object.defineProperty(failure,'message',{get(){hooks++;throw Error('late message')}});
+    outcome.status=0;outcome.error=null;outcome.signal=null;
+   }
+   return tick++;
+  },log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),expected);
+  assert.equal(hooks,0);assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,expected);assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+'x'.repeat(1022)+'\\u000a [truncated])']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
