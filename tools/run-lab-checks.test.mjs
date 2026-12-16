@@ -1362,3 +1362,51 @@ test('nested acceptance cannot turn an invalid outer clock into published eviden
   assert.equal(recovery[0].stages.every(s=>s.status==='pass'&&s.durationMs===1),true);
  }
 });
+
+test('independent invalid clocks suppress both nested and outer evidence',()=>{
+ const invalidModes=['throw','nan','backward'];
+ function execute(at,bad,reenter){
+  let ticks=0,calls=0;
+  const logs=[],errors=[],reports=[];
+  const exit=runAcceptance({log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r),
+   runStage:()=>{calls++;return {status:0}},now:()=>{
+    const read=ticks++;
+    if(read!==at)return read;
+    reenter?.();
+    if(bad==='throw')throw Error('clock failed');
+    return bad==='nan'?NaN:-1;
+   }});
+  return {exit,ticks,calls,logs,errors,reports};
+ }
+ function checkRefusal(result,at){
+  assert.equal(result.exit,1);
+  assert.equal(result.ticks,at+1);
+  assert.equal(result.calls,Math.ceil(at/2));
+  assert.deepEqual(result.reports,[]);
+  assert.equal(result.errors.length,1);
+  assert.match(result.errors[0],/\(invalid monotonic clock\)$/);
+  assert.equal(result.logs.some(m=>m.startsWith('PASS:')),false);
+ }
+ for(let outerAt=0;outerAt<14;outerAt++)for(const outerBad of invalidModes){
+  const outerBaseline=execute(outerAt,outerBad);
+  checkRefusal(outerBaseline,outerAt);
+  for(let innerAt=0;innerAt<14;innerAt++)for(const innerBad of invalidModes){
+   const innerBaseline=execute(innerAt,innerBad);
+   let inner;
+   const outer=execute(outerAt,outerBad,()=>{inner=execute(innerAt,innerBad)});
+   // Assertions must remain outside the clock callback, which catches exceptions.
+   checkRefusal(inner,innerAt);
+   checkRefusal(outer,outerAt);
+   assert.deepEqual(inner,innerBaseline);
+   assert.deepEqual(outer,outerBaseline);
+   let ticks=0;
+   const recovery=[];
+   assert.equal(runAcceptance({log:()=>{},error:m=>assert.fail(m),now:()=>ticks++,
+    runStage:()=>({status:0}),report:r=>recovery.push(r)}),0);
+   assert.equal(ticks,14);
+   assert.equal(recovery.length,1);
+   assert.equal(recovery[0].stages.length,7);
+   assert.ok(recovery[0].stages.every(s=>s.status==='pass'&&s.durationMs===1));
+  }
+ }
+});
