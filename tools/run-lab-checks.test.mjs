@@ -1975,3 +1975,30 @@ test('large inter-gate gaps preserve distinct nonzero durations and failure evid
   assert.ok(retry[0].stages.every((s,i)=>s.status==='pass'&&s.durationMs===duration(i)&&!Object.hasOwn(s,'failureKind')));
  }
 });
+
+test('large absolute readings reject a new start between the previous start and end',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ for(let gate=1;gate<7;gate++)for(const high of [2**53,2**60])for(const offset of [-1,0,1]){
+  const ulp=high===2**53?2:256;
+  const ticks=Array.from({length:14},(_,i)=>{
+   const j=Math.floor(i/2);
+   if(j<gate-1)return j*8+(i%2?1:0);
+   if(j===gate-1)return high+(i%2?4*ulp:0);
+   return high+(4+offset+(j-gate)*8+(i%2?2:0))*ulp;
+  });
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({now:()=>ticks[reads++],runStage:()=>{calls++;return {status:0}},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)}),offset<0?1:0);
+  assert.equal(calls,offset<0?gate:7);
+  assert.equal(reads,offset<0?2*gate+1:14);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),offset>=0);
+  if(offset<0){
+   assert.deepEqual(reports,[]);
+   assert.deepEqual(errors,['FAILED: '+names[gate]+' (invalid monotonic clock)']);
+  }else{
+   assert.deepEqual(errors,[]);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,0);
+   assert.deepEqual(reports[0].stages.map(s=>[s.status,s.durationMs]),
+    names.map((_,i)=>['pass',i<gate-1?1:i===gate-1?4*ulp:2*ulp]));
+  }
+ }
+});
