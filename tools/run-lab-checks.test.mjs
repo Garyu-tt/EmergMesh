@@ -1216,3 +1216,36 @@ test('logging callback reentry cannot corrupt unpublished outer acceptance evide
   assert.deepEqual(reports,baselineReports);
  }
 });
+
+test('invalid nested clock during logging leaves outer acceptance evidence intact',()=>{
+ const baselineLogs=[],baselineReports=[];
+ let tick=0;
+ const unexpected=m=>assert.fail(m);
+ assert.equal(runAcceptance({now:()=>tick++,log:m=>baselineLogs.push(m),error:unexpected,
+  runStage:()=>({status:0}),report:r=>baselineReports.push(structuredClone(r))}),0);
+ assert.equal(baselineLogs.length,9);
+ for(let at=0;at<9;at++)for(let gate=0;gate<7;gate++)for(const phase of [0,1])for(const mode of ['throw','nan']){
+  let outerTick=0,innerTick=0,outerCalls=0,innerCalls=0;
+  const logs=[],reports=[],innerReports=[],innerErrors=[],innerLogs=[];
+  assert.equal(runAcceptance({now:()=>outerTick++,error:unexpected,report:r=>reports.push(r),
+   runStage:()=>{outerCalls++;return {status:0}},log:m=>{
+    logs.push(m);
+    if(logs.length!==at+1)return;
+    assert.equal(reports.length,0);
+    assert.equal(runAcceptance({now:()=>{
+     const read=innerTick++;
+     if(read===2*gate+phase){if(mode==='throw')throw Error('nested clock refusal');return NaN;}
+     return 1000+read;
+    },log:s=>innerLogs.push(s),error:s=>innerErrors.push(s),
+     runStage:()=>{innerCalls++;return {status:0}},report:r=>innerReports.push(r)}),1);
+    assert.equal(innerCalls,gate+phase);
+    assert.equal(innerTick,2*gate+phase+1);
+    assert.deepEqual(innerReports,[]);
+    assert.deepEqual(innerErrors,['FAILED: '+baselineReports[0].stages[gate].name+' (invalid monotonic clock)']);
+    assert.equal(innerLogs.some(s=>s.startsWith('PASS:')),false);
+   }}),0);
+  assert.equal(outerCalls,7);assert.equal(outerTick,14);
+  assert.deepEqual(logs,baselineLogs);
+  assert.deepEqual(reports,baselineReports);
+ }
+});
