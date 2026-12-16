@@ -1511,3 +1511,25 @@ test('large inter-gate clock gaps are not gate durations but backward jumps stil
   }
  }
 });
+
+test('subnormal backward clock readings must not become valid zero durations',()=>{
+ for(let index=0;index<7;index++)for(const code of [0,19])for(const backward of [false,true]){
+  const ticks=Array(14).fill(Number.MIN_VALUE);
+  if(backward)ticks[2*index+1]=0;
+  let reads=0,calls=0;
+  const reports=[],errors=[],logs=[];
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>({status:calls++===index?code:0}),
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(exit,backward?1:code);
+  assert.equal(calls,backward||code?index+1:7);assert.equal(reads,2*calls);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),!backward&&!code);
+  if(backward){
+   assert.deepEqual(reports,[]);assert.equal(errors.length,1);
+   assert.match(errors[0],/invalid monotonic clock/);
+  }else{
+   assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+   assert.equal(errors.length,code?1:0);
+   assert.ok(reports[0].stages.slice(0,calls).every(s=>Object.is(s.durationMs,0)));
+  }
+ }
+});
