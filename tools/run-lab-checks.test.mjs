@@ -1127,3 +1127,29 @@ test('nested invalid clocks cannot suppress or contaminate outer acceptance evid
   }
  }
 });
+
+test('a successful retry from the error callback cannot overwrite failed outer evidence',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ for(let index=0;index<7;index++)for(const kind of ['timeout','launch','signal','exit']){
+  const failure=kind==='timeout'?{error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})}:kind==='launch'?{error:Error('launch')}:kind==='signal'?{signal:'SIGTERM'}:{status:7};
+  const expected=kind==='exit'?7:1;
+  let tick=0,calls=0,baseline;
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:()=>calls++===index?failure:{status:0},report:r=>baseline=r}),expected);
+  let outerTick=0,innerTick=0,outerCalls=0,innerCalls=0;
+  const outerReports=[],innerReports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({now:()=>outerTick++,log:s=>logs.push(s),report:r=>outerReports.push(r),runStage:()=>outerCalls++===index?failure:{status:0},error:s=>{
+   errors.push(s);
+   assert.equal(outerReports.length,0);
+   assert.equal(runAcceptance({...quiet,now:()=>innerTick++,runStage:()=>{innerCalls++;return {status:0}},report:r=>innerReports.push(r)}),0);
+   assert.equal(innerReports.length,1);
+   assert.equal(innerReports[0].exitCode,0);
+   assert.deepEqual(innerReports[0].stages.map(s=>s.status),Array(7).fill('pass'));
+   innerReports[0].stages.length=0;
+  }}),expected);
+  assert.equal(outerCalls,index+1);assert.equal(innerCalls,7);
+  assert.equal(errors.length,1);assert.ok(errors[0].startsWith('FAILED: '+baseline.stages[index].name));
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
+  assert.deepEqual(outerReports,[baseline]);
+  assert.notEqual(outerReports[0].stages,innerReports[0].stages);
+ }
+});
