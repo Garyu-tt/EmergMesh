@@ -660,3 +660,26 @@ test('end clock cannot promote absent or inert diagnostic fields',()=>{
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('thrown native errors preserve their diagnostic snapshot across end-clock mutation',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout']){
+  const thrown=Object.assign(new TypeError('original thrown diagnostic'),{code:kind==='timeout'?'ETIMEDOUT':'ENOENT'});
+  let calls=0,tick=0,hooks=0;const reports=[],errors=[],logs=[];
+  const rc=runAcceptance({runStage:()=>{if(calls++===index)throw thrown;return {status:0}},now:()=>{
+   if(tick===2*index+1){
+    thrown.code=kind==='timeout'?'ENOENT':'ETIMEDOUT';
+    Object.defineProperty(thrown,'message',{configurable:true,get(){hooks++;throw Error('late thrown diagnostic')}});
+   }
+   return tick++;
+  },log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(hooks,0);assert.equal(rc,1);assert.equal(calls,index+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('(original thrown diagnostic)'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  let retry,clock=0;
+  assert.equal(runAcceptance({runStage:()=>({status:0}),now:()=>clock++,log:()=>{},report:r=>{retry=r}}),0);
+  assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
+ }
+});
