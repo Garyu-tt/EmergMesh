@@ -860,3 +860,26 @@ test('diagnostics preserve every isolated UTF-16 surrogate at the exact detail l
   }
  }
 });
+
+test('thrown diagnostic snapshot preserves Unicode cutoff after end-clock mutation',()=>{
+ const cases=[
+  ['\\\n\ud800'+'x'.repeat(1020)+'😀tail','\\\\\\u000a\\ud800'+'x'.repeat(1020)+' [truncated]'],
+  ['\\\n\udc00'+'x'.repeat(1019)+'😀tail','\\\\\\u000a\\udc00'+'x'.repeat(1019)+'😀 [truncated]']
+ ];
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout'])for(const [detail,expected] of cases){
+  const cause=Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'});
+  let calls=0,tick=0,reads=0;const errors=[],reports=[];
+  assert.equal(runAcceptance({runStage:()=>{if(calls++===index)throw cause;return {status:0}},now:()=>{
+   if(tick===index*2+1){
+    Object.defineProperty(cause,'message',{get(){reads++;throw Error('late message')}});
+    Object.defineProperty(cause,'code',{get(){reads++;throw Error('late code')}});
+   }
+   return tick++;
+  },log:()=>{},error:s=>errors.push(Buffer.from(s,'utf8').toString('utf8')),report:r=>reports.push(r)}),1);
+  assert.equal(reads,0);assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+expected+')']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
