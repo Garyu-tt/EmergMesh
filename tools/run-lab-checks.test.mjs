@@ -1002,3 +1002,24 @@ test('consumer mutation and reentrant acceptance cannot contaminate later report
   assert.deepEqual(reports[1],reports[0]);assert.notEqual(reports[1].stages,reports[0].stages);
  }
 });
+
+test('mutating gate arguments cannot change later acceptance runs',()=>{
+ const baseline=[],during=[],after=[],retained=[];
+ const options={log:()=>{},error:()=>{}};
+ assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+  baseline.push([[...args],budget]);return {status:0};
+ }}),0);
+ assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+  during.push([[...args],budget]);retained.push(args);
+  args.splice(0,args.length,'--help');
+  return {status:0};
+ }}),0);
+ assert.deepEqual(during,baseline);
+ assert.equal(new Set(retained).size,7);
+ for(const args of retained)args.length=0;
+ assert.equal(runAcceptance({...options,runStage:(args,budget)=>{
+  after.push([[...args],budget]);return {status:0};
+ }}),0);
+ assert.deepEqual(after,baseline);
+ assert.equal(baseline.length,7);
+});
