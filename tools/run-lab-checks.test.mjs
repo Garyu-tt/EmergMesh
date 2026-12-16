@@ -916,3 +916,26 @@ test('simultaneous error signal and status preserve failure precedence and porta
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('frozen own data descriptors remain valid even when non-enumerable',()=>{
+ for(const proto of [null,Object.prototype]){
+  const record=fields=>Object.freeze(Object.create(proto,Object.fromEntries(Object.entries(fields).map(([key,value])=>[key,{value}]))));
+  const pass=record({status:0,error:null,signal:null});
+  for(let index=0;index<7;index++)for(const [failure,kind,detail,exitCode] of [
+   [record({status:7}),'exit','exit 7',7],
+   [record({status:null,signal:'SIGTERM'}),'signal','SIGTERM',1],
+   [record({status:null,error:record({code:'EIO',message:'launch'})}),'launch','launch',1],
+   [record({status:null,error:record({code:'ETIMEDOUT',message:'deadline'})}),'timeout','deadline',1]
+  ]){
+   let calls=0,tick=0;const reports=[],errors=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:pass,now:()=>tick++,log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),exitCode);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,exitCode);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+detail+')'));
+   const retry=[];
+   assert.equal(runAcceptance({runStage:()=>pass,log:()=>{},report:r=>retry.push(r)}),0);
+   assert.ok(retry[0].stages.every(s=>s.status==='pass'));
+  }
+ }
+});
