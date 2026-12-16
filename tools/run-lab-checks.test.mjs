@@ -1185,3 +1185,34 @@ test('diagnostic callback reentry preserves the pending outer refusal',()=>{
   assert.equal(outerLogs.some(s=>s.startsWith('PASS:')),false);
  }
 });
+
+test('logging callback reentry cannot corrupt unpublished outer acceptance evidence',()=>{
+ const baselineLogs=[],baselineReports=[];
+ let tick=0;
+ const unexpected=m=>assert.fail(m);
+ assert.equal(runAcceptance({now:()=>tick++,log:m=>baselineLogs.push(m),error:unexpected,
+  runStage:()=>({status:0}),report:r=>baselineReports.push(structuredClone(r))}),0);
+ assert.equal(baselineLogs.length,9);
+ for(let at=0;at<baselineLogs.length;at++)for(const innerExit of [0,9]){
+  let outerTick=0,innerTick=0,outerCalls=0,innerCalls=0;
+  const logs=[],reports=[],innerReports=[],innerErrors=[];
+  assert.equal(runAcceptance({now:()=>outerTick++,error:unexpected,report:r=>reports.push(r),
+   runStage:()=>{outerCalls++;return {status:0}},log:m=>{
+    logs.push(m);
+    if(logs.length!==at+1)return;
+    assert.equal(reports.length,0);
+    assert.equal(runAcceptance({now:()=>1000+innerTick++,log:()=>{},error:s=>innerErrors.push(s),
+     runStage:()=>({status:++innerCalls===3?innerExit:0}),report:r=>innerReports.push(r)}),innerExit);
+    assert.equal(innerReports.length,1);
+    assert.equal(innerReports[0].exitCode,innerExit);
+    assert.equal(innerCalls,innerExit?3:7);
+    assert.equal(innerTick,innerExit?6:14);
+    assert.equal(innerErrors.length,innerExit?1:0);
+    innerReports[0].stages[0].name='mutated nested report';
+    innerReports[0].stages[0].durationMs=999;
+   }}),0);
+  assert.equal(outerCalls,7);assert.equal(outerTick,14);
+  assert.deepEqual(logs,baselineLogs);
+  assert.deepEqual(reports,baselineReports);
+ }
+});
