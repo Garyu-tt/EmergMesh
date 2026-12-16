@@ -612,6 +612,41 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL restoration retains the terminal outcome after a BUSY retry',t=>{
+  for(const terminal of ['busy','ioerr','success'])for(const restoreFails of [false,true]){
+   const db=new DatabaseSync(fixture(t));
+   const first=Object.assign(Error('first busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const last=Object.assign(Error('terminal '+terminal),{code:'ERR_SQLITE_ERROR',errcode:terminal==='busy'?5:10});
+   const restore=Error('restore failed');
+   let now=0,attempts=0;const calls=[],pauses=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{pauses.push(ms);now+=ms;return 'timed-out'});
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){calls.push(sql);if(sql==='PRAGMA busy_timeout=5000'&&restoreFails)throw restore;db.exec(sql)},
+     prepare(sql){assert.equal(sql,'PRAGMA journal_mode=WAL');const n=++attempts;return {get(){
+      if(n===1)throw first;
+      if(terminal==='busy'){now=4995;throw last}
+      if(terminal==='ioerr')throw last;
+      return db.prepare(sql).get();
+     }}}};
+    if(terminal==='success'&&!restoreFails)requireWal(wrapped);
+    else assert.throws(()=>requireWal(wrapped),e=>{
+     if(terminal==='success')assert.equal(e,restore);
+     else if(!restoreFails)assert.equal(e,last);
+     else{assert.ok(e instanceof AggregateError);assert.equal(e.cause,last);assert.deepEqual(e.errors,[last,restore])}
+     return true;
+    });
+    assert.equal(attempts,2);
+    assert.deepEqual(pauses,terminal==='busy'?[20,5]:[20]);
+    assert.deepEqual(calls,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,restoreFails?20:5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,terminal==='success'?'wal':'delete');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
