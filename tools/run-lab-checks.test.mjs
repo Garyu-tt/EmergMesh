@@ -1473,29 +1473,21 @@ test('safe duration boundary preserves gate failure but overflow suppresses its 
  }
 });
 
-test('duration overflow overrides timeout launch and signal diagnostics at every gate',()=>{
- const limit=Number.MAX_SAFE_INTEGER;
- const failures=[
-  ['timeout',()=>({status:null,error:Object.assign(Error('timed out'),{code:'ETIMEDOUT'})}),'timed out'],
-  ['launch',()=>({status:null,error:Error('launch failed')}),'launch failed'],
-  ['signal',()=>({status:null,signal:'SIGTERM'}),'SIGTERM']
- ];
- for(let index=0;index<7;index++)for(const [kind,makeFailure,detail] of failures)for(const duration of [limit,limit+1]){
-  const ticks=Array.from({length:14},(_,i)=>i<=2*index?0:duration);
+test('finite absolute clock readings beyond safe integer range retain safe elapsed durations',()=>{
+ // At these magnitudes the smallest representable positive increments differ.
+ const cases=[[2**53,2],[2**54,4],[2**60,256],[Number.MAX_VALUE,0]];
+ for(let index=0;index<7;index++)for(const [start,elapsed] of cases)for(const code of [0,19]){
+  const ticks=Array.from({length:14},(_,i)=>i<=2*index?start:start+elapsed);
   let reads=0,calls=0;
   const logs=[],errors=[],reports=[];
-  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===index?makeFailure():{status:0},
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>({status:calls++===index?code:0}),
    log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
-  assert.equal(exit,1);assert.equal(calls,index+1);assert.equal(reads,2*index+2);
-  assert.equal(errors.length,1);assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
-  if(duration===limit){
-   assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
-   assert.equal(reports[0].stages[index].durationMs,limit);
-   assert.equal(reports[0].stages[index].failureKind,kind);
-   assert.deepEqual(reports[0].stages.map(s=>s.status),Array.from({length:7},(_,i)=>i<index?'pass':i===index?'fail':'not_run'));
-   assert.ok(errors[0].endsWith('('+detail+')'));
-  }else{
-   assert.deepEqual(reports,[]);assert.match(errors[0],/invalid monotonic clock/);
-  }
+  assert.equal(exit,code);assert.equal(calls,code?index+1:7);assert.equal(reads,2*calls);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+  assert.equal(errors.length,code?1:0);assert.equal(logs.some(m=>m.startsWith('PASS:')),code===0);
+  assert.deepEqual(reports[0].stages.map(s=>s.durationMs),
+   Array.from({length:7},(_,i)=>code&&i>index?undefined:i===index?elapsed:0));
+  assert.deepEqual(reports[0].stages.map(s=>s.status),
+   Array.from({length:7},(_,i)=>code&&i>=index?i===index?'fail':'not_run':'pass'));
  }
 });
