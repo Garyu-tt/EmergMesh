@@ -1432,3 +1432,24 @@ test('rounded stage durations accept the safe integer boundary and refuse overfl
   }
  }
 });
+
+test('safe duration boundary preserves gate failure but overflow suppresses its evidence',()=>{
+ const limit=Number.MAX_SAFE_INTEGER;
+ for(let index=0;index<7;index++)for(const duration of [limit,limit+1]){
+  const ticks=Array.from({length:14},(_,i)=>i<=2*index?0:duration);
+  let reads=0,calls=0;
+  const logs=[],errors=[],reports=[];
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>({status:calls++===index?9:0}),
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(calls,index+1);assert.equal(reads,2*index+2);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);assert.equal(errors.length,1);
+  if(duration===limit){
+   assert.equal(exit,9);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,9);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),Array.from({length:7},(_,i)=>i<index?'pass':i===index?'fail':'not_run'));
+   assert.equal(reports[0].stages[index].durationMs,limit);
+   assert.equal(reports[0].stages[index].failureKind,'exit');assert.match(errors[0],/\(exit 9\)$/);
+  }else{
+   assert.equal(exit,1);assert.deepEqual(reports,[]);assert.match(errors[0],/invalid monotonic clock/);
+  }
+ }
+});
