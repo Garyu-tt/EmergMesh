@@ -488,6 +488,36 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore()}
   }
  });
+ test('WAL timeout setup failures are not retried as handshake BUSY',t=>{
+  for(const phase of ['initial','retry'])for(const errcode of [5,6]){
+   const real=new DatabaseSync(':memory:');
+   let now=0,attempts=0,setups=0;const timeouts=[],pauses=[];
+   const busy=Object.assign(Error('handshake busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const setup=Object.assign(Error('setup refused'),{code:'ERR_SQLITE_ERROR',errcode});
+   const db={exec(sql){timeouts.push(sql);
+    if(sql!=='PRAGMA busy_timeout=5000'&&++setups===(phase==='initial'?1:2))throw setup;
+    real.exec(sql);
+   },prepare(sql){assert.equal(sql,'PRAGMA journal_mode=WAL');return {get(){
+    if(phase==='retry'&&++attempts===1)throw busy;
+    if(phase==='initial')attempts++;
+    return {journal_mode:'wal'};
+   }}}};
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{pauses.push(ms);now+=ms;return 'timed-out'});
+   try{
+    assert.throws(()=>requireWal(db),e=>e===setup);
+    assert.equal(attempts,phase==='initial'?0:1);
+    assert.deepEqual(pauses,phase==='initial'?[]:[20]);
+    assert.deepEqual(timeouts,[...Array(phase==='initial'?1:2).fill('PRAGMA busy_timeout=20'),'PRAGMA busy_timeout=5000']);
+    assert.equal(real.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    requireWal(db);
+    assert.equal(attempts,phase==='initial'?1:2);
+    assert.deepEqual(pauses,phase==='initial'?[]:[20]);
+    assert.deepEqual(timeouts.slice(-2),['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+    assert.equal(real.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{wait.mock.restore();clock.mock.restore();real.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
