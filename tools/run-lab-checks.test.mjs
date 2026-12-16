@@ -1776,3 +1776,36 @@ test('clock ordering remains exact across the normal and subnormal boundary',()=
   }
  }
 });
+
+test('normal/subnormal boundary keeps gate failure evidence exact',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const high=2**-1022,low=high-Number.MIN_VALUE;
+ const failures=[
+  [()=>({status:17}),17,'exit','exit 17'],
+  [()=>({status:null,signal:'SIGTERM'}),1,'signal','SIGTERM'],
+  [()=>({status:null,error:Error('launch failed')}),1,'launch','launch failed'],
+  [()=>({status:null,error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})}),1,'timeout','deadline']
+ ];
+ for(let index=0;index<7;index++)for(const [failure,code,kind,detail] of failures){
+  const at=2*index+1;
+  for(const descending of [false,true]){
+   const ticks=Array.from({length:14},(_,i)=>(i<at)===descending?high:low);
+   let reads=0,calls=0;const reports=[],errors=[],logs=[];
+   const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===index?failure():{status:0},
+    log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+   assert.equal(exit,descending?1:code);assert.equal(calls,index+1);assert.equal(reads,2*calls);
+   assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+   assert.deepEqual(errors,['FAILED: '+names[index]+' ('+(descending?'invalid monotonic clock':detail)+')']);
+   if(descending)assert.deepEqual(reports,[]);
+   else{
+    assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+    assert.deepEqual(reports[0].stages.map(s=>s.name),names);
+    assert.deepEqual(reports[0].stages.map(s=>s.status),names.map((_,i)=>i<index?'pass':i===index?'fail':'not_run'));
+    assert.ok(reports[0].stages.slice(0,index+1).every(s=>Object.is(s.durationMs,0)));
+    assert.equal(reports[0].stages[index].failureKind,kind);
+    assert.ok(reports[0].stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+    assert.ok(reports[0].stages.every((s,i)=>i===index||!Object.hasOwn(s,'failureKind')));
+   }
+  }
+ }
+});
