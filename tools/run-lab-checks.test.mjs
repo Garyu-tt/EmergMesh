@@ -1127,3 +1127,31 @@ test('nested invalid clocks cannot suppress or contaminate outer acceptance evid
   }
  }
 });
+
+test('reentrant end clock preserves outer failure and independent successful inner evidence',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ let baseline,tick=0;
+ assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:()=>({status:0}),report:r=>baseline=r}),0);
+ for(let index=0;index<7;index++)for(const kind of ['timeout','launch','signal','exit']){
+  const failure=kind==='timeout'?{error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})}:kind==='launch'?{error:Error('launch')}:kind==='signal'?{signal:'SIGTERM'}:{status:7};
+  const expected=kind==='exit'?7:1;
+  const detail={timeout:'timeout',launch:'launch',signal:'SIGTERM',exit:'exit 7'}[kind];
+  let calls=0,outerTick=0,innerTick=0,innerCalls=0;
+  const outerReports=[],innerReports=[],outerErrors=[];
+  const status=runAcceptance({...quiet,error:s=>outerErrors.push(s),now:()=>{
+   const read=outerTick++;
+   if(read===2*index+1){
+    assert.equal(runAcceptance({...quiet,now:()=>innerTick++,runStage:()=>{innerCalls++;return {status:0}},report:r=>innerReports.push(r)}),0);
+    if(failure.error){failure.error.code='changed';failure.error.message='changed'}
+    failure.signal=null;failure.status=0;
+   }
+   return read;
+  },runStage:()=>calls++===index?failure:{status:0},report:r=>outerReports.push(r)});
+  assert.equal(status,expected);assert.equal(calls,index+1);assert.equal(outerTick,2*(index+1));
+  assert.equal(innerCalls,7);assert.equal(innerTick,14);assert.deepEqual(innerReports,[baseline]);
+  assert.equal(outerReports.length,1);const outer=outerReports[0];assert.equal(outer.exitCode,expected);
+  assert.deepEqual(outer.stages,baseline.stages.map((s,i)=>i<index?{...s}:i===index?{...s,status:'fail',failureKind:kind}:{name:s.name,timeoutMs:s.timeoutMs,status:'not_run'}));
+  assert.deepEqual(outerErrors,['FAILED: '+baseline.stages[index].name+' ('+detail+')']);
+  for(let i=0;i<7;i++)assert.notEqual(outer.stages[i],innerReports[0].stages[i]);
+ }
+});
