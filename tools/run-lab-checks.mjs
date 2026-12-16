@@ -79,7 +79,9 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    results[index].status='fail';
    results[index].failureKind=errorCode==='ETIMEDOUT'?'timeout':hasError?'launch':hasSignal?'signal':'exit';
    const detail=hasError?(errorMessage??'invalid failure detail'):result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
-   error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
+   // Keep runner-owned failure diagnostics on one line, even with terminal controls.
+   const safeDetail=typeof detail==='string'?detail.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')):'invalid failure detail';
+   error('FAILED: '+name+' ('+safeDetail+')');
    // Preserve portable nonzero statuses; a larger native status can wrap to zero at the process boundary.
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
   }
