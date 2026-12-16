@@ -612,3 +612,23 @@ test('end clock cannot replace a captured stage outcome',()=>{
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('end clock cannot change captured nested failure diagnostics',()=>{
+ for(let index=0;index<7;index++)for(const timeout of [false,true])for(const mutation of ['replace','accessor']){
+  const failure=Object.assign(Error('original diagnostic'),{code:timeout?'ETIMEDOUT':'ENOENT'});
+  let calls=0,tick=0,hooks=0;const reports=[],errors=[];
+  const rc=runAcceptance({runStage:()=>calls++===index?{status:null,error:failure}:{status:0},now:()=>{
+   if(tick===2*index+1){
+    if(mutation==='replace'){failure.code=timeout?'ENOENT':'ETIMEDOUT';failure.message='late diagnostic'}
+    else for(const key of ['code','message'])Object.defineProperty(failure,key,{configurable:true,get(){hooks++;throw Error('late getter')}});
+   }
+   return tick++;
+  },log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(hooks,0);assert.equal(rc,1);assert.equal(calls,index+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,timeout?'timeout':'launch');
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('(original diagnostic)'));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
