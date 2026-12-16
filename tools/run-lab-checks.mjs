@@ -61,10 +61,11 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   result=stageResult(result);
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
-  if(result.error||result.signal||result.status!==0){
+  const hasError=result.error!=null,hasSignal=result.signal!=null;
+  if(hasError||hasSignal||result.status!==0){
    results[index].status='fail';
-   results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':result.error?'launch':result.signal?'signal':'exit';
-   const detail=result.error?(errorField(result.error,'message')??'invalid failure detail'):result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
+   results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':hasError?'launch':hasSignal?'signal':'exit';
+   const detail=hasError?(errorField(result.error,'message')??'invalid failure detail'):result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
    error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
    // Preserve portable nonzero statuses; a larger native status can wrap to zero at the process boundary.
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
