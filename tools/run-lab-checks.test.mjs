@@ -1002,3 +1002,31 @@ test('consumer mutation and reentrant acceptance cannot contaminate later report
   assert.deepEqual(reports[1],reports[0]);assert.notEqual(reports[1].stages,reports[0].stages);
  }
 });
+
+test('reentrant runner argument mutation preserves canonical gates and independent reports',()=>{
+ const expected=[
+  ['architecture',['tools/check-architecture.mjs'],60000],
+  ['architecture regressions',['--test','tools/check-architecture.test.mjs'],60000],
+  ['simulation',['sim/test.mjs'],60000],
+  ['storage and gateway',['--test','core/store.test.mjs','api/workspace-gateway.test.mjs','core/wal-snapshot.test.mjs','core/receipt-atomicity.test.mjs','core/delivery.test.mjs','tools/run-lab-checks.test.mjs','tools/verify-lab-recovery.test.mjs'],120000],
+  ['operator walkthrough',['tools/verify-workspace-walkthrough.mjs'],60000],
+  ['standalone recovery',['tools/verify-lab-recovery.mjs'],60000],
+  ['candidate evidence',['--test','tools/export-offline-candidate.test.mjs','tools/verify-offline-candidate.test.mjs','tools/candidate-roundtrip.test.mjs','tools/check-lab-prerequisites.test.mjs','tools/check-saved-lab-report.test.mjs'],60000]
+ ];
+ for(let index=0;index<expected.length;index++){
+  let tick=0,calls=0;const outer=[],inner=[],later=[],seen=[],nestedSeen=[],errors=[];
+  const quiet={log:()=>{},error:s=>errors.push(s)};
+  const clean=(reports,trace)=>{let clock=0;return runAcceptance({...quiet,now:()=>clock++,report:r=>reports.push(r),runStage:(args,budget)=>{trace.push([[...args],budget]);return {status:0};}});};
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,report:r=>outer.push(r),runStage:(args,budget)=>{
+   const current=calls++;seen.push([[...args],budget]);
+   if(current===index){args.splice(0,args.length,'consumer mutation');assert.equal(clean(inner,nestedSeen),0);}
+   return {status:0};
+  }}),0);
+  assert.equal(calls,7);assert.equal(clean(later,[]),0);assert.deepEqual(errors,[]);
+  const expectedTrace=expected.map(([,args,budget])=>[args,budget]);
+  assert.deepEqual(seen,expectedTrace);assert.deepEqual(nestedSeen,expectedTrace);
+  const report={schemaVersion:1,mode:'synthetic-offline',node:process.version,exitCode:0,stages:expected.map(([name,,timeoutMs])=>({name,timeoutMs,status:'pass',durationMs:1}))};
+  assert.deepEqual(outer,[report]);assert.deepEqual(inner,[report]);assert.deepEqual(later,[report]);
+  inner[0].stages[0].name='consumer mutation';assert.deepEqual(outer,[report]);assert.deepEqual(later,[report]);
+ }
+});
