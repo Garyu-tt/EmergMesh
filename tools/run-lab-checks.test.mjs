@@ -1157,3 +1157,31 @@ test('successful nested acceptance cannot mask the outer gate refusal',()=>{
   assert.equal(innerLogs.filter(s=>s.startsWith('PASS:')).length,1);
  }
 });
+
+test('diagnostic callback reentry preserves the pending outer refusal',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ let tick=0,baseline;
+ assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:()=>({status:0}),report:r=>baseline=r}),0);
+ for(let index=0;index<7;index++)for(const innerExit of [0,9]){
+  let outerTick=0,innerTick=0,outerCalls=0,innerCalls=0;
+  const outerReports=[],innerReports=[],outerErrors=[],innerErrors=[],outerLogs=[];
+  const exit=runAcceptance({now:()=>outerTick++,log:s=>outerLogs.push(s),report:r=>outerReports.push(r),
+   runStage:()=>({status:outerCalls++===index?7:0}),error:s=>{
+    outerErrors.push(s);
+    assert.equal(outerReports.length,0);
+    assert.equal(runAcceptance({log:()=>{},error:m=>innerErrors.push(m),now:()=>1000+innerTick++,
+     runStage:()=>({status:++innerCalls===3?innerExit:0}),report:r=>innerReports.push(r)}),innerExit);
+    assert.equal(innerReports.length,1);
+    assert.equal(innerReports[0].exitCode,innerExit);
+    assert.equal(innerCalls,innerExit?3:7);
+    assert.equal(innerTick,innerExit?6:14);
+    assert.equal(innerErrors.length,innerExit?1:0);
+    innerReports[0].stages[0].name='mutated nested report';
+    innerReports[0].stages[0].durationMs=999;
+   }});
+  assert.equal(exit,7);assert.equal(outerCalls,index+1);assert.equal(outerTick,2*(index+1));
+  assert.deepEqual(outerErrors,['FAILED: '+baseline.stages[index].name+' (exit 7)']);
+  assert.deepEqual(outerReports,[{...baseline,exitCode:7,stages:baseline.stages.map((s,i)=>i<index?{...s}:i===index?{...s,status:'fail',failureKind:'exit'}:{name:s.name,timeoutMs:s.timeoutMs,status:'not_run'})}]);
+  assert.equal(outerLogs.some(s=>s.startsWith('PASS:')),false);
+ }
+});
