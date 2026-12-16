@@ -340,3 +340,55 @@ test('nested failure diagnostics and thrown proxies cannot execute hooks or supp
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('top-level stage result records cannot execute hooks or suppress reports',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected result hook')};
+ const revoked=()=>{const p=Proxy.revocable({status:0},{});p.revoke();return p.proxy};
+ const cases=[
+  ...['status','error','signal'].map(key=>()=>Object.defineProperty({status:0},key,{get:touch})),
+  ()=>new Proxy({status:0},{get:touch,getPrototypeOf:touch,getOwnPropertyDescriptor:touch}),
+  revoked,()=>Object.create({status:0}),()=>Object.create({get error(){return touch()}}),
+  ()=>Object.assign([],{status:0})
+ ];
+ for(let index=0;index<7;index++)for(const make of cases){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?make():{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');assert.match(errors[0],/invalid stage runner result/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));assert.equal(hooks,0);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+ assert.equal(runAcceptance({runStage:()=>Object.assign(Object.create(null),{status:0}),log:()=>{}}),0);
+ assert.equal(runAcceptance({runStage:()=>spawnSync(process.execPath,['-e','']),log:()=>{}}),0);
+ assert.equal(runAcceptance({runStage:()=>spawnSync(process.execPath,['-e','process.exit(7)']),log:()=>{},error:()=>{}}),7);
+});
+
+test('present falsy failure fields never turn a malformed stage into success',()=>{
+ for(let index=0;index<7;index++)for(const key of ['error','signal'])for(const value of [false,0,-0,NaN,0n,'']){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status:0,[key]:value}:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,key==='error'?'launch':'signal');
+  assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0,error:undefined,signal:null}),log:()=>{}}),0);
+ }
+ assert.equal(runAcceptance({runStage:()=>spawnSync(process.execPath,['-e','']),log:()=>{}}),0);
+});
+
+test('native timeout survives stage result snapshot at every gate',()=>{
+ const timed=spawnGate(['-e','setTimeout(()=>{},10000)'],'pipe',100);
+ assert.equal(timed.error?.code,'ETIMEDOUT');
+ for(let index=0;index<7;index++){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?timed:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,'timeout');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.match(errors[0],/ETIMEDOUT/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
