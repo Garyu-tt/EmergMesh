@@ -340,3 +340,40 @@ test('nested failure diagnostics and thrown proxies cannot execute hooks or supp
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('stage result fields are inert own data snapshots',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected stage result hook')};
+ const traps={get:touch,has:touch,getPrototypeOf:touch,getOwnPropertyDescriptor:touch,ownKeys:touch};
+ const keys=['status','error','signal'];
+ const cases=[()=>[],()=>Object.assign([],{status:0}),()=>({}),()=>new Proxy({status:0},traps),
+  ()=>{const p=Proxy.revocable({status:0},traps);p.revoke();return p.proxy},
+  ()=>Object.assign(Object.create(new Proxy({},traps)),{status:0}),
+  ...keys.flatMap(key=>[
+   ()=>Object.defineProperty({status:0},key,{get:touch}),
+   ()=>Object.defineProperty({status:0},key,{get(){hooks++;return key==='status'?0:undefined}}),
+   ()=>{const value=Object.create({[key]:key==='status'?0:undefined});if(key!=='status')value.status=0;return value}
+  ])];
+ for(let index=0;index<7;index++)for(const make of cases){
+  let calls=0;const reports=[],errors=[],logs=[];
+  const invalid=make();
+  assert.equal(runAcceptance({runStage:()=>calls++===index?invalid:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(hooks,0);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,'launch');assert.match(errors[0],/invalid stage runner result/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
+
+test('stage snapshot preserves native and null-prototype results and exit diagnostics',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ for(const value of [{status:0},Object.assign(Object.create(null),{status:0}),Object.defineProperty({},'status',{value:0}),spawnGate(['-e',''], 'pipe',5000)]){
+  assert.equal(runAcceptance({...quiet,runStage:()=>value}),0);
+ }
+ for(const [value,kind,code] of [[{status:7},'exit',7],[{status:256},'exit',1],[{status:Symbol()},'exit',1],[{status:null,signal:'SIGTERM'},'signal',1],[{status:null,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},'timeout',1]]){
+  let report;
+  assert.equal(runAcceptance({...quiet,runStage:()=>value,report:r=>report=r}),code);
+  assert.equal(report.stages[0].failureKind,kind);
+ }
+});
