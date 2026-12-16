@@ -1529,3 +1529,24 @@ test('runner rounds representable durations immediately around half-integer boun
   assert.ok(reports[0].stages.slice(calls).every(s=>!Object.hasOwn(s,'durationMs')));
  }
 });
+
+test('submillisecond backward clock steps fail before rounding and allow recovery',()=>{
+ const pairs=[[Number.MIN_VALUE,0],[0.5,0.5-2**-54],[1,1-2**-53],[2**40,2**40-2**-13]];
+ for(let at=1;at<14;at++)for(const [high,low] of pairs)for(const code of at%2?[0,17]:[0]){
+  const ticks=Array.from({length:14},(_,i)=>i<at?high:low);
+  let reads=0,calls=0;
+  const reports=[],errors=[],logs=[];
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>({status:calls++===Math.floor(at/2)?code:0}),
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(exit,1);assert.equal(reads,at+1);assert.equal(calls,Math.ceil(at/2));
+  assert.deepEqual(reports,[]);assert.equal(errors.length,1);
+  assert.match(errors[0],/\(invalid monotonic clock\)$/);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  let retryReads=0;
+  const retry=[];
+  assert.equal(runAcceptance({now:()=>retryReads++,runStage:()=>({status:0}),log:()=>{},
+   error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(retryReads,14);assert.equal(retry.length,1);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&s.durationMs===1));
+ }
+});
