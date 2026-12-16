@@ -1588,3 +1588,25 @@ test('CLI closes evidence descriptors when post-read metadata checks throw',t=>{
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
+
+test('CLI resolves literal evidence paths from caller cwd but trust pin from its own checkout',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-literal-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const fakePin=join(dir,'.node-version'),reportName='--gates [é] #%.json',sideName='--exit [é] #%.txt';
+ const file=join(dir,reportName),side=join(dir,sideName);
+ const decoy=Buffer.from('0.0.0\n'),status=Buffer.from('0\r\n');
+ const good=Buffer.from(JSON.stringify(record())+'\n');
+ const wrong=Buffer.from(JSON.stringify({...record(),node:'v0.0.0'})+'\n');
+ writeFileSync(fakePin,decoy);writeFileSync(side,status);
+ for(const args of [[reportName,sideName],[file,side]]){
+  const invoke=()=>spawnSync(process.execPath,[cli,...args],{cwd:dir,encoding:'utf8',windowsHide:true,timeout:5000});
+  writeFileSync(file,wrong);
+  const refused=invoke();assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.match(refused.stderr,/^Saved lab report not accepted: report Node version does not match the trusted pin\r?\n$/);
+  assert.deepEqual(readFileSync(file),wrong);assert.deepEqual(readFileSync(side),status);assert.deepEqual(readFileSync(fakePin),decoy);
+  writeFileSync(file,good);
+  const ok=invoke();assert.ifError(ok.error);assert.equal(ok.signal,null);assert.equal(ok.status,0,ok.stderr);
+  assert.deepEqual(JSON.parse(ok.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(readFileSync(file),good);assert.deepEqual(readFileSync(side),status);assert.deepEqual(readFileSync(fakePin),decoy);
+ }
+});
