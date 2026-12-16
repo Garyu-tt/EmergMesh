@@ -587,3 +587,28 @@ test('runner rejects signed-zero exit statuses and emits canonical zero elapsed 
   assert.ok(report.stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
  }
 });
+
+test('end clock cannot replace a captured stage outcome',()=>{
+ const cases=[
+  [{status:7},7,'exit',/exit 7/],
+  [{status:null,signal:'SIGTERM'},1,'signal',/SIGTERM/],
+  [{status:null,error:Error('unavailable')},1,'launch',/unavailable/],
+  [{status:null,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},1,'timeout',/elapsed/],
+  [{status:0},0,null,null]
+ ];
+ for(let index=0;index<7;index++)for(const [initial,code,kind,detail] of cases){
+  const outcome={...initial};let calls=0,tick=0,hooks=0;const reports=[],errors=[];
+  const rc=runAcceptance({runStage:()=>calls++===index?outcome:{status:0},now:()=>{
+   if(tick===2*index+1)for(const key of ['status','error','signal']){
+    Object.defineProperty(outcome,key,{configurable:true,get(){hooks++;throw Error('late getter')}});
+   }
+   return tick++;
+  },log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(hooks,0);assert.equal(rc,code);assert.equal(calls,kind?index+1:7);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),kind?[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]:Array(7).fill('pass'));
+  assert.equal(reports[0].stages[index].failureKind,kind??undefined);
+  if(kind){assert.equal(errors.length,1);assert.match(errors[0],detail)}else assert.deepEqual(errors,[]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
