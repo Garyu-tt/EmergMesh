@@ -746,3 +746,28 @@ test('diagnostic truncation never splits a valid surrogate pair',()=>{
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('bounded diagnostics retain bidi, surrogate and literal escape identity through UTF-8',()=>{
+ const cases=[
+  ...[0x061c,0x200e,0x200f,0x202a,0x202b,0x202c,0x202d,0x202e,0x2066,0x2067,0x2068,0x2069,0xd800,0xdbff,0xdc00,0xdfff].flatMap(cp=>{
+   const token='\\u'+cp.toString(16).padStart(4,'0');
+   return [[String.fromCharCode(cp),token],[token,'\\'+token]];
+  }),
+  ['\ufffd','\ufffd'],['\u{1f600}','\u{1f600}'],['שלום العربية','שלום العربية'],
+  ['x'.repeat(1023)+'\u{1f600}','x'.repeat(1023)+' [truncated]'],
+  ['x'.repeat(1023)+'\ud800z','x'.repeat(1023)+'\\ud800 [truncated]'],
+  ['x'.repeat(1023)+'\u202eZ','x'.repeat(1023)+'\\u202e [truncated]'],
+  ['x'.repeat(1023)+'\\Z','x'.repeat(1023)+'\\\\ [truncated]']
+ ];
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal'])for(const [detail,expected] of cases){
+  const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'})};
+  let calls=0,tick=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(Buffer.from(s,'utf8').toString('utf8')),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+expected+')']);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
