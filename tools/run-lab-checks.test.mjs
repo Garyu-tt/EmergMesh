@@ -955,3 +955,18 @@ test('simultaneous gate failure fields preserve diagnostic precedence and portab
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('timeout classification survives inaccessible diagnostic messages and simultaneous signal',()=>{
+ let hooks=0;
+ const cases=[{code:'ETIMEDOUT'},Object.create({message:'inherited'}, {code:{value:'ETIMEDOUT'}}),{code:'ETIMEDOUT',get message(){hooks++;throw Error('message getter')}},{code:'ETIMEDOUT',message:{toString(){hooks++;throw Error('coercion')}}}];
+ for(let index=0;index<7;index++)for(const failure of cases)for(const [status,expected] of [[0,1],[7,7],[256,1]]){
+  let calls=0,tick=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status,error:failure,signal:'SIGTERM'}:{status:0},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),expected);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,expected);
+  assert.equal(reports[0].stages[index].failureKind,'timeout');
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' (invalid failure detail)']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));assert.equal(hooks,0);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
