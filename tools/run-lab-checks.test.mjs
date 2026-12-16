@@ -975,6 +975,13 @@ test('bounded diagnostic snapshot survives simultaneous failure and end-clock mu
   assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+'x'.repeat(1022)+'\\u000a [truncated])']);
   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
   assert.ok(!logs.some(s=>s.startsWith('PASS:')));
-  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+  const failedSnapshot=JSON.stringify(reports[0]);
+  let retryCalls=0,retryTick=0;const retryReports=[],retryErrors=[],retryLogs=[];
+  assert.equal(runAcceptance({runStage:()=>{retryCalls++;return {status:0}},now:()=>retryTick++,log:s=>retryLogs.push(s),error:s=>retryErrors.push(s),report:r=>retryReports.push(r)}),0);
+  assert.equal(retryCalls,7);assert.equal(retryTick,14);assert.deepEqual(retryErrors,[]);
+  assert.equal(retryLogs.at(-1),'PASS: all 7 offline gates');
+  assert.equal(retryReports.length,1);
+  assert.deepEqual(retryReports[0],{schemaVersion:1,mode:'synthetic-offline',node:process.version,exitCode:0,stages:reports[0].stages.map(({name,timeoutMs})=>({name,status:'pass',timeoutMs,durationMs:1}))});
+  assert.equal(JSON.stringify(reports[0]),failedSnapshot);
  }
 });
