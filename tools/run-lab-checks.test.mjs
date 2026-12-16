@@ -706,3 +706,19 @@ test('runner diagnostics escape control characters without changing failure evid
   assert.ok(retry.stages.every(s=>s.status==='pass'));
  }
 });
+
+test('runner failure details are bounded before escaping without changing evidence',()=>{
+ for(const detail of ['x'.repeat(1024),'x'.repeat(1025),'\n'.repeat(1024),'\n'.repeat(1025)]){
+  const errors=[],reports=[];let calls=0,tick=0;
+  const escaped=detail[0]==='\n'?'\\u000a'.repeat(1024):'x'.repeat(1024);
+  const expected=escaped+(detail.length>1024?' [truncated]':'');
+  assert.equal(runAcceptance({runStage:()=>{calls++;return {status:null,error:Error(detail)}},now:()=>tick++,log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,1);
+  assert.deepEqual(errors,['FAILED: architecture ('+expected+')']);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[0].failureKind,'launch');
+  assert.ok(reports[0].stages.slice(1).every(s=>s.status==='not_run'));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
