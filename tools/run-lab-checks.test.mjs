@@ -490,3 +490,28 @@ test('clock evidence failure takes precedence over every gate failure kind',()=>
   assert.equal(reports[0].stages[index].durationMs,1);
  }
 });
+
+test('invalid stage fallback and invalid clock compose without inherited signal access',()=>{
+ for(let index=0;index<7;index++)for(const make of [()=>null,()=>[],()=>Object.create({status:0}),()=>Object.defineProperty({},'status',{get(){throw Error('unexpected status getter')}})])for(const invalidClock of [false,true]){
+  const reports=[],errors=[],logs=[];let calls=0,hooks=0,status;
+  const ticks=Array.from({length:14},(_,i)=>i+1);
+  if(invalidClock)ticks[2*index+1]=NaN;
+  const original=Object.getOwnPropertyDescriptor(Object.prototype,'signal');
+  Object.defineProperty(Object.prototype,'signal',{configurable:true,get(){hooks++;throw Error('unexpected inherited signal getter')}});
+  try{
+   status=runAcceptance({now:()=>ticks.shift(),runStage:()=>calls++===index?make():{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  }finally{
+   if(original)Object.defineProperty(Object.prototype,'signal',original);else delete Object.prototype.signal;
+  }
+  assert.equal(hooks,0);assert.equal(status,1);assert.equal(calls,index+1);
+  assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  if(invalidClock){assert.deepEqual(reports,[]);assert.match(errors[0],/invalid monotonic clock/);}
+  else{
+   assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(reports[0].stages[index].failureKind,'launch');
+   assert.match(errors[0],/invalid stage runner result/);
+  }
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
