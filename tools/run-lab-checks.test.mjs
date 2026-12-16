@@ -1726,6 +1726,8 @@ test('positive subnormal clock transitions retain exact rounded evidence and gat
   }
   const detail={exit:'exit 17',signal:'SIGTERM',launch:'launch',timeout:'timeout'};
   assert.deepEqual(errors,passing?[]:['FAILED: '+names[gate]+' ('+detail[outcome]+')']);
-  assert.equal(logs.some(m=>m.startsWith('PASS:')),passing);
+  assert.deepEqual(logs,['EmergMesh offline acceptance on '+process.version,
+   ...names.slice(0,passing?7:gate+1).map(name=>'Checking '+name),
+   ...(passing?['PASS: all 7 offline gates']:[])]);
  }
 });
