@@ -1865,3 +1865,32 @@ test('half-integer duration boundaries preserve signal and error evidence',()=>{
   assert.ok(retry[0].stages.every((s,i)=>s.status==='pass'&&Object.is(s.durationMs,i===gate?rounded:0)&&!Object.hasOwn(s,'failureKind')));
  }
 });
+
+test('mixed rounded durations exclude inter-gate gaps even on partial reports',()=>{
+ const durations=[0.25,0.5,0.75,1.25,1.5,1.75,0];
+ const expected=[0,1,1,1,2,2,0];
+ for(const base of [0,1024,2**40])for(let shift=0;shift<7;shift++){
+  const ticks=[],rounded=[];
+  let start=base;
+  for(let i=0;i<7;i++){
+   const j=(i+shift)%7;
+   ticks.push(start,start+durations[j]);rounded.push(expected[j]);
+   start+=durations[j]+10.25+i;
+  }
+  for(let failAt=0;failAt<=7;failAt++){
+   let reads=0,calls=0;const reports=[],errors=[];
+   const code=failAt===7?0:17;
+   assert.equal(runAcceptance({now:()=>ticks[reads++],runStage:()=>({status:calls++===failAt?17:0}),
+    log:()=>{},error:m=>errors.push(m),report:r=>reports.push(r)}),code);
+   const executed=Math.min(failAt+1,7);
+   assert.equal(calls,executed);assert.equal(reads,2*executed);
+   assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+   assert.equal(errors.length,code?1:0);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),
+    rounded.map((_,i)=>i<failAt?'pass':i===failAt?'fail':'not_run'));
+   assert.deepEqual(reports[0].stages.map(s=>s.durationMs),
+    rounded.map((ms,i)=>i<executed?ms:undefined));
+   assert.ok(reports[0].stages.slice(executed).every(s=>!Object.hasOwn(s,'durationMs')&&!Object.hasOwn(s,'failureKind')));
+  }
+ }
+});
