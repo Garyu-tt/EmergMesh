@@ -569,3 +569,21 @@ test('throwing end clock overrides simultaneous gate failure without inspecting 
   assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
  }
 });
+
+test('runner rejects signed-zero exit statuses and emits canonical zero elapsed times',()=>{
+ for(let index=0;index<7;index++){
+  let calls=0,tick=0;const reports=[],errors=[];
+  assert.equal(runAcceptance({now:()=>tick++,runStage:()=>calls++===index?{status:-0}:{status:0},log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.match(errors[0],/invalid stage runner result/);
+ }
+ for(const [start,end] of [[0,0],[0,-0],[-0,0],[-0,-0],[0,0.25]]){
+  const ticks=[start,end,...Array(12).fill(1)];let report;
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>({status:0}),log:()=>{},report:r=>{report=r}}),0);
+  assert.equal(Object.is(report.stages[0].durationMs,0),true);
+  assert.ok(report.stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
+ }
+});
