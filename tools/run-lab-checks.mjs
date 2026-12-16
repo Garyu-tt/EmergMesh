@@ -64,6 +64,8 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:isNativeError(cause)?cause:Error('stage runner threw')};}
   result=stageResult(result);
+  // Capture inert diagnostic fields before the caller-supplied end clock.
+  const errorCode=errorField(result.error,'code'),errorMessage=errorField(result.error,'message');
   // A malformed clock is an evidence failure, not a gate result. Do not emit a v1 report.
   const ended=readClock();
   const duration=Number.isFinite(ended)&&ended>=started?Math.round(ended-started):NaN;
@@ -75,8 +77,8 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   const hasError=result.error!=null,hasSignal=result.signal!=null;
   if(hasError||hasSignal||result.status!==0){
    results[index].status='fail';
-   results[index].failureKind=errorField(result.error,'code')==='ETIMEDOUT'?'timeout':hasError?'launch':hasSignal?'signal':'exit';
-   const detail=hasError?(errorField(result.error,'message')??'invalid failure detail'):result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
+   results[index].failureKind=errorCode==='ETIMEDOUT'?'timeout':hasError?'launch':hasSignal?'signal':'exit';
+   const detail=hasError?(errorMessage??'invalid failure detail'):result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
    error('FAILED: '+name+' ('+(typeof detail==='string'?detail:'invalid failure detail')+')');
    // Preserve portable nonzero statuses; a larger native status can wrap to zero at the process boundary.
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);

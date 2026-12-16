@@ -612,3 +612,23 @@ test('end clock cannot replace a captured stage outcome',()=>{
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('end clock cannot rewrite captured error classification or message',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout']){
+  const failure=Object.assign(Error('original diagnostic'),{code:kind==='timeout'?'ETIMEDOUT':'ENOENT'});
+  let calls=0,tick=0,hooks=0;const reports=[],errors=[];
+  const rc=runAcceptance({runStage:()=>calls++===index?{status:null,error:failure}:{status:0},now:()=>{
+   if(tick===2*index+1){
+    failure.code=kind==='timeout'?'ENOENT':'ETIMEDOUT';
+    Object.defineProperty(failure,'message',{configurable:true,get(){hooks++;throw Error('late getter')}});
+   }
+   return tick++;
+  },log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(hooks,0);assert.equal(rc,1);assert.equal(calls,index+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.match(errors[0],/original diagnostic/);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
