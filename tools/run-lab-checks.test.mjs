@@ -377,3 +377,32 @@ test('present falsy failure fields never turn a malformed stage into success',()
  }
  assert.equal(runAcceptance({runStage:()=>spawnSync(process.execPath,['-e','']),log:()=>{}}),0);
 });
+
+test('stage snapshots honor hidden data but ignore unrelated getters',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected result hook')};
+ const make=(proto,fields)=>{
+  const record=Object.create(proto);
+  for(const [key,value] of Object.entries(fields))Object.defineProperty(record,key,{value});
+  Object.defineProperty(record,'output',{get:touch,enumerable:true});
+  Object.defineProperty(record,Symbol('unrelated'),{get:touch,enumerable:true});
+  return Object.freeze(record);
+ };
+ for(const proto of [Object.prototype,null]){
+  for(let index=0;index<7;index++)for(const [fields,kind,detail,code] of [
+   [{status:7},'exit','exit 7',7],
+   [{status:0,error:Object.freeze(Object.defineProperties({}, {code:{value:'ETIMEDOUT'},message:{value:'elapsed'}}))},'timeout','elapsed',1],
+   [{status:0,signal:'SIGTERM'},'signal','SIGTERM',1]
+  ]){
+   let calls=0;const reports=[],errors=[];
+   const success=()=>make(proto,{status:0,error:null,signal:undefined});
+   assert.equal(runAcceptance({runStage:()=>calls++===index?make(proto,fields):success(),log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),code);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+detail+')'));
+   assert.equal(runAcceptance({runStage:success,log:()=>{}}),0);
+  }
+ }
+ assert.equal(hooks,0);
+});
