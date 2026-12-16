@@ -1045,3 +1045,27 @@ test('mutating gate arguments before nested acceptance preserves both command se
   assert.notEqual(reports[0].stages,reports[1].stages);
  }
 });
+
+test('nested gate failures leave the outer successful acceptance evidence independent',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['timeout','launch','signal','exit']){
+  const failure=kind==='timeout'?{error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})}:kind==='launch'?{error:Error('launch')}:kind==='signal'?{signal:'SIGTERM'}:{status:7};
+  let outerCalls=0,innerCalls=0,outerTick=0,innerTick=0;const outerReports=[],innerReports=[],outerLogs=[];
+  const result=runAcceptance({log:s=>outerLogs.push(s),error:()=>assert.fail('outer failure'),now:()=>outerTick++,report:r=>outerReports.push(r),runStage:()=>{
+   if(outerCalls++===index){
+    assert.equal(runAcceptance({log:()=>{},error:()=>{},now:()=>innerTick++,report:r=>innerReports.push(r),runStage:()=>innerCalls++===index?failure:{status:0}}),kind==='exit'?7:1);
+    assert.equal(innerReports.length,1);
+    assert.equal(innerReports[0].stages[index].failureKind,kind);
+    assert.equal(innerReports[0].stages[index].status,'fail');
+    innerReports[0].stages[index].name='consumer mutation';
+    innerReports[0].stages.length=0;
+   }
+   return {status:0};
+  }});
+  assert.equal(result,0);assert.equal(outerCalls,7);assert.equal(innerCalls,index+1);
+  assert.equal(outerReports.length,1);assert.equal(outerReports[0].exitCode,0);
+  assert.equal(outerReports[0].stages.length,7);
+  assert.equal(outerLogs.filter(s=>s.startsWith('PASS:')).length,1);
+  assert.deepEqual(outerReports[0].stages.map(({status,durationMs})=>({status,durationMs})),Array.from({length:7},()=>({status:'pass',durationMs:1})));
+  assert.ok(outerReports[0].stages.every(s=>!Object.hasOwn(s,'failureKind')&&s.name!=='consumer mutation'));
+ }
+});
