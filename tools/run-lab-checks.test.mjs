@@ -683,3 +683,33 @@ test('thrown native errors preserve their diagnostic snapshot across end-clock m
   assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
  }
 });
+
+test('thrown native errors cannot promote inert diagnostics during the end clock',()=>{
+ for(let index=0;index<7;index++)for(const initial of ['absent','inherited','accessor','nonstring']){
+  const thrown=new Error();let hooks=0,calls=0,tick=0;
+  const late={code:'ETIMEDOUT',message:'late diagnostic'};
+  if(initial==='inherited')Object.setPrototypeOf(thrown,Object.assign(Object.create(Error.prototype),late));
+  if(initial==='accessor')for(const key of ['code','message']){
+   Object.defineProperty(thrown,key,{configurable:true,get(){hooks++;throw Error('diagnostic accessor')}});
+  }
+  if(initial==='nonstring')for(const key of ['code','message']){
+   thrown[key]={toString(){hooks++;throw Error('diagnostic coercion')}};
+  }
+  const reports=[],errors=[],logs=[];
+  const rc=runAcceptance({runStage:()=>{if(calls++===index)throw thrown;return {status:0}},now:()=>{
+   if(tick===2*index+1)for(const key of ['code','message']){
+    Object.defineProperty(thrown,key,{configurable:true,writable:true,value:late[key]});
+   }
+   return tick++;
+  },log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(hooks,0);assert.equal(rc,1);assert.equal(calls,index+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('(invalid failure detail)'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  let retry,clock=0;
+  assert.equal(runAcceptance({runStage:()=>({status:0}),now:()=>clock++,log:()=>{},report:r=>{retry=r}}),0);
+  assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
+ }
+});
