@@ -1002,3 +1002,21 @@ test('consumer mutation and reentrant acceptance cannot contaminate later report
   assert.deepEqual(reports[1],reports[0]);assert.notEqual(reports[1].stages,reports[0].stages);
  }
 });
+
+test('nested report mutation during a running gate leaves outer evidence intact',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const expected=names.map((name,i)=>({name,status:'pass',timeoutMs:i===3?120000:60000,durationMs:1}));
+ for(let index=0;index<7;index++)for(const nestedStatus of [0,7]){
+  let calls=0,tick=0,innerTick=0,outer;
+  const quiet={log:()=>{},error:()=>{}};
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:()=>{
+   if(calls++===index){
+    assert.equal(runAcceptance({...quiet,now:()=>innerTick++,runStage:()=>({status:nestedStatus}),report:r=>{
+     assert.equal(r.exitCode,nestedStatus);r.stages[0].name='mutated';r.stages.length=0;r.exitCode=99;
+    }}),nestedStatus);
+   }
+   return {status:0};
+  },report:r=>{outer=r}}),0);
+  assert.equal(calls,7);assert.deepEqual(outer.stages,expected);assert.equal(outer.exitCode,0);
+ }
+});
