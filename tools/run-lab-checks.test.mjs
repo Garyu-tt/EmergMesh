@@ -1315,13 +1315,13 @@ test('clock callback reentry cannot replace a pending outer refusal',()=>{
 });
 
 test('nested acceptance cannot turn an invalid outer clock into published evidence',()=>{
- for(let at=0;at<14;at++)for(const bad of ['throw','nan','backward'])for(const nestedCode of [0,9]){
+ for(let at=0;at<14;at++)for(const bad of ['throw','nan','backward'])for(const nestedCode of [0,9])for(const outerCode of (at%2?[0,17]:[0])){
   const invalid=()=>{if(bad==='throw')throw Error('outer clock failed');return bad==='nan'?NaN:-1;};
   function execute(reenter){
    let ticks=0,calls=0,nestedCalls=0,innerExit,innerTick;
    const logs=[],errors=[],reports=[],innerReports=[];
    const exit=runAcceptance({log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r),
-    runStage:()=>{calls++;return {status:0}},now:()=>{
+    runStage:()=>({status:++calls===Math.ceil(at/2)?outerCode:0}),now:()=>{
      const read=ticks++;
      if(read!==at)return read;
      if(reenter){
