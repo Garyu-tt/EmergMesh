@@ -1639,3 +1639,18 @@ test('every gate canonicalizes signed-zero duration even when the gate fails',()
   }
  }
 });
+
+test('signed-zero clock transitions across gate boundaries preserve canonical elapsed evidence',()=>{
+ for(let boundary=0;boundary<13;boundary++)for(const first of [0,-0])for(const second of [0,-0]){
+  const ticks=Array.from({length:14},(_,i)=>i<=boundary?first:second);
+  let reads=0,calls=0;const reports=[],errors=[];
+  const code=runAcceptance({now:()=>ticks[reads++],runStage:()=>{calls++;return {status:0}},
+   log:()=>{},error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(code,0);assert.equal(reads,14);assert.equal(calls,7);
+  assert.equal(errors.length,0);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,0);
+  for(const stage of reports[0].stages){
+   assert.equal(stage.status,'pass');
+   assert.equal(Object.is(stage.durationMs,0),true);
+  }
+ }
+});
