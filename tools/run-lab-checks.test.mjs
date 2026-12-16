@@ -798,3 +798,24 @@ test('diagnostic cutoff preserves adjacent malformed and valid surrogate identit
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('mixed escaped diagnostics retain the UTF-16 budget and UTF-8 bytes at every gate',()=>{
+ const unit='\u202e\\\ud800A\u{1f600}';
+ const escaped='\\u202e\\\\\\ud800A\u{1f600}';
+ const prefix=unit.repeat(170),expected=escaped.repeat(170);
+ const cases=[
+  [prefix+'\\\u0000\u{1f600}',expected+'\\\\\\u0000\u{1f600}'],
+  [prefix+'\\\u0000\u{1f600}X',expected+'\\\\\\u0000\u{1f600} [truncated]'],
+  [prefix+'\\\u0000A\u{1f600}',expected+'\\\\\\u0000A [truncated]']
+ ];
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal'])for(const [detail,wanted] of cases){
+  const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'})};
+  let calls=0,tick=0;const errors=[],reports=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:()=>{},error:s=>errors.push(Buffer.from(s,'utf8')),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(errors,[Buffer.from('FAILED: '+reports[0].stages[index].name+' ('+wanted+')','utf8')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
