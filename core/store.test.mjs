@@ -696,6 +696,43 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL preserves terminal falsy failure after BUSY and restoration failure',()=>{
+  const values=[undefined,null,false,0,-0,NaN,''];
+  for(const phase of ['setup','prepare','get'])for(const primary of values){
+   const db=new DatabaseSync(':memory:');
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const restore=Error('restore');
+   let setups=0,attempts=0,restored=0,caught=false;
+   try{
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){restored++;throw restore}
+     setups++;
+     if(setups===2&&phase==='setup')throw primary;
+     db.exec(sql);
+    },prepare(){
+     attempts++;
+     if(attempts===1)return {get(){throw busy}};
+     if(phase==='prepare')throw primary;
+     return {get(){throw primary}};
+    }};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     assert.ok(error instanceof AggregateError);
+     assert.ok(Object.hasOwn(error,'cause'));
+     assert.ok(Object.is(error.cause,primary));
+     assert.equal(error.errors.length,2);
+     assert.ok(Object.is(error.errors[0],primary));
+     assert.equal(error.errors[1],restore);
+    }
+    assert.ok(caught);
+    assert.equal(setups,2);
+    assert.equal(restored,1);
+    assert.equal(attempts,phase==='setup'?1:2);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
