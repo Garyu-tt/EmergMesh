@@ -1002,3 +1002,32 @@ test('consumer mutation and reentrant acceptance cannot contaminate later report
   assert.deepEqual(reports[1],reports[0]);assert.notEqual(reports[1].stages,reports[0].stages);
  }
 });
+
+test('runner argument mutation and reentry cannot alter any future gate invocation',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ const collect=()=>{const calls=[];let tick=0;
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:(args,timeout)=>{calls.push({args:[...args],timeout});return {status:0}}}),0);
+  return calls;
+ };
+ const expected=collect();
+ assert.equal(expected.length,7);
+ for(let index=0;index<expected.length;index++){
+  let calls=0,tick=0;const retained=[];let outerReport;
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:(args,timeout)=>{
+   const current=calls++;
+   assert.deepEqual({args,timeout},expected[current]);
+   retained.push(args);
+   if(current===index){
+    args.splice(0,args.length,'synthetic consumer mutation');
+    assert.deepEqual(collect(),expected);
+   }
+   return {status:0};
+  },report:r=>{outerReport=r}}),0);
+  assert.equal(calls,7);
+  assert.equal(outerReport.exitCode,0);
+  assert.deepEqual(outerReport.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.equal(new Set(retained).size,7);
+  for(const args of retained)args.length=0;
+  assert.deepEqual(collect(),expected);
+ }
+});
