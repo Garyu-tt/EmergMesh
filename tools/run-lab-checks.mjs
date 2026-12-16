@@ -32,7 +32,7 @@ function errorField(value,key){
 
 // Snapshot only own data fields; malformed records must never run caller hooks.
 function stageResult(value){
- const invalid=()=>({status:null,error:Error('invalid stage runner result')});
+ const invalid=()=>({__proto__:null,status:null,error:Error('invalid stage runner result'),signal:null});
  if(!value||typeof value!=='object'||isProxy(value)||Array.isArray(value))return invalid();
  const proto=Object.getPrototypeOf(value);
  if(proto!==null&&proto!==Object.prototype)return invalid();
