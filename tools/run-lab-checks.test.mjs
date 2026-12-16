@@ -276,3 +276,25 @@ test('nonzero native status outside portable exit range never becomes process su
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('normalized native status agrees with the observed Node process exit',()=>{
+ const runner=new URL('./run-lab-checks.mjs',import.meta.url).href;
+ const env={...process.env};
+ delete env.NODE_TEST_CONTEXT;
+ const cases=[[0,0],[1,1],[255,255],[256,1],[512,1],[65536,1]];
+ for(const [native,wanted] of cases){
+  const code=`import {runAcceptance} from ${JSON.stringify(runner)};
+let calls=0;
+process.exitCode=runAcceptance({runStage:()=>({status:calls++===3?${native}:0}),log:console.error,report:r=>console.log(JSON.stringify(r))});`;
+  const result=spawnSync(process.execPath,['--input-type=module','-e',code],{env,encoding:'utf8',timeout:10_000,windowsHide:true});
+  assert.ifError(result.error);
+  assert.equal(result.signal,null);
+  assert.equal(result.status,wanted,`native ${native}`);
+  const report=parseSingleReport(result);
+  assert.deepEqual(report.stages.map(s=>s.status),native===0?Array(7).fill('pass'):['pass','pass','pass','fail','not_run','not_run','not_run']);
+  if(native!==0){
+   assert.equal(report.stages[3].failureKind,'exit');
+   assert.doesNotMatch(result.stderr,/PASS: all/);
+  }else assert.match(result.stderr,/PASS: all 7 offline gates/);
+ }
+});
