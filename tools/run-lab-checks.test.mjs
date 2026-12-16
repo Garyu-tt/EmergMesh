@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {runInNewContext} from 'node:vm';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
@@ -677,6 +678,36 @@ test('thrown native errors preserve their diagnostic snapshot across end-clock m
   assert.equal(reports[0].stages[index].failureKind,kind);
   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
   assert.equal(errors.length,1);assert.ok(errors[0].endsWith('(original thrown diagnostic)'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  let retry,clock=0;
+  assert.equal(runAcceptance({runStage:()=>({status:0}),now:()=>clock++,log:()=>{},report:r=>{retry=r}}),0);
+  assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
+ }
+});
+
+test('foreign native errors retain diagnostics while prototype impostors fail closed',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','impostor']){
+  let hooks=0,calls=0,tick=0;
+  const thrown=kind==='impostor'?Object.create(Error.prototype):runInNewContext('new TypeError("foreign native diagnostic")');
+  if(kind==='impostor'){
+   for(const key of ['code','message'])Object.defineProperty(thrown,key,{get(){hooks++;throw Error('impostor getter')}});
+  }else{
+   assert.equal(thrown instanceof Error,false);
+   thrown.code=kind==='timeout'?'ETIMEDOUT':'ENOENT';
+  }
+  const reports=[],errors=[],logs=[];
+  const rc=runAcceptance({runStage:()=>{if(calls++===index)throw thrown;return {status:0}},now:()=>{
+   if(tick===2*index+1&&kind!=='impostor'){
+    thrown.code=kind==='timeout'?'ENOENT':'ETIMEDOUT';
+    Object.defineProperty(thrown,'message',{get(){hooks++;throw Error('late foreign getter')}});
+   }
+   return tick++;
+  },log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(hooks,0);assert.equal(rc,1);assert.equal(calls,index+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind==='impostor'?'launch':kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith(kind==='impostor'?'(stage runner threw)':'(foreign native diagnostic)'));
   assert.ok(!logs.some(s=>s.startsWith('PASS:')));
   let retry,clock=0;
   assert.equal(runAcceptance({runStage:()=>({status:0}),now:()=>clock++,log:()=>{},report:r=>{retry=r}}),0);
