@@ -1405,3 +1405,42 @@ test('CLI decodes multibyte UTF-8 only after assembling one-byte evidence reads'
  ]);
  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
 });
+
+test('CLI refuses fragmented noncanonical or malformed exit sidecars and recovers',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-fragmented-sidecar-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'read.cjs'),trace=join(dir,'reads.jsonl');
+ const report=Buffer.from(JSON.stringify(record())+'\n');
+ writeFileSync(file,report);
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let tracked,counts=[];",
+  "fs.openSync=(path,...args)=>{const fd=open(path,...args);if(path===process.argv[3])tracked=fd;return fd;};",
+  "fs.readSync=(fd,buffer,offset,length,position)=>{const n=read(fd,buffer,offset,fd===tracked?Math.min(length,1):length,position);if(fd===tracked)counts.push(n);return n;};",
+  "fs.closeSync=fd=>{close(fd);if(fd===tracked){tracked=undefined;fs.appendFileSync(process.env.EVIDENCE_READ_TRACE,JSON.stringify(counts)+'\\n');}};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ function invoke(bytes,reason){
+  writeFileSync(side,bytes);writeFileSync(trace,'');
+  const result=spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EVIDENCE_READ_TRACE:trace}});
+  assert.ifError(result.error);assert.equal(result.signal,null);
+  if(reason){
+   assert.equal(result.status,1,result.stderr);assert.equal(result.stdout,'');
+   assert.equal(result.stderr,'Saved lab report not accepted: '+reason+'\n');
+  }else{
+   assert.equal(result.status,0,result.stderr);assert.equal(result.stderr,'');
+   assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  }
+  assert.equal(readFileSync(trace,'utf8'),JSON.stringify([...Array(bytes.length).fill(1),0])+'\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),bytes);
+ }
+ for(const [bytes,reason] of [
+  [Buffer.from('\ufeff0'),'saved process exit code is not canonical zero'],
+  [Buffer.from('０'),'saved process exit code is not canonical zero'],
+  [Buffer.from('0\r'),'saved process exit code is not canonical zero'],
+  [Buffer.from([0x30,0xc0,0xaf]),'The encoded data was not valid for encoding utf-8'],
+  [Buffer.from([0x30,0xe2,0x82]),'The encoded data was not valid for encoding utf-8'],
+  [Buffer.from([0x30,0xed,0xa0,0x80]),'The encoded data was not valid for encoding utf-8'],
+ ]){
+  invoke(bytes,reason);invoke(Buffer.from('0\r\n'));
+ }
+});
