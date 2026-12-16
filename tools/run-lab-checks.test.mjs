@@ -1722,8 +1722,10 @@ test('positive subnormal clock transitions retain exact rounded evidence and gat
    if(passing||i<=gate)assert.ok(Object.is(stage.durationMs,0));
    else assert.equal(Object.hasOwn(stage,'durationMs'),false);
    if(!passing&&i===gate)assert.equal(stage.failureKind,outcome);
+   else assert.equal(Object.hasOwn(stage,'failureKind'),false);
   }
-  assert.equal(errors.length,passing?0:1);
+  const detail={exit:'exit 17',signal:'SIGTERM',launch:'launch',timeout:'timeout'};
+  assert.deepEqual(errors,passing?[]:['FAILED: '+names[gate]+' ('+detail[outcome]+')']);
   assert.equal(logs.some(m=>m.startsWith('PASS:')),passing);
  }
 });
