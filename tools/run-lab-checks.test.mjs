@@ -1654,3 +1654,22 @@ test('signed-zero clock transitions across gate boundaries preserve canonical el
   }
  }
 });
+
+test('negative subnormal clock readings cannot round into canonical zero evidence',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ for(let at=0;at<14;at++)for(const zero of [0,-0])for(const fail of at%2?[false,true]:[false]){
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  const exit=runAcceptance({now:()=>reads++===at?-Number.MIN_VALUE:zero,
+   runStage:()=>({status:calls++===Math.floor(at/2)&&fail?17:0}),
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(exit,1);assert.equal(reads,at+1);assert.equal(calls,Math.ceil(at/2));
+  assert.equal(reports.length,0);
+  assert.deepEqual(errors,['FAILED: '+names[Math.floor(at/2)]+' (invalid monotonic clock)']);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  let retryReads=0;const retry=[];
+  assert.equal(runAcceptance({now:()=>{retryReads++;return zero},runStage:()=>({status:0}),
+   log:()=>{},error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(retryReads,14);assert.equal(retry.length,1);assert.equal(retry[0].exitCode,0);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
+ }
+});
