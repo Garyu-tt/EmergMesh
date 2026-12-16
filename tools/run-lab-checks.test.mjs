@@ -1865,3 +1865,40 @@ test('half-integer duration boundaries preserve signal and error evidence',()=>{
   assert.ok(retry[0].stages.every((s,i)=>s.status==='pass'&&Object.is(s.durationMs,i===gate?rounded:0)&&!Object.hasOwn(s,'failureKind')));
  }
 });
+
+test('safe duration boundary preserves every diagnostic category or suppresses unsafe evidence',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const limit=Number.MAX_SAFE_INTEGER;
+ const outcomes=[
+  [{status:255},255,'exit','exit 255'],
+  [{status:null,signal:'SIGTERM'},1,'signal','SIGTERM'],
+  [{status:null,error:Error('launch')},1,'launch','launch'],
+  [{status:null,error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})},1,'timeout','deadline']
+ ];
+ // Offset clocks distinguish elapsed duration from the absolute end reading.
+ for(let gate=0;gate<7;gate++)for(const [start,end,safe] of [[1,2**53,true],[1,2**53+2,false],[0,limit,true],[0,limit+1,false]])for(const [outcome,code,kind,detail] of outcomes){
+  const ticks=Array.from({length:14},(_,i)=>i<=2*gate?start:end);
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===gate?outcome:{status:0},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)}),safe?code:1);
+  assert.equal(calls,gate+1);assert.equal(reads,2*calls);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  assert.deepEqual(errors,['FAILED: '+names[gate]+' ('+(safe?detail:'invalid monotonic clock')+')']);
+  if(safe){
+   assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+   assert.deepEqual(reports[0].stages.map(s=>s.name),names);
+   for(const [i,s] of reports[0].stages.entries()){
+    assert.equal(s.status,i<gate?'pass':i===gate?'fail':'not_run');
+    assert.equal(Object.hasOwn(s,'durationMs'),i<=gate);
+    if(i<=gate)assert.ok(Object.is(s.durationMs,i===gate?limit:0));
+    assert.equal(Object.hasOwn(s,'failureKind'),i===gate);
+    if(i===gate)assert.equal(s.failureKind,kind);
+   }
+  }else assert.deepEqual(reports,[]);
+  let retryReads=0;const retry=[];
+  assert.equal(runAcceptance({now:()=>retryReads++,runStage:()=>({status:0}),
+   log:()=>{},error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(retryReads,14);assert.equal(retry.length,1);assert.equal(retry[0].exitCode,0);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&s.durationMs===1&&!Object.hasOwn(s,'failureKind')));
+ }
+});
