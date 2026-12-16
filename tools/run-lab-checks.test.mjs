@@ -569,3 +569,21 @@ test('throwing end clock overrides simultaneous gate failure without inspecting 
   assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
  }
 });
+
+test('mutated stage arguments cannot alter the next offline acceptance run',()=>{
+ const baseline=[];
+ assert.equal(runAcceptance({runStage:(args,timeout)=>{baseline.push({args:[...args],timeout});return {status:0}},log:()=>{}}),0);
+ assert.equal(baseline.length,7);
+ for(const failure of [{status:17},{status:null,signal:'SIGTERM'},{status:null,error:Object.assign(Error('missing'),{code:'ENOENT'})},{status:null,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})}])for(let failedAt=0;failedAt<baseline.length;failedAt++){
+  let index=0;
+  assert.equal(runAcceptance({runStage:(args,timeout)=>{
+   assert.deepEqual({args,timeout},baseline[index]);
+   args.splice(0,args.length,'synthetic-mutation');
+   return index++===failedAt?failure:{status:0};
+  },log:()=>{},error:()=>{}}),failure.status??1);
+  assert.equal(index,failedAt+1);
+  const retry=[];
+  assert.equal(runAcceptance({runStage:(args,timeout)=>{retry.push({args:[...args],timeout});return {status:0}},log:()=>{}}),0);
+  assert.deepEqual(retry,baseline);
+ }
+});
