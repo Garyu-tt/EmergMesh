@@ -1588,3 +1588,26 @@ test('clock rejects nonnumeric primitive readings at every boundary and permits 
   assert.ok(retry[0].stages.every(s=>s.status==='pass'&&s.durationMs===1));
  }
 });
+
+test('clock rejects remaining nonnumeric primitives and callable objects without invoking hooks',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ for(let at=0;at<14;at++)for(const kind of ['undefined','symbol','bigint','function','callable-proxy','revoked-callable'])for(const fail of at%2?[false,true]:[false]){
+  let hooks=0,reads=0,calls=0;
+  const poison=()=>{hooks++;throw Error('clock hook')};
+  const callable=Object.defineProperty(poison,Symbol.toPrimitive,{get:poison});
+  const proxy=new Proxy(callable,{get:poison,apply:poison,getPrototypeOf:poison});
+  const revoked=Proxy.revocable(callable,{});revoked.revoke();
+  const invalid={undefined:undefined,symbol:Symbol('clock'),bigint:1n,function:callable,'callable-proxy':proxy,'revoked-callable':revoked.proxy}[kind];
+  const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({now:()=>{const tick=reads++;return tick===at?invalid:tick},
+   runStage:()=>({status:calls++===Math.floor(at/2)&&fail?17:0}),
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)}),1);
+  assert.equal(hooks,0);assert.equal(reads,at+1);assert.equal(calls,Math.ceil(at/2));
+  assert.deepEqual(reports,[]);assert.deepEqual(errors,['FAILED: '+names[Math.floor(at/2)]+' (invalid monotonic clock)']);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  let tick=0;const retry=[];
+  assert.equal(runAcceptance({now:()=>tick++,runStage:()=>({status:0}),log:()=>{},error:()=>{},report:r=>retry.push(r)}),0);
+  assert.equal(tick,14);assert.equal(retry.length,1);assert.equal(retry[0].exitCode,0);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&s.durationMs===1));
+ }
+});
