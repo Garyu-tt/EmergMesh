@@ -1611,3 +1611,31 @@ test('clock rejects remaining nonnumeric primitives and callable objects without
   assert.ok(retry[0].stages.every(s=>s.status==='pass'&&s.durationMs===1));
  }
 });
+
+test('every gate canonicalizes signed-zero duration even when the gate fails',()=>{
+ const outcomes=[
+  [{status:0},0,undefined],
+  [{status:17},17,'exit'],
+  [{status:null,signal:'SIGTERM'},1,'signal'],
+  [{status:null,error:Error('launch failure')},1,'launch'],
+  [{status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})},1,'timeout']
+ ];
+ for(let index=0;index<7;index++)for(const [result,code,kind] of outcomes){
+  // Only the selected gate ends at -0 after starting at +0.
+  const ticks=Array.from({length:14},(_,i)=>i===2*index+1?-0:0);
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===index?result:{status:0},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(exit,code);
+  assert.equal(calls,code?index+1:7);assert.equal(reads,2*calls);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+  assert.equal(errors.length,code?1:0);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),code===0);
+  for(const [i,stage] of reports[0].stages.entries()){
+   assert.equal(stage.status,code&&i>=index?i===index?'fail':'not_run':'pass');
+   if(i<calls)assert.equal(Object.is(stage.durationMs,0),true);
+   else assert.equal(Object.hasOwn(stage,'durationMs'),false);
+   assert.equal(stage.failureKind,i===index?kind:undefined);
+  }
+ }
+});
