@@ -42,7 +42,7 @@ function stageResult(value){
   if(desc&&!Object.hasOwn(desc,'value'))return invalid();
   result[key]=desc?.value;
  }
- return result;
+ return Object.is(result.status,-0)?invalid():result;
 }
 
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
@@ -68,7 +68,8 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    error('FAILED: '+name+' (invalid monotonic clock)');return 1;
   }
   previousEnd=ended;
-  results[index].durationMs=duration;
+  // Signed-zero clock readings still represent a canonical zero elapsed interval.
+  results[index].durationMs=duration===0?0:duration;
   const hasError=result.error!=null,hasSignal=result.signal!=null;
   if(hasError||hasSignal||result.status!==0){
    results[index].status='fail';
