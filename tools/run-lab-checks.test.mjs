@@ -1550,3 +1550,27 @@ test('submillisecond backward clock steps fail before rounding and allow recover
   assert.ok(retry[0].stages.every(s=>s.status==='pass'&&s.durationMs===1));
  }
 });
+
+test('clock refuses coercible objects without invoking caller hooks at every boundary',()=>{
+ for(let at=0;at<14;at++)for(const shape of ['boxed','coercible','proxy']){
+  let hooks=0,reads=0,calls=0;
+  const hook=()=>{hooks++;return at};
+  const invalid=shape==='boxed'?new Number(at):shape==='coercible'?{[Symbol.toPrimitive]:hook,valueOf:hook,toString:hook}:new Proxy({},{
+   get(){hooks++;throw Error('clock property access')},
+   getPrototypeOf(){hooks++;throw Error('clock prototype access')}
+  });
+  const reports=[],errors=[],logs=[];
+  const code=runAcceptance({now:()=>{const i=reads++;return i===at?invalid:i},
+   runStage:()=>{calls++;return {status:0}},log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(hooks,0);assert.equal(code,1);assert.equal(reads,at+1);
+  assert.equal(calls,Math.ceil(at/2));assert.deepEqual(reports,[]);
+  assert.equal(errors.length,1);assert.match(errors[0],/\(invalid monotonic clock\)$/);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  let retry=0;
+  const recovered=[];
+  assert.equal(runAcceptance({now:()=>retry++,runStage:()=>({status:0}),log:()=>{},
+   error:m=>assert.fail(m),report:r=>recovered.push(r)}),0);
+  assert.equal(retry,14);assert.equal(recovered.length,1);
+  assert.deepEqual(recovered[0].stages.map(s=>[s.status,s.durationMs]),Array.from({length:7},()=>['pass',1]));
+ }
+});
