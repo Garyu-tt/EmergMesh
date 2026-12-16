@@ -1069,3 +1069,31 @@ test('nested gate failures leave the outer successful acceptance evidence indepe
   assert.ok(outerReports[0].stages.every(s=>!Object.hasOwn(s,'failureKind')&&s.name!=='consumer mutation'));
  }
 });
+
+test('nested failed acceptance cannot contaminate an outer successful report',()=>{
+ for(let outerIndex=0;outerIndex<7;outerIndex++)for(let innerIndex=0;innerIndex<7;innerIndex++){
+  let outerCalls=0,innerCalls=0,outerTick=0,innerTick=0;
+  const outerReports=[],innerReports=[],outerErrors=[],innerErrors=[];
+  const outerLogs=[],innerLogs=[];
+  assert.equal(runAcceptance({now:()=>outerTick++,log:s=>outerLogs.push(s),error:s=>outerErrors.push(s),report:r=>outerReports.push(r),runStage:()=>{
+   if(outerCalls++===outerIndex){
+    assert.equal(runAcceptance({now:()=>innerTick++,log:s=>innerLogs.push(s),error:s=>innerErrors.push(s),report:r=>innerReports.push(r),runStage:()=>innerCalls++===innerIndex?{status:7}:{status:0}}),7);
+   }
+   return {status:0};
+  }}),0);
+  assert.equal(outerCalls,7);assert.equal(innerCalls,innerIndex+1);
+  assert.equal(outerReports.length,1);assert.equal(innerReports.length,1);
+  const outer=outerReports[0],inner=innerReports[0];
+  assert.equal(outer.exitCode,0);assert.equal(inner.exitCode,7);
+  assert.deepEqual(outer.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.deepEqual(inner.stages.map(s=>s.status),[...Array(innerIndex).fill('pass'),'fail',...Array(6-innerIndex).fill('not_run')]);
+  assert.deepEqual(outer.stages.map(s=>s.durationMs),Array(7).fill(1));
+  assert.deepEqual(inner.stages.map(s=>s.durationMs),[...Array(innerIndex+1).fill(1),...Array(6-innerIndex).fill(undefined)]);
+  assert.equal(inner.stages[innerIndex].failureKind,'exit');
+  assert.ok(outer.stages.every(s=>!Object.hasOwn(s,'failureKind')));
+  for(let i=0;i<7;i++)assert.notEqual(outer.stages[i],inner.stages[i]);
+  assert.deepEqual(outerErrors,[]);assert.deepEqual(innerErrors,['FAILED: '+inner.stages[innerIndex].name+' (exit 7)']);
+  assert.equal(outerLogs.filter(s=>s.startsWith('PASS:')).length,1);
+  assert.equal(innerLogs.filter(s=>s.startsWith('PASS:')).length,0);
+ }
+});
