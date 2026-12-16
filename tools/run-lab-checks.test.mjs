@@ -842,3 +842,21 @@ test('diagnostic control ranges preserve printable boundary and literal escape i
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('diagnostics preserve every isolated UTF-16 surrogate at the exact detail limit',()=>{
+ for(const start of [0xd800,0xdc00]){
+  const units=Array.from({length:1024},(_,i)=>start+i);
+  const detail=String.fromCharCode(...units);
+  const expected=units.map(cp=>'\\u'+cp.toString(16)).join('');
+  for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal']){
+   const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'})};
+   let calls=0,tick=0;const errors=[],reports=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:()=>{},error:s=>errors.push(Buffer.from(s,'utf8').toString('utf8')),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+   assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+expected+')']);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+  }
+ }
+});
