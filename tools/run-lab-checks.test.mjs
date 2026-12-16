@@ -1432,3 +1432,30 @@ test('rounded stage durations accept the safe integer boundary and refuse overfl
   }
  }
 });
+
+test('unsafe stage duration suppresses pending failure evidence at every gate',()=>{
+ const limit=Number.MAX_SAFE_INTEGER;
+ const failures=[['timeout',{status:null,error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})}],
+  ['launch',{status:null,error:Error('launch failed')}],['signal',{status:null,signal:'SIGTERM'}],['exit',{status:17}]];
+ for(let index=0;index<7;index++)for(const [kind,failure] of failures)for(const duration of [limit,limit+1]){
+  const ticks=Array.from({length:14},(_,i)=>i<=2*index?0:duration);
+  let reads=0,calls=0;
+  const logs=[],errors=[],reports=[];
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===index?failure:{status:0},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(calls,index+1);assert.equal(reads,2*index+2);
+  assert.equal(errors.length,1);assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  if(duration===limit){
+   assert.equal(exit,kind==='exit'?17:1);assert.equal(reports.length,1);
+   const report=reports[0];
+   assert.equal(report.exitCode,exit);
+   assert.equal(report.stages[index].failureKind,kind);
+   assert.equal(report.stages[index].durationMs,limit);
+   assert.deepEqual(report.stages.map(s=>s.status),Array.from({length:7},(_,i)=>i<index?'pass':i===index?'fail':'not_run'));
+   assert.ok(report.stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+  }else{
+   assert.equal(exit,1);assert.deepEqual(reports,[]);
+   assert.match(errors[0],/\(invalid monotonic clock\)$/);
+  }
+ }
+});
