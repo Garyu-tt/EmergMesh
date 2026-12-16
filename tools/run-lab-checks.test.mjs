@@ -1776,3 +1776,38 @@ test('clock ordering remains exact across the normal and subnormal boundary',()=
   }
  }
 });
+
+test('fractional duration rounding is independent of earlier stages and clock gaps',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const outcomes=[
+  [{status:17},17,'exit','exit 17'],
+  [{status:null,signal:'SIGTERM'},1,'signal','SIGTERM'],
+  [{status:null,error:Error('launch')},1,'launch','launch'],
+  [{status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})},1,'timeout','timeout']
+ ];
+ for(const [base,gap,pattern] of [[0,0,[0.5]],[0.25,0.25,[0.25,0.5,0.75]],[2**40,0.5,[0.75,0.5,0.25]]]){
+  const ticks=[],expected=[];let time=base;
+  for(let i=0;i<7;i++){
+   const elapsed=pattern[i%pattern.length];ticks.push(time,time+elapsed);
+   expected.push(elapsed<0.5?0:1);time+=elapsed+gap;
+  }
+  for(const [failed,outcome,code,kind,detail] of [[7,{status:0},0,null,null],
+   ...names.flatMap((_,i)=>outcomes.map(([result,exit,failure,message])=>[i,result,exit,failure,message]))]){
+   let reads=0,calls=0;const reports=[],errors=[],logs=[];
+   assert.equal(runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===failed?outcome:{status:0},
+    report:r=>reports.push(r),error:m=>errors.push(m),log:m=>logs.push(m)}),code);
+   assert.equal(calls,Math.min(failed+1,7));assert.equal(reads,2*calls);
+   assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+   assert.deepEqual(errors,code?['FAILED: '+names[failed]+' ('+detail+')']:[]);
+   assert.equal(logs.some(m=>m.startsWith('PASS:')),code===0);
+   assert.deepEqual(reports[0].stages.map(s=>s.name),names);
+   for(const [i,s] of reports[0].stages.entries()){
+    assert.equal(s.status,i<failed?'pass':i===failed?'fail':'not_run');
+    if(i<=failed)assert.ok(Object.is(s.durationMs,expected[i]));
+    else assert.equal(Object.hasOwn(s,'durationMs'),false);
+    if(i===failed)assert.equal(s.failureKind,kind);
+    else assert.equal(Object.hasOwn(s,'failureKind'),false);
+   }
+  }
+ }
+});
