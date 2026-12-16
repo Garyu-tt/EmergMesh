@@ -1683,3 +1683,22 @@ test('signed-zero boundary transitions preserve fail-fast evidence',()=>{
   }
  }
 });
+
+test('negative subnormal clock readings cannot masquerade as signed zero',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ for(let at=0;at<14;at++)for(const zero of [0,-0])for(const fail of at%2?[false,true]:[false]){
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  const code=runAcceptance({now:()=>reads++===at?-Number.MIN_VALUE:zero,
+   runStage:()=>({status:calls++===Math.floor(at/2)&&fail?17:0}),
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(code,1);assert.equal(reads,at+1);assert.equal(calls,Math.ceil(at/2));
+  assert.deepEqual(reports,[]);assert.equal(errors.length,1);assert.equal(errors[0],'FAILED: '+names[Math.floor(at/2)]+' (invalid monotonic clock)');
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  const retry=[];let retryReads=0;
+  assert.equal(runAcceptance({now:()=>{retryReads++;return zero},runStage:()=>({status:0}),
+   log:()=>{},error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(retryReads,14);assert.equal(retry.length,1);
+  assert.deepEqual(retry[0].stages.map(s=>s.name),names);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
+ }
+});
