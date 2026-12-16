@@ -722,3 +722,27 @@ test('runner failure details are bounded before escaping without changing eviden
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('diagnostic truncation never splits a valid surrogate pair',()=>{
+ const scalar='\u{1f600}',marker=' [truncated]';
+ const cases=[
+  ['x'.repeat(1023)+scalar,'x'.repeat(1023)+marker],
+  ['x'.repeat(1022)+scalar+'z','x'.repeat(1022)+scalar+marker],
+  ['x'.repeat(1022)+scalar,'x'.repeat(1022)+scalar],
+  ['x'.repeat(1024)+'z','x'.repeat(1024)+marker],
+  ['\n'.repeat(1024)+'x','\\u000a'.repeat(1024)+marker]
+ ];
+ for(let index=0;index<7;index++)for(const [detail,expected] of cases)for(const kind of ['launch','timeout','signal']){
+  const errors=[],reports=[];let calls=0,tick=0;
+  const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'})};
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);
+  assert.equal(errors.length,1);
+  assert.ok(errors[0].endsWith('('+expected+')'));
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
