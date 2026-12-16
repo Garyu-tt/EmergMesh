@@ -1511,3 +1511,27 @@ test('large inter-gate clock gaps are not gate durations but backward jumps stil
   }
  }
 });
+
+test('large forward clock gaps preserve the next gate failure and its actual duration',()=>{
+ for(let index=1;index<7;index++)for(const [high,elapsed] of [[2**53,2],[2**60,256],[Number.MAX_VALUE,0]]){
+  for(const [failure,kind,code,detail] of [
+   [{status:19},'exit',19,'exit 19'],
+   [{status:null,signal:'SIGTERM'},'signal',1,'SIGTERM'],
+   [{status:null,error:Object.assign(Error('timed out'),{code:'ETIMEDOUT'})},'timeout',1,'timed out'],
+   [{status:null,error:Error('launch failed')},'launch',1,'launch failed']
+  ]){
+   const ticks=Array.from({length:14},(_,i)=>i<2*index?0:i===2*index?high:high+elapsed);
+   const reports=[],errors=[],logs=[];let reads=0,calls=0;
+   const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===index?failure:{status:0},
+    log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+   assert.equal(exit,code);assert.equal(calls,index+1);assert.equal(reads,2*(index+1));
+   assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+   assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+   assert.deepEqual(reports[0].stages.map(s=>[s.status,s.durationMs]),
+    Array.from({length:7},(_,i)=>i<index?['pass',0]:i===index?['fail',elapsed]:['not_run',undefined]));
+   assert.ok(reports[0].stages.slice(index+1).every(s=>!Object.hasOwn(s,'durationMs')));
+   assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+detail+')']);
+  }
+ }
+});
