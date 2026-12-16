@@ -364,3 +364,16 @@ test('top-level stage result records cannot execute hooks or suppress reports',(
  assert.equal(runAcceptance({runStage:()=>spawnSync(process.execPath,['-e','']),log:()=>{}}),0);
  assert.equal(runAcceptance({runStage:()=>spawnSync(process.execPath,['-e','process.exit(7)']),log:()=>{},error:()=>{}}),7);
 });
+
+test('present falsy failure fields never turn a malformed stage into success',()=>{
+ for(let index=0;index<7;index++)for(const key of ['error','signal'])for(const value of [false,0,-0,NaN,0n,'']){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status:0,[key]:value}:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,key==='error'?'launch':'signal');
+  assert.equal(errors.length,1);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0,error:undefined,signal:null}),log:()=>{}}),0);
+ }
+ assert.equal(runAcceptance({runStage:()=>spawnSync(process.execPath,['-e','']),log:()=>{}}),0);
+});
