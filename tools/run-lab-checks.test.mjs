@@ -1097,3 +1097,33 @@ test('nested failed acceptance cannot contaminate an outer successful report',()
   assert.equal(innerLogs.filter(s=>s.startsWith('PASS:')).length,0);
  }
 });
+
+test('nested invalid clocks cannot suppress or contaminate outer acceptance evidence',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ let baseline,tick=0;
+ assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:()=>({status:0}),report:r=>baseline=r}),0);
+ for(let outerIndex=0;outerIndex<7;outerIndex++)for(let innerIndex=0;innerIndex<7;innerIndex++){
+  for(const phase of [0,1])for(const mode of ['nonfinite','throw']){
+   let outerCalls=0,innerCalls=0,outerTick=0,innerTick=0,innerStatus;
+   const outerReports=[],innerReports=[],outerErrors=[],innerErrors=[],outerLogs=[],innerLogs=[];
+   const outerStatus=runAcceptance({now:()=>outerTick++,log:s=>outerLogs.push(s),error:s=>outerErrors.push(s),report:r=>outerReports.push(r),runStage:()=>{
+    if(outerCalls++===outerIndex){
+     innerStatus=runAcceptance({now:()=>{
+      const read=innerTick++;
+      if(read===2*innerIndex+phase){if(mode==='throw')throw Error('synthetic clock refusal');return NaN;}
+      return 1000+read;
+     },log:s=>innerLogs.push(s),error:s=>innerErrors.push(s),report:r=>innerReports.push(r),runStage:()=>{innerCalls++;return {status:0}}});
+    }
+    return {status:0};
+   }});
+   assert.equal(innerStatus,1);assert.equal(innerCalls,innerIndex+phase);
+   assert.equal(innerTick,2*innerIndex+phase+1);
+   assert.deepEqual(innerReports,[]);
+   assert.deepEqual(innerErrors,['FAILED: '+baseline.stages[innerIndex].name+' (invalid monotonic clock)']);
+   assert.equal(innerLogs.some(s=>s.startsWith('PASS:')),false);
+   assert.equal(outerStatus,0);assert.equal(outerCalls,7);assert.equal(outerTick,14);
+   assert.deepEqual(outerErrors,[]);assert.equal(outerLogs.filter(s=>s.startsWith('PASS:')).length,1);
+   assert.deepEqual(outerReports,[baseline]);assert.notEqual(outerReports[0].stages,baseline.stages);
+  }
+ }
+});
