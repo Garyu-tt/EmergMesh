@@ -1440,3 +1440,63 @@ test('CLI refuses malformed and noncanonical fragmented exit sidecars',t=>{
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
+
+
+test('CLI refuses metadata changes between initial pathname stat and open without reading',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-preopen-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side]){
+  const control=invoke();assert.ifError(control.error);assert.equal(control.status,0,control.stderr);
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched,reads=0;",
+   "const target="+JSON.stringify(target)+";",
+   "fs.openSync=(path,...args)=>{if(path===target){const before=fs.statSync(path);fs.utimesSync(path,before.atime,new Date(before.mtimeMs-60000));}const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched)reads++;return read(fd,...args);};",
+   "fs.closeSync=fd=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed; reads='+reads+'\\n');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'descriptor closed; reads=0\nSaved lab report not accepted: evidence file changed before reading\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
+
+test('CLI refuses already oversized regular evidence before opening it',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-existing-oversize-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs'),trace=join(dir,'open.trace');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ for(const [target,limit] of [[file,16384],[side,32]]){
+  writeFileSync(file,report);writeFileSync(side,status);writeFileSync(trace,'');
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync;const target="+JSON.stringify(target)+",trace="+JSON.stringify(trace)+";",
+   "fs.openSync=(path,...args)=>{if(path===target)fs.appendFileSync(trace,'open\\n');return open(path,...args);};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const invoke=()=>spawnSync(process.execPath,['--require',preload,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:15000});
+  const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
+  assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(trace,'utf8'),'open\n');
+  for(const size of [limit+1,limit*2]){
+   const oversized=Buffer.alloc(size,0x20);
+   writeFileSync(target,oversized);writeFileSync(trace,'');
+   const refused=invoke();assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+   assert.equal(refused.stdout,'');assert.equal(refused.stderr,'Saved lab report not accepted: expected a regular evidence file within '+limit+' bytes\n');
+   assert.equal(readFileSync(trace,'utf8'),'');
+   assert.deepEqual(readFileSync(target),oversized);
+   assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
+  }
+  writeFileSync(target,target===file?report:status);writeFileSync(trace,'');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(trace,'utf8'),'open\n');
+ }
+});
