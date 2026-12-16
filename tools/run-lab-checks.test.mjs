@@ -1472,3 +1472,22 @@ test('safe duration boundary preserves gate failure but overflow suppresses its 
   }
  }
 });
+
+test('finite absolute clock readings beyond safe integer range retain safe elapsed durations',()=>{
+ // At these magnitudes the smallest representable positive increments differ.
+ const cases=[[2**53,2],[2**54,4],[2**60,256],[Number.MAX_VALUE,0]];
+ for(let index=0;index<7;index++)for(const [start,elapsed] of cases)for(const code of [0,19]){
+  const ticks=Array.from({length:14},(_,i)=>i<=2*index?start:start+elapsed);
+  let reads=0,calls=0;
+  const logs=[],errors=[],reports=[];
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>({status:calls++===index?code:0}),
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(exit,code);assert.equal(calls,code?index+1:7);assert.equal(reads,2*calls);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+  assert.equal(errors.length,code?1:0);assert.equal(logs.some(m=>m.startsWith('PASS:')),code===0);
+  assert.deepEqual(reports[0].stages.map(s=>s.durationMs),
+   Array.from({length:7},(_,i)=>code&&i>index?undefined:i===index?elapsed:0));
+  assert.deepEqual(reports[0].stages.map(s=>s.status),
+   Array.from({length:7},(_,i)=>code&&i>=index?i===index?'fail':'not_run':'pass'));
+ }
+});
