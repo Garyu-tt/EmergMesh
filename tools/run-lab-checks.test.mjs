@@ -916,3 +916,21 @@ test('simultaneous error signal and status preserve failure precedence and porta
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('object-valued clocks fail without coercion at every gate boundary',()=>{
+ let hooks=0;
+ const hook=()=>{hooks++;return 100};
+ const hostile={ [Symbol.toPrimitive]:hook,valueOf:hook,toString:hook };
+ const proxy=new Proxy({}, {get(){hooks++;throw Error('clock property read')}});
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ for(let boundary=0;boundary<14;boundary++)for(const value of [hostile,proxy,revoked.proxy,new Number(100)]){
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({now:()=>reads++===boundary?value:reads,runStage:()=>{calls++;return {status:0}},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(reads,boundary+1);assert.equal(calls,Math.ceil(boundary/2));assert.equal(hooks,0);
+  assert.deepEqual(reports,[]);assert.equal(errors.length,1);assert.match(errors[0],/invalid monotonic clock/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  let tick=0,retry;
+  assert.equal(runAcceptance({now:()=>tick++,runStage:()=>({status:0}),log:()=>{},report:r=>{retry=r}}),0);
+  assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
+ }
+});
