@@ -955,3 +955,22 @@ test('simultaneous gate failure fields preserve diagnostic precedence and portab
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('every portable nonzero gate status survives simultaneous failure evidence',()=>{
+ const cases=[
+  [{},'exit',null],
+  [{signal:'SIGTERM'},'signal','SIGTERM'],
+  [{error:Error('launch'),'signal':'SIGTERM'},'launch','launch'],
+  [{error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'}),signal:'SIGKILL'},'timeout','elapsed']
+ ];
+ for(let index=0;index<7;index++)for(let status=1;status<=255;status++)for(const [fields,kind,detail] of cases){
+  let calls=0,tick=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status,...fields}:{status:0},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),status);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,status);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+(detail??('exit '+status))+')']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),now:()=>tick++,log:()=>{}}),0);
+ }
+});
