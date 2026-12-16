@@ -1588,3 +1588,31 @@ test('CLI closes evidence descriptors when post-read metadata checks throw',t=>{
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
+
+test('CLI retains metadata and cleanup diagnostics together after evidence acquisition',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-metadata-cleanup-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const target of [file,side])for(const phase of ['initial fstat','final fstat','final lstat']){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,fstat=fs.fstatSync,lstat=fs.lstatSync,read=fs.readSync,close=fs.closeSync;let watched,eof=false;",
+   "const target="+JSON.stringify(target)+",phase="+JSON.stringify(phase)+",side="+JSON.stringify(side)+";",
+   "fs.openSync=(path,...args)=>{if(target!==side&&path===side)throw Error('unexpected sidecar access');const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{const n=read(fd,...args);if(fd===watched&&n===0)eof=true;return n;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched&&phase===(eof?'final fstat':'initial fstat'))throw Error('synthetic '+phase);return fstat(fd,...args);};",
+   "fs.lstatSync=(path,...args)=>{if(target!==side&&path===side)throw Error('unexpected sidecar access');if(path===target&&eof&&phase==='final lstat')throw Error('synthetic '+phase);return lstat(path,...args);};",
+   "fs.closeSync=fd=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('synthetic descriptor closed\\n');throw Error('synthetic close');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr,'synthetic descriptor closed\nSaved lab report not accepted: synthetic '+phase+'; evidence descriptor cleanup failed: synthetic close\n');
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(retry.stderr,'');assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+});
