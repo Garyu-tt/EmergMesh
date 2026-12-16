@@ -916,3 +916,27 @@ test('simultaneous error signal and status preserve failure precedence and porta
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('malformed error retains launch precedence over a simultaneous signal',()=>{
+ let hooks=0;
+ const touch=()=>{hooks++;throw Error('unexpected diagnostic hook')};
+ const cases=[
+  [()=>false,'invalid failure detail'],[()=>0,'invalid failure detail'],
+  [()=>({get code(){return touch()},message:'own message'}),'own message'],
+  [()=>({code:'EIO',get message(){return touch()}}),'invalid failure detail'],
+  [()=>Object.create({code:'ETIMEDOUT',message:'inherited'}),'invalid failure detail'],
+  [()=>new Proxy(Error('hidden'),{get:touch,getOwnPropertyDescriptor:touch,getPrototypeOf:touch}),'invalid failure detail'],
+  [()=>{const p=Proxy.revocable(Error('revoked'),{});p.revoke();return p.proxy},'invalid failure detail']
+ ];
+ for(let index=0;index<7;index++)for(const native of [0,7,256,null])for(const [make,detail] of cases){
+  let calls=0,tick=0;const reports=[],errors=[],logs=[];
+  const expected=native===7?7:1;
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status:native,error:make(),signal:'SIGTERM'}:{status:0},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),expected);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,expected);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+detail+')']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));assert.equal(hooks,0);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
