@@ -1729,3 +1729,25 @@ test('positive subnormal clock transitions retain exact rounded evidence and gat
   assert.equal(logs.some(m=>m.startsWith('PASS:')),passing);
  }
 });
+
+test('strictly positive subnormal decreases invalidate evidence before rounding',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const unit=Number.MIN_VALUE;
+ const pairs=[[2*unit,unit],[3*unit,2*unit],[(2**52-1)*unit,(2**52-2)*unit]];
+ const outcomes=[{status:0},{status:17},{status:null,signal:'SIGTERM'},{status:null,error:Error('launch')},{status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})}];
+ for(let at=1;at<14;at++)for(const [high,low] of pairs)for(const outcome of at%2?outcomes:[outcomes[0]]){
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  const ticks=Array.from({length:14},(_,i)=>i<at?high:low);
+  assert.equal(runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===Math.floor(at/2)?outcome:{status:0},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)}),1);
+  assert.equal(reads,at+1);assert.equal(calls,Math.ceil(at/2));
+  assert.deepEqual(reports,[]);assert.deepEqual(errors,['FAILED: '+names[Math.floor(at/2)]+' (invalid monotonic clock)']);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  let retryReads=0;const retry=[];
+  assert.equal(runAcceptance({now:()=>retryReads++<at?low:high,runStage:()=>({status:0}),
+   log:()=>{},error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(retryReads,14);assert.equal(retry.length,1);assert.equal(retry[0].exitCode,0);
+  assert.deepEqual(retry[0].stages.map(s=>s.name),names);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)&&!Object.hasOwn(s,'failureKind')));
+ }
+});
