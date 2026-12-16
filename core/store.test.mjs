@@ -665,6 +665,37 @@ if(process.argv[2]==='race-child'){
    }
   }finally{rmSync(dir,{recursive:true,force:true})}
  });
+ test('WAL preserves both falsy failures across negotiation phases',()=>{
+  const values=[undefined,null,false,0,-0,NaN,''];
+  for(const phase of ['setup','prepare','get'])for(const primary of values)for(const restore of values){
+   const db=new DatabaseSync(':memory:');
+   let restored=0,attempts=0,caught=false;
+   try{
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){restored++;throw restore}
+     if(phase==='setup')throw primary;
+     db.exec(sql);
+    },prepare(){attempts++;
+     if(phase==='prepare')throw primary;
+     return {get(){throw primary}};
+    }};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     assert.ok(error instanceof AggregateError);
+     assert.ok(Object.hasOwn(error,'cause'));
+     assert.ok(Object.is(error.cause,primary));
+     assert.equal(error.errors.length,2);
+     assert.ok(Object.is(error.errors[0],primary));
+     assert.ok(Object.is(error.errors[1],restore));
+    }
+    assert.ok(caught);
+    assert.equal(restored,1);
+    assert.equal(attempts,phase==='setup'?0:1);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
