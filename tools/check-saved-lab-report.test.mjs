@@ -1500,3 +1500,37 @@ test('CLI refuses already oversized regular evidence before opening it',t=>{
   assert.equal(readFileSync(trace,'utf8'),'open\n');
  }
 });
+
+test('CLI refuses initial lookup or open faults before acquiring evidence descriptors',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-acquisition-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs'),trace=join(dir,'trace.json');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(target,mode)=>{
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const paths='+JSON.stringify([file,side])+',target='+JSON.stringify(target)+',mode='+JSON.stringify(mode)+',trace='+JSON.stringify(trace)+';',
+   'const {lstatSync,openSync,closeSync}=fs,events=[],fds=new Map();',
+   "fs.lstatSync=(path,...args)=>{if(paths.includes(path)){events.push(['stat',path]);if(path===target&&mode==='stat')throw Error('initial evidence stat fault');}return lstatSync(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(paths.includes(path)){events.push(['open',path]);if(path===target&&mode==='open')throw Error('initial evidence open fault');}const fd=openSync(path,...args);if(paths.includes(path))fds.set(fd,path);return fd;};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fds.has(fd)){events.push(['close',fds.get(fd)]);fds.delete(fd);}return result;};",
+   "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(events)));syncBuiltinESMExports();",
+  ].join('\n'));
+  writeFileSync(trace,'');
+  return spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ };
+ const complete=path=>[['stat',path],['open',path],['stat',path],['close',path]];
+ for(const target of [file,side])for(const mode of ['stat','open']){
+  const refused=invoke(target,mode);assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.equal(refused.stderr.replace(/\r\n/g,'\n'),'Saved lab report not accepted: initial evidence '+mode+' fault\n');
+  const expected=target===side?complete(file):[];
+  expected.push(['stat',target]);if(mode==='open')expected.push(['open',target]);
+  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),expected);
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  const retry=invoke(target,'none');assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...complete(file),...complete(side)]);
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+});
