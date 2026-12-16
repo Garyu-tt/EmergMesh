@@ -8,6 +8,7 @@ const walRetrySignal=new Int32Array(new SharedArrayBuffer(4));
 export function requireWal(db){
  const deadline=performance.now()+busyTimeoutMs;
  let lastBusy;
+ let failed=false, failure;
  try{
   for(;;){
    const budget=deadline-performance.now();
@@ -30,5 +31,13 @@ export function requireWal(db){
     if(performance.now()>=deadline)throw e;
    }
   }
- }finally{db.exec('PRAGMA busy_timeout='+busyTimeoutMs)}
+ }catch(e){
+  failed=true;failure=e;throw e;
+ }finally{
+  try{db.exec('PRAGMA busy_timeout='+busyTimeoutMs)}catch(restoreError){
+   if(failed)throw new AggregateError([failure,restoreError],
+    'wal negotiation and busy_timeout restoration failed',{cause:failure});
+   throw restoreError;
+  }
+ }
 }
