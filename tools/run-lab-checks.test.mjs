@@ -1729,3 +1729,23 @@ test('positive subnormal clock transitions retain exact rounded evidence and gat
   assert.equal(logs.some(m=>m.startsWith('PASS:')),passing);
  }
 });
+
+test('positive subnormal clock regression refuses evidence before or after any gate',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ for(let at=1;at<14;at++)for(const low of [0,-0,Number.MIN_VALUE])for(const fail of [false,true]){
+  const high=2*Number.MIN_VALUE, gate=Math.floor(at/2);
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  const code=runAcceptance({now:()=>reads++===at?low:high,
+   runStage:()=>({status:calls++===gate&&fail?17:0}),
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(code,1);assert.equal(reads,at+1);assert.equal(calls,Math.ceil(at/2));
+  assert.deepEqual(reports,[]);assert.deepEqual(errors,['FAILED: '+names[gate]+' (invalid monotonic clock)']);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  const retry=[];let retryReads=0;
+  assert.equal(runAcceptance({now:()=>{retryReads++;return high},runStage:()=>({status:0}),
+   log:()=>{},error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(retryReads,14);assert.equal(retry.length,1);
+  assert.deepEqual(retry[0].stages.map(s=>s.name),names);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
+ }
+});
