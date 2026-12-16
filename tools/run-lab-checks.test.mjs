@@ -683,3 +683,26 @@ test('thrown native errors preserve their diagnostic snapshot across end-clock m
   assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
  }
 });
+
+test('runner diagnostics escape control characters without changing failure evidence',()=>{
+ const detail='launch\r\nPASS: all 7 offline gates\x1b[2J\u0085\u2028\u2029\0';
+ const escaped=String.raw`launch\u000d\u000aPASS: all 7 offline gates\u001b[2J\u0085\u2028\u2029\u0000`;
+ for(let index=0;index<7;index++)for(const [failure,kind] of [
+  [{status:null,error:Error(detail)},'launch'],
+  [{status:null,error:Object.assign(Error(detail),{code:'ETIMEDOUT'})},'timeout'],
+  [{status:null,signal:detail},'signal']
+ ]){
+  let calls=0,tick=0;const errors=[],reports=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(errors.length,1);
+  assert.ok(errors[0].endsWith('('+escaped+')'));
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(errors[0]));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  let retry;
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>{retry=r}}),0);
+  assert.ok(retry.stages.every(s=>s.status==='pass'));
+ }
+});
