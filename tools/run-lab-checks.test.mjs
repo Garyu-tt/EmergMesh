@@ -1906,3 +1906,35 @@ test('safe duration boundary preserves every diagnostic category or suppresses u
   assert.ok(retry[0].stages.every(s=>s.status==='pass'&&s.durationMs===1&&!Object.hasOwn(s,'failureKind')));
  }
 });
+
+test('large inter-gate gaps preserve exact failure evidence and do not count as gate duration',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const outcomes=[
+  [{status:17},17,'exit','exit 17'],
+  [{status:null,signal:'SIGTERM'},1,'signal','SIGTERM'],
+  [{status:255,error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})},255,'timeout','deadline'],
+  [{status:0,error:Error('launch'),signal:'SIGTERM'},1,'launch','launch']
+ ];
+ for(let gate=1;gate<7;gate++)for(const high of [2**53,2**60,Number.MAX_VALUE])for(const [outcome,code,kind,detail] of outcomes){
+  const ticks=Array.from({length:14},(_,i)=>i<2*gate?0:high);
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===gate?outcome:{status:0},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)}),code);
+  assert.equal(calls,gate+1);assert.equal(reads,2*calls);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  assert.deepEqual(errors,['FAILED: '+names[gate]+' ('+detail+')']);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+  for(const [i,s] of reports[0].stages.entries()){
+   assert.equal(s.name,names[i]);assert.equal(s.status,i<gate?'pass':i===gate?'fail':'not_run');
+   assert.equal(Object.hasOwn(s,'durationMs'),i<=gate);
+   if(i<=gate)assert.ok(Object.is(s.durationMs,0));
+   assert.equal(Object.hasOwn(s,'failureKind'),i===gate);
+   if(i===gate)assert.equal(s.failureKind,kind);
+  }
+  let retryReads=0;const retry=[];
+  assert.equal(runAcceptance({now:()=>ticks[retryReads++],runStage:()=>({status:0}),log:()=>{},
+   error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(retryReads,14);assert.equal(retry.length,1);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)&&!Object.hasOwn(s,'failureKind')));
+ }
+});
