@@ -1255,7 +1255,7 @@ test('clock callback reentry preserves the outer gate evidence and independent c
  const unexpected=m=>assert.fail(m);
  let tick=0;
  assert.equal(runAcceptance({now:()=>tick++,log:m=>baselineLogs.push(m),error:unexpected,
-  runStage:()=>({status:0}),report:r=>baselineReports.push(r)}),0);
+  runStage:()=>({status:0}),report:r=>baselineReports.push(structuredClone(r))}),0);
  for(let at=0;at<14;at++)for(const innerExit of [0,9]){
   let outerTick=0,innerTick=0,outerCalls=0,innerCalls=0;
   const logs=[],reports=[],innerReports=[],innerErrors=[];
