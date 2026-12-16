@@ -1491,3 +1491,23 @@ test('finite absolute clock readings beyond safe integer range retain safe elaps
    Array.from({length:7},(_,i)=>code&&i>=index?i===index?'fail':'not_run':'pass'));
  }
 });
+
+test('large inter-gate clock gaps are not gate durations but backward jumps still fail closed',()=>{
+ for(let index=1;index<7;index++)for(const high of [2**53,2**60,Number.MAX_VALUE])for(const backward of [false,true]){
+  const ticks=Array.from({length:14},(_,i)=>i<2*index?(backward?high:0):(backward?0:high));
+  const reports=[],errors=[],logs=[];let reads=0,calls=0;
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>{calls++;return {status:0}},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(exit,backward?1:0);
+  assert.equal(calls,backward?index:7);assert.equal(reads,backward?2*index+1:14);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),!backward);
+  if(backward){
+   assert.deepEqual(reports,[]);
+   assert.equal(errors.length,1);assert.match(errors[0],/invalid monotonic clock/);
+  }else{
+   assert.deepEqual(errors,[]);assert.equal(reports.length,1);
+   assert.equal(reports[0].exitCode,0);
+   assert.deepEqual(reports[0].stages.map(s=>[s.status,s.durationMs]),Array.from({length:7},()=>['pass',0]));
+  }
+ }
+});
