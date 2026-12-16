@@ -874,6 +874,44 @@ if(process.argv[2]==='race-child'){
    }finally{clock.mock.restore();db.close()}
   }
  });
+ test('WAL keeps a real non-WAL result primary when restoration fails after BUSY',t=>{
+  for(const restore of [undefined,null,false,0,-0,NaN,'',Error('restore')]){
+   const db=new DatabaseSync(':memory:');
+   let attempts=0,now=0;const timeouts=[],pauses=[];
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   db.exec('PRAGMA busy_timeout=73; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{pauses.push(ms);now+=ms;return 'timed-out'});
+   try{
+    const wrapped={exec(sql){
+     timeouts.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000')throw restore;
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     return {get(){if(++attempts===1)throw busy;return db.prepare(sql).get()}};
+    }};
+    assert.throws(()=>requireWal(wrapped),error=>{
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.errors.length,2);
+     assert.equal(error.cause.message,'wal_required');
+     assert.equal(error.errors[0],error.cause);
+     assert.notEqual(error.cause,busy);
+     assert.ok(Object.is(error.errors[1],restore));
+     return true;
+    });
+    assert.equal(attempts,2);
+    assert.deepEqual(pauses,[20]);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,20);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
