@@ -840,6 +840,24 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL leaves the caller untouched if the initial clock read fails',t=>{
+  for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')]){
+   const db=new DatabaseSync(':memory:');
+   let reads=0,caught=false;const calls=[];
+   db.exec('PRAGMA busy_timeout=73; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+   const clock=t.mock.method(performance,'now',()=>{reads++;throw primary});
+   try{
+    const wrapped={exec(sql){calls.push(sql);db.exec(sql)},prepare(sql){calls.push(sql);return db.prepare(sql)}};
+    try{requireWal(wrapped)}catch(error){caught=true;assert.ok(Object.is(error,primary))}
+    assert.ok(caught);
+    assert.equal(reads,1);
+    assert.deepEqual(calls,[]);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,73);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+   }finally{clock.mock.restore();db.close()}
+  }
+ });
  test('WAL retains a pre-handshake deadline failure when restoration also fails',t=>{
   for(const phase of ['before-setup','after-setup'])for(const restore of [undefined,null,false,0,-0,NaN,'',Error('restore')]){
    const db=new DatabaseSync(':memory:');
