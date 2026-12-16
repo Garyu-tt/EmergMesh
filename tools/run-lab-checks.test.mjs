@@ -1654,3 +1654,26 @@ test('signed-zero clock transitions across gate boundaries preserve canonical el
   }
  }
 });
+
+test('signed-zero clock transitions preserve failed gate evidence and leave later gates untouched',()=>{
+ const outcomes=[[{status:17},17,'exit'],[{status:null,signal:'SIGTERM'},1,'signal'],
+  [{status:null,error:Error('launch failure')},1,'launch'],
+  [{status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})},1,'timeout']];
+ for(let index=0;index<7;index++)for(let boundary=0;boundary<2*index+1;boundary++)
+  for(const first of [0,-0])for(const second of [0,-0])for(const [result,code,kind] of outcomes){
+   const ticks=Array.from({length:14},(_,i)=>i<=boundary?first:second);
+   let reads=0,calls=0;const reports=[],errors=[],logs=[];
+   const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===index?result:{status:0},
+    log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+   assert.equal(exit,code);assert.equal(reads,2*(index+1));assert.equal(calls,index+1);
+   assert.equal(errors.length,1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+   assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+   assert.equal(reports[0].stages.length,7);
+   for(const [i,stage] of reports[0].stages.entries()){
+    assert.equal(stage.status,i<index?'pass':i===index?'fail':'not_run');
+    if(i<=index)assert.equal(Object.is(stage.durationMs,0),true);
+    else assert.equal(Object.hasOwn(stage,'durationMs'),false);
+    assert.equal(stage.failureKind,i===index?kind:undefined);
+   }
+  }
+});
