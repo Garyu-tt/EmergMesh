@@ -1588,3 +1588,29 @@ test('CLI closes evidence descriptors when post-read metadata checks throw',t=>{
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
+
+test('CLI refuses a read fault after the complete valid evidence payload but before EOF',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-eof-fault-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\r\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const [target,bytes] of [[file,report],[side,status]]){
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,read=fs.readSync,close=fs.closeSync;let watched,total=0;",
+   "const target="+JSON.stringify(target)+", side="+JSON.stringify(side)+", length="+bytes.length+";",
+   "fs.openSync=(path,...args)=>{if(target!==side&&path===side)throw Error('unexpected sidecar access');const fd=open(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,buffer,offset,count,...args)=>{if(fd!==watched)return read(fd,buffer,offset,count,...args);if(total===length)throw Error('synthetic EOF probe failure');const n=read(fd,buffer,offset,Math.min(count,3),...args);total+=n;return n;};",
+   "fs.closeSync=(fd)=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('closed after '+total+' bytes\\n');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr,'closed after '+bytes.length+' bytes\nSaved lab report not accepted: synthetic EOF probe failure\n');
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  const retry=invoke();assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
