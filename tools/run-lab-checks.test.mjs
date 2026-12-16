@@ -771,3 +771,30 @@ test('bounded diagnostics retain bidi, surrogate and literal escape identity thr
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+
+test('diagnostic cutoff preserves adjacent malformed and valid surrogate identity',()=>{
+ const scalar='\u{10ffff}',marker=' [truncated]';
+ const cases=[
+  ['\ud800'+scalar,'\\ud800'+scalar],
+  [scalar+'\udc00',scalar+'\\udc00'],
+  ['x'.repeat(1022)+'\ud800'+scalar,'x'.repeat(1022)+'\\ud800'+marker],
+  ['x'.repeat(1021)+'\ud800'+scalar+'z','x'.repeat(1021)+'\\ud800'+scalar+marker],
+  ['x'.repeat(1022)+scalar+'\udc00','x'.repeat(1022)+scalar+marker],
+  ['x'.repeat(1021)+scalar+'\udc00z','x'.repeat(1021)+scalar+'\\udc00'+marker],
+  ['x'.repeat(1023)+'\ud800\ud800','x'.repeat(1023)+'\\ud800'+marker],
+  ['x'.repeat(1023)+'\udc00\udc00','x'.repeat(1023)+'\\udc00'+marker]
+ ];
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal'])for(const [detail,expected] of cases){
+  const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'})};
+  const errors=[],reports=[];let calls=0,tick=0;
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:()=>{},error:s=>errors.push(Buffer.from(s,'utf8').toString('utf8')),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+expected+')']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
