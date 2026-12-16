@@ -977,3 +977,27 @@ test('valid failure diagnostics survive simultaneous nonportable and noncoercibl
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('failed reports remain independent of subsequent successful evidence',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const failures=[{status:7},{status:null,signal:'SIGTERM'},{status:null,error:Error('launch')},{status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})}];
+ for(let index=0;index<names.length;index++)for(const failure of failures){
+  let calls=0,tick=0;const reports=[];
+  assert.notEqual(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:()=>{},error:()=>{},report:r=>reports.push(r)}),0);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);
+  const previous=reports[0];
+  previous.stages[index].failureKind='caller-edited';
+  previous.stages[0].name='caller-edited';
+  previous.stages[0].timeoutMs=1;
+  const retained=structuredClone(previous);
+  calls=0;tick=0;const budgets=[],errors=[];
+  assert.equal(runAcceptance({runStage:(_,budget)=>{calls++;budgets.push(budget);return {status:0}},now:()=>tick+=3,log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),0);
+  assert.equal(calls,7);assert.equal(reports.length,2);assert.deepEqual(errors,[]);
+  const expectedBudgets=[60000,60000,60000,120000,60000,60000,60000];
+  assert.deepEqual(budgets,expectedBudgets);
+  assert.deepEqual(reports[1],{schemaVersion:1,mode:'synthetic-offline',node:process.version,exitCode:0,stages:names.map((name,i)=>({name,status:'pass',timeoutMs:expectedBudgets[i],durationMs:3}))});
+  assert.deepEqual(previous,retained);
+  assert.notEqual(previous.stages,reports[1].stages);
+  for(let i=0;i<7;i++)assert.notEqual(previous.stages[i],reports[1].stages[i]);
+ }
+});
