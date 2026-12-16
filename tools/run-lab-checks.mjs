@@ -80,7 +80,10 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
    results[index].failureKind=errorCode==='ETIMEDOUT'?'timeout':hasError?'launch':hasSignal?'signal':'exit';
    const detail=hasError?(errorMessage??'invalid failure detail'):result.signal??('exit '+(typeof result.status==='number'||result.status==null?result.status:'invalid status'));
    // Bound runner-owned detail to 1024 UTF-16 code units before escaping controls.
-   const safeDetail=typeof detail==='string'?detail.slice(0,1024).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))+(detail.length>1024?' [truncated]':''):'invalid failure detail';
+   let boundedDetail=typeof detail==='string'?detail.slice(0,1024):null;
+   // If the cut bisects a valid surrogate pair, omit the whole scalar.
+   if(boundedDetail!==null&&detail.length>1024&&/[\uD800-\uDBFF]/u.test(boundedDetail[1023])&&/[\uDC00-\uDFFF]/u.test(detail[1024]))boundedDetail=boundedDetail.slice(0,-1);
+   const safeDetail=boundedDetail!==null?boundedDetail.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))+(detail.length>1024?' [truncated]':''):'invalid failure detail';
    error('FAILED: '+name+' ('+safeDetail+')');
    // Preserve portable nonzero statuses; a larger native status can wrap to zero at the process boundary.
    return finish(Number.isInteger(result.status)&&result.status>0&&result.status<=255?result.status:1);
