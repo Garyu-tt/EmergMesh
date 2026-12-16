@@ -1797,3 +1797,38 @@ test('normal boundary clock reversal supersedes a concurrent stage failure',()=>
   assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)&&!Object.hasOwn(s,'failureKind')));
  }
 });
+
+test('ascending normal boundary preserves exact failure evidence and fresh recovery',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const high=2**-1022,low=high-Number.MIN_VALUE;
+ const outcomes=[
+  [{status:17},17,'exit','exit 17'],
+  [{status:null,signal:'SIGTERM'},1,'signal','SIGTERM'],
+  [{status:null,error:Error('launch')},1,'launch','launch'],
+  [{status:null,error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})},1,'timeout','deadline']
+ ];
+ for(let at=1;at<14;at++)for(const [outcome,code,kind,detail] of outcomes){
+  const gate=Math.floor(at/2);
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({now:()=>reads++<at?low:high,runStage:()=>calls++===gate?outcome:{status:0},
+   report:r=>reports.push(r),error:m=>errors.push(m),log:m=>logs.push(m)}),code);
+  assert.equal(reads,2*(gate+1));assert.equal(calls,gate+1);
+  assert.deepEqual(errors,['FAILED: '+names[gate]+' ('+detail+')']);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+  assert.deepEqual(reports[0].stages.map(s=>s.name),names);
+  for(const [i,s] of reports[0].stages.entries()){
+   assert.equal(s.status,i<gate?'pass':i===gate?'fail':'not_run');
+   assert.equal(Object.hasOwn(s,'durationMs'),i<=gate);
+   if(i<=gate)assert.ok(Object.is(s.durationMs,0));
+   assert.equal(Object.hasOwn(s,'failureKind'),i===gate);
+   if(i===gate)assert.equal(s.failureKind,kind);
+  }
+  let retryReads=0;const retry=[];
+  assert.equal(runAcceptance({now:()=>retryReads++<at?low:high,runStage:()=>({status:0}),
+   log:()=>{},error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(retryReads,14);assert.equal(retry.length,1);assert.equal(retry[0].exitCode,0);
+  assert.deepEqual(retry[0].stages.map(s=>s.name),names);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)&&!Object.hasOwn(s,'failureKind')));
+ }
+});
