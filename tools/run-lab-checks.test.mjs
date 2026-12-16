@@ -1410,3 +1410,25 @@ test('independent invalid clocks suppress both nested and outer evidence',()=>{
   }
  }
 });
+
+test('rounded stage durations accept the safe integer boundary and refuse overflow at every gate',()=>{
+ const limit=Number.MAX_SAFE_INTEGER;
+ for(let index=0;index<7;index++)for(const duration of [limit,limit+1]){
+  const ticks=Array.from({length:14},(_,i)=>i<=2*index?0:duration);
+  let reads=0,calls=0;
+  const logs=[],errors=[],reports=[];
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>{calls++;return {status:0}},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  if(duration===limit){
+   assert.equal(exit,0);assert.equal(calls,7);assert.equal(reads,14);
+   assert.deepEqual(errors,[]);assert.equal(reports.length,1);
+   assert.deepEqual(reports[0].stages.map(s=>s.durationMs),Array.from({length:7},(_,i)=>i===index?limit:0));
+   assert.ok(reports[0].stages.every(s=>s.status==='pass'));
+  }else{
+   assert.equal(exit,1);assert.equal(calls,index+1);assert.equal(reads,2*index+2);
+   assert.deepEqual(reports,[]);assert.equal(errors.length,1);
+   assert.match(errors[0],/invalid monotonic clock/);
+   assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  }
+ }
+});
