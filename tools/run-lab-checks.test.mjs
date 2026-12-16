@@ -1550,3 +1550,22 @@ test('submillisecond backward clock steps fail before rounding and allow recover
   assert.ok(retry[0].stages.every(s=>s.status==='pass'&&s.durationMs===1));
  }
 });
+
+test('clock reads reject coercible objects without executing caller hooks',()=>{
+ for(let at=0;at<14;at++)for(const kind of ['boxed','object','proxy','revoked'])for(const fail of at%2?[false,true]:[false]){
+  let hooks=0,reads=0,calls=0;
+  const poison=()=>{hooks++;throw Error('clock coercion')};
+  const boxed=Object.defineProperty(new Number(at),Symbol.toPrimitive,{get:poison});
+  const object={get valueOf(){return poison()},get toString(){return poison()},get [Symbol.toPrimitive](){return poison()}};
+  const proxy=new Proxy({}, {get:poison,getPrototypeOf:poison,getOwnPropertyDescriptor:poison});
+  const revoked=Proxy.revocable({},{});revoked.revoke();
+  const invalid={boxed,object,proxy,revoked:revoked.proxy}[kind];
+  const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({now:()=>{const tick=reads++;return tick===at?invalid:tick},
+   runStage:()=>({status: calls++===Math.floor(at/2)&&fail?17:0}),
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)}),1);
+  assert.equal(hooks,0);assert.equal(reads,at+1);assert.equal(calls,Math.ceil(at/2));
+  assert.deepEqual(reports,[]);assert.equal(errors.length,1);assert.match(errors[0],/invalid monotonic clock/);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+ }
+});
