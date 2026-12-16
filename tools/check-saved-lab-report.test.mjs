@@ -1534,3 +1534,38 @@ test('CLI refuses initial lookup or open faults before acquiring evidence descri
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
+
+test('CLI closes acquired evidence after metadata lookup faults in exact access order',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-metadata-order-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs'),trace=join(dir,'trace.json');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ const invoke=(target,phase)=>{
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const paths='+JSON.stringify([file,side])+',target='+JSON.stringify(target)+',phase='+JSON.stringify(phase)+',trace='+JSON.stringify(trace)+';',
+   'const {lstatSync,openSync,fstatSync,readSync,closeSync}=fs,events=[],fds=new Map(),stats=new Map(),fstats=new Map();',
+   "function observe(kind,path,counts){events.push([kind,path]);const n=(counts.get(path)||0)+1;counts.set(path,n);if(path===target&&phase===kind+n)throw Error('synthetic '+phase+' failure');}",
+   "fs.lstatSync=(path,...args)=>{if(paths.includes(path))observe('stat',path,stats);return lstatSync(path,...args);};",
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(paths.includes(path)){events.push(['open',path]);fds.set(fd,path);}return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fds.has(fd))observe('fstat',fds.get(fd),fstats);return fstatSync(fd,...args);};",
+   "fs.readSync=(fd,...args)=>{const n=readSync(fd,...args);if(fds.has(fd)){const path=fds.get(fd),last=events.at(-1);if(n&&last?.[0]==='read'&&last[1]===path)last[2]+=n;else events.push(n?['read',path,n]:['eof',path]);}return n;};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fds.has(fd)){events.push(['close',fds.get(fd)]);fds.delete(fd);}return result;};",
+   "process.on('exit',()=>fs.writeFileSync(trace,JSON.stringify(events)));syncBuiltinESMExports();",
+  ].join('\n'));
+  writeFileSync(trace,'');
+  return spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ };
+ const complete=path=>[['stat',path],['open',path],['fstat',path],['read',path,path===file?report.length:status.length],['eof',path],['stat',path],['fstat',path],['close',path]];
+ for(const target of [file,side])for(const [phase,count] of [['fstat1',3],['stat2',6],['fstat2',7]]){
+  const refused=invoke(target,phase);assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.equal(refused.stderr.trimEnd(),'Saved lab report not accepted: synthetic '+phase+' failure');
+  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...(target===side?complete(file):[]),...complete(target).slice(0,count),['close',target]]);
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+  const retry=invoke(target,'none');assert.ifError(retry.error);assert.equal(retry.signal,null);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.deepEqual(JSON.parse(readFileSync(trace,'utf8')),[...complete(file),...complete(side)]);
+  assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+ }
+});
