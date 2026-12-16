@@ -315,3 +315,20 @@ test('ordinary native failure diagnostics remain unchanged',()=>{
   assert.equal(errors[0],'FAILED: architecture ('+detail+')');
  }
 });
+
+test('invalid monotonic evidence stops success and failure gates without a report',()=>{
+ for(let index=0;index<7;index++)for(const failure of [{status:0},{status:7},{status:null,signal:'SIGTERM'},{status:null,error:Object.assign(Error('elapsed'),{code:'ETIMEDOUT'})},{status:null,error:Error('launch')}])for(const invalid of [NaN,Infinity,-Infinity,'1',undefined,Symbol('clock'),1n,2*index+0.75,Number.MAX_SAFE_INTEGER+32]){
+  const ticks=Array.from({length:14},(_,i)=>i+1);ticks[2*index+1]=invalid;
+  let calls=0;const reports=[],logs=[],errors=[];
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>++calls===index+1?failure:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.deepEqual(reports,[]);assert.match(errors[0],/invalid monotonic clock/);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+ }
+ for(let index=1;index<7;index++){
+  const ticks=Array.from({length:14},(_,i)=>i+1);ticks[2*index]=ticks[2*index-1]-0.25;let calls=0;const reports=[];
+  assert.equal(runAcceptance({now:()=>ticks.shift(),runStage:()=>{calls++;return {status:0}},log:()=>{},error:()=>{},report:r=>reports.push(r)}),1);
+  assert.equal(calls,index);assert.deepEqual(reports,[]);
+ }
+ const reports=[];let i=0;
+ assert.equal(runAcceptance({now:()=>i++*.5,runStage:()=>({status:0}),log:()=>{},report:r=>reports.push(r)}),0);
+ assert.deepEqual(reports[0].stages.map(s=>s.durationMs),Array(7).fill(1));
+});
