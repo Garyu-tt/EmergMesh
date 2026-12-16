@@ -392,3 +392,24 @@ test('native timeout survives stage result snapshot at every gate',()=>{
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('native pipe overflow remains a launch failure at every gate',()=>{
+ for(const fd of [1,2]){
+  const overflow=spawnGate(['-e',`require('node:fs').writeFileSync(${fd},Buffer.alloc(2*1024*1024,65))`],'pipe',10000);
+  assert.equal(overflow.error?.code,'ENOBUFS');
+  const clean=spawnGate(['-e',`require('node:fs').writeFileSync(${fd},'ok')`],'pipe',10000);
+  assert.ifError(clean.error);
+  assert.equal(clean.status,0);
+  assert.equal(String(fd===1?clean.stdout:clean.stderr),'ok');
+  for(let index=0;index<7;index++){
+   let calls=0;const reports=[],errors=[],logs=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?overflow:clean,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+   assert.equal(reports[0].stages[index].failureKind,'launch');
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(errors.length,1);assert.match(errors[0],/ENOBUFS/);
+   assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+   assert.equal(runAcceptance({runStage:()=>clean,log:()=>{}}),0);
+  }
+ }
+});
