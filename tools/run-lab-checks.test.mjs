@@ -377,3 +377,18 @@ test('present falsy failure fields never turn a malformed stage into success',()
  }
  assert.equal(runAcceptance({runStage:()=>spawnSync(process.execPath,['-e','']),log:()=>{}}),0);
 });
+
+test('native timeout survives stage result snapshot at every gate',()=>{
+ const timed=spawnGate(['-e','setTimeout(()=>{},10000)'],'pipe',100);
+ assert.equal(timed.error?.code,'ETIMEDOUT');
+ for(let index=0;index<7;index++){
+  let calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?timed:{status:0},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,'timeout');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.match(errors[0],/ETIMEDOUT/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
