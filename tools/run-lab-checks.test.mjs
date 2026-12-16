@@ -1873,7 +1873,11 @@ test('safe duration boundary preserves every diagnostic category or suppresses u
   [{status:255},255,'exit','exit 255'],
   [{status:null,signal:'SIGTERM'},1,'signal','SIGTERM'],
   [{status:null,error:Error('launch')},1,'launch','launch'],
-  [{status:null,error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})},1,'timeout','deadline']
+  [{status:null,error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})},1,'timeout','deadline'],
+  [{status:255,signal:'SIGTERM',error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})},255,'timeout','deadline'],
+  [{status:17,signal:'SIGTERM',error:Error('launch')},17,'launch','launch'],
+  [{status:0,signal:'SIGTERM'},1,'signal','SIGTERM'],
+  [{status:256,signal:'SIGTERM',error:Error('launch')},1,'launch','launch']
  ];
  // Offset clocks distinguish elapsed duration from the absolute end reading.
  for(let gate=0;gate<7;gate++)for(const [start,end,safe] of [[1,2**53,true],[1,2**53+2,false],[0,limit,true],[0,limit+1,false]])for(const [outcome,code,kind,detail] of outcomes){
