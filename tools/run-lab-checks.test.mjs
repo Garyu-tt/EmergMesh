@@ -823,3 +823,28 @@ test('diagnostic cutoff counts UTF-16 units before escaping mixed scalars and co
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('all C0 and C1 controls retain escaped identity through UTF-8 and cutoff',()=>{
+ const controls=[...Array.from({length:32},(_,i)=>i),...Array.from({length:33},(_,i)=>127+i)];
+ const raw=String.fromCharCode(...controls);
+ const escaped=controls.map(cp=>'\\u'+cp.toString(16).padStart(4,'0')).join('');
+ // 65*15=975; 49 more code units fit at the 1024-unit boundary.
+ const cases=[
+  [raw,escaped],
+  [escaped,escaped.replaceAll('\\','\\\\')],
+  [' '+raw+'~\u00a0',' '+escaped+'~\u00a0'],
+  [raw.repeat(16),escaped.repeat(15)+escaped.slice(0,49*6)+' [truncated]']
+ ];
+ for(let index=0;index<7;index++)for(const [detail,expected] of cases)for(const kind of ['launch','timeout','signal']){
+  const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'})};
+  const errors=[],reports=[];let calls=0,tick=0;
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:()=>{},error:s=>errors.push(Buffer.from(s,'utf8').toString('utf8')),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+expected+')']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
