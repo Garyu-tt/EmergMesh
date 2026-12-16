@@ -1267,7 +1267,10 @@ test('clock callback reentry preserves outer acceptance evidence',()=>{
      innerExit=runAcceptance({now:()=>{const t=innerTick++;return mode==='clock'&&t===5?NaN:1000+t;},
       log:()=>{},error:m=>innerErrors.push(m),report:r=>innerReports.push(r),
       runStage:()=>({status:++innerCalls===3&&mode==='exit'?9:0})});
-     if(innerReports.length)innerReports[0].stages[0].durationMs=999;
+     if(innerReports.length){
+      innerReports[0].stages[0].name='mutated nested clock report';
+      innerReports[0].stages[0].durationMs=999;
+     }
     }
     return read;
    }});
