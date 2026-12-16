@@ -840,9 +840,14 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
- test('WAL preserves clock read errors after timeout mutation or BUSY',t=>{
-  for(const phase of [3,4,5,6])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const dual of [false,true]){
+ test('WAL preserves clock read errors before timeout setup and through repeated BUSY',t=>{
+  const phases=[{phase:2,attempts:0,waits:0},{phase:3,attempts:0,waits:0},
+   {phase:4,attempts:1,waits:0},{phase:5,attempts:1,waits:1},{phase:6,attempts:1,waits:1},
+   {phase:7,attempts:1,waits:1},{phase:8,attempts:2,waits:1},{phase:9,attempts:2,waits:2},
+   {phase:10,attempts:2,waits:2}];
+  for(const {phase,attempts:expectedAttempts,waits:expectedWaits} of phases)for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const dual of [false,true]){
    const db=new DatabaseSync(':memory:');
+   db.exec('PRAGMA busy_timeout=73');
    const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
    const restore=Error('restore');
    let reads=0,attempts=0,restored=0,caught=false;
@@ -867,10 +872,10 @@ if(process.argv[2]==='race-child'){
     }
     assert.ok(caught);
     assert.equal(reads,phase);
-    assert.equal(attempts,phase===3?0:1);
+    assert.equal(attempts,expectedAttempts);
     assert.equal(restored,1);
-    assert.deepEqual(waits,phase>=5?[20]:[]);
-    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?20:5000);
+    assert.deepEqual(waits,Array(expectedWaits).fill(20));
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?(phase===2?73:20):5000);
     db.exec('PRAGMA busy_timeout=5000');
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
