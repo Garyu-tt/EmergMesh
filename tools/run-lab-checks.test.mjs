@@ -823,3 +823,32 @@ test('diagnostic cutoff counts UTF-16 units before escaping mixed scalars and co
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('every gate distinguishes the largest safe elapsed integer from overflow',()=>{
+ const limit=Number.MAX_SAFE_INTEGER;
+ for(let index=0;index<7;index++){
+  for(const elapsed of [limit,limit+1]){
+   // Earlier gates take zero time; later gates start at the same absolute clock.
+   const ticks=Array.from({length:14},(_,i)=>i<=2*index?0:elapsed);
+   let calls=0;const reports=[],errors=[],logs=[];
+   const status=runAcceptance({now:()=>ticks.shift(),runStage:()=>{calls++;return {status:0}},
+    log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+   if(elapsed===limit){
+    assert.equal(status,0);assert.equal(calls,7);assert.equal(ticks.length,0);
+    assert.deepEqual(errors,[]);assert.equal(reports.length,1);
+    assert.equal(reports[0].exitCode,0);
+    const expected=Array(7).fill(0);expected[index]=limit;
+    assert.deepEqual(reports[0].stages.map(s=>s.durationMs),expected);
+    assert.ok(reports[0].stages.every(s=>s.status==='pass'));
+   }else{
+    assert.equal(status,1);assert.equal(calls,index+1);assert.equal(ticks.length,12-2*index);
+    assert.deepEqual(reports,[]);assert.equal(errors.length,1);
+    assert.match(errors[0],/invalid monotonic clock/);
+    assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+   }
+  }
+  const reports=[];let tick=0;
+  assert.equal(runAcceptance({now:()=>tick++,runStage:()=>({status:0}),log:()=>{},report:r=>reports.push(r)}),0);
+  assert.deepEqual(reports[0].stages.map(s=>s.durationMs),Array(7).fill(1));
+ }
+});
