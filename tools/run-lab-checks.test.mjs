@@ -1282,3 +1282,34 @@ test('clock callback reentry preserves outer acceptance evidence',()=>{
   assert.deepEqual(innerErrors,mode==='success'?[]:['FAILED: '+baselineReports[0].stages[2].name+' ('+(mode==='clock'?'invalid monotonic clock':'exit 9')+')']);
  }
 });
+
+test('report callback reentry with an invalid nested clock preserves published evidence',()=>{
+ const run=(failAt,report)=>{
+  let tick=0,calls=0;const logs=[],errors=[];
+  const exit=runAcceptance({now:()=>tick++,log:m=>logs.push(m),error:m=>errors.push(m),
+   runStage:()=>({status:calls++===failAt?9:0}),report});
+  return {exit,tick,calls,logs,errors};
+ };
+ for(let failAt=-1;failAt<7;failAt++){
+  let baselineReport;
+  const baseline=run(failAt,r=>baselineReport=structuredClone(r));
+  for(let at=0;at<14;at++){
+   let published,innerTick=0,innerCalls=0;const innerErrors=[],innerReports=[];
+   const actual=run(failAt,r=>{
+    published=r;
+    assert.deepEqual(r,baselineReport);
+    const innerExit=runAcceptance({now:()=>{const read=innerTick++;return read===at?NaN:1000+read;},
+     log:()=>{},error:m=>innerErrors.push(m),report:v=>innerReports.push(v),
+     runStage:()=>{innerCalls++;return {status:0};}});
+    assert.equal(innerExit,1);assert.equal(innerTick,at+1);assert.equal(innerCalls,Math.floor((at+1)/2));
+    assert.deepEqual(innerReports,[]);
+    assert.deepEqual(innerErrors,['FAILED: '+r.stages[Math.floor(at/2)].name+' (invalid monotonic clock)']);
+    assert.deepEqual(r,baselineReport);
+   });
+   assert.deepEqual(actual,baseline);assert.deepEqual(published,baselineReport);
+   let retry;
+   assert.deepEqual(run(failAt,r=>retry=r),baseline);
+   assert.deepEqual(retry,baselineReport);assert.notEqual(retry.stages,published.stages);
+  }
+ }
+});
