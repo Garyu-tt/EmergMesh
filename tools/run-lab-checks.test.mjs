@@ -2002,3 +2002,42 @@ test('large absolute readings reject a new start between the previous start and 
   }
  }
 });
+
+test('large absolute end-clock reversal suppresses even simultaneous gate failure evidence',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ for(let gate=0;gate<7;gate++)for(const high of [2**53,2**60]){
+  const ulp=high===2**53?2:256;
+  for(const [failure,kind,code,detail] of [
+   [{status:7},'exit',7,'exit 7'],
+   [{status:null,signal:'SIGTERM'},'signal',1,'SIGTERM'],
+   [{status:null,error:Error('launch refused')},'launch',1,'launch refused'],
+   [{status:null,error:Object.assign(Error('timed out'),{code:'ETIMEDOUT'})},'timeout',1,'timed out']
+  ])for(const offset of [-1,0,1]){
+   const ticks=Array.from({length:14},(_,i)=>{
+    const j=Math.floor(i/2);
+    if(j<gate)return j*8+i%2;
+    if(j===gate)return high+(4+(i%2?offset:0))*ulp;
+    return high+(8+(j-gate)*4+i%2)*ulp;
+   });
+   let reads=0,calls=0;const reports=[],errors=[],logs=[];
+   assert.equal(runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===gate?failure:{status:0},
+    log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)}),offset<0?1:code);
+   assert.equal(calls,gate+1);assert.equal(reads,2*gate+2);
+   assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+   if(offset<0){
+    assert.deepEqual(reports,[]);
+    assert.deepEqual(errors,['FAILED: '+names[gate]+' (invalid monotonic clock)']);
+   }else{
+    assert.deepEqual(errors,['FAILED: '+names[gate]+' ('+detail+')']);
+    assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+    assert.deepEqual(reports[0].stages.map(s=>s.status),names.map((_,i)=>i<gate?'pass':i===gate?'fail':'not_run'));
+    assert.equal(reports[0].stages[gate].durationMs,offset*ulp);
+    assert.equal(reports[0].stages[gate].failureKind,kind);
+   }
+   ticks[2*gate+1]=high+5*ulp;reads=0;const retry=[];
+   assert.equal(runAcceptance({now:()=>ticks[reads++],runStage:()=>({status:0}),log:()=>{},error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+   assert.equal(reads,14);assert.equal(retry.length,1);
+   assert.deepEqual(retry[0].stages.map(s=>[s.status,s.durationMs]),names.map((_,i)=>['pass',i<gate?1:ulp]));
+  }
+ }
+});
