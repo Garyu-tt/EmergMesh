@@ -1127,3 +1127,33 @@ test('nested invalid clocks cannot suppress or contaminate outer acceptance evid
   }
  }
 });
+
+test('successful nested acceptance cannot mask the outer gate refusal',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ let baseline,tick=0;
+ assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:()=>({status:0}),report:r=>baseline=r}),0);
+ for(let index=0;index<7;index++)for(const [failure,kind,detail,exitCode] of [
+  [{error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})},'timeout','timeout',1],
+  [{error:Error('launch')},'launch','launch',1],
+  [{signal:'SIGTERM'},'signal','SIGTERM',1],
+  [{status:7},'exit','exit 7',7],
+ ]){
+  let outerTick=0,innerTick=0,outerCalls=0,innerCalls=0;
+  const outerReports=[],innerReports=[],outerErrors=[],innerErrors=[],outerLogs=[],innerLogs=[];
+  assert.equal(runAcceptance({now:()=>outerTick++,log:s=>outerLogs.push(s),error:s=>outerErrors.push(s),report:r=>outerReports.push(r),runStage:()=>{
+   if(outerCalls++!==index)return {status:0};
+   assert.equal(runAcceptance({now:()=>1000+innerTick++,log:s=>innerLogs.push(s),error:s=>innerErrors.push(s),report:r=>innerReports.push(r),runStage:()=>{innerCalls++;return {status:0}}}),0);
+   assert.deepEqual(innerReports,[baseline]);
+   innerReports[0].stages[index].name='nested consumer mutation';
+   innerReports[0].stages[index].durationMs=999;
+   return failure;
+  }}),exitCode);
+  assert.equal(outerCalls,index+1);assert.equal(innerCalls,7);
+  assert.equal(outerTick,2*(index+1));assert.equal(innerTick,14);
+  assert.deepEqual(outerReports,[{...baseline,exitCode,stages:baseline.stages.map((s,i)=>i<index?{...s}:i===index?{...s,status:'fail',failureKind:kind}:{name:s.name,timeoutMs:s.timeoutMs,status:'not_run'})}]);
+  assert.deepEqual(outerErrors,['FAILED: '+baseline.stages[index].name+' ('+detail+')']);
+  assert.deepEqual(innerErrors,[]);
+  assert.equal(outerLogs.filter(s=>s.startsWith('PASS:')).length,0);
+  assert.equal(innerLogs.filter(s=>s.startsWith('PASS:')).length,1);
+ }
+});
