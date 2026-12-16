@@ -982,3 +982,23 @@ test('combined failure and successful retry publish independent complete evidenc
   assert.equal(logs.filter(s=>s.startsWith('PASS:')).length,1);
  }
 });
+
+test('consumer mutation and reentrant acceptance cannot contaminate later reports',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['timeout','launch','signal','exit']){
+  const failure=kind==='timeout'?{error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})}:kind==='launch'?{error:Error('launch')}:kind==='signal'?{signal:'SIGTERM'}:{status:7};
+  let calls=0,tick=0,nestedTick=0;const reports=[];const expected=kind==='exit'?7:1;
+  const quiet={log:()=>{},error:()=>{}};
+  const fresh=()=>runAcceptance({...quiet,now:()=>nestedTick++,runStage:()=>({status:0}),report:r=>reports.push(r)});
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:()=>calls++===index?failure:{status:0},report:r=>{
+   assert.equal(r.stages[index].failureKind,kind);
+   const metadata=r.stages.map(({name,timeoutMs})=>({name,timeoutMs}));
+   r.stages[index].name='consumer mutation';r.stages.length=0;r.exitCode=0;
+   assert.equal(fresh(),0);
+   assert.deepEqual(reports[0].stages,metadata.map(s=>({...s,status:'pass',durationMs:1})));
+  }}),expected);
+  assert.equal(calls,index+1);
+  const prior=JSON.stringify(reports[0]);
+  assert.equal(fresh(),0);assert.equal(JSON.stringify(reports[0]),prior);
+  assert.deepEqual(reports[1],reports[0]);assert.notEqual(reports[1].stages,reports[0].stages);
+ }
+});
