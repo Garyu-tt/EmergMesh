@@ -840,6 +840,40 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL retains a pre-handshake deadline failure when restoration also fails',t=>{
+  for(const phase of ['before-setup','after-setup'])for(const restore of [undefined,null,false,0,-0,NaN,'',Error('restore')]){
+   const db=new DatabaseSync(':memory:');
+   let now=0,reads=0,attempts=0,restored=0;const timeouts=[];
+   db.exec('PRAGMA busy_timeout=73');
+   const clock=t.mock.method(performance,'now',()=>{
+    if(++reads===2&&phase==='before-setup')now=5000;
+    return now;
+   });
+   try{
+    const wrapped={exec(sql){
+     timeouts.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000'){restored++;throw restore}
+     db.exec(sql);now=5000;
+    },prepare(){attempts++;return {get(){return {journal_mode:'wal'}}}}};
+    assert.throws(()=>requireWal(wrapped),error=>{
+     assert.ok(error instanceof AggregateError);
+     assert.ok(Object.hasOwn(error,'cause'));
+     assert.equal(error.cause.message,'wal_timeout');
+     assert.equal(error.errors.length,2);
+     assert.equal(error.errors[0],error.cause);
+     assert.ok(Object.is(error.errors[1],restore));
+     return true;
+    });
+    assert.equal(attempts,0);
+    assert.equal(restored,1);
+    assert.deepEqual(timeouts,phase==='before-setup'?['PRAGMA busy_timeout=5000']:
+     ['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,phase==='before-setup'?73:20);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
