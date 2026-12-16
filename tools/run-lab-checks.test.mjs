@@ -1313,3 +1313,45 @@ test('clock callback reentry cannot replace a pending outer refusal',()=>{
   }
  }
 });
+
+test('nested acceptance cannot turn an invalid outer clock into published evidence',()=>{
+ for(let at=0;at<14;at++)for(const bad of ['throw','nan','backward'])for(const nestedCode of [0,9]){
+  const invalid=()=>{if(bad==='throw')throw Error('outer clock failed');return bad==='nan'?NaN:-1;};
+  function execute(reenter){
+   let ticks=0,calls=0,nestedCalls=0;
+   const logs=[],errors=[],reports=[],innerReports=[];
+   const exit=runAcceptance({log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r),
+    runStage:()=>{calls++;return {status:0}},now:()=>{
+     const read=ticks++;
+     if(read!==at)return read;
+     if(reenter){
+      let innerTick=1000;
+      assert.equal(runAcceptance({log:()=>{},error:()=>{},now:()=>innerTick++,
+       runStage:()=>({status:++nestedCalls===3?nestedCode:0}),report:r=>innerReports.push(r)}),nestedCode);
+      assert.equal(innerReports.length,1);
+      assert.equal(innerReports[0].exitCode,nestedCode);
+      assert.equal(nestedCalls,nestedCode?3:7);
+      innerReports[0].stages[0].name='nested mutation';
+     }
+     return invalid();
+    }});
+   return {exit,ticks,calls,logs,errors,reports};
+  }
+  const baseline=execute(false),actual=execute(true);
+  assert.deepEqual(actual,baseline);
+  assert.equal(actual.exit,1);
+  assert.equal(actual.ticks,at+1);
+  assert.equal(actual.calls,Math.ceil(at/2));
+  assert.deepEqual(actual.reports,[]);
+  assert.equal(actual.errors.length,1);
+  assert.match(actual.errors[0],/\(invalid monotonic clock\)$/);
+  assert.equal(actual.logs.some(m=>m.startsWith('PASS:')),false);
+  let recoveryTick=0;
+  const recovery=[];
+  assert.equal(runAcceptance({log:()=>{},error:m=>assert.fail(m),now:()=>recoveryTick++,
+   runStage:()=>({status:0}),report:r=>recovery.push(r)}),0);
+  assert.equal(recovery.length,1);
+  assert.equal(recovery[0].stages.length,7);
+  assert.equal(recovery[0].stages.every(s=>s.status==='pass'&&s.durationMs===1),true);
+ }
+});
