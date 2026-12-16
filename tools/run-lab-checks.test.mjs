@@ -1776,3 +1776,24 @@ test('clock ordering remains exact across the normal and subnormal boundary',()=
   }
  }
 });
+
+test('normal boundary clock reversal supersedes a concurrent stage failure',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const high=2**-1022,low=high-Number.MIN_VALUE;
+ const outcomes=[{status:17},{status:null,signal:'SIGTERM'},{status:null,error:Error('launch')},{status:null,error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})}];
+ for(let gate=0;gate<7;gate++)for(const outcome of outcomes){
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  const at=2*gate+1;
+  assert.equal(runAcceptance({now:()=>reads++<at?high:low,runStage:()=>calls++===gate?outcome:{status:0},
+   report:r=>reports.push(r),error:m=>errors.push(m),log:m=>logs.push(m)}),1);
+  assert.equal(reads,at+1);assert.equal(calls,gate+1);
+  assert.deepEqual(reports,[]);assert.deepEqual(errors,['FAILED: '+names[gate]+' (invalid monotonic clock)']);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  let retryReads=0;const retry=[];
+  assert.equal(runAcceptance({now:()=>retryReads++<at?low:high,runStage:()=>({status:0}),
+   log:()=>{},error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(retryReads,14);assert.equal(retry.length,1);assert.equal(retry[0].exitCode,0);
+  assert.deepEqual(retry[0].stages.map(s=>s.name),names);
+  assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)&&!Object.hasOwn(s,'failureKind')));
+ }
+});
