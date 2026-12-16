@@ -418,6 +418,31 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL negotiation retries after a real reader releases its lock',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'emergmesh-wal-'));
+  const path=join(dir,'control.sqlite');
+  const writer=new DatabaseSync(path),reader=new DatabaseSync(path);
+  try{
+   writer.exec('CREATE TABLE sample (value INTEGER); INSERT INTO sample VALUES (7)');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT value FROM sample').get().value,7);
+   let busy=0,attempts=0;
+   // Release only after SQLite actually reports contention, not on a timer.
+   const observed={exec:sql=>writer.exec(sql),prepare:sql=>({get:()=>{
+    attempts++;
+    try{return writer.prepare(sql).get()}catch(e){
+     if(e.code==='ERR_SQLITE_ERROR'&&e.errcode===5){busy++;reader.exec('ROLLBACK')}
+     throw e;
+    }
+   }})};
+   requireWal(observed);
+   assert.equal(busy,1);assert.equal(attempts,2);
+   assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(writer.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(writer.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   assert.equal(writer.prepare('SELECT value FROM sample').get().value,7);
+  }finally{reader.close();writer.close();rmSync(dir,{recursive:true,force:true})}
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
