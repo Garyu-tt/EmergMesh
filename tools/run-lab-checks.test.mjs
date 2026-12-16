@@ -683,3 +683,32 @@ test('thrown native errors preserve their diagnostic snapshot across end-clock m
   assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
  }
 });
+
+test('thrown native errors cannot gain diagnostics at the end clock',()=>{
+ for(let index=0;index<7;index++)for(const variant of ['absent','inherited','accessor','object']){
+  const thrown=new Error();let hooks=0,calls=0,tick=0;
+  const touch=()=>{hooks++;throw Error('unexpected diagnostic hook')};
+  if(variant==='inherited'){
+   const proto=Object.create(Error.prototype,{code:{get:touch},message:{get:touch}});
+   Object.setPrototypeOf(thrown,proto);
+  }else if(variant==='accessor'){
+   for(const key of ['code','message'])Object.defineProperty(thrown,key,{configurable:true,get:touch});
+  }else if(variant==='object'){
+   thrown.code=thrown.message={[Symbol.toPrimitive]:touch};
+  }
+  const errors=[],reports=[];
+  assert.equal(runAcceptance({runStage:()=>{if(calls++===index)throw thrown;return {status:0}},now:()=>{
+   if(tick===2*index+1){
+    Object.defineProperty(thrown,'code',{configurable:true,value:'ETIMEDOUT'});
+    Object.defineProperty(thrown,'message',{configurable:true,value:'late diagnostic'});
+   }
+   return tick++;
+  },log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(hooks,0);assert.equal(calls,index+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('(invalid failure detail)'));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
