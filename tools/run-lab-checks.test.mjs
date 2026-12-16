@@ -535,3 +535,19 @@ test('native exit and signal retain distinct report classifications at every gat
   }
  }
 });
+
+test('thrown clock reads fail closed at every gate boundary and allow fresh retry',()=>{
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const failures=[undefined,null,Symbol('clock'),Error('clock failed'),revoked.proxy];
+ for(let boundary=0;boundary<14;boundary++)for(const failure of failures){
+  const reports=[],errors=[],logs=[];let reads=0,calls=0;
+  const rc=runAcceptance({now:()=>{if(reads++===boundary)throw failure;return reads},
+   runStage:()=>{calls++;return {status:0}},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(rc,1);assert.equal(reads,boundary+1);assert.equal(calls,Math.ceil(boundary/2));
+  assert.deepEqual(reports,[]);assert.equal(errors.length,1);assert.match(errors[0],/invalid monotonic clock/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  let retry, tick=0;
+  assert.equal(runAcceptance({now:()=>tick++,runStage:()=>({status:0}),log:()=>{},report:r=>{retry=r}}),0);
+  assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
+ }
+});
