@@ -706,3 +706,20 @@ test('runner diagnostics escape control characters without changing failure evid
   assert.ok(retry.stages.every(s=>s.status==='pass'));
  }
 });
+
+test('runner escapes every C0 and C1 code point but preserves adjacent printable text',()=>{
+ const codes=[...Array.from({length:32},(_,i)=>i),...Array.from({length:33},(_,i)=>127+i),0x2028,0x2029];
+ const ordinary=' ~\u00a0\u2027\u202fЖ雪😀';
+ const detail=ordinary+String.fromCharCode(...codes)+ordinary;
+ const escaped=ordinary+codes.map(c=>'\\u'+c.toString(16).padStart(4,'0')).join('')+ordinary;
+ for(let index=0;index<7;index++){
+  let calls=0,tick=0;const errors=[],reports=[];
+  const rc=runAcceptance({runStage:()=>{if(calls++===index)throw Error(detail);return {status:0}},now:()=>tick++,log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(rc,1);assert.equal(calls,index+1);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+escaped+')'));
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
