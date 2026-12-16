@@ -683,3 +683,26 @@ test('thrown native errors preserve their diagnostic snapshot across end-clock m
   assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
  }
 });
+
+// Foreign-realm native errors still carry inert own diagnostics, unlike arbitrary thrown objects.
+test('foreign native errors preserve their diagnostics across all gates',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout']){
+  const thrown=runInNewContext('Object.assign(new TypeError("foreign diagnostic"),{code: code})',{code:kind==='timeout'?'ETIMEDOUT':'ENOENT'});
+  assert.equal(thrown instanceof Error,false);
+  let calls=0,tick=0,hooks=0;const reports=[],errors=[];
+  const rc=runAcceptance({runStage:()=>{if(calls++===index)throw thrown;return {status:0}},now:()=>{
+   if(tick===2*index+1){
+    Object.defineProperty(thrown,'code',{get(){hooks++;throw Error('late code')}});
+    Object.defineProperty(thrown,'message',{get(){hooks++;throw Error('late message')}});
+   }
+   return tick++;
+  },log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(rc,1);assert.equal(hooks,0);assert.equal(calls,index+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('(foreign diagnostic)'));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
