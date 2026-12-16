@@ -722,3 +722,22 @@ test('runner failure details are bounded before escaping without changing eviden
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('bounded failure diagnostics preserve timeout and signal classification at every gate',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['timeout','signal']){
+  for(const size of [1024,1025]){
+   const detail='\u2028'.repeat(size);
+   const failure=kind==='timeout'?{status:null,error:Object.assign(Error(detail),{code:'ETIMEDOUT'}),signal:'SIGKILL'}:{status:null,signal:detail};
+   const errors=[],reports=[];let calls=0,tick=0;
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);
+   assert.equal(reports.length,1);
+   const result=reports[0];
+   assert.equal(result.exitCode,1);
+   assert.equal(result.stages[index].failureKind,kind);
+   assert.deepEqual(result.stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.deepEqual(errors,['FAILED: '+result.stages[index].name+' ('+'\\u2028'.repeat(1024)+(size>1024?' [truncated]':'')+')']);
+   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+  }
+ }
+});
