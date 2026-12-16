@@ -935,3 +935,20 @@ test('malformed error evidence retains precedence over simultaneous signal and s
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('timeout requires exact primitive error code even with simultaneous malformed signal and status',()=>{
+ let hooks=0;
+ const hostile={ [Symbol.toPrimitive](){hooks++;throw Error('coercion')} };
+ const cases=[['ETIMEDOUT','timeout'],[new String('ETIMEDOUT'),'launch'],['ETIMEDOUT ','launch'],[hostile,'launch'],[Symbol('ETIMEDOUT'),'launch'],[null,'launch']];
+ for(let index=0;index<7;index++)for(const [code,kind] of cases)for(const status of [0,7,256,hostile]){
+  const reports=[],errors=[],logs=[];let calls=0,tick=0;
+  const expected=status===7?7:1;
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status,error:{code,message:hostile},signal:hostile}:{status:0},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),expected);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,expected);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' (invalid failure detail)']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(hooks,0);assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
