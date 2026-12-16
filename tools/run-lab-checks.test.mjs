@@ -1127,3 +1127,35 @@ test('nested invalid clocks cannot suppress or contaminate outer acceptance evid
   }
  }
 });
+
+test('nested finite invalid clock boundaries leave outer acceptance independent',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ let baseline,tick=0;
+ assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:()=>({status:0}),report:r=>baseline=r}),0);
+ for(let outerIndex=0;outerIndex<7;outerIndex++)for(let innerIndex=0;innerIndex<7;innerIndex++){
+  for(const [phase,mode] of [[0,'backward'],[1,'backward'],[1,'unsafe-duration']]){
+   let outerCalls=0,innerCalls=0,outerTick=0,innerTick=0,innerStatus;
+   const outerReports=[],innerReports=[],innerErrors=[],innerLogs=[];
+   assert.equal(runAcceptance({...quiet,now:()=>outerTick++,report:r=>outerReports.push(r),runStage:()=>{
+    if(outerCalls++===outerIndex){
+     innerStatus=runAcceptance({now:()=>{
+      const read=innerTick++;
+      if(read===2*innerIndex+phase){
+       if(mode==='unsafe-duration')return 2**54;
+       return read===0?-1:1000+read-2;
+      }
+      return 1000+read;
+     },log:s=>innerLogs.push(s),error:s=>innerErrors.push(s),report:r=>innerReports.push(r),runStage:()=>{innerCalls++;return {status:0}}});
+    }
+    return {status:0};
+   }}),0);
+   assert.equal(innerStatus,1);assert.equal(innerCalls,innerIndex+phase);
+   assert.equal(innerTick,2*innerIndex+phase+1);
+   assert.deepEqual(innerReports,[]);
+   assert.deepEqual(innerErrors,['FAILED: '+baseline.stages[innerIndex].name+' (invalid monotonic clock)']);
+   assert.equal(innerLogs.some(s=>s.startsWith('PASS:')),false);
+   assert.equal(outerCalls,7);assert.equal(outerTick,14);
+   assert.deepEqual(outerReports,[baseline]);assert.notEqual(outerReports[0].stages,baseline.stages);
+  }
+ }
+});
