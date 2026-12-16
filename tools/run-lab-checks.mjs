@@ -30,6 +30,25 @@ function errorField(value,key){
  return desc&&Object.hasOwn(desc,'value')?desc.value:undefined;
 }
 
+// Snapshot only the three adapter fields. Never traverse a proxy or read an accessor.
+function snapshotStageResult(value){
+ if(!value||typeof value!=='object'||isProxy(value)||Array.isArray(value))return null;
+ const snapshot={status:undefined,error:undefined,signal:undefined};
+ for(const key of ['status','error','signal']){
+  const desc=Object.getOwnPropertyDescriptor(value,key);
+  if(desc){
+   if(!Object.hasOwn(desc,'value'))return null;
+   snapshot[key]=desc.value;
+  }else{
+   if(key==='status')return null;
+   for(let parent=Object.getPrototypeOf(value);parent;parent=Object.getPrototypeOf(parent)){
+    if(isProxy(parent)||Object.getOwnPropertyDescriptor(parent,key))return null;
+   }
+  }
+ }
+ return snapshot;
+}
+
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs}));
  const finish=exitCode=>{
@@ -43,7 +62,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:isNativeError(cause)?cause:Error('stage runner threw')};}
-  if(result===null||typeof result!=='object')result={status:null,error:Error('invalid stage runner result')};
+  result=snapshotStageResult(result)??{status:null,error:Error('invalid stage runner result'),signal:undefined};
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
