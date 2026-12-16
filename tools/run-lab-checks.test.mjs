@@ -860,3 +860,22 @@ test('diagnostics preserve every isolated UTF-16 surrogate at the exact detail l
   }
  }
 });
+
+test('diagnostics preserve diverse supplementary scalars at and across the detail limit',()=>{
+ const marker=' [truncated]';
+ for(const start of [0,512]){
+  const scalars=Array.from({length:512},(_,i)=>String.fromCodePoint(0x10000+1025*(start+i)));
+  const full=scalars.join(''),short=scalars.slice(0,-1).join('');
+  const cases=[[full,full],[full+'x',full+marker],['x'+full,'x'+short+marker]];
+  for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal'])for(const [detail,expected] of cases){
+   const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'})};
+   let calls=0,tick=0;const errors=[],reports=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:()=>{},error:s=>errors.push(Buffer.from(s,'utf8').toString('utf8')),report:r=>reports.push(r)}),1);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+   assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+expected+')']);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+  }
+ }
+});
