@@ -1432,3 +1432,22 @@ test('rounded stage durations accept the safe integer boundary and refuse overfl
   }
  }
 });
+
+test('runner rounds fractional elapsed durations at each gate independently of absolute clock values',()=>{
+ for(let index=0;index<7;index++)for(const start of [0.25,1024.75])for(const [elapsed,rounded] of [[0,0],[0.25,0],[0.5,1],[0.75,1],[1.25,1],[1.5,2],[1.75,2]]){
+  for(const code of [0,17]){
+   const ticks=Array.from({length:14},(_,i)=>start+(i<=2*index?0:elapsed));
+   let reads=0,calls=0;
+   const reports=[],errors=[];
+   const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>({status:calls++===index?code:0}),
+    log:()=>{},error:m=>errors.push(m),report:r=>reports.push(r)});
+   assert.equal(exit,code);
+   assert.equal(calls,code?index+1:7);assert.equal(reads,2*calls);
+   assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+   assert.equal(errors.length,code?1:0);
+   assert.deepEqual(reports[0].stages.map(s=>s.durationMs),
+    Array.from({length:7},(_,i)=>code&&i>index?undefined:i===index?rounded:0));
+   assert.ok(reports[0].stages.slice(calls).every(s=>!Object.hasOwn(s,'durationMs')));
+  }
+ }
+});
