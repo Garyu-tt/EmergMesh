@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import {runAcceptance,spawnGate} from './run-lab-checks.mjs';
 import {spawnSync} from 'node:child_process';
@@ -681,5 +682,24 @@ test('thrown native errors preserve their diagnostic snapshot across end-clock m
   let retry,clock=0;
   assert.equal(runAcceptance({runStage:()=>({status:0}),now:()=>clock++,log:()=>{},report:r=>{retry=r}}),0);
   assert.equal(retry.exitCode,0);assert.deepEqual(retry.stages.map(s=>s.durationMs),Array(7).fill(1));
+ }
+});
+
+test('thrown native error classification does not depend on Error prototype identity',()=>{
+ for(let index=0;index<7;index++)for(const [make,kind,detail] of [
+  [()=>runInNewContext('Object.assign(new Error("foreign timeout"),{code:"ETIMEDOUT"})'),'timeout','foreign timeout'],
+  [()=>Object.setPrototypeOf(Object.assign(Error('detached timeout'),{code:'ETIMEDOUT'}),null),'timeout','detached timeout'],
+  [()=>Object.assign(Object.create(Error.prototype),{message:'fake timeout',code:'ETIMEDOUT'}),'launch','stage runner threw']
+ ]){
+  let calls=0,clock=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>{if(calls++===index)throw make();return {status:0}},now:()=>clock++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('('+detail+')'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  let retry;
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{},report:r=>{retry=r}}),0);
+  assert.equal(retry.exitCode,0);assert.ok(retry.stages.every(s=>s.status==='pass'));
  }
 });
