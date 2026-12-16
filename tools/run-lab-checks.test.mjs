@@ -1654,3 +1654,32 @@ test('signed-zero clock transitions across gate boundaries preserve canonical el
   }
  }
 });
+
+test('signed-zero boundary transitions preserve fail-fast evidence',()=>{
+ const outcomes=[
+  [{status:7},7,'exit','exit 7'],
+  [{status:null,signal:'SIGTERM'},1,'signal','SIGTERM'],
+  [{status:null,error:{message:'launch'}},1,'launch','launch'],
+  [{status:null,error:{code:'ETIMEDOUT',message:'deadline'}},1,'timeout','deadline']
+ ];
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ for(let boundary=0;boundary<13;boundary++)for(const first of [0,-0])for(const second of [0,-0])for(const [failure,expected,kind,detail] of outcomes){
+  const failed=Math.floor((boundary+1)/2);
+  const ticks=Array.from({length:14},(_,i)=>i<=boundary?first:second);
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  const code=runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===failed?failure:{status:0},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(code,expected);assert.equal(reads,2*(failed+1));assert.equal(calls,failed+1);
+  assert.deepEqual(errors,['FAILED: '+names[failed]+' ('+detail+')']);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,expected);
+  assert.deepEqual(reports[0].stages.map(s=>s.name),names);
+  for(const [i,stage] of reports[0].stages.entries()){
+   assert.equal(stage.status,i<failed?'pass':i===failed?'fail':'not_run');
+   if(i<=failed)assert.equal(Object.is(stage.durationMs,0),true);
+   else assert.equal(Object.hasOwn(stage,'durationMs'),false);
+   if(i===failed)assert.equal(stage.failureKind,kind);
+   else assert.equal(Object.hasOwn(stage,'failureKind'),false);
+  }
+ }
+});
