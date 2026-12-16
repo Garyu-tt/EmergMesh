@@ -19,6 +19,9 @@ function canonical(v){
   // JSON arrays must have an own data value at every index. Never call map
   // on caller-owned arrays; it can skip holes or be overridden.
   const length=v.length,items=[];
+  // A dense JSON array has exactly its indexed elements and length. Refuse
+  // extra own fields instead of silently dropping them from replay identity.
+  if(Reflect.ownKeys(v).length!==length+1)throw Error('invalid_json');
   for(let i=0;i<length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
@@ -38,6 +41,19 @@ function canonical(v){
 // writer rejects. Refuse those persisted values before accepting a database.
 function parseDurableJson(text){
  const decoded=JSON.parse(text);
+ // JSON syntax is already validated. Track decoded keys per object, not per document.
+ const objects=[],colon=/[\x20\t\r\n]*:/y;
+ for(const token of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}]/g)){
+  if(token[0]==='{')objects.push(new Set());
+  else if(token[0]==='}')objects.pop();
+  else{
+   colon.lastIndex=token.index+token[0].length;
+   if(!colon.test(text))continue;
+   const key=JSON.parse(token[0]),seen=objects.at(-1);
+   if(seen.has(key))throw Error('invalid_json');
+   seen.add(key);
+  }
+ }
  // A reviver recursively visits every value and can overflow the JS call
  // stack even for finite JSON that the writer successfully serialized.
  const pending=[decoded];
