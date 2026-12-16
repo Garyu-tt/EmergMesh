@@ -1938,3 +1938,23 @@ test('large inter-gate gaps preserve exact failure evidence and do not count as 
   assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)&&!Object.hasOwn(s,'failureKind')));
  }
 });
+
+test('clock reversal within a gate after a large inter-gate jump suppresses all failure evidence',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const outcomes=[{status:0},{status:17},{status:null,signal:'SIGTERM'},
+  {status:255,error:Object.assign(Error('deadline'),{code:'ETIMEDOUT'})},{status:null,error:Error('launch')}];
+ for(let gate=1;gate<7;gate++)for(const [high,lower] of [[2**53,2**53-1],[2**60,2**60-128],[Number.MAX_VALUE,Number.MAX_VALUE-2**971]])for(const outcome of outcomes){
+  const ticks=Array.from({length:14},(_,i)=>i<2*gate?i:i===2*gate?high:lower);
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===gate?outcome:{status:0},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)}),1);
+  assert.equal(calls,gate+1);assert.equal(reads,2*calls);
+  assert.deepEqual(reports,[]);assert.deepEqual(errors,['FAILED: '+names[gate]+' (invalid monotonic clock)']);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  const retry=[];let next=0;
+  assert.equal(runAcceptance({now:()=>next++,runStage:()=>({status:0}),log:()=>{},
+   error:m=>assert.fail(m),report:r=>retry.push(r)}),0);
+  assert.equal(next,14);assert.equal(retry.length,1);assert.equal(retry[0].exitCode,0);
+  assert.deepEqual(retry[0].stages.map(s=>[s.name,s.status,s.durationMs]),names.map(n=>[n,'pass',1]));
+ }
+});
