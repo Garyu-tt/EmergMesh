@@ -1163,6 +1163,12 @@ if(process.argv[2]==='race-child'){
  // This proves cross-process outcomes, not a deterministic overlap of locks.
  async function race(path,mode,identities){
   const children=[],ready=new Set();
+  let rootFailure;
+  function abort(error){
+   if(rootFailure)return;
+   rootFailure=error;
+   for(const peer of children)if(peer.exitCode===null&&peer.signalCode===null)peer.kill();
+  }
   const jobs=identities.map((identity,index)=>new Promise((resolve,reject)=>{
    const c=spawn(process.execPath,[fileURLToPath(import.meta.url),'race-child',path,mode,identity],
     {stdio:['ignore','pipe','pipe','ipc'],timeout:15000});
@@ -1170,23 +1176,26 @@ if(process.argv[2]==='race-child'){
    let stdout='',stderr='',failure;
    c.stdout.on('data',d=>{stdout+=d});
    c.stderr.on('data',d=>{stderr+=d});
-   c.on('error',e=>{failure=e});
+   c.on('error',e=>{failure=e;abort(e)});
    c.on('message',m=>{
-    if(m!=='ready'||ready.has(index)){failure=Error('invalid race readiness');c.kill();return}
+    if(rootFailure)return;
+    if(m!=='ready'||ready.has(index)){failure=Error('invalid race readiness');abort(failure);return}
     ready.add(index);
     if(ready.size===identities.length)for(const peer of children){
-     if(peer.connected)peer.send('go',err=>{if(err){failure=err;peer.kill()}});
+     if(peer.connected)peer.send('go',err=>{if(err)abort(err)});
     }
    });
    c.once('close',(code,signal)=>{
     if(failure||code!==0||signal||!ready.has(index)){
-     reject(failure||Error('race child failed: '+code+'/'+signal+' '+stderr));return
+     const error=failure||Error('race child failed: '+code+'/'+signal+' '+stderr);
+     abort(error);reject(error);return
     }
-    try{resolve(JSON.parse(stdout))}catch(e){reject(e)}
+    try{resolve(JSON.parse(stdout))}catch(e){abort(e);reject(e)}
    });
   }));
   // Wait for every process to exit before the fixture removes SQLite files.
   const settled=await Promise.allSettled(jobs);
+  if(rootFailure)throw rootFailure;
   const failed=settled.find(x=>x.status==='rejected');
   if(failed)throw failed.reason;
   return settled.map(x=>x.value);
