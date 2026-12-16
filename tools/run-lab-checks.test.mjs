@@ -632,3 +632,31 @@ test('end clock cannot rewrite captured error classification or message',()=>{
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('end clock cannot promote absent or inert diagnostic fields',()=>{
+ for(let index=0;index<7;index++)for(const initial of ['absent','inherited','accessor','nonstring']){
+  let hooks=0,calls=0,tick=0;
+  const late={code:'ETIMEDOUT',message:'late diagnostic'};
+  const failure=initial==='inherited'?Object.create(late):{};
+  if(initial==='accessor')for(const key of ['code','message']){
+   Object.defineProperty(failure,key,{configurable:true,get(){hooks++;throw Error('diagnostic accessor')}});
+  }
+  if(initial==='nonstring')for(const key of ['code','message']){
+   failure[key]={toString(){hooks++;throw Error('diagnostic coercion')}};
+  }
+  const reports=[],errors=[],logs=[];
+  const rc=runAcceptance({runStage:()=>calls++===index?{status:null,error:failure}:{status:0},now:()=>{
+   if(tick===2*index+1)for(const key of ['code','message']){
+    Object.defineProperty(failure,key,{configurable:true,writable:true,value:late[key]});
+   }
+   return tick++;
+  },log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(hooks,0);assert.equal(rc,1);assert.equal(calls,index+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,'launch');
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(errors.length,1);assert.ok(errors[0].endsWith('(invalid failure detail)'));
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
