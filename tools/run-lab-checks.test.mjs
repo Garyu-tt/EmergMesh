@@ -1023,3 +1023,25 @@ test('mutating gate arguments cannot change later acceptance runs',()=>{
  assert.deepEqual(after,baseline);
  assert.equal(baseline.length,7);
 });
+
+test('mutating gate arguments before nested acceptance preserves both command sequences',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ const baseline=[];
+ assert.equal(runAcceptance({...quiet,runStage:(args,budget)=>{baseline.push([[...args],budget]);return {status:0}}}),0);
+ for(let index=0;index<baseline.length;index++){
+  const outer=[],inner=[],reports=[];let tick=0,nestedTick=0;
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,report:r=>reports.push(r),runStage:(args,budget)=>{
+   outer.push([[...args],budget]);
+   if(outer.length===index+1){
+    args.splice(0,args.length,'--help');
+    assert.equal(runAcceptance({...quiet,now:()=>nestedTick++,report:r=>reports.push(r),runStage:(nested,limit)=>{
+     inner.push([[...nested],limit]);nested.length=0;return {status:0};
+    }}),0);
+   }
+   return {status:0};
+  }}),0);
+  assert.deepEqual(outer,baseline);assert.deepEqual(inner,baseline);
+  assert.equal(reports.length,2);assert.deepEqual(reports[0],reports[1]);
+  assert.notEqual(reports[0].stages,reports[1].stages);
+ }
+});
