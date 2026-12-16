@@ -1472,3 +1472,30 @@ test('safe duration boundary preserves gate failure but overflow suppresses its 
   }
  }
 });
+
+test('duration overflow overrides timeout launch and signal diagnostics at every gate',()=>{
+ const limit=Number.MAX_SAFE_INTEGER;
+ const failures=[
+  ['timeout',()=>({status:null,error:Object.assign(Error('timed out'),{code:'ETIMEDOUT'})}),'timed out'],
+  ['launch',()=>({status:null,error:Error('launch failed')}),'launch failed'],
+  ['signal',()=>({status:null,signal:'SIGTERM'}),'SIGTERM']
+ ];
+ for(let index=0;index<7;index++)for(const [kind,makeFailure,detail] of failures)for(const duration of [limit,limit+1]){
+  const ticks=Array.from({length:14},(_,i)=>i<=2*index?0:duration);
+  let reads=0,calls=0;
+  const logs=[],errors=[],reports=[];
+  const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>calls++===index?makeFailure():{status:0},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  assert.equal(exit,1);assert.equal(calls,index+1);assert.equal(reads,2*index+2);
+  assert.equal(errors.length,1);assert.equal(logs.some(m=>m.startsWith('PASS:')),false);
+  if(duration===limit){
+   assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+   assert.equal(reports[0].stages[index].durationMs,limit);
+   assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),Array.from({length:7},(_,i)=>i<index?'pass':i===index?'fail':'not_run'));
+   assert.ok(errors[0].endsWith('('+detail+')'));
+  }else{
+   assert.deepEqual(reports,[]);assert.match(errors[0],/invalid monotonic clock/);
+  }
+ }
+});
