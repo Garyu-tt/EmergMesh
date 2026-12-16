@@ -1702,3 +1702,28 @@ test('negative subnormal clock readings cannot masquerade as signed zero',()=>{
   assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)));
  }
 });
+
+test('positive subnormal clock transitions retain exact rounded evidence and gate failures',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ for(let at=0;at<14;at++)for(const zero of [0,-0])for(const outcome of ['pass','exit','signal','launch','timeout']){
+  const gate=Math.floor(at/2),ticks=Array.from({length:14},(_,i)=>i<at?zero:Number.MIN_VALUE);
+  let reads=0,calls=0;const reports=[],errors=[],logs=[];
+  const failure={exit:{status:17},signal:{status:null,signal:'SIGTERM'},launch:{status:null,error:Error('launch')},timeout:{status:null,error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})}};
+  const code=runAcceptance({now:()=>ticks[reads++],
+   runStage:()=>calls++===gate&&outcome!=='pass'?failure[outcome]:{status:0},
+   log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r)});
+  const passing=outcome==='pass';
+  assert.equal(code,passing?0:outcome==='exit'?17:1);
+  assert.equal(reads,passing?14:2*(gate+1));assert.equal(calls,passing?7:gate+1);
+  assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+  assert.deepEqual(reports[0].stages.map(s=>s.name),names);
+  for(const [i,stage] of reports[0].stages.entries()){
+   assert.equal(stage.status,passing||i<gate?'pass':i===gate?'fail':'not_run');
+   if(passing||i<=gate)assert.ok(Object.is(stage.durationMs,0));
+   else assert.equal(Object.hasOwn(stage,'durationMs'),false);
+   if(!passing&&i===gate)assert.equal(stage.failureKind,outcome);
+  }
+  assert.equal(errors.length,passing?0:1);
+  assert.equal(logs.some(m=>m.startsWith('PASS:')),passing);
+ }
+});
