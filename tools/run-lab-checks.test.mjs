@@ -1362,3 +1362,46 @@ test('nested acceptance cannot turn an invalid outer clock into published eviden
   assert.equal(recovery[0].stages.every(s=>s.status==='pass'&&s.durationMs===1),true);
  }
 });
+
+test('nested clock refusal cannot mask an invalid outer clock',()=>{
+ for(let at=0;at<14;at++)for(const outerBad of ['throw','nan','backward'])for(let nestedAt=0;nestedAt<14;nestedAt++){
+  const quiet={log:()=>{}};
+  function execute(reenter){
+   let ticks=0,calls=0,innerTick=0,innerCalls=0,innerExit;
+   const errors=[],reports=[],logs=[],innerErrors=[],innerReports=[],innerLogs=[];
+   const exit=runAcceptance({log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r),
+    runStage:()=>{calls++;return {status:0}},now:()=>{
+     const read=ticks++;
+     if(read!==at)return read;
+     if(reenter)innerExit=runAcceptance({log:m=>innerLogs.push(m),error:m=>innerErrors.push(m),
+      report:r=>innerReports.push(r),runStage:()=>{innerCalls++;return {status:0}},
+      now:()=>{const n=innerTick++;return n===nestedAt?NaN:1000+n}});
+     if(outerBad==='throw')throw Error('outer clock');
+     return outerBad==='nan'?NaN:-1;
+    }});
+   // Assert outside now(): the production runner deliberately catches clock exceptions.
+   if(reenter){
+    assert.equal(innerExit,1);
+    assert.equal(innerTick,nestedAt+1);
+    assert.equal(innerCalls,Math.ceil(nestedAt/2));
+    assert.deepEqual(innerReports,[]);
+    assert.equal(innerErrors.length,1);
+    assert.equal(innerErrors[0], 'FAILED: '+innerLogs.at(-1).slice('Checking '.length)+' (invalid monotonic clock)');
+    assert.equal(innerLogs.some(m=>m.startsWith('PASS:')),false);
+   }
+   return {exit,ticks,calls,errors,reports,logs};
+  }
+  const expected=execute(false),actual=execute(true);
+  assert.deepEqual(actual,expected);
+  assert.equal(actual.exit,1);assert.equal(actual.ticks,at+1);
+  assert.equal(actual.calls,Math.ceil(at/2));assert.deepEqual(actual.reports,[]);
+  assert.equal(actual.errors.length,1);
+  assert.equal(actual.errors[0],'FAILED: '+actual.logs.at(-1).slice('Checking '.length)+' (invalid monotonic clock)');
+  assert.equal(actual.logs.some(m=>m.startsWith('PASS:')),false);
+ }
+ let tick=0;const reports=[];
+ assert.equal(runAcceptance({now:()=>tick++,log:()=>{},error:m=>assert.fail(m),
+  runStage:()=>({status:0}),report:r=>reports.push(r)}),0);
+ assert.equal(tick,14);assert.equal(reports.length,1);
+ assert.equal(reports[0].stages.every(s=>s.status==='pass'&&s.durationMs===1),true);
+});
