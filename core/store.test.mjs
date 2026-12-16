@@ -858,6 +858,38 @@ if(process.argv[2]==='race-child'){
    }finally{clock.mock.restore();db.close()}
   }
  });
+ test('WAL retains real non-WAL refusal when restoring the timeout fails',t=>{
+  for(const retry of [false,true])for(const restore of [undefined,null,false,0,-0,NaN,'',Error('restore')]){
+   const db=new DatabaseSync(':memory:');
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0;const waits=[],calls=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now+=ms;return 'timed-out'});
+   try{
+    db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){calls.push(sql);if(sql==='PRAGMA busy_timeout=5000')throw restore;db.exec(sql)},
+     prepare(sql){if(++attempts===1&&retry)throw busy;return db.prepare(sql)}};
+    assert.throws(()=>requireWal(wrapped),error=>{
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.cause.message,'wal_required');
+     assert.equal(error.errors.length,2);
+     assert.equal(error.errors[0],error.cause);
+     assert.ok(Object.is(error.errors[1],restore));
+     return true;
+    });
+    assert.equal(attempts,retry?2:1);
+    assert.deepEqual(waits,retry?[20]:[]);
+    assert.deepEqual(calls,retry?['PRAGMA busy_timeout=20','PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']:
+     ['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,20);
+    assert.throws(()=>requireWal(db),/wal_required/);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL retains a pre-handshake deadline failure when restoration also fails',t=>{
   for(const phase of ['before-setup','after-setup'])for(const restore of [undefined,null,false,0,-0,NaN,'',Error('restore')]){
    const db=new DatabaseSync(':memory:');
