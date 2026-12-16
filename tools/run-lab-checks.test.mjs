@@ -746,3 +746,30 @@ test('diagnostic truncation never splits a valid surrogate pair',()=>{
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('runner diagnostics escape lone surrogates and preserve valid scalar pairs',()=>{
+ const scalar='\u{1f600}',marker=' [truncated]';
+ const cases=[
+  ['\ud800','\\ud800'],
+  ['\udfff','\\udfff'],
+  ['\ud800x\udc00'+scalar,'\\ud800x\\udc00'+scalar],
+  ['x'.repeat(1023)+'\ud800z','x'.repeat(1023)+'\\ud800'+marker],
+  ['x'.repeat(1023)+'\udc00','x'.repeat(1023)+'\\udc00'],
+  ['x'.repeat(1023)+scalar,'x'.repeat(1023)+marker],
+  ['x'.repeat(1022)+scalar,'x'.repeat(1022)+scalar]
+ ];
+ for(let index=0;index<7;index++)for(const [detail,expected] of cases)for(const kind of ['launch','timeout','signal']){
+  const errors=[],reports=[];let calls=0,tick=0;
+  const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'})};
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:()=>{},error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);
+  assert.equal(errors.length,1);
+  assert.ok(errors[0].endsWith('('+expected+')'));
+  assert.equal(Buffer.from(errors[0]).toString('utf8'),errors[0]);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
