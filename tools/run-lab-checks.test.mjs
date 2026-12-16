@@ -510,3 +510,28 @@ test('invalid stage fallback ignores inherited signal accessor',()=>{
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('native exit and signal retain distinct report classifications at every gate',()=>{
+ const cases=[1,7,255].map(code=>({args:['-e',`process.exit(${code})`],code,kind:'exit',detail:`exit ${code}`}));
+ if(process.platform!=='win32')for(const signal of ['SIGTERM','SIGKILL']){
+  cases.push({args:['-e',`process.kill(process.pid,'${signal}')`],code:1,kind:'signal',detail:signal});
+ }
+ const clean=spawnGate(['-e',''],'pipe',10000);
+ assert.ifError(clean.error);assert.equal(clean.status,0);
+ for(const {args,code,kind,detail} of cases){
+  const failure=spawnGate(args,'pipe',10000);
+  assert.ifError(failure.error);
+  assert.equal(failure.status,kind==='exit'?code:null);
+  assert.equal(failure.signal,kind==='signal'?detail:null);
+  for(let index=0;index<7;index++){
+   let calls=0;const reports=[],errors=[],logs=[];
+   assert.equal(runAcceptance({runStage:()=>calls++===index?failure:clean,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),code);
+   assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,code);
+   assert.equal(reports[0].stages[index].failureKind,kind);
+   assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+   assert.equal(errors.length,1);assert.ok(errors[0].endsWith(`(${detail})`));
+   assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+   assert.equal(runAcceptance({runStage:()=>clean,log:()=>{}}),0);
+  }
+ }
+});
