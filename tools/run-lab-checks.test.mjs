@@ -955,3 +955,30 @@ test('simultaneous gate failure fields preserve diagnostic precedence and portab
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('combined failure and successful retry publish independent complete evidence',()=>{
+ const cases=[
+  [{error:Object.assign(Error('timeout\n'),{code:'ETIMEDOUT'}),signal:'SIGTERM',status:255},'timeout',255],
+  [{error:Error('launch\r'),signal:'SIGTERM',status:256},'launch',1],
+  [{signal:'SIGTERM',status:7},'signal',7],
+  [{status:2},'exit',2],
+ ];
+ for(let index=0;index<7;index++)for(const [failure,kind,expected] of cases){
+  let calls=0,tick=0;const reports=[],errors=[],logs=[];
+  const options={now:()=>tick++,report:r=>reports.push(r),error:s=>errors.push(s),log:s=>logs.push(s)};
+  assert.equal(runAcceptance({...options,runStage:()=>calls++===index?failure:{status:0}}),expected);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(errors.length,1);
+  const failed=reports[0],saved=JSON.stringify(failed);
+  assert.equal(failed.exitCode,expected);assert.equal(failed.stages[index].failureKind,kind);
+  assert.deepEqual(failed.stages.map(s=>s.durationMs),[...Array(index+1).fill(1),...Array(6-index).fill(undefined)]);
+  calls=0;tick=0;errors.length=0;logs.length=0;
+  assert.equal(runAcceptance({...options,runStage:()=>{calls++;return {status:0}}}),0);
+  assert.equal(calls,7);assert.equal(reports.length,2);assert.deepEqual(errors,[]);
+  assert.equal(JSON.stringify(failed),saved);
+  const success=reports[1];
+  assert.notEqual(success.stages,failed.stages);
+  assert.deepEqual(success,{schemaVersion:1,mode:'synthetic-offline',node:process.version,exitCode:0,
+   stages:failed.stages.map(({name,timeoutMs})=>({name,timeoutMs,status:'pass',durationMs:1}))});
+  assert.equal(logs.filter(s=>s.startsWith('PASS:')).length,1);
+ }
+});
