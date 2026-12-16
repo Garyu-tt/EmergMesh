@@ -1588,3 +1588,38 @@ test('CLI closes evidence descriptors when post-read metadata checks throw',t=>{
   assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
  }
 });
+
+test('CLI refuses invalid invocation before accessing the trusted pin or evidence',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-arity-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const trust=fileURLToPath(new URL('../.node-version',import.meta.url));
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ writeFileSync(file,report);writeFileSync(side,status);
+ writeFileSync(preload,[
+  "const fs=require('node:fs'),stat=fs.lstatSync,open=fs.openSync;",
+  "const targets="+JSON.stringify([trust,file,side,''])+";",
+  "for(const [key,fn] of [['lstatSync',stat],['openSync',open]])fs[key]=(path,...args)=>{if(targets.includes(path))process.stderr.write(key+' '+targets.indexOf(path)+'\\n');return fn(path,...args);};",
+  "require('node:module').syncBuiltinESMExports();",
+ ].join('\n'));
+ const invoke=(...args)=>spawnSync(process.execPath,['--require',preload,cli,...args],{encoding:'utf8',windowsHide:true,timeout:5000});
+ for(const args of [[],[''],['',side],[file,side,'extra'],[file,side,'']]){
+  const refused=invoke(...args);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,2,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr,'Usage: node tools/check-saved-lab-report.mjs <gates.json> [exit-code.txt]\n');
+ }
+ const reportOnly=invoke(file);
+ assert.ifError(reportOnly.error);assert.equal(reportOnly.signal,null);assert.equal(reportOnly.status,0,reportOnly.stderr);
+ assert.equal(reportOnly.stderr,'lstatSync 0\nopenSync 0\nlstatSync 0\nlstatSync 1\nopenSync 1\nlstatSync 1\n');
+ assert.deepEqual(JSON.parse(reportOnly.stdout),{ok:true,node:pin,passedStages:7});
+ const both=invoke(file,side);
+ assert.ifError(both.error);assert.equal(both.signal,null);assert.equal(both.status,0,both.stderr);
+ assert.equal(both.stderr,reportOnly.stderr+'lstatSync 2\nopenSync 2\nlstatSync 2\n');
+ assert.deepEqual(JSON.parse(both.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ const emptySide=invoke(file,'');
+ assert.ifError(emptySide.error);assert.equal(emptySide.signal,null);assert.equal(emptySide.status,1,emptySide.stderr);
+ assert.equal(emptySide.stdout,'');
+ assert.ok(emptySide.stderr.startsWith(reportOnly.stderr+'lstatSync 3\nSaved lab report not accepted: '),emptySide.stderr);
+ assert.deepEqual(readFileSync(file),report);assert.deepEqual(readFileSync(side),status);
+});
