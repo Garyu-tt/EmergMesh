@@ -643,6 +643,28 @@ if(process.argv[2]==='race-child'){
    }finally{db.close()}
   }
  });
+ test('WAL preserves falsy timeout restoration errors after successful negotiation',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'wal-restore-'));
+  try{
+   for(const [i,restore] of [undefined,null,false,0,-0,NaN,''].entries()){
+    const db=new DatabaseSync(join(dir,`${i}.sqlite`));
+    let restored=0,attempts=0,caught=false;
+    try{
+     const wrapped={exec(sql){
+      if(sql==='PRAGMA busy_timeout=5000'){restored++;throw restore}
+      db.exec(sql);
+     },prepare(sql){attempts++;return db.prepare(sql)}};
+     try{requireWal(wrapped)}catch(error){caught=true;assert.ok(Object.is(error,restore))}
+     assert.ok(caught);
+     assert.equal(restored,1);
+     assert.equal(attempts,1);
+     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+     requireWal(db);
+     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    }finally{db.close()}
+   }
+  }finally{rmSync(dir,{recursive:true,force:true})}
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
