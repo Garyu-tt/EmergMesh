@@ -30,6 +30,21 @@ function errorField(value,key){
  return desc&&Object.hasOwn(desc,'value')?desc.value:undefined;
 }
 
+// Snapshot only own data fields; malformed records must never run caller hooks.
+function stageResult(value){
+ const invalid=()=>({status:null,error:Error('invalid stage runner result')});
+ if(!value||typeof value!=='object'||isProxy(value)||Array.isArray(value))return invalid();
+ const proto=Object.getPrototypeOf(value);
+ if(proto!==null&&proto!==Object.prototype)return invalid();
+ const result=Object.create(null);
+ for(const key of ['status','error','signal']){
+  const desc=Object.getOwnPropertyDescriptor(value,key);
+  if(desc&&!Object.hasOwn(desc,'value'))return invalid();
+  result[key]=desc?.value;
+ }
+ return result;
+}
+
 export function runAcceptance({runStage=run,log=console.log,error=console.error,report,now=()=>performance.now()}={}){
  const results=stages.map(([name,,timeoutMs=defaultTimeoutMs])=>({name,status:'not_run',timeoutMs}));
  const finish=exitCode=>{
@@ -43,7 +58,7 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   let result;
   try{result=runStage([...args],results[index].timeoutMs);}
   catch(cause){result={status:null,error:isNativeError(cause)?cause:Error('stage runner threw')};}
-  if(result===null||typeof result!=='object')result={status:null,error:Error('invalid stage runner result')};
+  result=stageResult(result);
   // Monotonic elapsed time includes child startup and shutdown, not wall-clock changes.
   results[index].durationMs=Math.max(0,Math.round(now()-started));
   if(result.error||result.signal||result.status!==0){
