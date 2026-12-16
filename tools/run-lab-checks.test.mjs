@@ -823,3 +823,24 @@ test('diagnostic cutoff counts UTF-16 units before escaping mixed scalars and co
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('all C0 and C1 diagnostic controls preserve literal escape identity',()=>{
+ const cases=[];
+ for(const cp of [...Array.from({length:32},(_,i)=>i),...Array.from({length:33},(_,i)=>i+127)]){
+  const token='\\u'+cp.toString(16).padStart(4,'0');
+  cases.push([String.fromCharCode(cp),token],[token,'\\'+token]);
+ }
+ for(let index=0;index<7;index++)for(const kind of ['launch','timeout','signal'])for(const [detail,expected] of cases){
+  const failure=kind==='signal'?{status:null,signal:detail}:{status:null,error:Object.assign(Error(detail),{code:kind==='timeout'?'ETIMEDOUT':'EIO'})};
+  let calls=0,tick=0;const errors=[],reports=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?failure:{status:0},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+expected+')']);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
