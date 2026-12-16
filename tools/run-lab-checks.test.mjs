@@ -1282,3 +1282,34 @@ test('clock callback reentry preserves outer acceptance evidence',()=>{
   assert.deepEqual(innerErrors,mode==='success'?[]:['FAILED: '+baselineReports[0].stages[2].name+' ('+(mode==='clock'?'invalid monotonic clock':'exit 9')+')']);
  }
 });
+
+test('clock callback reentry cannot replace a pending outer refusal',()=>{
+ for(let gate=0;gate<7;gate++){
+  let tick=0,calls=0;
+  const baselineLogs=[],baselineErrors=[],baselineReports=[];
+  assert.equal(runAcceptance({now:()=>tick++,log:m=>baselineLogs.push(m),error:m=>baselineErrors.push(m),
+   runStage:()=>({status:calls++===gate?17:0}),report:r=>baselineReports.push(structuredClone(r))}),17);
+  assert.equal(tick,2*(gate+1));assert.equal(calls,gate+1);
+  for(let at=0;at<tick;at++)for(const mode of ['success','exit','clock']){
+   let outerTick=0,outerCalls=0,innerTick=0,innerCalls=0,innerExit;
+   const logs=[],errors=[],reports=[],innerErrors=[],innerReports=[];
+   assert.equal(runAcceptance({log:m=>logs.push(m),error:m=>errors.push(m),report:r=>reports.push(r),
+    runStage:()=>({status:outerCalls++===gate?17:0}),now:()=>{
+     const read=outerTick++;
+     if(read===at){
+      innerExit=runAcceptance({log:()=>{},error:m=>innerErrors.push(m),report:r=>innerReports.push(r),
+       now:()=>{const t=innerTick++;return mode==='clock'&&t===5?NaN:1000+t;},
+       runStage:()=>({status:++innerCalls===3&&mode==='exit'?9:0})});
+      if(innerReports.length){innerReports[0].stages[0].name='mutated nested report';innerReports[0].stages[0].durationMs=999;}
+     }
+     return read;
+    }}),17);
+   assert.equal(outerTick,tick);assert.equal(outerCalls,calls);
+   assert.deepEqual(logs,baselineLogs);assert.deepEqual(errors,baselineErrors);assert.deepEqual(reports,baselineReports);
+   assert.equal(innerExit,mode==='success'?0:mode==='exit'?9:1);
+   assert.equal(innerCalls,mode==='success'?7:3);assert.equal(innerTick,mode==='success'?14:6);
+   assert.equal(innerReports.length,mode==='clock'?0:1);
+   assert.deepEqual(innerErrors,mode==='success'?[]:['FAILED: simulation ('+(mode==='clock'?'invalid monotonic clock':'exit 9')+')']);
+  }
+ }
+});
