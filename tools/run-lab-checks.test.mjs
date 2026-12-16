@@ -1751,3 +1751,28 @@ test('strictly positive subnormal decreases invalidate evidence before rounding'
   assert.ok(retry[0].stages.every(s=>s.status==='pass'&&Object.is(s.durationMs,0)&&!Object.hasOwn(s,'failureKind')));
  }
 });
+
+test('clock ordering remains exact across the normal and subnormal boundary',()=>{
+ const names=['architecture','architecture regressions','simulation','storage and gateway','operator walkthrough','standalone recovery','candidate evidence'];
+ const normal=2**-1022,sub=normal-Number.MIN_VALUE;
+ assert.ok(sub>0&&sub<normal);
+ for(let at=1;at<14;at++){
+  for(const descending of [true,false]){
+   let reads=0,calls=0;const reports=[],errors=[],logs=[];
+   const ticks=Array.from({length:14},(_,i)=>(i<at)===descending?normal:sub);
+   const exit=runAcceptance({now:()=>ticks[reads++],runStage:()=>{calls++;return {status:0}},
+    report:r=>reports.push(r),error:m=>errors.push(m),log:m=>logs.push(m)});
+   assert.equal(exit,descending?1:0);
+   assert.equal(reads,descending?at+1:14);
+   assert.equal(calls,descending?Math.ceil(at/2):7);
+   assert.deepEqual(errors,descending?['FAILED: '+names[Math.floor(at/2)]+' (invalid monotonic clock)']:[]);
+   assert.equal(logs.some(m=>m.startsWith('PASS:')),!descending);
+   if(descending)assert.deepEqual(reports,[]);
+   else{
+    assert.equal(reports.length,1);assert.equal(reports[0].exitCode,0);
+    assert.deepEqual(reports[0].stages.map(x=>x.name),names);
+    assert.ok(reports[0].stages.every(x=>x.status==='pass'&&Object.is(x.durationMs,0)));
+   }
+  }
+ }
+});
