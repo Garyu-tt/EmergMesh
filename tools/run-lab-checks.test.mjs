@@ -535,3 +535,17 @@ test('native exit and signal retain distinct report classifications at every gat
   }
  }
 });
+
+test('throwing clock is an evidence failure at every gate boundary',()=>{
+ for(let boundary=0;boundary<14;boundary++)for(const cause of [Error('clock unavailable'),null,Symbol('clock')]){
+  let ticks=0,calls=0;const logs=[],errors=[],reports=[];
+  const status=runAcceptance({now:()=>{if(ticks===boundary){ticks++;throw cause}return ticks++},
+   runStage:()=>{calls++;return {status:0}},log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)});
+  assert.equal(status,1);assert.equal(ticks,boundary+1);assert.equal(calls,Math.ceil(boundary/2));
+  assert.deepEqual(reports,[]);assert.equal(errors.length,1);assert.match(errors[0],/invalid monotonic clock/);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));
+  const recovered=[];let tick=0;
+  assert.equal(runAcceptance({now:()=>tick++,runStage:()=>({status:0}),log:()=>{},report:r=>recovered.push(r)}),0);
+  assert.deepEqual(recovered[0].stages.map(s=>s.durationMs),Array(7).fill(1));
+ }
+});
