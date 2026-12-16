@@ -805,6 +805,41 @@ if(process.argv[2]==='race-child'){
    }
   }finally{rmSync(dir,{recursive:true,force:true})}
  });
+ test('WAL preserves an interrupted retry wait and restores timeout',t=>{
+  for(const primary of [undefined,null,false,0,-0,NaN,'',Error('wait')])for(const dual of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const restore=Error('restore');
+   let attempts=0,restored=0,caught=false;
+   const waits=[];
+   const clock=t.mock.method(performance,'now',()=>0);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);throw primary});
+   try{
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){restored++;if(dual)throw restore}
+     db.exec(sql);
+    },prepare(){attempts++;return {get(){throw busy}}}};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     if(dual){
+      assert.ok(error instanceof AggregateError);
+      assert.ok(Object.hasOwn(error,'cause'));
+      assert.ok(Object.is(error.cause,primary));
+      assert.equal(error.errors.length,2);
+      assert.ok(Object.is(error.errors[0],primary));
+      assert.equal(error.errors[1],restore);
+     }else assert.ok(Object.is(error,primary));
+    }
+    assert.ok(caught);
+    assert.equal(attempts,1);
+    assert.equal(restored,1);
+    assert.deepEqual(waits,[20]);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?20:5000);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
