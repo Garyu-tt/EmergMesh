@@ -955,3 +955,25 @@ test('simultaneous gate failure fields preserve diagnostic precedence and portab
   assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
  }
 });
+
+test('valid failure diagnostics survive simultaneous nonportable and noncoercible statuses',()=>{
+ let hooks=0;
+ const hostile={ [Symbol.toPrimitive](){hooks++;throw Error('status coercion')} };
+ const revoked=Proxy.revocable({},{});revoked.revoke();
+ const invalid=[hostile,revoked.proxy,Symbol('status'),7n,'7',NaN,Infinity];
+ const cases=[
+  [{error:Object.assign(Error('timed out'),{code:'ETIMEDOUT'}),signal:'SIGTERM'},'timeout','timed out'],
+  [{error:Error('launch failed'),signal:'SIGTERM'},'launch','launch failed'],
+  [{signal:'SIGTERM'},'signal','SIGTERM']
+ ];
+ for(let index=0;index<7;index++)for(const status of invalid)for(const [fields,kind,detail] of cases){
+  let calls=0,tick=0;const reports=[],errors=[],logs=[];
+  assert.equal(runAcceptance({runStage:()=>calls++===index?{status,...fields}:{status:0},now:()=>tick++,log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)}),1);
+  assert.equal(calls,index+1);assert.equal(reports.length,1);assert.equal(reports[0].exitCode,1);
+  assert.equal(reports[0].stages[index].failureKind,kind);
+  assert.deepEqual(errors,['FAILED: '+reports[0].stages[index].name+' ('+detail+')']);
+  assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(index).fill('pass'),'fail',...Array(6-index).fill('not_run')]);
+  assert.ok(!logs.some(s=>s.startsWith('PASS:')));assert.equal(hooks,0);
+  assert.equal(runAcceptance({runStage:()=>({status:0}),log:()=>{}}),0);
+ }
+});
