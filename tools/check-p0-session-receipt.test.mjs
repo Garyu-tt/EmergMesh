@@ -381,3 +381,23 @@ test('independent receipt errors survive multiple failures and partial correctio
   assert.deepEqual(check(r),{consistent:true,allRowsReportedPass:true,errors:[]},name);
  }
 });
+
+test('every ASCII character obeys the receipt identifier grammar in leading and trailing positions',()=>{
+ const fields=['environment','workspace','session','authorizationRef','operator','reviewer','ref','scopeApprovalRef'];
+ for(const field of fields)for(let code=0;code<128;code++)for(const leading of [true,false]){
+  const r=make(),ch=String.fromCharCode(code),value=leading?ch+'x':'x'+ch;
+  const alnum=(code>=48&&code<=57)||(code>=65&&code<=90)||(code>=97&&code<=122);
+  const expected=alnum||(!leading&&[45,46,95].includes(code));
+  if(field==='ref')r.rows.F.evidence[0].ref=value;
+  else if(field==='scopeApprovalRef')r.sip.scopeApprovalRef=value;
+  else{
+   r[field]=value;
+   if(['environment','workspace','session'].includes(field))
+    for(const row of Object.values(r.rows))for(const item of row.evidence)item[field]=value;
+  }
+  const result=check(r),label=field+' '+code+' '+(leading?'leading':'trailing');
+  assert.equal(result.consistent,expected,label);
+  assert.equal(result.allRowsReportedPass,expected,label);
+  assert.equal(result.errors.length===0,expected,label);
+ }
+});
