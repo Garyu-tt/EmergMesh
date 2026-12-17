@@ -1144,6 +1144,12 @@ if(process.argv[2]==='race-child'){
        assert.equal(walPeer.isTransaction,false);
        assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
+       // PASSIVE may report busy=0 even while the observer prevents all
+       // new frames from being checkpointed. TRUNCATE must report BUSY.
+       const passive=walPeer.prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
+       assert.equal(passive.busy,0);
+       assert.ok(passive.log>passive.checkpointed);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
        // The refused write must not release the read lock protecting the old snapshot.
        assert.equal(walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,1);
        assert.equal(observer.isTransaction,true);
