@@ -841,7 +841,7 @@ if(process.argv[2]==='race-child'){
   }
  });
  test('WAL preserves clock read errors inside retry loop',t=>{
-  for(const phase of [2,3,4,5,6])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const dual of [false,true]){
+  for(const phase of [2,3,4,5,6,7,8,9,10,11])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const dual of [false,true]){
    const db=new DatabaseSync(':memory:');
    const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
    const restore=Error('restore');
@@ -869,10 +869,10 @@ if(process.argv[2]==='race-child'){
     }
     assert.ok(caught);
     assert.equal(reads,phase);
-    assert.equal(attempts,phase<=3?0:1);
-    assert.deepEqual(setups,phase===2?[]:['PRAGMA busy_timeout=20']);
+    assert.equal(attempts,phase<=3?0:phase<=7?1:2);
+    assert.deepEqual(setups,Array(phase===2?0:phase<=6?1:phase<=10?2:3).fill('PRAGMA busy_timeout=20'));
     assert.equal(restored,1);
-    assert.deepEqual(waits,phase>=5?[20]:[]);
+    assert.deepEqual(waits,Array(phase<=4?0:phase<=8?1:2).fill(20));
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?(phase===2?73:20):5000);
     db.exec('PRAGMA busy_timeout=5000');
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
