@@ -404,6 +404,33 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('store open preserves the primary failure when connection cleanup also fails',t=>{
+  const path=fixture(t);
+  const primary=Error('injected open failure'),cleanupError=Error('injected close failure');
+  const originalClose=DatabaseSync.prototype.close;
+  for(const closeFails of [false,true]){
+   let closes=0;
+   const exec=t.mock.method(DatabaseSync.prototype,'exec',()=>{throw primary});
+   const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+    closes++;originalClose.call(this);
+    if(closeFails)throw cleanupError;
+   });
+   try{
+    assert.throws(()=>new ControlStore(path,handlers),e=>{
+     if(closeFails){
+      assert.ok(e instanceof AggregateError);
+      assert.equal(e.cause,primary);
+      assert.deepEqual(e.errors,[primary,cleanupError]);
+     }else assert.equal(e,primary);
+     return true;
+    });
+    assert.equal(closes,1);
+   }finally{close.mock.restore();exec.mock.restore()}
+  }
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
