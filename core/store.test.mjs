@@ -1061,7 +1061,10 @@ if(process.argv[2]==='race-child'){
     try{
      peer.exec('PRAGMA busy_timeout=0');
      assert.equal(peer.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
-     peer.exec('INSERT INTO witness VALUES(6)');
+     peer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(5); ROLLBACK');
+     assert.equal(peer.isTransaction,false);
+     assert.deepEqual(peer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[7]);
+     peer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(6); COMMIT');
      assert.equal(peer.isTransaction,false);
     }finally{peer.close()}
     assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7]);
@@ -1070,10 +1073,15 @@ if(process.argv[2]==='race-child'){
     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
     db.exec('INSERT INTO witness VALUES(8)');
+    const walPeer=new DatabaseSync(path);
+    try{
+     walPeer.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
+     assert.equal(walPeer.isTransaction,false);
+    }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
