@@ -1126,6 +1126,18 @@ if(process.argv[2]==='race-child'){
      try{
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
       assert.equal(observer.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+      // The read-only handle must not acquire a write transaction or change data.
+      assert.throws(()=>observer.exec('INSERT INTO witness VALUES(13)'),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===8);
+      assert.equal(observer.isTransaction,false);
+      assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
+      // A fresh read while the peer holds a write transaction must not expose
+      // the uncommitted row, and rollback must leave the same durable data.
+      walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(13)');
+      try{
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
+      }finally{walPeer.exec('ROLLBACK')}
+      assert.equal(walPeer.isTransaction,false);
+      assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
      }finally{observer.close()}
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
