@@ -438,6 +438,31 @@ if(process.argv[2]==='race-child'){
    assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
   }finally{file.close();memory.close()}
  });
+ test('WAL negotiation retries BUSY only and restores the normal timeout after retry',()=>{
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const locked=Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6});
+  for(const terminal of [null,locked]){
+   const timeouts=[];let attempts=0;
+   const db={exec:sql=>timeouts.push(sql),prepare:sql=>{
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    return {get:()=>{
+     attempts++;
+     if(attempts===1)throw busy;
+     if(terminal)throw terminal;
+     return {journal_mode:'wal'};
+    }};
+   }};
+   if(terminal)assert.throws(()=>requireWal(db),e=>e===terminal);
+   else requireWal(db);
+   assert.equal(attempts,2);
+   assert.equal(timeouts.length,3);
+   for(const sql of timeouts.slice(0,-1)){
+    assert.match(sql,/^PRAGMA busy_timeout=[0-9]+$/);
+    assert.ok(Number(sql.split('=')[1])<=20);
+   }
+   assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
+  }
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
