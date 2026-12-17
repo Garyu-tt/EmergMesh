@@ -438,6 +438,28 @@ if(process.argv[2]==='race-child'){
    assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
   }finally{file.close();memory.close()}
  });
+ test('WAL retries transient BUSY only and restores timeout after recovery or terminal error',()=>{
+  const busy=Object.assign(Error('injected busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const io=Object.assign(Error('injected I/O error'),{code:'ERR_SQLITE_ERROR',errcode:10});
+  for(const terminal of [null,io]){
+   const trace=[];let attempts=0;
+   const db={exec:sql=>trace.push(sql),prepare:sql=>{
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    return {get:()=>{
+     attempts++;
+     if(attempts<=2)throw busy;
+     if(terminal)throw terminal;
+     return {journal_mode:'wal'};
+    }};
+   }};
+   if(terminal)assert.throws(()=>requireWal(db),e=>e===terminal);
+   else requireWal(db);
+   assert.equal(attempts,3);
+   assert.equal(trace.length,4);
+   for(const sql of trace.slice(0,-1))assert.match(sql,/^PRAGMA busy_timeout=(?:[0-9]|1[0-9]|20)$/);
+   assert.equal(trace.at(-1),'PRAGMA busy_timeout=5000');
+  }
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
