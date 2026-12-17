@@ -317,3 +317,37 @@ test('real Git scratch probe preserves a literal whitespace alias and unrelated 
   assert.deepEqual(readFileSync(join(target,'unrelated')),sentinel);
  }
 });
+
+test('failed Git init short-circuits format probe and cleans only private scratch on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-init-short-circuit-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),target=join(root,'target'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(target);symlinkSync('target',scratch,'dir');
+ const sentinel=Buffer.from([0,255,10,13]);
+ writeFileSync(join(target,'unrelated'),sentinel);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ writeFileSync(join(bin,'git'),`#!${process.execPath}
+const fs=require('node:fs');
+const cmd=process.argv[2];
+fs.appendFileSync(${JSON.stringify(trace)},cmd+'\\n');
+if(cmd==='--version')console.log('synthetic git version');
+else if(cmd==='init'){
+ fs.writeFileSync('partial-config','incomplete');
+ if(process.env.FAIL_INIT==='1')process.exitCode=129;
+}else if(cmd==='rev-parse')console.log('sha256');
+else process.exitCode=2;
+`,{mode:0o700});
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const fail of [true,false]){
+  writeFileSync(trace,'');
+  const checks=report(run([],{...env,FAIL_INIT:fail?'1':'0'}),fail?1:0);
+  assert.deepEqual(checks.git,fail?{ok:false,version:'synthetic git version',reason:'sha256-init-exit-129'}:{ok:true,version:'synthetic git version'});
+  assert.equal(readFileSync(trace,'utf8'),fail?'--version\ninit\n':'--version\ninit\nrev-parse\n');
+  assert.equal(checks.tar.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.equal(readlinkSync(scratch),'target');
+  assert.deepEqual(readdirSync(target),['unrelated']);
+  assert.deepEqual(readFileSync(join(target,'unrelated')),sentinel);
+ }
+});
