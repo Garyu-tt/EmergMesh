@@ -458,7 +458,9 @@ if(process.argv[2]==='race-child'){
  test('WAL negotiation retries BUSY only and restores the normal timeout after retry',()=>{
   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
   const locked=Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6});
-  for(const terminal of [null,locked]){
+  const unrelated=Object.assign(Error('unrelated busy code'),{code:'EIO',errcode:5});
+  const stringCode=Object.assign(Error('invalid SQLite error code'),{code:'ERR_SQLITE_ERROR',errcode:'5'});
+  for(const terminal of [null,locked,unrelated,stringCode]){
    const timeouts=[];let attempts=0;
    const db={exec:sql=>timeouts.push(sql),prepare:sql=>{
     assert.equal(sql,'PRAGMA journal_mode=WAL');
