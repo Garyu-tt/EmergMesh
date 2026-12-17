@@ -1411,8 +1411,17 @@ if(process.argv[2]==='race-child'){
       assert.equal(peer.isTransaction,false);
       // The released lock must permit an independently durable write, not
       // merely a transaction which can be opened and rolled back.
-      peer.exec('BEGIN IMMEDIATE; INSERT INTO parent VALUES(89); COMMIT');
-      assert.equal(peer.isTransaction,false);
+      // Pin a read snapshot before the peer commits; it must remain stable
+      // until the reader ends its transaction, without blocking the WAL writer.
+      reader.exec('BEGIN');
+      try{
+       assert.deepEqual(reader.prepare('SELECT id FROM parent').all(),[]);
+       peer.exec('BEGIN IMMEDIATE; INSERT INTO parent VALUES(89); COMMIT');
+       assert.equal(peer.isTransaction,false);
+       assert.equal(reader.isTransaction,true);
+       assert.deepEqual(reader.prepare('SELECT id FROM parent').all(),[]);
+      }finally{if(reader.isTransaction)reader.exec('ROLLBACK')}
+      assert.equal(reader.isTransaction,false);
       assert.deepEqual(reader.prepare('SELECT id FROM parent ORDER BY id').all().map(row=>row.id),[89]);
       assert.equal(peer.prepare('PRAGMA busy_timeout').get().timeout,0);
       assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
