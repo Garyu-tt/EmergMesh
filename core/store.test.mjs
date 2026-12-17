@@ -970,6 +970,39 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL preserves restoration outcome after successful fractional retry',t=>{
+  const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
+  for(const [budget,expected] of [[0.25,0],[0.75,0],[1,1],[1.5,1],[19.75,19],[20,20],[20.25,20]])for(const [i,restore] of [null,...restorations].entries()){
+   const dir=mkdtempSync(join(tmpdir(),'wal-fractional-success-'));
+   const db=new DatabaseSync(join(dir,'db.sqlite'));
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0;
+   const timeouts=[],waits=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now=5000-budget;return 'timed-out'});
+   try{
+    db.exec('CREATE TABLE witness(value INTEGER); INSERT INTO witness VALUES (7)');
+    const wrapped={exec(sql){
+     timeouts.push(sql);
+     if(timeouts.length===3&&i!==0)throw restore;
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');attempts++;
+     return attempts===1?{get(){throw busy}}:db.prepare(sql);
+    }};
+    if(i===0)requireWal(wrapped);
+    else assert.throws(()=>requireWal(wrapped),error=>Object.is(error,restore));
+    assert.equal(attempts,2);
+    assert.deepEqual(waits,[20]);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20',`PRAGMA busy_timeout=${expected}`,'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,i===0?5000:expected);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
+  }
+ });
  test('WAL preserves clock read errors inside retry loop',t=>{
   const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
   for(const phase of [2,3,4,5,6,7,8,9,10,11])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const [i,restore] of [null,...restorations].entries()){
