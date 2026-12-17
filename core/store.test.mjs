@@ -630,6 +630,30 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore()}
   }
  });
+ test('WAL retry refuses a second timeout configuration failure and restores the default',()=>{
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const setup=Object.assign(Error('timeout setup failed'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const restore=Error('restore failed');
+  for(const restoreFails of [false,true]){
+   const calls=[];let prepares=0;
+   const db={exec(sql){
+    calls.push(sql);
+    if(sql==='PRAGMA busy_timeout=5000'){if(restoreFails)throw restore;return}
+    if(calls.length===2)throw setup;
+   },prepare(){
+    prepares++;
+    return {get(){throw busy}};
+   }};
+   assert.throws(()=>requireWal(db),e=>{
+    if(!restoreFails)assert.equal(e,setup);
+    else{assert.ok(e instanceof AggregateError);assert.equal(e.cause,setup);assert.deepEqual(e.errors,[setup,restore])}
+    return true;
+   });
+   assert.equal(prepares,1);
+   assert.equal(calls.length,3);
+   assert.equal(calls.at(-1),'PRAGMA busy_timeout=5000');
+  }
+ });
  test('WAL negotiation succeeds in the same invocation after observed BUSY',async t=>{
   const path=fixture(t);
   new ControlStore(path,handlers).close();
