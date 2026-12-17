@@ -1262,17 +1262,30 @@ if(process.argv[2]==='race-child'){
       // After recycling, an uncommitted write must remain invisible and
       // rolling it back must leave the recovered connections usable.
       const committed=[6,7,8,9,11,12,13,14,15,16];
-      walPeer.exec('BEGIN IMMEDIATE');
+      observer.exec('BEGIN');
       try{
-       walPeer.exec('INSERT INTO witness VALUES(17)');
-       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,17]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
-       assert.equal(walPeer.isTransaction,true);
+       walPeer.exec('BEGIN IMMEDIATE');
+       try{
+        walPeer.exec('INSERT INTO witness VALUES(17)');
+        assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,17]);
+        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
+        assert.equal(walPeer.isTransaction,true);
+        assertConnectionTimeouts();
+       }finally{walPeer.exec('ROLLBACK')}
+       assert.equal(walPeer.isTransaction,false);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
+       db.exec('INSERT INTO witness VALUES(18)');
+       // The same snapshot must survive both the rollback and the fresh commit.
+       assert.equal(observer.isTransaction,true);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
+       const pinnedAfterRollback=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+       assert.equal(pinnedAfterRollback.busy,1);
+       assert.ok(pinnedAfterRollback.log>pinnedAfterRollback.checkpointed);
        assertConnectionTimeouts();
-      }finally{walPeer.exec('ROLLBACK')}
-      assert.equal(walPeer.isTransaction,false);
-      assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
-      db.exec('INSERT INTO witness VALUES(18)');
+      }finally{observer.exec('ROLLBACK')}
+      assert.equal(observer.isTransaction,false);
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
       const afterRollback=db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterRollback.busy,afterRollback.log,afterRollback.checkpointed],[0,0,0]);
