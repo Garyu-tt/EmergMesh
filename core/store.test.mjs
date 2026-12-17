@@ -1003,6 +1003,46 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
   }
  });
+ test('WAL rejects a real non-WAL mode after retry and preserves restoration errors',t=>{
+  const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
+  for(const retries of [0,1,2])for(const [i,restore] of [null,...restorations].entries()){
+   const db=new DatabaseSync(':memory:');
+   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   let now=0,attempts=0;
+   const timeouts=[],waits=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now+=ms;return 'timed-out'});
+   try{
+    db.exec('CREATE TABLE witness(value INTEGER); INSERT INTO witness VALUES (7)');
+    const wrapped={exec(sql){
+     timeouts.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000'&&i!==0)throw restore;
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     attempts++;
+     return attempts<=retries?{get(){throw busy}}:db.prepare(sql);
+    }};
+    assert.throws(()=>requireWal(wrapped),error=>{
+     if(i===0)return error instanceof Error&&error.message==='wal_required';
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.errors.length,2);
+     assert.equal(error.errors[0].message,'wal_required');
+     assert.equal(error.cause,error.errors[0]);
+     assert.ok(Object.is(error.errors[1],restore));
+     return true;
+    });
+    assert.equal(attempts,retries+1);
+    assert.deepEqual(waits,Array(retries).fill(20));
+    assert.deepEqual(timeouts,[...Array(retries+1).fill('PRAGMA busy_timeout=20'),'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,i===0?5000:20);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL preserves clock read errors inside retry loop',t=>{
   const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
   for(const phase of [2,3,4,5,6,7,8,9,10,11])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const [i,restore] of [null,...restorations].entries()){
