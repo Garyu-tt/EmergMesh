@@ -586,6 +586,33 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(waits,[5]);
   assert.deepEqual(calls,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
  });
+ test('WAL refuses expired pre-handshake budgets and preserves the last BUSY',t=>{
+  for(const phase of ['initial-before-setup','initial-after-setup','retry-after-setup'])for(const restoreFails of [false,true]){
+   let now=0,reads=0,attempts=0;
+   const calls=[],busy=Object.assign(Error('last busy'),{code:'ERR_SQLITE_ERROR',errcode:5}),restore=Error('restore');
+   const clock=t.mock.method(performance,'now',()=>{
+    if(++reads===2&&phase==='initial-before-setup')now=5000;
+    return now;
+   });
+   const wait=t.mock.method(Atomics,'wait',()=>{now=4999;return 'timed-out'});
+   try{
+    const db={exec(sql){
+     calls.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000'){if(restoreFails)throw restore;return}
+     if(phase==='initial-after-setup'||(phase==='retry-after-setup'&&calls.length===2))now=5000;
+    },prepare(){attempts++;return {get(){if(phase==='retry-after-setup'&&attempts===1)throw busy;return {journal_mode:'wal'}}}}};
+    assert.throws(()=>requireWal(db),e=>{
+     const primary=restoreFails?e.cause:e;
+     if(phase==='retry-after-setup')assert.equal(primary,busy);
+     else assert.equal(primary.message,'wal_timeout');
+     if(restoreFails){assert.ok(e instanceof AggregateError);assert.deepEqual(e.errors,[primary,restore])}
+     return true;
+    });
+    assert.equal(attempts,phase==='retry-after-setup'?1:0);
+    assert.deepEqual(calls,phase==='initial-before-setup'?['PRAGMA busy_timeout=5000']:phase==='initial-after-setup'?['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']:['PRAGMA busy_timeout=20','PRAGMA busy_timeout=1','PRAGMA busy_timeout=5000']);
+   }finally{wait.mock.restore();clock.mock.restore()}
+  }
+ });
  test('WAL negotiation succeeds in the same invocation after observed BUSY',async t=>{
   const path=fixture(t);
   new ControlStore(path,handlers).close();
