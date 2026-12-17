@@ -274,3 +274,30 @@ test('cyclic Git scratch alias fails without mutation and recovers on Linux',{sk
  assert.equal(readlinkSync(scratch),'peer');
  assert.deepEqual(readdirSync(peer),[]);
 });
+
+test('Git scratch chain with missing intermediate directory recovers without alias mutation on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-chain-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),peer=join(root,'peer'),target=join(root,'nested','target');
+ symlinkSync('peer',scratch,'dir');
+ symlinkSync('nested/target',peer,'dir');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,reason:'sha256-probe-ENOENT'});
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ assert.equal(readlinkSync(scratch),'peer');
+ assert.equal(readlinkSync(peer),'nested/target');
+ assert.equal(existsSync(join(root,'nested')),false);
+ mkdirSync(target,{recursive:true});
+ const sentinel=join(target,'unrelated.bin'),bytes=Buffer.from([0,255,10,13]);
+ writeFileSync(sentinel,bytes);
+ for(let i=0;i<2;i++){
+  assert.equal(report(run([],env),0).git.ok,true);
+  assert.equal(readlinkSync(scratch),'peer');
+  assert.equal(readlinkSync(peer),'nested/target');
+  assert.deepEqual(readdirSync(target),['unrelated.bin']);
+  assert.deepEqual(readFileSync(sentinel),bytes);
+ }
+});
