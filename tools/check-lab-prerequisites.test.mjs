@@ -318,7 +318,7 @@ test('real Git scratch probe preserves a literal whitespace alias and unrelated 
  }
 });
 
-test('Git init and format timeout clean scratch and allow same-path recovery on Linux',{skip:process.platform!=='linux'},t=>{
+test('Git version, init and format timeout clean scratch and allow same-path recovery on Linux',{skip:process.platform!=='linux'},t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh-stage-timeout-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
@@ -329,12 +329,12 @@ test('Git init and format timeout clean scratch and allow same-path recovery on 
  put('tar','console.log("synthetic tar version")');
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch};
- for(const stage of ['init','rev-parse',null]){
+ for(const stage of ['--version','init','rev-parse',null]){
   writeFileSync(trace,'');
-  put('git','const fs=require("node:fs"),a=process.argv[2];fs.appendFileSync('+JSON.stringify(trace)+',a+"\\n");if(a==="--version"){console.log("synthetic git");}else{fs.writeFileSync("partial","probe");if(a==="rev-parse")console.log("sha256");if(a==='+JSON.stringify(stage)+'){process.on("SIGTERM",()=>fs.appendFileSync('+JSON.stringify(trace)+',"TERM\\n"));setTimeout(()=>{},8000)}}');
+  put('git','const fs=require("node:fs"),a=process.argv[2];fs.appendFileSync('+JSON.stringify(trace)+',a+"\\n");fs.writeFileSync("partial","probe");if(a==="--version")console.log("synthetic git");if(a==="rev-parse")console.log("sha256");if(a==='+JSON.stringify(stage)+'){process.on("SIGTERM",()=>fs.appendFileSync('+JSON.stringify(trace)+',"TERM\\n"));setTimeout(()=>{},8000)}');
   const checks=report(run([],env),stage?1:0);
-  assert.deepEqual(checks.git,stage?{ok:false,version:'synthetic git',reason:'sha256-'+(stage==='init'?'init':'format')+'-ETIMEDOUT'}:{ok:true,version:'synthetic git'});
-  assert.equal(readFileSync(trace,'utf8'),stage==='init'?'--version\ninit\n':'--version\ninit\nrev-parse\n');
+  assert.deepEqual(checks.git,stage==='--version'?{ok:false,reason:'ETIMEDOUT'}:stage?{ok:false,version:'synthetic git',reason:'sha256-'+(stage==='init'?'init':'format')+'-ETIMEDOUT'}:{ok:true,version:'synthetic git'});
+  assert.equal(readFileSync(trace,'utf8'),stage==='--version'?'--version\n':stage==='init'?'--version\ninit\n':'--version\ninit\nrev-parse\n');
   assert.equal(checks.tar.ok,true);
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),['unrelated']);
