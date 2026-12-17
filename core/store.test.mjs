@@ -1383,7 +1383,12 @@ if(process.argv[2]==='race-child'){
     writer.exec('PRAGMA foreign_keys=ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)');
     const reader=new DatabaseSync(path,{readOnly:true});
     try{
-     writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(1,42)');
+     writer.exec('SAVEPOINT outer_work; SAVEPOINT nested_work; INSERT INTO child VALUES(1,42)');
+     // Nested RELEASE may succeed with a deferred violation; only the outer boundary commits.
+     writer.exec('RELEASE nested_work');
+     assert.equal(writer.isTransaction,true);
+     assert.throws(()=>writer.exec('ROLLBACK TO nested_work'),/no such savepoint/);
+     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
      assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
      assert.equal(writer.isTransaction,true);
      assert.equal(writer.prepare('SELECT count(*) AS n FROM child').get().n,1);
