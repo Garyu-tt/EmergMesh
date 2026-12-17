@@ -1131,6 +1131,47 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL preserves clock read errors during fractional retries',t=>{
+  for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const phase of [5,6,7,8,9])for(const primary of [undefined,Error('clock')])for(const dual of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const restore=Error('restore');
+   let now=0,reads=0,attempts=0,caught=false;
+   const timeouts=[],waits=[];
+   const clock=t.mock.method(performance,'now',()=>{if(++reads===phase)throw primary;return now});
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now=5000-budget;return 'timed-out'});
+   try{
+    db.exec('CREATE TABLE witness(value); INSERT INTO witness VALUES(7)');
+    const wrapped={exec(sql){
+     timeouts.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000'&&dual)throw restore;
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');attempts++;
+     return {get(){throw Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5})}};
+    }};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     if(dual){
+      assert.ok(error instanceof AggregateError);
+      assert.ok(Object.hasOwn(error,'cause'));
+      assert.ok(Object.is(error.cause,primary));
+      assert.equal(error.errors.length,2);
+      assert.ok(Object.is(error.errors[0],primary));
+      assert.equal(error.errors[1],restore);
+     }else assert.ok(Object.is(error,primary));
+    }
+    assert.ok(caught);
+    assert.equal(reads,phase);
+    assert.equal(attempts,phase<=7?1:2);
+    assert.deepEqual(waits,phase===9?[20,budget]:[20]);
+    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20',...(phase>=7?[`PRAGMA busy_timeout=${expected}`]:[]),'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?(phase>=7?expected:20):5000);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL leaves the caller untouched if the initial clock read fails',t=>{
   for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')]){
    const db=new DatabaseSync(':memory:');
