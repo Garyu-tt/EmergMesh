@@ -1075,7 +1075,17 @@ if(process.argv[2]==='race-child'){
     db.exec('INSERT INTO witness VALUES(8)');
     const walPeer=new DatabaseSync(path);
     try{
-     walPeer.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
+     walPeer.exec('PRAGMA busy_timeout=0');
+     // A real competing writer must fail without starting a transaction.
+     // Releasing the original writer must allow the same peer to retry.
+     db.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(10)');
+     try{
+      assert.throws(()=>walPeer.exec('BEGIN IMMEDIATE'),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===5);
+      assert.equal(walPeer.isTransaction,false);
+      assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
+     }finally{db.exec('ROLLBACK')}
+     assert.equal(db.isTransaction,false);
+     walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
      assert.equal(walPeer.isTransaction,false);
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
