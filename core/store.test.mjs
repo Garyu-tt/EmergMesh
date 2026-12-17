@@ -1145,6 +1145,13 @@ if(process.argv[2]==='race-child'){
        assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
        // The refused write must not release the read lock protecting the old snapshot.
+       // PASSIVE can return success without checkpointing the frame held by the reader.
+       const passiveCheckpoint=walPeer.prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
+       assert.equal(passiveCheckpoint.busy,0);
+       assert.ok(passiveCheckpoint.log>0);
+       assert.ok(passiveCheckpoint.checkpointed>=0&&passiveCheckpoint.checkpointed<passiveCheckpoint.log);
+       assert.equal(observer.isTransaction,true);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
        const blockedCheckpoint=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
        assert.equal(blockedCheckpoint.busy,1);
        assert.ok(blockedCheckpoint.log>0);
