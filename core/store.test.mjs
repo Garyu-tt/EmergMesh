@@ -387,6 +387,25 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL negotiation restores connection timeout on success and refused mode',t=>{
+  const path=fixture(t),db=new DatabaseSync(path);
+  try{
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   // An active transaction in rollback journal mode cannot change journal mode.
+   assert.equal(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   db.exec('BEGIN');
+   db.exec('CREATE TABLE example (id INTEGER)');
+   assert.throws(()=>requireWal(db),/wal_required/);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   db.exec('ROLLBACK');
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  }finally{db.close()}
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
