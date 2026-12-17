@@ -1074,10 +1074,19 @@ if(process.argv[2]==='race-child'){
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
     db.exec('INSERT INTO witness VALUES(8)');
     const walPeer=new DatabaseSync(path);
+    const values=()=>db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value);
     try{
+     db.exec('BEGIN');
+     assert.deepEqual(values(),[6,7,8]);
      walPeer.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
      assert.equal(walPeer.isTransaction,false);
-    }finally{walPeer.close()}
+     assert.deepEqual(values(),[6,7,8]);
+     db.exec('COMMIT');
+     assert.equal(db.isTransaction,false);
+     assert.deepEqual(values(),[6,7,8,9]);
+    }finally{
+     try{if(db.isTransaction)db.exec('ROLLBACK')}finally{walPeer.close()}
+    }
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
