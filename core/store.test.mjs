@@ -1403,6 +1403,45 @@ if(process.argv[2]==='race-child'){
    }finally{reopened.close()}
   }finally{rmSync(dir,{recursive:true,force:true})}
  });
+ test('WAL rolls back a failed deferred-constraint savepoint and commits replacement work',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'emergmesh-deferred-rollback-'));
+  const path=join(dir,'witness.sqlite');
+  try{
+   const writer=new DatabaseSync(path);
+   try{
+    requireWal(writer);
+    writer.exec('PRAGMA foreign_keys=ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)');
+    const reader=new DatabaseSync(path,{readOnly:true});
+    try{
+     reader.exec('PRAGMA busy_timeout=137');
+     writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(1,42)');
+     assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
+     assert.equal(writer.isTransaction,true);
+     assert.equal(writer.prepare('PRAGMA foreign_key_check').all().length,1);
+     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
+     writer.exec('ROLLBACK TO outer_work');
+     assert.equal(writer.isTransaction,true);
+     assert.equal(writer.prepare('SELECT count(*) AS n FROM child').get().n,0);
+     assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
+     writer.exec('INSERT INTO parent VALUES(43); INSERT INTO child VALUES(2,43)');
+     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
+     writer.exec('RELEASE outer_work');
+     assert.equal(writer.isTransaction,false);
+     assert.throws(()=>writer.exec('ROLLBACK TO outer_work'),/no such savepoint/);
+     assert.deepEqual(reader.prepare('SELECT id FROM child ORDER BY id').all().map(row=>row.id),[2]);
+     assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
+     assert.equal(reader.prepare('PRAGMA busy_timeout').get().timeout,137);
+     assert.equal(writer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,0);
+    }finally{reader.close()}
+   }finally{if(writer.isTransaction)writer.exec('ROLLBACK');writer.close()}
+   const reopened=new DatabaseSync(path);
+   try{
+    assert.deepEqual(reopened.prepare('SELECT parent_id FROM child').all().map(row=>row.parent_id),[43]);
+    assert.deepEqual(reopened.prepare('PRAGMA foreign_key_check').all(),[]);
+    assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{reopened.close()}
+  }finally{rmSync(dir,{recursive:true,force:true})}
+ });
  test('WAL preserves terminal non-BUSY errors after fractional retry budgets',t=>{
   const failures=[undefined,Error('terminal'),Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6})];
   for(const retries of [1,3])for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const phase of ['prepare','get'])for(const primary of failures)for(const dual of [false,true]){
