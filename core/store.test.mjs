@@ -970,16 +970,17 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
- test('WAL preserves retry timeout setter exceptions before and after applying the fractional budget',t=>{
+ test('WAL preserves initial and retry timeout setter exceptions before and after applying the fractional budget',t=>{
   const failures=[undefined,null,false,0,-0,NaN,'',Object.assign(Error('setup BUSY'),{code:'ERR_SQLITE_ERROR',errcode:5})];
-  for(const retries of [1,3])for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const applied of [false,true])for(const primary of failures)for(const [i,restore] of [null,undefined,Error('restore')].entries()){
+  for(const retries of [0,1,3])for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const applied of [false,true])for(const primary of failures)for(const [i,restore] of [null,undefined,Error('restore')].entries()){
    const db=new DatabaseSync(':memory:');
    const busy=Array.from({length:retries},(_,j)=>Object.assign(Error(`busy ${j}`),{code:'ERR_SQLITE_ERROR',errcode:5}));
-   let now=0,attempts=0,caught=false;
+   let now=retries===0?5000-budget:0,attempts=0,caught=false,reads=0;
    const timeouts=[],waits=[];
-   const clock=t.mock.method(performance,'now',()=>now);
+   const clock=t.mock.method(performance,'now',()=>++reads===1?0:now);
    const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now=waits.length===retries?5000-budget:now+ms;return 'timed-out'});
    try{
+    db.exec('PRAGMA busy_timeout=73; CREATE TABLE witness(value); INSERT INTO witness VALUES(7)');
     const wrapped={exec(sql){
      timeouts.push(sql);
      if(timeouts.length===retries+1){if(applied)db.exec(sql);throw primary}
@@ -1006,9 +1007,11 @@ if(process.argv[2]==='race-child'){
     assert.equal(attempts,retries);
     assert.deepEqual(waits,Array(retries).fill(20));
     assert.deepEqual(timeouts,[...Array(retries).fill('PRAGMA busy_timeout=20'),`PRAGMA busy_timeout=${expected}`,'PRAGMA busy_timeout=5000']);
-    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,i===0?5000:applied?expected:20);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,i===0?5000:applied?expected:retries===0?73:20);
     db.exec('PRAGMA busy_timeout=5000');
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
