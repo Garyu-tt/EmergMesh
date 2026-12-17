@@ -1407,6 +1407,22 @@ if(process.argv[2]==='race-child'){
       assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
      }finally{if(peer.isTransaction)peer.exec('ROLLBACK');peer.close()}
      assert.deepEqual(writer.prepare('SELECT id FROM parent').all(),[]);
+     // A failed explicit COMMIT must preserve a nested savepoint and allow
+     // correction without discarding the outer transaction's valid work.
+     writer.exec('BEGIN; INSERT INTO parent VALUES(77); SAVEPOINT nested_work; INSERT INTO child VALUES(77,99)');
+     assert.throws(()=>writer.exec('COMMIT'),/FOREIGN KEY constraint failed/);
+     assert.equal(writer.isTransaction,true);
+     assert.equal(writer.prepare('PRAGMA foreign_key_check').all().length,1);
+     assert.deepEqual(reader.prepare('SELECT id FROM parent').all(),[]);
+     writer.exec('ROLLBACK TO nested_work; RELEASE nested_work');
+     assert.equal(writer.isTransaction,true);
+     assert.equal(writer.prepare('SELECT id FROM parent').get().id,77);
+     assert.deepEqual(writer.prepare('SELECT * FROM child').all(),[]);
+     assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
+     writer.exec('ROLLBACK');
+     assert.equal(writer.isTransaction,false);
+     assert.deepEqual(reader.prepare('SELECT id FROM parent').all(),[]);
+     assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
      writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(1,42)');
      assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
      assert.equal(writer.isTransaction,true);
