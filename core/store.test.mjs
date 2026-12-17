@@ -518,6 +518,59 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();real.close()}
   }
  });
+ test('WAL does not retry a third timeout setup refusal after two BUSY handshakes',t=>{
+  for(const primary of [undefined,null,false,0,-0,NaN,'',Object.assign(Error('setup busy'),{code:'ERR_SQLITE_ERROR',errcode:5}),Object.assign(Error('setup locked'),{code:'ERR_SQLITE_ERROR',errcode:6})])for(const dual of [false,true]){
+   const path=fixture(t),db=new DatabaseSync(path);
+   const busy=[1,2].map(n=>Object.assign(Error('busy '+n),{code:'ERR_SQLITE_ERROR',errcode:5}));
+   const restore=Error('restore');
+   let attempts=0,setups=0,restored=0,caught=false,recover=false;
+   const waits=[];
+   const clock=t.mock.method(performance,'now',()=>0);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);return 'timed-out'});
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){restored++;if(dual&&!recover)throw restore}
+     else {setups++;if(setups===3)throw primary}
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     const attempt=++attempts;
+     if(attempt<=2)return {get(){throw busy[attempt-1]}};
+     assert.ok(recover,'no handshake after refused setup');
+     return db.prepare(sql);
+    }};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     if(dual){
+      assert.ok(error instanceof AggregateError);
+      assert.ok(Object.hasOwn(error,'cause'));
+      assert.ok(Object.is(error.cause,primary));
+      assert.equal(error.errors.length,2);
+      assert.ok(Object.is(error.errors[0],primary));
+      assert.equal(error.errors[1],restore);
+     }else assert.ok(Object.is(error,primary));
+    }
+    assert.ok(caught);
+    assert.equal(attempts,2);
+    assert.equal(setups,3);
+    assert.equal(restored,1);
+    assert.deepEqual(waits,[20,20]);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?20:5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+    recover=true;
+    requireWal(wrapped);
+    assert.equal(attempts,3);
+    assert.equal(setups,4);
+    assert.equal(restored,2);
+    assert.deepEqual(waits,[20,20]);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL allows its first handshake strictly before the deadline',t=>{
   for(const phase of ['before-setup','after-setup'])for(const elapsed of [4999,4999.75]){
    const path=fixture(t),db=new DatabaseSync(path);
