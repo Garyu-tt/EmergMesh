@@ -1173,9 +1173,12 @@ if(process.argv[2]==='race-child'){
   }
  });
  test('WAL leaves the caller untouched if the initial clock read fails',t=>{
-  for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')]){
-   const db=new DatabaseSync(':memory:');
+  for(const journal of ['memory','delete','wal'])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')]){
+   const dir=mkdtempSync(join(tmpdir(),'wal-initial-clock-'));
+   const path=join(dir,'probe.db');
+   const db=new DatabaseSync(journal==='memory'?':memory:':path);
    let reads=0,caught=false;const calls=[];
+   assert.equal(db.prepare('PRAGMA journal_mode='+journal).get().journal_mode,journal);
    db.exec('PRAGMA busy_timeout=73; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
    const clock=t.mock.method(performance,'now',()=>{reads++;throw primary});
    try{
@@ -1185,9 +1188,16 @@ if(process.argv[2]==='race-child'){
     assert.equal(reads,1);
     assert.deepEqual(calls,[]);
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,73);
-    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,journal);
     assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
-   }finally{clock.mock.restore();db.close()}
+       assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+    clock.mock.restore();
+    if(journal==='memory')assert.throws(()=>requireWal(db),/wal_required/);
+    else requireWal(db);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,journal==='memory'?'memory':'wal');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+   }finally{clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
   }
  });
  test('WAL retains a pre-handshake deadline failure when restoration also fails',t=>{
