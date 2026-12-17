@@ -1135,6 +1135,11 @@ if(process.argv[2]==='race-child'){
       observer.exec('BEGIN');
       try{
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
+       // A refused write within an active read-only transaction must not
+       // abort its snapshot or affect the writable peer.
+       assert.throws(()=>observer.exec('INSERT INTO witness VALUES(99)'),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===8);
+       assert.equal(observer.isTransaction,true);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
        walPeer.exec('INSERT INTO witness VALUES(13)');
        assert.equal(walPeer.isTransaction,false);
        assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
