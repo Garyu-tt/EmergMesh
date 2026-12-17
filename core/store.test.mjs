@@ -1087,11 +1087,23 @@ if(process.argv[2]==='race-child'){
      assert.equal(db.isTransaction,false);
      walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
      assert.equal(walPeer.isTransaction,false);
+     // A stale read snapshot cannot be upgraded after a concurrent commit.
+     walPeer.exec('BEGIN');
+     try{
+      assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
+      db.exec('INSERT INTO witness VALUES(11)');
+      assert.throws(()=>walPeer.exec('INSERT INTO witness VALUES(12)'),error=>error.code==='ERR_SQLITE_ERROR'&&error.errcode===517);
+      assert.equal(walPeer.isTransaction,true);
+      assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
+     }finally{walPeer.exec('ROLLBACK')}
+     assert.equal(walPeer.isTransaction,false);
+     walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(12); COMMIT');
+     assert.equal(walPeer.isTransaction,false);
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
