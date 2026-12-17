@@ -1196,9 +1196,16 @@ if(process.argv[2]==='race-child'){
         assert.equal(freshObserver.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
         assert.equal(freshObserver.prepare('PRAGMA busy_timeout').get().timeout,73);
         assert.equal(freshObserver.isTransaction,false);
+        // Closing an active newer snapshot must not release the older reader's lock.
+        freshObserver.exec('BEGIN');
+        assert.deepEqual(freshObserver.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14]);
+        assert.equal(freshObserver.isTransaction,true);
         assert.equal(observer.isTransaction,true);
         assertConnectionTimeouts();
        }finally{freshObserver.close()}
+       assert.equal(observer.isTransaction,true);
+       assert.equal(walPeer.isTransaction,false);
+       assertConnectionTimeouts();
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        const nextFull=walPeer.prepare('PRAGMA wal_checkpoint(FULL)').get();
        assert.equal(nextFull.busy,1);
