@@ -1388,6 +1388,14 @@ if(process.argv[2]==='race-child'){
      assert.equal(writer.isTransaction,true);
      assert.equal(writer.prepare('SELECT count(*) AS n FROM child').get().n,1);
      assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
+     // A failed outer RELEASE must also permit rollback to the still-live marker.
+     writer.exec('ROLLBACK TO outer_work');
+     assert.equal(writer.isTransaction,true);
+     assert.equal(writer.prepare('SELECT count(*) AS n FROM child').get().n,0);
+     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
+     writer.exec('INSERT INTO child VALUES(1,42)');
+     assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
+     assert.equal(writer.isTransaction,true);
      writer.exec('INSERT INTO parent VALUES(42); RELEASE outer_work');
      assert.equal(writer.isTransaction,false);
      assert.throws(()=>writer.exec('ROLLBACK TO outer_work'),/no such savepoint/);
