@@ -1166,6 +1166,11 @@ if(process.argv[2]==='race-child'){
        assert.equal(passive.busy,0);
        assert.equal(passive.log,blockedCheckpoint.log);
        assert.equal(passive.checkpointed,blockedCheckpoint.checkpointed);
+       const restart=walPeer.prepare('PRAGMA wal_checkpoint(RESTART)').get();
+       assert.equal(restart.busy,1);
+       assert.equal(restart.log,passive.log);
+       assert.equal(restart.checkpointed,passive.checkpointed);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
        assert.equal(observer.isTransaction,true);
        assert.equal(walPeer.isTransaction,false);
        assertConnectionTimeouts();
@@ -1175,6 +1180,10 @@ if(process.argv[2]==='race-child'){
       assert.equal(drained.busy,0);
       assert.ok(drained.log>0);
       assert.equal(drained.checkpointed,drained.log);
+      const restarted=walPeer.prepare('PRAGMA wal_checkpoint(RESTART)').get();
+      assert.equal(restarted.busy,0);
+      assert.equal(restarted.log,drained.log);
+      assert.equal(restarted.checkpointed,restarted.log);
       assertConnectionTimeouts();
       const afterObserver=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterObserver.busy,afterObserver.log,afterObserver.checkpointed],[0,0,0]);
