@@ -1043,6 +1043,48 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL rejects nonfinite or regressing clocks without another handshake',t=>{
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const restore=Error('restore');
+  for(const phase of [1,2,3,4,5,6,7,8,9,10,11])for(const value of [NaN,Infinity,-Infinity,-1,9,null,'10',false]){
+   if(phase===1&&value===9)continue;
+   for(const dual of phase===1?[false]:[false,true]){
+    const db=new DatabaseSync(':memory:');
+    db.exec('PRAGMA busy_timeout=73; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    let reads=0,attempts=0,restored=0;const waits=[],setups=[];
+    const clock=t.mock.method(performance,'now',()=>{
+     if(++reads===phase)return value;
+     if(reads>phase)throw Error('unexpected extra clock read');
+     return 10;
+    });
+    const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);return 'timed-out'});
+    try{
+     const wrapped={exec(sql){
+      if(sql==='PRAGMA busy_timeout=5000'){restored++;if(dual)throw restore}
+      else setups.push(sql);
+      db.exec(sql);
+     },prepare(){attempts++;return {get(){throw busy}}}};
+     assert.throws(()=>requireWal(wrapped),error=>{
+      if(dual){
+       assert.ok(error instanceof AggregateError);
+       assert.equal(error.errors.length,2);
+       assert.equal(error.errors[0],error.cause);
+       assert.equal(error.errors[1],restore);
+       assert.equal(error.cause.message,'wal_clock_invalid');
+      }else assert.equal(error.message,'wal_clock_invalid');
+      return true;
+     });
+     assert.equal(reads,phase);
+     assert.equal(attempts,phase<=3?0:phase<=7?1:2);
+     assert.equal(restored,phase===1?0:1);
+     assert.deepEqual(setups,Array(phase<=2?0:phase<=6?1:phase<=10?2:3).fill('PRAGMA busy_timeout=20'));
+     assert.deepEqual(waits,Array(phase<=4?0:phase<=8?1:2).fill(20));
+     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,phase===1?73:dual?(phase===2?73:20):5000);
+     assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    }finally{wait.mock.restore();clock.mock.restore();db.close()}
+   }
+  }
+ });
  test('WAL leaves the caller untouched if the initial clock read fails',t=>{
   for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')]){
    const db=new DatabaseSync(':memory:');
