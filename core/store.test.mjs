@@ -1301,6 +1301,15 @@ if(process.argv[2]==='race-child'){
        walPeer.exec('INSERT INTO witness VALUES(21); RELEASE nested');
        assert.throws(()=>walPeer.exec('ROLLBACK TO nested'),/no such savepoint/);
        assert.equal(walPeer.isTransaction,true);
+       // Rolling back to a differently named ancestor discards its children.
+       walPeer.exec('SAVEPOINT parent; INSERT INTO witness VALUES(23); SAVEPOINT child; INSERT INTO witness VALUES(24); ROLLBACK TO parent');
+       assert.equal(walPeer.isTransaction,true);
+       assert.throws(()=>walPeer.exec('ROLLBACK TO child'),/no such savepoint/);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       walPeer.exec('SAVEPOINT child; INSERT INTO witness VALUES(25); RELEASE child; ROLLBACK TO parent');
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       walPeer.exec('RELEASE parent');
+       assert.throws(()=>walPeer.exec('ROLLBACK TO parent'),/no such savepoint/);
        assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
        assertConnectionTimeouts();
