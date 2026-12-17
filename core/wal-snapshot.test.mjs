@@ -67,6 +67,13 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
     laterJournal=journal(reader);
     assert.deepEqual(laterJournal.map(rows => rows.map(({kind,revision}) => [kind,revision])),
      Array.from({length:2},() => [['workspace.freeze',1],['workspace.thaw',2]]));
+    // Refuse overwriting an already retained recovery point, even when a
+    // newer committed generation is available. The first image must survive.
+    assert.throws(() => reader.prepare('VACUUM INTO ?').run(artifact),
+     error => error.code === 'ERR_SQLITE_ERROR' && /already exists/i.test(error.message));
+    assert.deepEqual(readFileSync(artifact),firstImage);
+    assert.equal(revision(reader),2);
+    assert.deepEqual(journal(reader),laterJournal);
     reader.prepare('VACUUM INTO ?').run(laterArtifact);
    });
   } finally {gateway.close()}
