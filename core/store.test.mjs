@@ -1093,6 +1093,11 @@ if(process.argv[2]==='race-child'){
       walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
       assert.equal(walPeer.isTransaction,false);
       assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
+      // An established stale reader cannot upgrade to a writer after the peer commits.
+      assert.throws(()=>db.exec('INSERT INTO witness VALUES(11)'),error=>error.code==='ERR_SQLITE_ERROR'&&error.errcode===517);
+      assert.equal(db.isTransaction,true);
+      assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
+      assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
       assert.equal(walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,1);
      }finally{db.exec('ROLLBACK')}
      assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
@@ -1100,6 +1105,13 @@ if(process.argv[2]==='race-child'){
      assert.equal(checkpoint.busy,0);
      assert.equal(checkpoint.log,0);
      assert.equal(checkpoint.checkpointed,0);
+     // The same connection can acquire a fresh write transaction after releasing the snapshot.
+     db.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(11)');
+     try{
+      assert.equal(db.prepare('SELECT value FROM witness WHERE value=11').get().value,11);
+      assert.equal(walPeer.prepare('SELECT value FROM witness WHERE value=11').get(),undefined);
+     }finally{db.exec('ROLLBACK')}
+     assert.equal(db.isTransaction,false);
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
