@@ -775,9 +775,8 @@ if(process.argv[2]==='race-child'){
  test('WAL reports only restoration failure after a successful BUSY retry',t=>{
   const dir=mkdtempSync(join(tmpdir(),'wal-retry-restore-'));
   try{
-   for(const [i,restore] of [undefined,null,false,0,-0,NaN,'',Error('restore')].entries()){
-    const db=new DatabaseSync(join(dir,`${i}.sqlite`));
-    const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   for(const failures of [1,2,3])for(const [i,restore] of [undefined,null,false,0,-0,NaN,'',Error('restore')].entries()){
+    const db=new DatabaseSync(join(dir,`${failures}-${i}.sqlite`));
     let now=0,attempts=0,restored=0,caught=false;
     const waits=[];
     const clock=t.mock.method(performance,'now',()=>now);
@@ -788,14 +787,15 @@ if(process.argv[2]==='race-child'){
       if(sql==='PRAGMA busy_timeout=5000'){restored++;throw restore}
       db.exec(sql);
      },prepare(sql){
-      if(++attempts===1)throw busy;
+      if(++attempts<=failures)throw Object.assign(Error(`busy ${attempts}`),{code:'ERR_SQLITE_ERROR',errcode:5});
       return db.prepare(sql);
      }};
      try{requireWal(wrapped)}catch(error){caught=true;assert.ok(Object.is(error,restore))}
      assert.ok(caught);
-     assert.equal(attempts,2);
+     assert.equal(attempts,failures+1);
      assert.equal(restored,1);
-     assert.deepEqual(waits,[20]);
+     assert.deepEqual(waits,Array(failures).fill(20));
+     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,20);
      assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
      requireWal(db);
      assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
