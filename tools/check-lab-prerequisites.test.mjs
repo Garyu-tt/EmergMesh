@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,readlinkSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 function fixture(t,pin){
  const root=mkdtempSync(join(tmpdir(),'emergmesh-preflight-'));
@@ -500,5 +501,27 @@ test('Node pin, SQLite, Git and TAR failures are reported independently on Linux
   assert.deepEqual(readdirSync(scratch),['unrelated']);
   assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
  }
+ }
+});
+
+test('relative Git scratch uses an absolute isolated global config in every probe',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-relative-scratch-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch space'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const sentinel=Buffer.from([0,255,10]);writeFileSync(join(scratch,'unrelated'),sentinel);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ put('tar','console.log("synthetic tar")');
+ put('git','const p=require("node:path"),fs=require("node:fs"),a=process.argv[2];fs.appendFileSync('+JSON.stringify(trace)+',a+"\\n");if(process.env.GIT_CONFIG_GLOBAL!==p.join(process.cwd(),"no-global-config"))process.exit(8);if(a==="--version")console.log("synthetic git");else if(a==="rev-parse")console.log("sha256");');
+ const script=new URL('./check-lab-prerequisites.mjs',import.meta.url);
+ for(const temp of ['scratch space','./scratch space',scratch]){
+  writeFileSync(trace,'');
+  const result=spawnSync(process.execPath,[fileURLToPath(script)],{cwd:root,env:{...process.env,PATH:bin,TMPDIR:temp},encoding:'utf8',timeout:30_000});
+  assert.ifError(result.error);
+  const checks=report(result,0);
+  assert.deepEqual(checks.git,{ok:true,version:'synthetic git'});
+  assert.equal(readFileSync(trace,'utf8'),'--version\ninit\nrev-parse\n');
+  assert.deepEqual(readdirSync(scratch),['unrelated']);
+  assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
  }
 });
