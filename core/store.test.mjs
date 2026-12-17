@@ -480,6 +480,25 @@ if(process.argv[2]==='race-child'){
    assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
   }
  });
+ test('WAL negotiation handles prepare-time BUSY and propagates prepare-time terminal errors',()=>{
+  const busy=Object.assign(Error('prepare busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const terminal=Object.assign(Error('prepare locked'),{code:'ERR_SQLITE_ERROR',errcode:6});
+  for(const last of [null,terminal]){
+   const timeouts=[];let prepares=0,gets=0;
+   const db={exec:sql=>timeouts.push(sql),prepare:sql=>{
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    if(++prepares===1)throw busy;
+    if(last)throw last;
+    return {get:()=>{gets++;return {journal_mode:'wal'}}};
+   }};
+   if(last)assert.throws(()=>requireWal(db),e=>e===last);
+   else requireWal(db);
+   assert.equal(prepares,2);
+   assert.equal(gets,last?0:1);
+   assert.equal(timeouts.length,3);
+   assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
+  }
+ });
  test('WAL negotiation succeeds in the same invocation after observed BUSY',async t=>{
   const path=fixture(t);
   new ControlStore(path,handlers).close();
