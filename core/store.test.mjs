@@ -88,6 +88,7 @@ if(process.argv[2]==='race-child'){
     }})
    });
    writeSync(1,'wal:'+db.prepare('PRAGMA journal_mode').get().journal_mode+'\n');
+   writeSync(1,'timeout:'+db.prepare('PRAGMA busy_timeout').get().timeout+'\n');
   }else requireWal(db);
  }finally{db.close()}
 }else if(process.argv[2]==='open-child'){
@@ -502,7 +503,7 @@ if(process.argv[2]==='race-child'){
     child.once('error',reject);
     child.once('close',code=>code===0&&released?resolve(stdout):reject(Error(stderr||'WAL child failed before observed BUSY release: '+code)));
    });
-   assert.equal(output,'busy\nwal:wal\n');
+   assert.equal(output,'busy\nwal:wal\ntimeout:5000\n');
   }finally{reader.close()}
   const reopened=use(t,path);
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
