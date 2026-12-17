@@ -1166,6 +1166,12 @@ if(process.argv[2]==='race-child'){
        assert.equal(passive.busy,0);
        assert.equal(passive.log,blockedCheckpoint.log);
        assert.equal(passive.checkpointed,blockedCheckpoint.checkpointed);
+       // RESTART must also refuse while the snapshot is pinned, without
+       // losing any frames or advancing the observer's visible generation.
+       const restartBlocked=walPeer.prepare('PRAGMA wal_checkpoint(RESTART)').get();
+       assert.deepEqual([restartBlocked.busy,restartBlocked.log,restartBlocked.checkpointed],
+        [1,passive.log,passive.checkpointed]);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
        assert.equal(observer.isTransaction,true);
        assert.equal(walPeer.isTransaction,false);
        assertConnectionTimeouts();
@@ -1175,6 +1181,9 @@ if(process.argv[2]==='race-child'){
       assert.equal(drained.busy,0);
       assert.ok(drained.log>0);
       assert.equal(drained.checkpointed,drained.log);
+      const restarted=walPeer.prepare('PRAGMA wal_checkpoint(RESTART)').get();
+      assert.deepEqual([restarted.busy,restarted.log,restarted.checkpointed],[0,drained.log,drained.log]);
+      assert.equal(walPeer.isTransaction,false);
       assertConnectionTimeouts();
       const afterObserver=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterObserver.busy,afterObserver.log,afterObserver.checkpointed],[0,0,0]);
