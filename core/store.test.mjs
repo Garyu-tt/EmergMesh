@@ -1015,6 +1015,60 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL recovers a file-backed database after fractional timeout setup refusal',t=>{
+  for(const retries of [0,1])for(const applied of [false,true])for(const restoration of ['ok','before','after']){
+   const dir=mkdtempSync(join(tmpdir(),'emergmesh-wal-recover-'));
+   const path=join(dir,'db.sqlite');
+   const db=new DatabaseSync(path);
+   const primary=Object.assign(Error('setup BUSY'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const busy=Object.assign(Error('handshake BUSY'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const restore=Error('restore refused');
+   let now=retries===0?4998.5:0,reads=0,attempts=0;
+   const timeouts=[],waits=[];
+   const clock=t.mock.method(performance,'now',()=>++reads===1?0:now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now=4998.5;return 'timed-out'});
+   try{
+    db.exec('PRAGMA journal_mode=DELETE; PRAGMA busy_timeout=73; CREATE TABLE witness(value); INSERT INTO witness VALUES(7)');
+    const wrapped={exec(sql){
+     timeouts.push(sql);
+     if(timeouts.length===retries+1){if(applied)db.exec(sql);throw primary}
+     if(timeouts.length===retries+2&&restoration!=='ok'){
+      if(restoration==='after')db.exec(sql);
+      throw restore;
+     }
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     assert.ok(attempts<retries);
+     return {get(){attempts++;throw busy}};
+    }};
+    assert.throws(()=>requireWal(wrapped),error=>{
+     if(restoration==='ok')return error===primary;
+     assert.ok(error instanceof AggregateError);
+     assert.equal(error.cause,primary);
+     assert.deepEqual(error.errors,[primary,restore]);
+     return true;
+    });
+    assert.equal(attempts,retries);
+    assert.deepEqual(waits,Array(retries).fill(20));
+    assert.deepEqual(timeouts,[...Array(retries).fill('PRAGMA busy_timeout=20'),'PRAGMA busy_timeout=1','PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,restoration==='before'?(applied?1:retries?20:73):5000);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+    assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
+    // Retry the real handshake without manually repairing the timeout or journal mode.
+    requireWal(db);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    db.exec('INSERT INTO witness VALUES(8)');
+    const reopened=new DatabaseSync(path);
+    try{
+     assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[7,8]);
+     assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+    }finally{reopened.close()}
+   }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
+  }
+ });
  test('WAL preserves terminal non-BUSY errors after fractional retry budgets',t=>{
   const failures=[undefined,Error('terminal'),Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6})];
   for(const retries of [1,3])for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const phase of ['prepare','get'])for(const primary of failures)for(const dual of [false,true]){
