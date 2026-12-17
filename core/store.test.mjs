@@ -1311,8 +1311,16 @@ if(process.argv[2]==='race-child'){
        assert.equal(walPeer.isTransaction,true);
        assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,22,23]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
-       walPeer.exec('ROLLBACK TO guard; RELEASE guard');
+       walPeer.exec('ROLLBACK TO guard');
        assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       // ROLLBACK TO retains its target but discards intervening savepoints.
+       walPeer.exec('SAVEPOINT middle; INSERT INTO witness VALUES(22); SAVEPOINT leaf; INSERT INTO witness VALUES(23); ROLLBACK TO guard');
+       assert.throws(()=>walPeer.exec('RELEASE leaf'),/no such savepoint/);
+       assert.throws(()=>walPeer.exec('RELEASE middle'),/no such savepoint/);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       walPeer.exec('INSERT INTO witness VALUES(24); ROLLBACK TO guard; RELEASE guard');
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
        assert.equal(walPeer.isTransaction,true);
        assertConnectionTimeouts();
        walPeer.exec('COMMIT');
