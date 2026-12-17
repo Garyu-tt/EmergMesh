@@ -1259,12 +1259,30 @@ if(process.argv[2]==='race-child'){
       assert.equal(observer.isTransaction,false);
       assert.equal(walPeer.isTransaction,false);
       assertConnectionTimeouts();
+      // After recycling, an uncommitted write must remain invisible and
+      // rolling it back must leave the recovered connections usable.
+      const committed=[6,7,8,9,11,12,13,14,15,16];
+      walPeer.exec('BEGIN IMMEDIATE');
+      try{
+       walPeer.exec('INSERT INTO witness VALUES(17)');
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,17]);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
+       assert.equal(walPeer.isTransaction,true);
+       assertConnectionTimeouts();
+      }finally{walPeer.exec('ROLLBACK')}
+      assert.equal(walPeer.isTransaction,false);
+      assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
+      db.exec('INSERT INTO witness VALUES(18)');
+      assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
+      const afterRollback=db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      assert.deepEqual([afterRollback.busy,afterRollback.log,afterRollback.checkpointed],[0,0,0]);
+      assertConnectionTimeouts();
      }finally{observer.close()}
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16,18]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
