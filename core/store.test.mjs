@@ -1288,7 +1288,18 @@ if(process.argv[2]==='race-child'){
        // RELEASE removes the named savepoint, not the outer transaction.
        assert.throws(()=>walPeer.exec('ROLLBACK TO nested'),/no such savepoint/);
        assert.equal(walPeer.isTransaction,true);
-       walPeer.exec('SAVEPOINT nested; INSERT INTO witness VALUES(21); RELEASE nested');
+       // Same-name savepoints shadow earlier ones; rollback targets the innermost.
+       walPeer.exec('SAVEPOINT nested; INSERT INTO witness VALUES(21); SAVEPOINT nested; INSERT INTO witness VALUES(22)');
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,22]);
+       walPeer.exec('ROLLBACK TO nested; RELEASE nested');
+       assert.equal(walPeer.isTransaction,true);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       // The outer name is visible again and still owns row 21.
+       walPeer.exec('ROLLBACK TO nested');
+       assert.equal(walPeer.isTransaction,true);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19]);
+       walPeer.exec('INSERT INTO witness VALUES(21); RELEASE nested');
+       assert.throws(()=>walPeer.exec('ROLLBACK TO nested'),/no such savepoint/);
        assert.equal(walPeer.isTransaction,true);
        assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
