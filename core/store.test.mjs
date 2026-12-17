@@ -1013,10 +1013,10 @@ if(process.argv[2]==='race-child'){
   }
  });
  test('WAL preserves terminal non-BUSY errors after fractional retry budgets',t=>{
-  const failures=[undefined,Error('terminal'),Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6})];
-  for(const retries of [1,3])for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const phase of ['prepare','get'])for(const primary of failures)for(const dual of [false,true]){
+  const failures=[undefined,null,false,0,-0,NaN,'',Error('terminal'),Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6})];
+  for(const retries of [1,2,3])for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const phase of ['prepare','get'])for(const primary of failures)for(const [restoreIndex,restore] of [undefined,undefined,null,false,0,-0,NaN,'',Error('restore')].entries()){
    const db=new DatabaseSync(':memory:');
-   const restore=Error('restore');
+   const dual=restoreIndex!==0;
    const busy=Array.from({length:retries},(_,j)=>Object.assign(Error(`busy ${j}`),{code:'ERR_SQLITE_ERROR',errcode:5}));
    let now=0,attempts=0,caught=false;
    const timeouts=[],waits=[];
@@ -1044,7 +1044,7 @@ if(process.argv[2]==='race-child'){
       assert.ok(Object.is(error.cause,primary));
       assert.equal(error.errors.length,2);
       assert.ok(Object.is(error.errors[0],primary));
-      assert.equal(error.errors[1],restore);
+      assert.ok(Object.is(error.errors[1],restore));
      }else assert.ok(Object.is(error,primary));
     }
     assert.ok(caught);
