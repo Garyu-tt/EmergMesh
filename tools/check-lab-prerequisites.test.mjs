@@ -430,3 +430,35 @@ test('TAR version refusal preserves independent successful Git and SQLite checks
   assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
  }
 });
+
+test('preflight reports simultaneous Git and TAR failures and staged recovery on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-dual-refusal-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const sentinel=Buffer.from([0,255,10]);
+ writeFileSync(join(scratch,'unrelated'),sentinel);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git");else if(process.argv[2]==="init"){require("node:fs").writeFileSync("partial","discard");process.exitCode=7;}else throw Error("unexpected format");');
+ put('tar','console.log("synthetic tar");process.exitCode=8');
+ const gitFailure={ok:false,version:'synthetic git',reason:'sha256-init-exit-7'};
+ const tarFailure={ok:false,reason:'exit-8'};
+ const gitSuccess={ok:true,version:'synthetic git'};
+ const tarSuccess={ok:true,version:'synthetic tar'};
+ function check(status,git,tar){
+  const checks=report(run([],env),status);
+  assert.deepEqual(checks.git,git);
+  assert.deepEqual(checks.tar,tar);
+  assert.equal(checks.node.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),['unrelated']);
+  assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+ }
+ check(1,gitFailure,tarFailure);
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git");else if(process.argv[2]==="rev-parse")console.log("sha256");');
+ check(1,gitSuccess,tarFailure);
+ put('tar','console.log("synthetic tar")');
+ check(0,gitSuccess,tarSuccess);
+});
