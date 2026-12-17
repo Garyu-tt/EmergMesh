@@ -157,3 +157,37 @@ test('CLI requires exact root version and exit-code literals',t=>{
   const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
  }
 });
+
+test('CLI keeps exact root literals independent of legal JSON whitespace',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-header-whitespace-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\r\n');
+ const r=record();
+ r.futureDiagnostic={schemaVersion:1.5,exitCode:2};
+ const valid=JSON.stringify(r);
+ for(const whitespace of [' ','\t','\r','\n',' \r\n\t']){
+  for(const [key,canonical,rounded] of [
+   ['schemaVersion','1','1.0000000000000001'],
+   ['exitCode','0','1e-999'],
+  ]){
+   const token='"'+key+'":'+canonical;
+   const rootToken='"'+key+'"'+whitespace+':'+whitespace;
+   for(const [literal,accepted] of [[canonical,true],[rounded,false]]){
+    const source=valid.replace(token,rootToken+literal+whitespace);
+    assert.notEqual(source,valid);
+    writeFileSync(file,source);
+    const result=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+    assert.equal(result.status,accepted?0:1,result.stderr);
+    if(accepted)assert.deepEqual(JSON.parse(result.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+    else {
+     assert.equal(result.stdout,'');
+     assert.match(result.stderr,/invalid report header literal/);
+    }
+    assert.equal(readFileSync(file,'utf8'),source);
+    assert.equal(readFileSync(side,'utf8'),'0\r\n');
+   }
+  }
+ }
+});
