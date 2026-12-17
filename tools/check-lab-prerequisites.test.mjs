@@ -252,3 +252,27 @@ test('dangling Git scratch alias fails without creating its target and recovers 
  assert.equal(readlinkSync(scratch),'target');
  assert.deepEqual(readdirSync(target),[]);
 });
+
+// A cycle must fail without following or changing either link; repair just one edge.
+test('cyclic Git scratch aliases fail without mutation and recover on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-cycle-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),alias=join(root,'alias');
+ symlinkSync('alias',scratch,'dir');
+ symlinkSync('scratch',alias,'dir');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,reason:'sha256-probe-ELOOP'});
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ assert.equal(readlinkSync(scratch),'alias');
+ assert.equal(readlinkSync(alias),'scratch');
+ assert.deepEqual(readdirSync(root).sort(),['alias','scratch']);
+ rmSync(alias);
+ mkdirSync(alias);
+ const recovered=report(run([],env),0);
+ assert.equal(recovered.git.ok,true);
+ assert.equal(readlinkSync(scratch),'alias');
+ assert.deepEqual(readdirSync(alias),[]);
+});
