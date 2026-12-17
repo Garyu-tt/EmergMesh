@@ -1319,7 +1319,15 @@ if(process.argv[2]==='race-child'){
        walPeer.exec('SAVEPOINT guard; INSERT INTO witness VALUES(22); SAVEPOINT middle; INSERT INTO witness VALUES(23); SAVEPOINT leaf; INSERT INTO witness VALUES(24); ROLLBACK TO middle');
        assert.throws(()=>walPeer.exec('ROLLBACK TO leaf'),/no such savepoint/);
        assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,22]);
+       // A discarded leaf cannot be released; reusing its name creates a fresh scope.
+       assert.throws(()=>walPeer.exec('RELEASE leaf'),/no such savepoint/);
+       assert.equal(walPeer.isTransaction,true);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,22]);
+       walPeer.exec('SAVEPOINT leaf; INSERT INTO witness VALUES(24); RELEASE leaf');
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,22,24]);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
        walPeer.exec('INSERT INTO witness VALUES(25); ROLLBACK TO middle; RELEASE middle');
+       assert.throws(()=>walPeer.exec('RELEASE leaf'),/no such savepoint/);
        assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,22]);
        assert.throws(()=>walPeer.exec('ROLLBACK TO middle'),/no such savepoint/);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
