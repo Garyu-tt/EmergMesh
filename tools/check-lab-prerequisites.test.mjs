@@ -272,3 +272,48 @@ test('real Git scratch probe preserves a literal whitespace alias and unrelated 
   assert.deepEqual(readFileSync(join(target,'unrelated')),sentinel);
  }
 });
+
+test('Git scratch alias to a file refuses without changing bytes and recovers on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-file-alias-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),target=join(root,'target');
+ const bytes=Buffer.from([0,255,10,10]);
+ writeFileSync(target,bytes);
+ symlinkSync('target',scratch);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,reason:'sha256-probe-ENOTDIR'});
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ assert.equal(readlinkSync(scratch),'target');
+ assert.deepEqual(readFileSync(target),bytes);
+ rmSync(target);
+ mkdirSync(target);
+ const recovered=report(run([],env),0);
+ assert.equal(recovered.git.ok,true);
+ assert.equal(readlinkSync(scratch),'target');
+ assert.deepEqual(readdirSync(target),[]);
+});
+
+test('cyclic Git scratch alias fails without mutation and recovers on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-cycle-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),peer=join(root,'peer');
+ symlinkSync('peer',scratch,'dir');
+ symlinkSync('scratch',peer,'dir');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,reason:'sha256-probe-ELOOP'});
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ assert.equal(readlinkSync(scratch),'peer');
+ assert.equal(readlinkSync(peer),'scratch');
+ rmSync(peer);
+ mkdirSync(peer);
+ const recovered=report(run([],env),0);
+ assert.equal(recovered.git.ok,true);
+ assert.equal(readlinkSync(scratch),'peer');
+ assert.deepEqual(readdirSync(peer),[]);
+});
