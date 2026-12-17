@@ -1126,6 +1126,10 @@ if(process.argv[2]==='race-child'){
      try{
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
       assert.equal(observer.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+      // A read-only observer must not mutate the recovered database.
+      assert.throws(()=>observer.exec('INSERT INTO witness VALUES(99)'),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===8);
+      assert.equal(observer.isTransaction,false);
+      assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
      }finally{observer.close()}
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
