@@ -212,3 +212,23 @@ test('missing Git scratch parent is a structured failure before command executio
  assert.equal(existsSync(trace),false);
  assert.equal(existsSync(missing),false);
 });
+
+test('Git scratch parent that is a file fails without mutation and can be retried on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-retry-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');
+ const sentinel=Buffer.from([0,255,10,10]);
+ writeFileSync(scratch,sentinel);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,reason:'sha256-probe-ENOTDIR'});
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ assert.deepEqual(readFileSync(scratch),sentinel);
+ rmSync(scratch);
+ mkdirSync(scratch);
+ const recovered=report(run([],env),0);
+ assert.equal(recovered.git.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+});
