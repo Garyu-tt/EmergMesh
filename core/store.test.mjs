@@ -1303,6 +1303,17 @@ if(process.argv[2]==='race-child'){
        assert.equal(walPeer.isTransaction,true);
        assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
+       // Releasing a non-innermost named savepoint also removes its descendants.
+       // The enclosing marker still permits rollback of all released changes.
+       walPeer.exec('SAVEPOINT guard; SAVEPOINT middle; INSERT INTO witness VALUES(22); SAVEPOINT leaf; INSERT INTO witness VALUES(23); RELEASE middle');
+       assert.throws(()=>walPeer.exec('ROLLBACK TO leaf'),/no such savepoint/);
+       assert.throws(()=>walPeer.exec('ROLLBACK TO middle'),/no such savepoint/);
+       assert.equal(walPeer.isTransaction,true);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,22,23]);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
+       walPeer.exec('ROLLBACK TO guard; RELEASE guard');
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       assert.equal(walPeer.isTransaction,true);
        assertConnectionTimeouts();
        walPeer.exec('COMMIT');
       }finally{if(walPeer.isTransaction)walPeer.exec('ROLLBACK')}
