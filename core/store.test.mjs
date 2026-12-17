@@ -1083,8 +1083,14 @@ if(process.argv[2]==='race-child'){
       assert.throws(()=>walPeer.exec('BEGIN IMMEDIATE'),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===5);
       assert.equal(walPeer.isTransaction,false);
       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
+      // Checkpoint must not report success while a separate writer is active.
+      assert.equal(walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,1);
+      assert.equal(db.isTransaction,true);
+      assert.equal(walPeer.isTransaction,false);
      }finally{db.exec('ROLLBACK')}
      assert.equal(db.isTransaction,false);
+     const afterWriter=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+     assert.deepEqual([afterWriter.busy,afterWriter.log,afterWriter.checkpointed],[0,0,0]);
      // A reader's established snapshot must survive a peer commit. A
      // truncating checkpoint cannot finish until that snapshot is released.
      db.exec('BEGIN');
