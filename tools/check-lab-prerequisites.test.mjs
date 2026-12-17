@@ -113,7 +113,11 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
  const put=(name,body)=>writeFileSync(join(bin,name),`#!${process.execPath}\n${body}\n`,{mode:0o700});
  put('tar','console.log("synthetic tar version")');
  const run=fixture(t,process.versions.node);
- const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1'};
+ const env={...process.env,PATH:bin,TMPDIR:scratch,GIT_DIR:join(root,'caller.git'),GIT_DEFAULT_HASH:'sha1',
+  GIT_WORK_TREE:join(root,'caller-worktree'),GIT_OBJECT_DIRECTORY:join(root,'caller-objects'),
+  GIT_ALTERNATE_OBJECT_DIRECTORIES:join(root,'caller-alternates'),GIT_INDEX_FILE:join(root,'caller-index'),
+  GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid-key',GIT_CONFIG_VALUE_0:'poison',
+  GIT_CONFIG_GLOBAL:join(root,'caller-config'),GIT_CONFIG_SYSTEM:join(root,'caller-system')};
  for(const [init,format,reason] of [
   ['process.exitCode=129','console.log("sha256")','sha256-init-exit-129'],
   ['','console.log("sha1")','sha256-format-mismatch'],
@@ -127,7 +131,13 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
    else {
     assert.equal(process.env.GIT_DIR,undefined);
     assert.equal(process.env.GIT_DEFAULT_HASH,undefined);
+    for(const key of ['GIT_WORK_TREE','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES',
+     'GIT_INDEX_FILE','GIT_CONFIG_COUNT','GIT_CONFIG_KEY_0','GIT_CONFIG_VALUE_0','GIT_CONFIG_SYSTEM']){
+     assert.equal(process.env[key],undefined,key);
+    }
     assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
+    assert.equal(process.env.GIT_CONFIG_GLOBAL,require('node:path').join(process.cwd(),'no-global-config'));
+    assert.equal(require('node:fs').existsSync(process.env.GIT_CONFIG_GLOBAL),false);
     if(args[0]==='init'){
      assert.deepEqual(args,['init','--bare','--object-format=sha256','--template=','.']);
      ${init}
