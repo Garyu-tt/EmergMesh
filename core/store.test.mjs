@@ -1383,18 +1383,25 @@ if(process.argv[2]==='race-child'){
     writer.exec('PRAGMA foreign_keys=ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)');
     const reader=new DatabaseSync(path,{readOnly:true});
     try{
+     reader.exec('BEGIN');
+     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
      writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(1,42)');
-     assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
+     assert.throws(()=>writer.exec('RELEASE outer_work'),err=>err.errcode===787 && /FOREIGN KEY constraint failed/.test(err.message));
      assert.equal(writer.isTransaction,true);
      assert.equal(writer.prepare('SELECT count(*) AS n FROM child').get().n,1);
      assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
      writer.exec('INSERT INTO parent VALUES(42); RELEASE outer_work');
      assert.equal(writer.isTransaction,false);
      assert.throws(()=>writer.exec('ROLLBACK TO outer_work'),/no such savepoint/);
-     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,1);
+     // A pinned reader keeps its old snapshot even after the repaired RELEASE commits.
+     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
+     assert.equal(reader.prepare('SELECT count(*) AS n FROM parent').get().n,0);
+     reader.exec('COMMIT');
+     assert.equal(reader.prepare('SELECT parent_id FROM child').get().parent_id,42);
+     assert.equal(reader.prepare('SELECT id FROM parent').get().id,42);
      assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
      assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
-    }finally{reader.close()}
+    }finally{if(reader.isTransaction)reader.exec('ROLLBACK');reader.close()}
    }finally{if(writer.isTransaction)writer.exec('ROLLBACK');writer.close()}
    const reopened=new DatabaseSync(path);
    try{
