@@ -1012,6 +1012,52 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL preserves terminal non-BUSY errors after fractional retry budgets',t=>{
+  const failures=[undefined,Error('terminal'),Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6})];
+  for(const retries of [1,3])for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const phase of ['prepare','get'])for(const primary of failures)for(const dual of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const restore=Error('restore');
+   const busy=Array.from({length:retries},(_,j)=>Object.assign(Error(`busy ${j}`),{code:'ERR_SQLITE_ERROR',errcode:5}));
+   let now=0,attempts=0,caught=false;
+   const timeouts=[],waits=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now=waits.length===retries?5000-budget:now+ms;return 'timed-out'});
+   try{
+    db.exec('CREATE TABLE witness(value); INSERT INTO witness VALUES(7)');
+    const wrapped={exec(sql){
+     timeouts.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000'&&dual)throw restore;
+     db.exec(sql);
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     const n=attempts++;
+     assert.ok(n<=retries);
+     if(n<retries)return {get(){throw busy[n]}};
+     if(phase==='prepare')throw primary;
+     return {get(){throw primary}};
+    }};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     if(dual){
+      assert.ok(error instanceof AggregateError);
+      assert.ok(Object.hasOwn(error,'cause'));
+      assert.ok(Object.is(error.cause,primary));
+      assert.equal(error.errors.length,2);
+      assert.ok(Object.is(error.errors[0],primary));
+      assert.equal(error.errors[1],restore);
+     }else assert.ok(Object.is(error,primary));
+    }
+    assert.ok(caught);
+    assert.equal(attempts,retries+1);
+    assert.deepEqual(waits,Array(retries).fill(20));
+    assert.deepEqual(timeouts,[...Array(retries).fill('PRAGMA busy_timeout=20'),`PRAGMA busy_timeout=${expected}`,'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?expected:5000);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL preserves restoration outcome after successful fractional retry',t=>{
   const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
   for(const retries of [1,2,3])for(const [budget,expected] of [[0.25,0],[0.75,0],[1,1],[1.5,1],[19.75,19],[20,20],[20.25,20]])for(const [i,restore] of [null,...restorations].entries()){
