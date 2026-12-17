@@ -1126,12 +1126,27 @@ if(process.argv[2]==='race-child'){
      try{
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
       assert.equal(observer.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+      // A read-only connection must retain its established snapshot across a
+      // subsequent writer commit and prevent truncation until it releases it.
+      observer.exec('BEGIN');
+      try{
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
+       walPeer.exec('INSERT INTO witness VALUES(13)');
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
+       assert.equal(walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,1);
+       assert.equal(observer.isTransaction,true);
+       assert.equal(walPeer.isTransaction,false);
+      }finally{observer.exec('ROLLBACK')}
+      assert.equal(observer.isTransaction,false);
+      assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
+      const afterObserver=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      assert.deepEqual([afterObserver.busy,afterObserver.log,afterObserver.checkpointed],[0,0,0]);
      }finally{observer.close()}
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
