@@ -1075,8 +1075,18 @@ if(process.argv[2]==='race-child'){
     db.exec('INSERT INTO witness VALUES(8)');
     const walPeer=new DatabaseSync(path);
     try{
-     walPeer.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
+     db.exec('BEGIN');
+     assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
+     walPeer.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE; INSERT INTO witness VALUES(10); ROLLBACK');
      assert.equal(walPeer.isTransaction,false);
+     walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
+     assert.equal(walPeer.isTransaction,false);
+     assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
+     // The reader keeps its original snapshot while an independent writer commits.
+     assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
+     db.exec('COMMIT');
+     assert.equal(db.isTransaction,false);
+     assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
