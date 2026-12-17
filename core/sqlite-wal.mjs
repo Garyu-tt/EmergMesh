@@ -21,6 +21,7 @@ export function requireWal(db){
     const left=deadline-performance.now();
     if(left<=0)throw e;
     Atomics.wait(walRetrySignal,0,0,Math.min(walRetryPauseMs,left));
+    if(performance.now()>=deadline)throw e;
    }
   }
  }catch(e){
