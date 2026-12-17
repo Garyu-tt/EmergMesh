@@ -547,6 +547,22 @@ if(process.argv[2]==='race-child'){
    assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
   }
  });
+ test('WAL retry rejects BUSY lookalikes without retrying',()=>{
+  for(const [code,errcode] of [['EIO',5],['ERR_SQLITE_ERROR','5'],['ERR_SQLITE_ERROR',undefined]]){
+   for(const phase of ['prepare','get']){
+    const error=Object.assign(Error('not SQLite BUSY'),{code,errcode});
+    const calls=[];let prepares=0,gets=0;
+    const db={exec:sql=>calls.push(sql),prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');prepares++;
+     if(phase==='prepare')throw error;
+     return {get(){gets++;throw error}};
+    }};
+    assert.throws(()=>requireWal(db),e=>e===error);
+    assert.equal(prepares,1);assert.equal(gets,phase==='get'?1:0);
+    assert.equal(calls.length,2);assert.equal(calls.at(-1),'PRAGMA busy_timeout=5000');
+   }
+  }
+ });
  test('WAL retry refuses a non-WAL result and preserves timeout restoration failure',()=>{
   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
   for(const restoreFails of [false,true]){
