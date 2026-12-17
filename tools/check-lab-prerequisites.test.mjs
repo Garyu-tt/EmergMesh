@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,readlinkSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,lstatSync,readFileSync,readdirSync,readlinkSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -251,4 +251,28 @@ test('dangling Git scratch alias fails without creating its target and recovers 
  assert.equal(recovered.git.ok,true);
  assert.equal(readlinkSync(scratch),'target');
  assert.deepEqual(readdirSync(target),[]);
+});
+
+test('FIFO Git scratch parent fails without opening it and recovers on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-fifo-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch');
+ const created=spawnSync('mkfifo',[scratch],{encoding:'utf8',timeout:5000});
+ assert.ifError(created.error);
+ assert.equal(created.status,0,created.stderr);
+ const before=lstatSync(scratch);
+ assert.equal(before.isFIFO(),true);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,reason:'sha256-probe-ENOTDIR'});
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ const after=lstatSync(scratch);
+ assert.equal(after.isFIFO(),true);
+ assert.equal(after.ino,before.ino);
+ rmSync(scratch);
+ mkdirSync(scratch);
+ assert.equal(report(run([],env),0).git.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
 });
