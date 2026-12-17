@@ -1101,7 +1101,7 @@ if(process.argv[2]==='race-child'){
  });
  test('WAL preserves restoration outcome after successful fractional retry',t=>{
   const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
-  for(const retries of [1,2,3])for(const [budget,expected] of [[0.25,0],[0.75,0],[1,1],[1.5,1],[19.75,19],[20,20],[20.25,20]])for(const [i,restore] of [null,...restorations].entries()){
+  for(const retries of [1,2,3])for(const [budget,expected] of [[0.25,0],[0.75,0],[1,1],[1.5,1],[19.75,19],[20,20],[20.25,20]])for(const [i,restore] of [null,...restorations].entries())for(const afterApply of [false,true]){
    const dir=mkdtempSync(join(tmpdir(),'wal-fractional-success-'));
    const db=new DatabaseSync(join(dir,'db.sqlite'));
    const busy=Array.from({length:retries},(_,j)=>Object.assign(Error(`busy ${j}`),{code:'ERR_SQLITE_ERROR',errcode:5}));
@@ -1113,8 +1113,9 @@ if(process.argv[2]==='race-child'){
     db.exec('CREATE TABLE witness(value INTEGER); INSERT INTO witness VALUES (7)');
     const wrapped={exec(sql){
      timeouts.push(sql);
-     if(timeouts.length===retries+2&&i!==0)throw restore;
+     if(timeouts.length===retries+2&&i!==0&&!afterApply)throw restore;
      db.exec(sql);
+     if(timeouts.length===retries+2&&i!==0&&afterApply)throw restore;
     },prepare(sql){
      assert.equal(sql,'PRAGMA journal_mode=WAL');attempts++;
      return attempts<=retries?{get(){throw busy[attempts-1]}}:db.prepare(sql);
@@ -1124,7 +1125,7 @@ if(process.argv[2]==='race-child'){
     assert.equal(attempts,retries+1);
     assert.deepEqual(waits,Array(retries).fill(20));
     assert.deepEqual(timeouts,[...Array(retries).fill('PRAGMA busy_timeout=20'),`PRAGMA busy_timeout=${expected}`,'PRAGMA busy_timeout=5000']);
-    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,i===0?5000:expected);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,i===0||afterApply?5000:expected);
     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
     db.exec('PRAGMA busy_timeout=5000');
     assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
