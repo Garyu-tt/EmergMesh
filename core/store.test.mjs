@@ -72,7 +72,24 @@ if(process.argv[2]==='race-child'){
  process.send('ready');
 }else if(process.argv[2]==='wal-child'){
  const db=new DatabaseSync(process.argv[3]);
- try{requireWal(db)}finally{db.close()}
+ try{
+  if(process.argv[4]==='notify-busy'){
+   let notified=false;
+   requireWal({
+    exec:sql=>db.exec(sql),
+    prepare:sql=>({get:()=>{
+     try{return db.prepare(sql).get()}
+     catch(e){
+      if(!notified&&e.code==='ERR_SQLITE_ERROR'&&e.errcode===5){
+       notified=true;writeSync(1,'busy\n');
+      }
+      throw e;
+     }
+    }})
+   });
+   writeSync(1,'wal:'+db.prepare('PRAGMA journal_mode').get().journal_mode+'\n');
+  }else requireWal(db);
+ }finally{db.close()}
 }else if(process.argv[2]==='open-child'){
  const s=new ControlStore(process.argv[3],handlers);
  console.log(s.snapshot().revision);
@@ -416,6 +433,35 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
   const db=inspect(t,path);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ test('WAL negotiation succeeds in the same invocation after observed BUSY',async t=>{
+  const path=fixture(t);
+  new ControlStore(path,handlers).close();
+  const reader=new DatabaseSync(path);
+  try{
+   assert.equal(reader.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+   const output=await new Promise((resolve,reject)=>{
+    const child=spawn(process.execPath,[fileURLToPath(import.meta.url),'wal-child',path,'notify-busy'],{timeout:10000,windowsHide:true});
+    let stdout='',stderr='',released=false;
+    child.stdout.on('data',chunk=>{
+     stdout+=chunk;
+     if(!released&&stdout.includes('busy\n')){
+      try{reader.exec('ROLLBACK');released=true}
+      catch(e){child.kill();reject(e)}
+     }
+    });
+    child.stderr.on('data',chunk=>{stderr+=chunk});
+    child.once('error',reject);
+    child.once('close',code=>code===0&&released?resolve(stdout):reject(Error(stderr||'WAL child failed before observed BUSY release: '+code)));
+   });
+   assert.equal(output,'busy\nwal:wal\n');
+  }finally{reader.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  const db=inspect(t,path);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
