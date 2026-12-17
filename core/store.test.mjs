@@ -93,6 +93,40 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('non-JSON array own fields cannot alias a valid durable replay',t=>{
+  const path=fixture(t);let reads=0,policies=0;
+  const options={...handlers,authorize:(...args)=>{policies++;return handlers.authorize(...args)}};
+  const request=value=>({...req(),args:{...req().args,values:[value]}});
+  const malformed=()=>[
+   Object.assign([1],{extra:2}),
+   Object.defineProperty([1],'hidden',{value:2}),
+   Object.assign([1],{[Symbol('extra')]:2}),
+   Object.defineProperty([1],'extra',{get(){reads++;return 2}}),
+   Object.assign(Array(1),{extra:2}),
+   Object.assign([1],{'01':2})
+  ];
+  const rows=()=>{
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{return ['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all())}
+   finally{db.close()}
+  };
+  const refuse=s=>{
+   const before=rows(),calls=policies;
+   for(const value of malformed())assert.deepEqual(s.execute(actor,request(value)),{ok:false,reason:'invalid_payload'});
+   assert.equal(reads,0);assert.equal(policies,calls);assert.deepEqual(rows(),before);
+  };
+  let s=new ControlStore(path,options);
+  try{
+   refuse(s);
+   assert.equal(s.execute(actor,request([1])).ok,true);
+   refuse(s);
+  }finally{s.close()}
+  s=new ControlStore(path,options);
+  try{
+   refuse(s);
+   assert.equal(s.execute(actor,request(Object.freeze([1]))).replayed,true);
+  }finally{s.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
@@ -116,12 +150,15 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
  });
- test('dense nested arrays preserve canonical identity without calling custom map',t=>{
-  const path=fixture(t);let calls=0;
+ test('dense nested arrays preserve canonical identity; own custom map is refused without invocation',t=>{
+  const path=fixture(t);let calls=0,mapCalls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
   const values=[{b:2,a:1},[null,false],[]];
-  Object.defineProperty(values,'map',{value:()=>{throw Error('unexpected_map')}});
+  const decorated=values.slice();
+  Object.defineProperty(decorated,'map',{value:()=>{mapCalls++;throw Error('unexpected_map')}});
   const command={id:'array',kind:'array',expectedRevision:0,args:{values}};
+  assert.deepEqual(s.execute(actor,{...command,args:{values:decorated}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(mapCalls,0);assert.equal(calls,0);assert.equal(s.snapshot().revision,0);
   assert.equal(s.execute(actor,command).ok,true);
   assert.equal(s.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],[]]}}).replayed,true);
   assert.deepEqual(s.snapshot().state,{values:[{a:1,b:2},[null,false],[]]});assert.equal(calls,1);
@@ -1399,6 +1436,48 @@ if(process.argv[2]==='race-child'){
   try{assert.equal(s.execute(longActor,req()).ok,true)}finally{s.close()}
   const reopened=new ControlStore(path,handlers);
   try{assert.equal(reopened.execute(longActor,req()).replayed,true)}finally{reopened.close()}
+ });
+ // Reject ambiguous persisted object keys before migration or replay.
+ for(const version of [1,2])for(const target of ['state','result'])
+ for(const [name,payload,accepted] of [
+  ['root','{"ok":false,"ok":true}',false],
+  ['escaped','{"ok":true,"x":{"a":1,"\\u0061":2}}',false],
+  ['array','{"ok":true,"x":[{"😀":1,"\\ud83d\\ude00":2}]}',false],
+  ['prototype','{"ok":true,"x":{"__proto__":1,"\\u005f_proto__":2}}',false],
+  ['empty','{"ok":true,"x":{"":1,"":2}}',false],
+  ['distinct','{"ok":true,"x":[{"a":1},{"a":2}],"a":{"a":3},"note":"{\\"a\\":1,\\"a\\":2}"}',true]
+ ])test('v'+version+' durable '+target+' duplicate-key '+name,t=>{
+  const path=fixture(t);
+  if(version===2){
+   const s=new ControlStore(path,handlers);
+   try{assert.equal(s.execute(actor,req()).ok,true)}finally{s.close()}
+  }
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=DELETE');
+   if(version===1){
+    legacy(db);
+    db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+    const args={epoch:1,fenced:true,target:'n2',workspace:'w'};
+    const hash=createHash('sha256').update(JSON.stringify({actor:'admin',args,kind:'move',tenant:'t1'})).digest('hex');
+    db.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+    db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run('move','t1','admin','move',hash,'{"ok":true}',1);
+    db.exec("INSERT INTO outbox VALUES('move','t1','move',1,0)");
+   }
+   assert.doesNotThrow(()=>JSON.parse(payload));
+   db.prepare(target==='state'?'UPDATE control_state SET payload=?':'UPDATE operations SET result=?').run(payload);
+  }finally{db.close()}
+  const bytes=readFileSync(path);
+  if(!accepted){
+   assert.throws(()=>new ControlStore(path,handlers),target==='state'?/invalid_control_state/:/invalid_operation_result/);
+   assert.deepEqual(readFileSync(path),bytes);
+   return;
+  }
+  const reopened=new ControlStore(path,{...handlers,authorize:()=>true});
+  try{
+   const actual=target==='state'?reopened.snapshot().state:reopened.execute(actor,req()).result;
+   assert.deepEqual(actual,JSON.parse(payload));
+  }finally{reopened.close()}
  });
  // JSON exponent overflow parses without a syntax error but yields Infinity.
  for(const version of [0,1,2])for(const target of ['state','result'])for(const exponent of ['1e400','-1e400'])
