@@ -1416,11 +1416,19 @@ if(process.argv[2]==='race-child'){
      assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,1);
      assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
      assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
+     // A new transaction on the same writer must not retain deferred violations.
+     writer.exec('SAVEPOINT outer_work; INSERT INTO parent VALUES(99); INSERT INTO child VALUES(2,99)');
+     assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
+     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,1);
+     writer.exec('RELEASE outer_work');
+     assert.equal(writer.isTransaction,false);
+     assert.deepEqual(reader.prepare('SELECT id, parent_id FROM child ORDER BY id').all().map(row=>[row.id,row.parent_id]),[[1,42],[2,99]]);
+     assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
     }finally{reader.close()}
    }finally{if(writer.isTransaction)writer.exec('ROLLBACK');writer.close()}
    const reopened=new DatabaseSync(path);
    try{
-    assert.deepEqual(reopened.prepare('SELECT id, parent_id FROM child ORDER BY id').all().map(row=>[row.id,row.parent_id]),[[1,42]]);
+    assert.deepEqual(reopened.prepare('SELECT id, parent_id FROM child ORDER BY id').all().map(row=>[row.id,row.parent_id]),[[1,42],[2,99]]);
     assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    }finally{reopened.close()}
   }finally{rmSync(dir,{recursive:true,force:true})}
