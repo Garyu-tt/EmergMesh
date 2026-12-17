@@ -386,3 +386,27 @@ test('Git SHA-256 init and format signal termination clean isolated scratch on L
   assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
  }
 });
+
+test('Git SHA-256 probe ignores plausible output on nonzero exit and short circuits on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-exit-order-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),calls=join(root,'calls');
+ mkdirSync(bin);mkdirSync(scratch);
+ const sentinel=Buffer.from([0,255,10]);
+ writeFileSync(join(scratch,'unrelated'),sentinel);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const stage of ['init','rev-parse',null]){
+  writeFileSync(calls,'');
+  put('git','const fs=require("node:fs"),a=process.argv[2];fs.appendFileSync('+JSON.stringify(calls)+',a+"\\n");if(a==="--version")console.log("synthetic git");else {fs.writeFileSync("partial","probe");console.log("sha256");if(a==='+JSON.stringify(stage)+')process.exitCode=17;}');
+  const checks=report(run([],env),stage?1:0);
+  assert.deepEqual(checks.git,stage?{ok:false,version:'synthetic git',reason:'sha256-'+(stage==='init'?'init':'format')+'-exit-17'}:{ok:true,version:'synthetic git'});
+  assert.equal(readFileSync(calls,'utf8'),stage==='init'?'--version\ninit\n':'--version\ninit\nrev-parse\n');
+  assert.equal(checks.tar.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),['unrelated']);
+  assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+ }
+});
