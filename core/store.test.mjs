@@ -1185,6 +1185,14 @@ if(process.argv[2]==='race-child'){
       try{
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        walPeer.exec('INSERT INTO witness VALUES(14)');
+       // Refusal on the second generation must preserve the old snapshot
+       // even after a peer has committed a new frame.
+       assert.throws(()=>observer.exec('INSERT INTO witness VALUES(99)'),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===8);
+       assert.equal(observer.isTransaction,true);
+       assert.equal(walPeer.isTransaction,false);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
+       assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14]);
+       assertConnectionTimeouts();
        const nextFull=walPeer.prepare('PRAGMA wal_checkpoint(FULL)').get();
        assert.equal(nextFull.busy,1);
        assert.ok(nextFull.log>0&&nextFull.checkpointed>=0&&nextFull.checkpointed<nextFull.log);
