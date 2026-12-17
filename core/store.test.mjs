@@ -547,6 +547,25 @@ if(process.argv[2]==='race-child'){
    assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
   }
  });
+ test('WAL retry refuses a non-WAL result and preserves timeout restoration failure',()=>{
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  for(const restoreFails of [false,true]){
+   const restore=Error('restore');const calls=[];let prepares=0,gets=0;
+   const db={exec(sql){calls.push(sql);if(restoreFails&&sql==='PRAGMA busy_timeout=5000')throw restore},
+    prepare(sql){assert.equal(sql,'PRAGMA journal_mode=WAL');prepares++;
+     return {get(){if(++gets===1)throw busy;return {journal_mode:'delete'}}};
+    }};
+   assert.throws(()=>requireWal(db),e=>{
+    const primary=restoreFails?e.cause:e;
+    assert.ok(primary instanceof Error);
+    assert.equal(primary.message,'wal_required');
+    if(restoreFails){assert.ok(e instanceof AggregateError);assert.deepEqual(e.errors,[primary,restore])}
+    return true;
+   });
+   assert.equal(prepares,2);assert.equal(gets,2);
+   assert.equal(calls.length,3);assert.equal(calls.at(-1),'PRAGMA busy_timeout=5000');
+  }
+ });
  test('WAL negotiation succeeds in the same invocation after observed BUSY',async t=>{
   const path=fixture(t);
   new ControlStore(path,handlers).close();
