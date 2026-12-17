@@ -430,3 +430,28 @@ test('TAR version refusal preserves independent successful Git and SQLite checks
   assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
  }
 });
+
+test('Git init timeout cleans scratch and allows same-path recovery on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-init-timeout-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const sentinel=Buffer.from([0,255,10]);
+ writeFileSync(join(scratch,'unrelated'),sentinel);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const gitPrefix='const a=process.argv[2];if(a==="--version")console.log("synthetic git");else if(a==="init")';
+ put('git',gitPrefix+'{require("node:fs").writeFileSync("partial","probe");process.on("SIGTERM",()=>{});setTimeout(()=>{},8000)}else console.log("sha256")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,version:'synthetic git',reason:'sha256-init-ETIMEDOUT'});
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ assert.deepEqual(readdirSync(scratch),['unrelated']);
+ assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+ put('git',gitPrefix+'{}else console.log("sha256")');
+ assert.equal(report(run([],env),0).git.ok,true);
+ assert.deepEqual(readdirSync(scratch),['unrelated']);
+ assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+});
