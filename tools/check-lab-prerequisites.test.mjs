@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,readlinkSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -231,4 +231,24 @@ test('Git scratch parent that is a file fails without mutation and can be retrie
  const recovered=report(run([],env),0);
  assert.equal(recovered.git.ok,true);
  assert.deepEqual(readdirSync(scratch),[]);
+});
+
+test('dangling Git scratch alias fails without creating its target and recovers on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-alias-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),target=join(root,'target');
+ symlinkSync('target',scratch,'dir');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,reason:'sha256-probe-ENOENT'});
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ assert.equal(readlinkSync(scratch),'target');
+ assert.equal(existsSync(target),false);
+ mkdirSync(target);
+ const recovered=report(run([],env),0);
+ assert.equal(recovered.git.ok,true);
+ assert.equal(readlinkSync(scratch),'target');
+ assert.deepEqual(readdirSync(target),[]);
 });
