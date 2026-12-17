@@ -1059,10 +1059,10 @@ if(process.argv[2]==='race-child'){
   }
  });
  test('WAL refuses real non-WAL mode after fractional BUSY retries',t=>{
-  for(const retries of [1,3])for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const dual of [false,true]){
+  for(const retries of [1,3])for(const [budget,expected] of [[0.25,0],[1.5,1],[19.75,19]])for(const [i,restore] of [null,undefined,null,false,0,-0,NaN,'',Error('restore')].entries())for(const afterApply of [false,true]){
    const db=new DatabaseSync(':memory:');
    const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
-   const restore=Error('restore');
+   const dual=i!==0;
    let now=0,attempts=0;
    const timeouts=[],waits=[];
    const clock=t.mock.method(performance,'now',()=>now);
@@ -1071,8 +1071,9 @@ if(process.argv[2]==='race-child'){
     db.exec('CREATE TABLE witness(value); INSERT INTO witness VALUES(7)');
     const wrapped={exec(sql){
      timeouts.push(sql);
-     if(sql==='PRAGMA busy_timeout=5000'&&dual)throw restore;
+     if(sql==='PRAGMA busy_timeout=5000'&&dual&&!afterApply)throw restore;
      db.exec(sql);
+     if(sql==='PRAGMA busy_timeout=5000'&&dual&&afterApply)throw restore;
     },prepare(sql){
      assert.equal(sql,'PRAGMA journal_mode=WAL');
      if(attempts++<retries)return {get(){throw busy}};
@@ -1082,13 +1083,15 @@ if(process.argv[2]==='race-child'){
      if(!dual)return error.message==='wal_required';
      assert.ok(error instanceof AggregateError);
      assert.equal(error.cause.message,'wal_required');
-     assert.deepEqual(error.errors,[error.cause,restore]);
+     assert.equal(error.errors.length,2);
+     assert.equal(error.errors[0],error.cause);
+     assert.ok(Object.is(error.errors[1],restore));
      return true;
     });
     assert.equal(attempts,retries+1);
     assert.deepEqual(waits,Array(retries).fill(20));
     assert.deepEqual(timeouts,[...Array(retries).fill('PRAGMA busy_timeout=20'),`PRAGMA busy_timeout=${expected}`,'PRAGMA busy_timeout=5000']);
-    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?expected:5000);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual&&!afterApply?expected:5000);
     db.exec('PRAGMA busy_timeout=5000');
     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
     assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
