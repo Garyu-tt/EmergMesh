@@ -387,6 +387,39 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL retries only SQLite BUSY and restores the configured timeout',()=>{
+  const busy=Object.assign(new Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const locked=Object.assign(new Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6});
+  const io=Object.assign(new Error('io'),{code:'ERR_SQLITE_ERROR',errcode:10});
+  const unrelated=Object.assign(new Error('unrelated'),{code:'OTHER',errcode:5});
+  for(const [steps,expectedError] of [
+   [[busy,'wal'],null],[[locked],locked],[[io],io],[[unrelated],unrelated],
+   [[busy,io],io]
+  ]){
+   const timeouts=[];let attempts=0;
+   const db={
+    exec(sql){
+     const m=/^PRAGMA busy_timeout=(\d+)$/.exec(sql);
+     assert.ok(m,sql);timeouts.push(Number(m[1]));
+    },
+    prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');
+     return {get(){
+      assert.ok(attempts<steps.length,'unexpected WAL retry');
+      const value=steps[attempts++];
+      if(value instanceof Error)throw value;
+      return {journal_mode:value};
+     }};
+    }
+   };
+   if(expectedError)assert.throws(()=>requireWal(db),e=>e===expectedError);
+   else requireWal(db);
+   assert.equal(attempts,steps.length);
+   assert.equal(timeouts.length,steps.length+1);
+   assert.equal(timeouts.at(-1),5000);
+   assert.ok(timeouts.slice(0,-1).every(n=>n>=0&&n<=20));
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
