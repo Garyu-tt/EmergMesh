@@ -477,7 +477,7 @@ test('Git and TAR failures are reported together and recover independently on Li
  }
 });
 
-test('disabled SQLite is reported independently of Git and TAR on Linux',{skip:process.platform!=='linux'},t=>{
+test('Node pin, SQLite, Git and TAR failures are reported independently on Linux',{skip:process.platform!=='linux'},t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-refusal-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const bin=join(root,'bin'),scratch=join(root,'scratch');
@@ -485,17 +485,20 @@ test('disabled SQLite is reported independently of Git and TAR on Linux',{skip:p
  const sentinel=Buffer.from([0,255,10]);
  writeFileSync(join(scratch,'unrelated'),sentinel);
  const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
- const run=fixture(t,process.versions.node),env={...process.env,PATH:bin,TMPDIR:scratch};
+ const runs=[fixture(t,'0.0.0'),fixture(t,process.versions.node)],env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const pinMismatch of [true,false]){
+ const run=runs[pinMismatch?0:1];
  for(const [sqliteDisabled,gitFails,tarFails] of [[true,true,true],[true,true,false],[true,false,true],[true,false,false],[false,true,true],[false,true,false],[false,false,true],[false,false,false]]){
   put('git','const a=process.argv[2];if(a==="--version")console.log("synthetic git");else if(a==="init")require("node:fs").writeFileSync("partial","probe");else console.log('+JSON.stringify(gitFails?'sha1':'sha256')+');');
   put('tar','console.log("synthetic tar");'+(tarFails?'process.exitCode=9;':''));
-  const checks=report(run([],{...env,NODE_OPTIONS:sqliteDisabled?'--no-experimental-sqlite':''}),sqliteDisabled||gitFails||tarFails?1:0);
+  const checks=report(run([],{...env,NODE_OPTIONS:sqliteDisabled?'--no-experimental-sqlite':''}),pinMismatch||sqliteDisabled||gitFails||tarFails?1:0);
   if(sqliteDisabled)assert.deepEqual(checks.sqlite,{ok:false,reason:'ERR_UNKNOWN_BUILTIN_MODULE'});
   else {assert.equal(checks.sqlite.ok,true);assert.ok(checks.sqlite.version)}
   assert.deepEqual(checks.git,gitFails?{ok:false,version:'synthetic git',reason:'sha256-format-mismatch'}:{ok:true,version:'synthetic git'});
   assert.deepEqual(checks.tar,tarFails?{ok:false,reason:'exit-9'}:{ok:true,version:'synthetic tar'});
-  assert.equal(checks.node.ok,true);
+  assert.deepEqual(checks.node,{ok:!pinMismatch,required:pinMismatch?'0.0.0':process.versions.node,actual:process.versions.node});
   assert.deepEqual(readdirSync(scratch),['unrelated']);
   assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+ }
  }
 });
