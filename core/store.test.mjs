@@ -1195,6 +1195,11 @@ if(process.argv[2]==='race-child'){
        assert.equal(next.busy,0);
        assert.equal(next.log,nextFull.log);
        assert.equal(next.checkpointed,nextFull.checkpointed);
+       // RESTART also needs the observer to release its snapshot.
+       const nextRestart=walPeer.prepare('PRAGMA wal_checkpoint(RESTART)').get();
+       assert.equal(nextRestart.busy,1);
+       assert.equal(nextRestart.log,nextFull.log);
+       assert.equal(nextRestart.checkpointed,nextFull.checkpointed);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        assert.equal(observer.isTransaction,true);
        assert.equal(walPeer.isTransaction,false);
@@ -1204,6 +1209,13 @@ if(process.argv[2]==='race-child'){
       assert.equal(nextFullDrained.busy,0);
       assert.ok(nextFullDrained.log>0);
       assert.equal(nextFullDrained.checkpointed,nextFullDrained.log);
+      assertConnectionTimeouts();
+      const nextRestartDrained=walPeer.prepare('PRAGMA wal_checkpoint(RESTART)').get();
+      assert.equal(nextRestartDrained.busy,0);
+      assert.equal(nextRestartDrained.log,nextFullDrained.log);
+      assert.equal(nextRestartDrained.checkpointed,nextRestartDrained.log);
+      assert.equal(observer.isTransaction,false);
+      assert.equal(walPeer.isTransaction,false);
       assertConnectionTimeouts();
       const nextDrained=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([nextDrained.busy,nextDrained.log,nextDrained.checkpointed],[0,0,0]);
