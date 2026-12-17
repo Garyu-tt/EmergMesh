@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -144,4 +144,26 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
  }
+});
+
+test('real Git SHA-256 probe does not touch an inherited repository or global configuration',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-real-git-isolation-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const scratch=join(root,'scratch'),caller=join(root,'caller.git'),config=join(root,'global.config');
+ mkdirSync(scratch);
+ const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ const init=spawnSync('git',['init','--bare','--object-format=sha1',caller],{env:clean,encoding:'utf8'});
+ assert.ifError(init.error); assert.equal(init.status,0,init.stderr);
+ const before=readFileSync(join(caller,'config'));
+ writeFileSync(config,'[init]\n	defaultObjectFormat = sha1\n');
+ const configBefore=readFileSync(config);
+ const env={...clean,TMPDIR:scratch,GIT_DIR:caller,GIT_CONFIG_GLOBAL:config,GIT_DEFAULT_HASH:'sha1'};
+ const checks=report(fixture(t,process.versions.node)([],env),0);
+ assert.equal(checks.git.ok,true);
+ assert.deepEqual(readFileSync(join(caller,'config')),before);
+ assert.deepEqual(readFileSync(config),configBefore);
+ const format=spawnSync('git',['--git-dir='+caller,'rev-parse','--show-object-format'],{env:clean,encoding:'utf8'});
+ assert.equal(format.status,0,format.stderr); assert.equal(format.stdout.trim(),'sha1');
+ // fixture() also uses TMPDIR from this process, not the child override.
+ assert.deepEqual(readdirSync(scratch),[]);
 });
