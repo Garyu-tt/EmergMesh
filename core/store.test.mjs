@@ -775,8 +775,8 @@ if(process.argv[2]==='race-child'){
  test('WAL reports only restoration failure after a successful BUSY retry',t=>{
   const dir=mkdtempSync(join(tmpdir(),'wal-retry-restore-'));
   try{
-   for(const failures of [1,2,3])for(const [i,restore] of [undefined,null,false,0,-0,NaN,'',Error('restore')].entries()){
-    const db=new DatabaseSync(join(dir,`${failures}-${i}.sqlite`));
+   for(const phase of ['prepare','get','alternating'])for(const failures of [1,2,3])for(const [i,restore] of [undefined,null,false,0,-0,NaN,'',Error('restore')].entries()){
+    const db=new DatabaseSync(join(dir,`${phase}-${failures}-${i}.sqlite`));
     let now=0,attempts=0,restored=0,caught=false;
     const waits=[];
     const clock=t.mock.method(performance,'now',()=>now);
@@ -787,7 +787,11 @@ if(process.argv[2]==='race-child'){
       if(sql==='PRAGMA busy_timeout=5000'){restored++;throw restore}
       db.exec(sql);
      },prepare(sql){
-      if(++attempts<=failures)throw Object.assign(Error(`busy ${attempts}`),{code:'ERR_SQLITE_ERROR',errcode:5});
+      if(++attempts<=failures){
+       const busy=Object.assign(Error(`busy ${attempts}`),{code:'ERR_SQLITE_ERROR',errcode:5});
+       if(phase==='prepare'||phase==='alternating'&&attempts%2===1)throw busy;
+       return {get(){throw busy}};
+      }
       return db.prepare(sql);
      }};
      try{requireWal(wrapped)}catch(error){caught=true;assert.ok(Object.is(error,restore))}
