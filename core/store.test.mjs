@@ -1394,6 +1394,19 @@ if(process.argv[2]==='race-child'){
      assert.deepEqual(writer.prepare('SELECT * FROM child').all(),[]);
      assert.deepEqual(reader.prepare('SELECT * FROM child').all(),[]);
      assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
+     // An independent zero-wait writer must acquire the write lock after
+     // the full rollback, before the original writer begins its retry.
+     const peer=new DatabaseSync(path);
+     try{
+      peer.exec('PRAGMA busy_timeout=0; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE; INSERT INTO parent VALUES(88)');
+      assert.equal(peer.isTransaction,true);
+      assert.deepEqual(reader.prepare('SELECT id FROM parent').all(),[]);
+      peer.exec('ROLLBACK');
+      assert.equal(peer.isTransaction,false);
+      assert.equal(peer.prepare('PRAGMA busy_timeout').get().timeout,0);
+      assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
+     }finally{if(peer.isTransaction)peer.exec('ROLLBACK');peer.close()}
+     assert.deepEqual(writer.prepare('SELECT id FROM parent').all(),[]);
      writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(1,42)');
      assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
      assert.equal(writer.isTransaction,true);
