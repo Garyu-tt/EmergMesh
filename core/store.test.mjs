@@ -1393,7 +1393,12 @@ if(process.argv[2]==='race-child'){
      assert.equal(writer.isTransaction,true);
      assert.equal(writer.prepare('SELECT count(*) AS n FROM child').get().n,0);
      assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
-     writer.exec('INSERT INTO child VALUES(1,42)');
+     // Nested RELEASE may succeed with unresolved deferred constraints; only the outer boundary fails.
+     writer.exec('SAVEPOINT nested_work; INSERT INTO child VALUES(1,42); RELEASE nested_work');
+     assert.equal(writer.isTransaction,true);
+     assert.throws(()=>writer.exec('ROLLBACK TO nested_work'),/no such savepoint/);
+     assert.equal(writer.prepare('SELECT count(*) AS n FROM child').get().n,1);
+     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,0);
      assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
      assert.equal(writer.isTransaction,true);
      writer.exec('INSERT INTO parent VALUES(42); RELEASE outer_work');
