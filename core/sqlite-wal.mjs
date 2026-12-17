@@ -7,17 +7,21 @@ const walRetrySignal=new Int32Array(new SharedArrayBuffer(4));
 // after this connection committed; only retry the WAL handshake, not migration.
 export function requireWal(db){
  const deadline=performance.now()+busyTimeoutMs;
- let failed=false,failure;
+ let failed=false,failure,lastBusy;
  try{
   for(;;){
-   const remaining=Math.max(0,Math.floor(deadline-performance.now()));
+   const leftBeforeSetup=deadline-performance.now();
+   if(leftBeforeSetup<=0)throw lastBusy??Error('wal_timeout');
+   const remaining=Math.floor(leftBeforeSetup);
    db.exec('PRAGMA busy_timeout='+Math.min(walRetryPauseMs,remaining));
+   if(performance.now()>=deadline)throw lastBusy??Error('wal_timeout');
    try{
     const mode=db.prepare('PRAGMA journal_mode=WAL').get().journal_mode;
     if(mode!=='wal')throw Error('wal_required');
     return;
    }catch(e){
     if(e?.code!=='ERR_SQLITE_ERROR'||e.errcode!==5)throw e;
+    lastBusy=e;
     const left=deadline-performance.now();
     if(left<=0)throw e;
     Atomics.wait(walRetrySignal,0,0,Math.min(walRetryPauseMs,left));
