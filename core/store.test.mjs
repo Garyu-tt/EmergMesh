@@ -1229,7 +1229,27 @@ if(process.argv[2]==='race-child'){
        assert.equal(observer.isTransaction,true);
        assert.equal(walPeer.isTransaction,false);
        assertConnectionTimeouts();
-      }finally{observer.exec('ROLLBACK')}
+       // Reverse the release order: a newer pinned reader survives the older rollback.
+       const survivingObserver=new DatabaseSync(path,{readOnly:true});
+       try{
+        survivingObserver.exec('PRAGMA busy_timeout=73; BEGIN');
+        const latest=[6,7,8,9,11,12,13,14];
+        assert.deepEqual(survivingObserver.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),latest);
+        observer.exec('ROLLBACK');
+        assert.equal(observer.isTransaction,false);
+        assert.equal(survivingObserver.isTransaction,true);
+        const copied=walPeer.prepare('PRAGMA wal_checkpoint(FULL)').get();
+        assert.equal(copied.busy,0);
+        assert.ok(copied.log>0);
+        assert.equal(copied.checkpointed,copied.log);
+        const pinned=walPeer.prepare('PRAGMA wal_checkpoint(RESTART)').get();
+        assert.deepEqual([pinned.busy,pinned.log,pinned.checkpointed],[1,copied.log,copied.checkpointed]);
+        assert.deepEqual(survivingObserver.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),latest);
+        assert.equal(survivingObserver.isTransaction,true);
+        assert.equal(survivingObserver.prepare('PRAGMA busy_timeout').get().timeout,73);
+        assertConnectionTimeouts();
+       }finally{survivingObserver.close()}
+      }finally{if(observer.isTransaction)observer.exec('ROLLBACK')}
       const nextFullDrained=walPeer.prepare('PRAGMA wal_checkpoint(FULL)').get();
       assert.equal(nextFullDrained.busy,0);
       assert.ok(nextFullDrained.log>0);
