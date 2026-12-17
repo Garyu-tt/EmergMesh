@@ -547,6 +547,25 @@ if(process.argv[2]==='race-child'){
    assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
   }
  });
+ test('WAL non-WAL result after BUSY is terminal even if restoration fails',()=>{
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const restore=Error('restore');
+  for(const restoreFails of [false,true]){
+   const calls=[];let attempts=0;
+   const db={exec(sql){calls.push(sql);if(restoreFails&&sql==='PRAGMA busy_timeout=5000')throw restore},prepare:sql=>{
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    return {get(){if(++attempts===1)throw busy;return {journal_mode:'delete'}}};
+   }};
+   assert.throws(()=>requireWal(db),e=>{
+    if(restoreFails){assert.ok(e instanceof AggregateError);assert.equal(e.cause.message,'wal_required');assert.deepEqual(e.errors,[e.cause,restore])}
+    else assert.equal(e.message,'wal_required');
+    return true;
+   });
+   assert.equal(attempts,2);
+   assert.equal(calls.length,3);
+   assert.equal(calls.at(-1),'PRAGMA busy_timeout=5000');
+  }
+ });
  test('WAL negotiation succeeds in the same invocation after observed BUSY',async t=>{
   const path=fixture(t);
   new ControlStore(path,handlers).close();
