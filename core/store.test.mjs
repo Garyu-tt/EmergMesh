@@ -1348,6 +1348,17 @@ if(process.argv[2]==='race-child'){
       }finally{if(walPeer.isTransaction)walPeer.exec('ROLLBACK')}
       assertConnectionTimeouts();
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+      // Reuse the top-level name; releasing it commits new work without COMMIT.
+      walPeer.exec('SAVEPOINT standalone');
+      try{
+       walPeer.exec('INSERT INTO witness VALUES(28)');
+       assert.equal(walPeer.isTransaction,true);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       walPeer.exec('RELEASE standalone');
+       assert.equal(walPeer.isTransaction,false);
+       assert.throws(()=>walPeer.exec('ROLLBACK TO standalone'),/no such savepoint/);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,28]);
+      }finally{if(walPeer.isTransaction)walPeer.exec('ROLLBACK')}
       const afterRollback=db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterRollback.busy,afterRollback.log,afterRollback.checkpointed],[0,0,0]);
       assertConnectionTimeouts();
@@ -1356,7 +1367,7 @@ if(process.argv[2]==='race-child'){
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16,18,19,21]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16,18,19,21,28]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
