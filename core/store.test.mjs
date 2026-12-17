@@ -418,6 +418,26 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('WAL negotiation restores the normal busy timeout on success and refusal',t=>{
+  const path=fixture(t),file=new DatabaseSync(path),memory=new DatabaseSync(':memory:');
+  try{
+   file.exec('PRAGMA busy_timeout=137');
+   requireWal(file);
+   assert.equal(file.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(file.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   memory.exec('PRAGMA busy_timeout=137');
+   assert.throws(()=>requireWal(memory),/^Error: wal_required$/);
+   assert.equal(memory.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   assert.equal(memory.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   const err=Object.assign(Error('injected I/O error'),{code:'ERR_SQLITE_ERROR',errcode:10});
+   const timeouts=[];let attempts=0;
+   const failing={exec:sql=>timeouts.push(sql),prepare:()=>({get:()=>{attempts++;throw err}})};
+   assert.throws(()=>requireWal(failing),e=>e===err);
+   assert.equal(attempts,1);
+   assert.equal(timeouts.length,2);
+   assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
+  }finally{file.close();memory.close()}
+ });
  test('v0 with orphaned outbox rolls back migration and stays unversioned',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   old.exec('PRAGMA foreign_keys=OFF');legacy(old);
