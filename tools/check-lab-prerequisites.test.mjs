@@ -152,22 +152,26 @@ test('real Git SHA-256 probe does not touch an inherited repository or global co
  const scratch=join(root,'scratch'),caller=join(root,'caller.git'),config=join(root,'global.config');
  mkdirSync(scratch);
  const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
- const init=spawnSync('git',['init','--bare','--object-format=sha1',caller],{env:clean,encoding:'utf8'});
+ const init=spawnSync('git',['init','--bare','--object-format=sha1','--template=',caller],{env:{...clean,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(root,'absent-config')},encoding:'utf8'});
  assert.ifError(init.error); assert.equal(init.status,0,init.stderr);
  const before=readFileSync(join(caller,'config'));
  writeFileSync(config,'[init]\n	defaultObjectFormat = sha1\n');
  const configBefore=readFileSync(config);
  // Command-scope configuration must also be stripped, even when invalid.
- const env={...clean,TMPDIR:scratch,GIT_DIR:caller,GIT_CONFIG_GLOBAL:config,GIT_DEFAULT_HASH:'sha1',
-  GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid-key-without-section',GIT_CONFIG_VALUE_0:'poison'};
+ const env={...clean,TMPDIR:scratch,GIT_DIR:caller,GIT_CONFIG_GLOBAL:config,GIT_DEFAULT_HASH:'sha1'};
  const headBefore=readFileSync(join(caller,'HEAD'));
  const callerEntries=readdirSync(caller).sort();
- const checks=report(fixture(t,process.versions.node)([],env),0);
- assert.equal(checks.git.ok,true);
- assert.deepEqual(readFileSync(join(caller,'config')),before);
- assert.deepEqual(readFileSync(config),configBefore);
- assert.deepEqual(readFileSync(join(caller,'HEAD')),headBefore);
- assert.deepEqual(readdirSync(caller).sort(),callerEntries);
+ const run=fixture(t,process.versions.node);
+ // Test both the count-based and the older serialized command configuration.
+ for(const poison of [{...env,GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid-key-without-section',GIT_CONFIG_VALUE_0:'poison'},{...env,GIT_CONFIG_PARAMETERS:"'invalid-key-without-section'='poison'"}]){
+  const checks=report(run([],poison),0);
+  assert.equal(checks.git.ok,true);
+  assert.deepEqual(readdirSync(scratch),[]);
+  assert.deepEqual(readFileSync(join(caller,'config')),before);
+  assert.deepEqual(readFileSync(config),configBefore);
+  assert.deepEqual(readFileSync(join(caller,'HEAD')),headBefore);
+  assert.deepEqual(readdirSync(caller).sort(),callerEntries);
+ }
  const format=spawnSync('git',['--git-dir='+caller,'rev-parse','--show-object-format'],{env:clean,encoding:'utf8'});
  assert.equal(format.status,0,format.stderr); assert.equal(format.stdout.trim(),'sha1');
  // fixture() also uses TMPDIR from this process, not the child override.
