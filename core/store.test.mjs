@@ -1185,6 +1185,21 @@ if(process.argv[2]==='race-child'){
       try{
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        walPeer.exec('INSERT INTO witness VALUES(14)');
+       // A second read-only connection sees the latest commit without releasing
+       // the original observer's pinned snapshot, even after its refused write.
+       assert.throws(()=>observer.exec('INSERT INTO witness VALUES(99)'),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===8);
+       assert.equal(observer.isTransaction,true);
+       const freshObserver=new DatabaseSync(path,{readOnly:true});
+       try{
+        freshObserver.exec('PRAGMA busy_timeout=73');
+        assert.deepEqual(freshObserver.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14]);
+        assert.equal(freshObserver.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+        assert.equal(freshObserver.prepare('PRAGMA busy_timeout').get().timeout,73);
+        assert.equal(freshObserver.isTransaction,false);
+        assert.equal(observer.isTransaction,true);
+        assertConnectionTimeouts();
+       }finally{freshObserver.close()}
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        const nextFull=walPeer.prepare('PRAGMA wal_checkpoint(FULL)').get();
        assert.equal(nextFull.busy,1);
        assert.ok(nextFull.log>0&&nextFull.checkpointed>=0&&nextFull.checkpointed<nextFull.log);
