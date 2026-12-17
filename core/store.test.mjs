@@ -141,6 +141,31 @@ if(process.argv[2]==='race-child'){
   const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
   assert.equal(reopened.execute(actor,command).replayed,true);assert.equal(reopened.pending().length,1);
  });
+ test('cyclic JSON is refused without committing and shared references remain valid',t=>{
+  const path=fixture(t);let mode='state';
+  const cycle={};cycle.self=cycle;
+  const array=[];array.push(array);
+  const opts={initial:{},authorize:()=>true,transition:(state,kind,args)=>{
+   if(mode==='state')state.value=cycle;
+   else state.value=args.value;
+   return mode==='result'?{ok:true,value:array}:{ok:true};
+  }};
+  assert.throws(()=>new ControlStore(path,{...opts,initial:cycle}),/^Error: invalid_json$/);
+  const store=new ControlStore(path,opts);cleanup.get(t).push(store);
+  const command={id:'cycle',kind:'cycle',expectedRevision:0,args:{value:1}};
+  for(const value of [cycle,array])assert.deepEqual(store.execute(actor,{...command,args:{value}}),{ok:false,reason:'invalid_payload'});
+  for(mode of ['state','result']){
+   assert.throws(()=>store.execute(actor,command),/^Error: invalid_json$/);
+   assert.deepEqual(store.snapshot(),{revision:0,state:{}});
+   assert.deepEqual(store.pending(),[]);
+  }
+  const shared={x:1};mode='valid';
+  const valid={...command,args:{value:[shared,shared]}};
+  assert.equal(store.execute(actor,valid).revision,1);
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  assert.deepEqual(reopened.snapshot().state,{value:[{x:1},{x:1}]});
+  assert.equal(reopened.execute(actor,valid).replayed,true);
+ });
  test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
   const s=use(t,fixture(t));
   assert.equal(s.execute(actor,req()).ok,true);

@@ -12,28 +12,32 @@ function asynchronous(value){
  return true;
 }
 
-function canonical(v){
+function canonical(v,ancestors=new WeakSet()){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
  // Reject proxies before inspecting shape, including revoked array proxies.
- if(isProxy(v))throw Error('invalid_json');
- if(Array.isArray(v)){
-  // JSON arrays must have an own data value at every index. Never call map
-  // on caller-owned arrays; it can skip holes or be overridden.
-  const length=v.length,items=[];
-  for(let i=0;i<length;i++){
-   const entry=Object.getOwnPropertyDescriptor(v,String(i));
-   if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
-   items.push(canonical(entry.value));
+ if(isProxy(v)||!v||typeof v!=='object'||ancestors.has(v))throw Error('invalid_json');
+ // Track only the active traversal path: shared acyclic references are JSON values.
+ ancestors.add(v);
+ try{
+  if(Array.isArray(v)){
+   // JSON arrays must have an own data value at every index. Never call map
+   // on caller-owned arrays; it can skip holes or be overridden.
+   const length=v.length,items=[];
+   for(let i=0;i<length;i++){
+    const entry=Object.getOwnPropertyDescriptor(v,String(i));
+    if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
+    items.push(canonical(entry.value,ancestors));
+   }
+   return '['+items.join(',')+']';
   }
-  return '['+items.join(',')+']';
- }
- if(v&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype){
-  const fields=Reflect.ownKeys(v);
-  const descriptors=Object.getOwnPropertyDescriptors(v);
-  if(fields.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
-  return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value)).join(',')+'}';
- }
- throw Error('invalid_json');
+  if(Object.getPrototypeOf(v)===Object.prototype){
+   const fields=Reflect.ownKeys(v);
+   const descriptors=Object.getOwnPropertyDescriptors(v);
+   if(fields.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
+   return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value,ancestors)).join(',')+'}';
+  }
+  throw Error('invalid_json');
+ }finally{ancestors.delete(v)}
 }
 // JSON.parse accepts exponent overflow as +/-Infinity, which the canonical
 // writer rejects. Refuse those persisted values before accepting a database.
