@@ -806,19 +806,19 @@ if(process.argv[2]==='race-child'){
   }finally{rmSync(dir,{recursive:true,force:true})}
  });
  test('WAL preserves an interrupted retry wait and restores timeout',t=>{
-  for(const primary of [undefined,null,false,0,-0,NaN,'',Error('wait')])for(const dual of [false,true]){
+  const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
+  for(const phase of [1,2,3])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('wait')])for(const [i,restore] of [null,...restorations].entries()){
+   const dual=i!==0;
    const db=new DatabaseSync(':memory:');
-   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
-   const restore=Error('restore');
-   let attempts=0,restored=0,caught=false;
+   let now=0,attempts=0,restored=0,caught=false;
    const waits=[];
-   const clock=t.mock.method(performance,'now',()=>0);
-   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);throw primary});
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);if(waits.length===phase)throw primary;now+=ms;return 'timed-out'});
    try{
     const wrapped={exec(sql){
      if(sql==='PRAGMA busy_timeout=5000'){restored++;if(dual)throw restore}
      db.exec(sql);
-    },prepare(){attempts++;return {get(){throw busy}}}};
+    },prepare(){attempts++;return {get(){throw Object.assign(Error(`busy ${attempts}`),{code:'ERR_SQLITE_ERROR',errcode:5})}}}};
     try{requireWal(wrapped)}catch(error){
      caught=true;
      if(dual){
@@ -827,13 +827,13 @@ if(process.argv[2]==='race-child'){
       assert.ok(Object.is(error.cause,primary));
       assert.equal(error.errors.length,2);
       assert.ok(Object.is(error.errors[0],primary));
-      assert.equal(error.errors[1],restore);
+      assert.ok(Object.is(error.errors[1],restore));
      }else assert.ok(Object.is(error,primary));
     }
     assert.ok(caught);
-    assert.equal(attempts,1);
+    assert.equal(attempts,phase);
     assert.equal(restored,1);
-    assert.deepEqual(waits,[20]);
+    assert.deepEqual(waits,Array(phase).fill(20));
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?20:5000);
     db.exec('PRAGMA busy_timeout=5000');
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
