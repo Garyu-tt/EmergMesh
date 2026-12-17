@@ -1272,7 +1272,20 @@ if(process.argv[2]==='race-child'){
       }finally{walPeer.exec('ROLLBACK')}
       assert.equal(walPeer.isTransaction,false);
       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
-      db.exec('INSERT INTO witness VALUES(18)');
+      // Savepoint rollback must keep the outer writer active but discard only
+      // the nested write; no other connection may observe the pending commit.
+      db.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(18); SAVEPOINT nested; INSERT INTO witness VALUES(19)');
+      try{
+       assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19]);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
+       db.exec('ROLLBACK TO nested; RELEASE nested');
+       assert.equal(db.isTransaction,true);
+       assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
+       assertConnectionTimeouts();
+       db.exec('COMMIT');
+      }finally{if(db.isTransaction)db.exec('ROLLBACK')}
+      assert.equal(db.isTransaction,false);
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
       const afterRollback=db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterRollback.busy,afterRollback.log,afterRollback.checkpointed],[0,0,0]);
