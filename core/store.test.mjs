@@ -1055,6 +1055,16 @@ if(process.argv[2]==='race-child'){
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,restoration==='before'?(applied?1:retries?20:73):5000);
     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
     assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
+    // A separate opener can still write before the original connection retries.
+    // This detects a leaked transaction or lock as well as loss of committed data.
+    const peer=new DatabaseSync(path);
+    try{
+     peer.exec('PRAGMA busy_timeout=0');
+     assert.equal(peer.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+     peer.exec('INSERT INTO witness VALUES(6)');
+     assert.equal(peer.isTransaction,false);
+    }finally{peer.close()}
+    assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7]);
     // Retry the real handshake without manually repairing the timeout or journal mode.
     requireWal(db);
     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
@@ -1063,7 +1073,7 @@ if(process.argv[2]==='race-child'){
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[7,8]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
