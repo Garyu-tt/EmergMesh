@@ -404,10 +404,24 @@ test('TAR version refusal preserves independent successful Git and SQLite checks
   ['process.kill(process.pid,"SIGKILL")','signal-SIGKILL'],
   ['process.stderr.write("x".repeat(131072))','ENOBUFS'],
   ['process.stdout.write("x".repeat(131072))','ENOBUFS'],
-  ['console.log("plausible tar version");process.on("SIGTERM",()=>{});setInterval(()=>{},1000)','ETIMEDOUT'],
+  ['console.log("plausible tar version");process.on("SIGTERM",()=>{});setTimeout(()=>{},8000)','ETIMEDOUT'],
   ['console.log("synthetic tar")',null]
  ]){
   put('tar',body);
+  const checks=report(run([],env),reason?1:0);
+  assert.deepEqual(checks.tar,reason?{ok:false,reason}:{ok:true,version:'synthetic tar'});
+  assert.deepEqual(checks.git,{ok:true,version:'synthetic git'});
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),['unrelated']);
+  assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+ }
+ // A non-executable candidate and a missing candidate must fail independently
+ // of Git and SQLite. Recreating an executable at the same path recovers.
+ const tarPath=join(bin,'tar');
+ for(const reason of ['EACCES','ENOENT',null]){
+  rmSync(tarPath,{force:true});
+  if(reason==='EACCES')writeFileSync(tarPath,'#!'+process.execPath+'\nconsole.log("synthetic tar")\n',{mode:0o600});
+  if(reason===null)put('tar','console.log("synthetic tar")');
   const checks=report(run([],env),reason?1:0);
   assert.deepEqual(checks.tar,reason?{ok:false,reason}:{ok:true,version:'synthetic tar'});
   assert.deepEqual(checks.git,{ok:true,version:'synthetic git'});
