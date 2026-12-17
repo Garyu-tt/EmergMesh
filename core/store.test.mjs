@@ -1085,9 +1085,19 @@ if(process.argv[2]==='race-child'){
       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
      }finally{db.exec('ROLLBACK')}
      assert.equal(db.isTransaction,false);
+     // After contention, a reader must retain its snapshot while the peer commits.
+     const values=()=>db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value);
+     db.exec('BEGIN');
+     assert.deepEqual(values(),[6,7,8]);
      walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
      assert.equal(walPeer.isTransaction,false);
-    }finally{walPeer.close()}
+     assert.deepEqual(values(),[6,7,8]);
+     db.exec('COMMIT');
+     assert.equal(db.isTransaction,false);
+     assert.deepEqual(values(),[6,7,8,9]);
+    }finally{
+     try{if(db.isTransaction)db.exec('ROLLBACK')}finally{walPeer.close()}
+    }
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
