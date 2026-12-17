@@ -196,3 +196,19 @@ test('real Git SHA-256 probe does not touch an inherited repository or global co
  // fixture() also uses TMPDIR from this process, not the child override.
  assert.deepEqual(readdirSync(scratch),[]);
 });
+
+test('missing Git scratch parent is a structured failure before command execution on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-missing-scratch-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const missing=join(root,'missing'),bin=join(root,'bin'),trace=join(root,'trace');
+ mkdirSync(bin);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(trace)},'called');\n`,{mode:0o700});
+ const run=fixture(t,process.versions.node);
+ const checks=report(run([],{...process.env,PATH:bin,TMPDIR:missing}),1);
+ assert.deepEqual(checks.git,{ok:false,reason:'sha256-probe-ENOENT'});
+ assert.equal(checks.tar.ok,true);
+ assert.equal(checks.sqlite.ok,true);
+ assert.equal(existsSync(trace),false);
+ assert.equal(existsSync(missing),false);
+});
