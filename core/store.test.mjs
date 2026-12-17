@@ -547,6 +547,26 @@ if(process.argv[2]==='race-child'){
    assert.equal(timeouts.at(-1),'PRAGMA busy_timeout=5000');
   }
  });
+ test('WAL retry stops on timeout setup failure after BUSY and retains restoration error',()=>{
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  for(const restoreFails of [false,true]){
+   const setup=Error('retry setup'),restore=Error('restore');const calls=[];let prepares=0,gets=0;
+   const db={exec(sql){
+    calls.push(sql);
+    if(sql==='PRAGMA busy_timeout=5000'){if(restoreFails)throw restore}
+    else if(calls.length===2)throw setup;
+   },prepare(sql){assert.equal(sql,'PRAGMA journal_mode=WAL');prepares++;
+    return {get(){gets++;throw busy}};
+   }};
+   assert.throws(()=>requireWal(db),e=>{
+    if(!restoreFails)assert.equal(e,setup);
+    else{assert.ok(e instanceof AggregateError);assert.equal(e.cause,setup);assert.deepEqual(e.errors,[setup,restore])}
+    return true;
+   });
+   assert.equal(prepares,1);assert.equal(gets,1);
+   assert.equal(calls.length,3);assert.equal(calls.at(-1),'PRAGMA busy_timeout=5000');
+  }
+ });
  test('WAL retry refuses a non-WAL result and preserves timeout restoration failure',()=>{
   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
   for(const restoreFails of [false,true]){
