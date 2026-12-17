@@ -476,3 +476,26 @@ test('Git and TAR failures are reported together and recover independently on Li
   assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
  }
 });
+
+test('disabled SQLite is reported independently of Git and TAR on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-sqlite-refusal-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const sentinel=Buffer.from([0,255,10]);
+ writeFileSync(join(scratch,'unrelated'),sentinel);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ const run=fixture(t,process.versions.node),env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const [sqliteDisabled,toolsFail] of [[true,true],[true,false],[false,true],[false,false]]){
+  put('git','const a=process.argv[2];if(a==="--version")console.log("synthetic git");else if(a==="init")require("node:fs").writeFileSync("partial","probe");else console.log('+JSON.stringify(toolsFail?'sha1':'sha256')+');');
+  put('tar','console.log("synthetic tar");'+(toolsFail?'process.exitCode=9;':''));
+  const checks=report(run([],{...env,NODE_OPTIONS:sqliteDisabled?'--no-experimental-sqlite':''}),sqliteDisabled||toolsFail?1:0);
+  if(sqliteDisabled)assert.deepEqual(checks.sqlite,{ok:false,reason:'ERR_UNKNOWN_BUILTIN_MODULE'});
+  else {assert.equal(checks.sqlite.ok,true);assert.ok(checks.sqlite.version)}
+  assert.deepEqual(checks.git,toolsFail?{ok:false,version:'synthetic git',reason:'sha256-format-mismatch'}:{ok:true,version:'synthetic git'});
+  assert.deepEqual(checks.tar,toolsFail?{ok:false,reason:'exit-9'}:{ok:true,version:'synthetic tar'});
+  assert.equal(checks.node.ok,true);
+  assert.deepEqual(readdirSync(scratch),['unrelated']);
+  assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+ }
+});
