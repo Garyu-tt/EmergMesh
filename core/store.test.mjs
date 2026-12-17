@@ -1331,6 +1331,23 @@ if(process.argv[2]==='race-child'){
       }finally{if(walPeer.isTransaction)walPeer.exec('ROLLBACK')}
       assert.equal(walPeer.isTransaction,false);
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+      // A top-level SAVEPOINT starts a transaction without an explicit BEGIN.
+      // ROLLBACK TO keeps it open; RELEASE of that outer marker ends it.
+      walPeer.exec('SAVEPOINT standalone');
+      try{
+       assert.equal(walPeer.isTransaction,true);
+       walPeer.exec('INSERT INTO witness VALUES(26); SAVEPOINT child; INSERT INTO witness VALUES(27)');
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,26,27]);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       walPeer.exec('ROLLBACK TO standalone');
+       assert.equal(walPeer.isTransaction,true);
+       assert.throws(()=>walPeer.exec('RELEASE child'),/no such savepoint/);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
+       walPeer.exec('RELEASE standalone');
+       assert.equal(walPeer.isTransaction,false);
+      }finally{if(walPeer.isTransaction)walPeer.exec('ROLLBACK')}
+      assertConnectionTimeouts();
+      assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21]);
       const afterRollback=db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterRollback.busy,afterRollback.log,afterRollback.checkpointed],[0,0,0]);
       assertConnectionTimeouts();
