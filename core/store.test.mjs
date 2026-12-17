@@ -1359,6 +1359,24 @@ if(process.argv[2]==='race-child'){
        assert.throws(()=>walPeer.exec('ROLLBACK TO standalone'),/no such savepoint/);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,21,28]);
       }finally{if(walPeer.isTransaction)walPeer.exec('ROLLBACK')}
+      // Explicit ROLLBACK and COMMIT also end a savepoint-started transaction.
+      const afterRelease=[...committed,18,19,21,28];
+      walPeer.exec('SAVEPOINT explicit; INSERT INTO witness VALUES(29); SAVEPOINT child; INSERT INTO witness VALUES(30)');
+      try{
+       assert.equal(walPeer.isTransaction,true);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),afterRelease);
+       walPeer.exec('ROLLBACK');
+       assert.equal(walPeer.isTransaction,false);
+       for(const name of ['explicit','child'])assert.throws(()=>walPeer.exec('RELEASE '+name),/no such savepoint/);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),afterRelease);
+       walPeer.exec('SAVEPOINT explicit; INSERT INTO witness VALUES(31); SAVEPOINT child; INSERT INTO witness VALUES(32)');
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),afterRelease);
+       walPeer.exec('COMMIT');
+       assert.equal(walPeer.isTransaction,false);
+       for(const name of ['explicit','child'])assert.throws(()=>walPeer.exec('ROLLBACK TO '+name),/no such savepoint/);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...afterRelease,31,32]);
+       assertConnectionTimeouts();
+      }finally{if(walPeer.isTransaction)walPeer.exec('ROLLBACK')}
       const afterRollback=db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterRollback.busy,afterRollback.log,afterRollback.checkpointed],[0,0,0]);
       assertConnectionTimeouts();
@@ -1367,7 +1385,7 @@ if(process.argv[2]==='race-child'){
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16,18,19,21,28]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16,18,19,21,28,31,32]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
