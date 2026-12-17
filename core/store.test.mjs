@@ -1409,10 +1409,15 @@ if(process.argv[2]==='race-child'){
       assert.deepEqual(reader.prepare('SELECT id FROM parent').all(),[]);
       peer.exec('ROLLBACK');
       assert.equal(peer.isTransaction,false);
+      // The released lock must permit an independently durable write, not
+      // merely a transaction which can be opened and rolled back.
+      peer.exec('BEGIN IMMEDIATE; INSERT INTO parent VALUES(89); COMMIT');
+      assert.equal(peer.isTransaction,false);
+      assert.deepEqual(reader.prepare('SELECT id FROM parent ORDER BY id').all().map(row=>row.id),[89]);
       assert.equal(peer.prepare('PRAGMA busy_timeout').get().timeout,0);
       assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
      }finally{if(peer.isTransaction)peer.exec('ROLLBACK');peer.close()}
-     assert.deepEqual(writer.prepare('SELECT id FROM parent').all(),[]);
+     assert.deepEqual(writer.prepare('SELECT id FROM parent ORDER BY id').all().map(row=>row.id),[89]);
      writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(1,42)');
      assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
      assert.equal(writer.isTransaction,true);
@@ -1437,6 +1442,8 @@ if(process.argv[2]==='race-child'){
    const reopened=new DatabaseSync(path);
    try{
     assert.deepEqual(reopened.prepare('SELECT id, parent_id FROM child ORDER BY id').all().map(row=>[row.id,row.parent_id]),[[1,42]]);
+    assert.deepEqual(reopened.prepare('SELECT id FROM parent ORDER BY id').all().map(row=>row.id),[42,89]);
+    assert.deepEqual(reopened.prepare('PRAGMA foreign_key_check').all(),[]);
     assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    }finally{reopened.close()}
   }finally{rmSync(dir,{recursive:true,force:true})}
