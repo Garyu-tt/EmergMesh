@@ -274,3 +274,25 @@ test('cyclic Git scratch alias fails without mutation and recovers on Linux',{sk
  assert.equal(readlinkSync(scratch),'peer');
  assert.deepEqual(readdirSync(peer),[]);
 });
+
+test('Git scratch with a regular intermediate component refuses without mutation and recovers on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-scratch-intermediate-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const parent=join(root,'parent'),scratch=join(parent,'scratch');
+ const bytes=Buffer.from([0,255,13,10,42]);
+ writeFileSync(parent,bytes);
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,TMPDIR:scratch};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,reason:'sha256-probe-ENOTDIR'});
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ assert.deepEqual(readFileSync(parent),bytes);
+ assert.deepEqual(readdirSync(root),['parent']);
+ rmSync(parent);
+ mkdirSync(scratch,{recursive:true});
+ const recovered=report(run([],env),0);
+ assert.equal(recovered.git.ok,true);
+ assert.deepEqual(readdirSync(scratch),[]);
+ assert.deepEqual(readdirSync(parent),['scratch']);
+});
