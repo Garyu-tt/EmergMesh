@@ -1235,6 +1235,64 @@ if(process.argv[2]==='race-child'){
    }finally{clock.mock.restore();db.close()}
   }
  });
+ test('WAL pre-handshake deadline leaves a file-backed database recoverable',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'emergmesh-wal-deadline-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  let index=0;
+  for(const phase of ['before-setup','after-setup'])for(const outcome of ['success','before-apply','after-apply']){
+   const path=join(dir,`${index++}.sqlite`);
+   const db=new DatabaseSync(path);
+   const restore=Error('restore');
+   let reads=0,now=0,attempts=0,restored=0;
+   const timeouts=[];
+   try{
+    assert.equal(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode,'delete');
+    db.exec('PRAGMA busy_timeout=73; CREATE TABLE witness(value); INSERT INTO witness VALUES(7)');
+    const clock=t.mock.method(performance,'now',()=>{
+     if(++reads===2&&phase==='before-setup')now=5000;
+     return now;
+    });
+    try{
+     const wrapped={exec(sql){
+      timeouts.push(sql);
+      if(sql==='PRAGMA busy_timeout=5000'){
+       restored++;
+       if(outcome==='before-apply')throw restore;
+       db.exec(sql);
+       if(outcome==='after-apply')throw restore;
+       return;
+      }
+      db.exec(sql);now=5000;
+     },prepare(sql){attempts++;return db.prepare(sql)}};
+     assert.throws(()=>requireWal(wrapped),error=>{
+      if(outcome==='success')return error.message==='wal_timeout';
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause.message,'wal_timeout');
+      assert.deepEqual(error.errors,[error.cause,restore]);
+      assert.equal(error.errors[1],restore);
+      return true;
+     });
+     assert.equal(attempts,0);
+     assert.equal(restored,1);
+     assert.deepEqual(timeouts,phase==='before-setup'?['PRAGMA busy_timeout=5000']:['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,outcome==='before-apply'?(phase==='before-setup'?73:20):5000);
+     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+     assert.equal(db.prepare('SELECT value FROM witness').get().value,7);
+    }finally{clock.mock.restore()}
+    // Retry using the actual helper, not a manually repaired timeout.
+    requireWal(db);
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    db.exec('INSERT INTO witness VALUES(8)');
+   }finally{db.close()}
+   const reopened=new DatabaseSync(path);
+   try{
+    assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+    assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[7,8]);
+    assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{reopened.close()}
+  }
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
