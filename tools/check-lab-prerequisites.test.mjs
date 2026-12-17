@@ -157,11 +157,17 @@ test('real Git SHA-256 probe does not touch an inherited repository or global co
  const before=readFileSync(join(caller,'config'));
  writeFileSync(config,'[init]\n	defaultObjectFormat = sha1\n');
  const configBefore=readFileSync(config);
- const env={...clean,TMPDIR:scratch,GIT_DIR:caller,GIT_CONFIG_GLOBAL:config,GIT_DEFAULT_HASH:'sha1'};
+ // Command-scope configuration must also be stripped, even when invalid.
+ const env={...clean,TMPDIR:scratch,GIT_DIR:caller,GIT_CONFIG_GLOBAL:config,GIT_DEFAULT_HASH:'sha1',
+  GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid-key-without-section',GIT_CONFIG_VALUE_0:'poison'};
+ const headBefore=readFileSync(join(caller,'HEAD'));
+ const callerEntries=readdirSync(caller).sort();
  const checks=report(fixture(t,process.versions.node)([],env),0);
  assert.equal(checks.git.ok,true);
  assert.deepEqual(readFileSync(join(caller,'config')),before);
  assert.deepEqual(readFileSync(config),configBefore);
+ assert.deepEqual(readFileSync(join(caller,'HEAD')),headBefore);
+ assert.deepEqual(readdirSync(caller).sort(),callerEntries);
  const format=spawnSync('git',['--git-dir='+caller,'rev-parse','--show-object-format'],{env:clean,encoding:'utf8'});
  assert.equal(format.status,0,format.stderr); assert.equal(format.stdout.trim(),'sha1');
  // fixture() also uses TMPDIR from this process, not the child override.
