@@ -162,8 +162,22 @@ test('real Git SHA-256 probe does not touch an inherited repository or global co
  const headBefore=readFileSync(join(caller,'HEAD'));
  const callerEntries=readdirSync(caller).sort();
  const run=fixture(t,process.versions.node);
- // Test both the count-based and the older serialized command configuration.
- for(const poison of [{...env,GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid-key-without-section',GIT_CONFIG_VALUE_0:'poison'},{...env,GIT_CONFIG_PARAMETERS:"'invalid-key-without-section'='poison'"}]){
+ // A malformed system config and an unusable template must also be ignored.
+ const systemConfig=join(root,'system.config'),template=join(root,'template');
+ const objectDir=join(root,'external-objects');
+ mkdirSync(template); mkdirSync(objectDir);
+ writeFileSync(systemConfig,'not a valid Git configuration\n');
+ writeFileSync(join(template,'config'),'not a valid Git configuration\n');
+ writeFileSync(join(objectDir,'sentinel'),'external objects\n');
+ const systemBefore=readFileSync(systemConfig),templateBefore=readFileSync(join(template,'config'));
+ const objectsBefore=readFileSync(join(objectDir,'sentinel'));
+ // Test both command configuration forms and independently poisoned filesystem inputs.
+ for(const poison of [
+  {...env,GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid-key-without-section',GIT_CONFIG_VALUE_0:'poison'},
+  {...env,GIT_CONFIG_PARAMETERS:"'invalid-key-without-section'='poison'"},
+  {...env,GIT_CONFIG_SYSTEM:systemConfig,GIT_CONFIG_NOSYSTEM:'0'},
+  {...env,GIT_TEMPLATE_DIR:template,GIT_OBJECT_DIRECTORY:objectDir}
+ ]){
   const checks=report(run([],poison),0);
   assert.equal(checks.git.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
@@ -171,6 +185,11 @@ test('real Git SHA-256 probe does not touch an inherited repository or global co
   assert.deepEqual(readFileSync(config),configBefore);
   assert.deepEqual(readFileSync(join(caller,'HEAD')),headBefore);
   assert.deepEqual(readdirSync(caller).sort(),callerEntries);
+  assert.deepEqual(readFileSync(systemConfig),systemBefore);
+  assert.deepEqual(readFileSync(join(template,'config')),templateBefore);
+  assert.deepEqual(readdirSync(template),['config']);
+  assert.deepEqual(readFileSync(join(objectDir,'sentinel')),objectsBefore);
+  assert.deepEqual(readdirSync(objectDir),['sentinel']);
  }
  const format=spawnSync('git',['--git-dir='+caller,'rev-parse','--show-object-format'],{env:clean,encoding:'utf8'});
  assert.equal(format.status,0,format.stderr); assert.equal(format.stdout.trim(),'sha1');
