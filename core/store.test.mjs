@@ -508,6 +508,26 @@ if(process.argv[2]==='race-child'){
    assert.equal(attempts,phase==='setup'?0:1);
   }
  });
+ test('WAL retry preserves terminal and restore failures after an initial BUSY',()=>{
+  const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  const terminal=Object.assign(Error('locked'),{code:'ERR_SQLITE_ERROR',errcode:6});
+  const restore=Error('restore');
+  for(const last of [null,terminal]){
+   const calls=[];let attempts=0;
+   const db={exec(sql){calls.push(sql);if(sql==='PRAGMA busy_timeout=5000')throw restore},prepare(){
+    if(++attempts===1)throw busy;
+    return {get(){if(last)throw last;return {journal_mode:'wal'}}};
+   }};
+   assert.throws(()=>requireWal(db),e=>{
+    if(last){assert.ok(e instanceof AggregateError);assert.equal(e.cause,last);assert.deepEqual(e.errors,[last,restore])}
+    else assert.equal(e,restore);
+    return true;
+   });
+   assert.equal(attempts,2);
+   assert.equal(calls.length,3);
+   assert.equal(calls.at(-1),'PRAGMA busy_timeout=5000');
+  }
+ });
  test('WAL negotiation succeeds in the same invocation after observed BUSY',async t=>{
   const path=fixture(t);
   new ControlStore(path,handlers).close();
