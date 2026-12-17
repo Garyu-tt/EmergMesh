@@ -586,6 +586,45 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(waits,[5]);
   assert.deepEqual(calls,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
  });
+ test('WAL deadline retains BUSY across oversleep and restoration failure, but allows a timely retry',t=>{
+  let now=0,oversleep=0;
+  const waits=[];
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(Atomics,'wait',(_signal,_index,_value,ms)=>{
+   waits.push(ms);now+=ms+oversleep;return 'timed-out';
+  });
+  for(const [busyAt,delay,restoreFails,expectedAttempts] of [
+   [5000,0,false,1],[4995,2,false,1],[4995,2,true,1],[4975,0,false,2],
+  ]){
+   now=0;oversleep=delay;waits.length=0;
+   const calls=[];let attempts=0;
+   const busy=Object.assign(Error('deadline busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const restore=Error('deadline restoration');
+   const db={exec(sql){
+    calls.push(sql);
+    if(restoreFails&&sql==='PRAGMA busy_timeout=5000')throw restore;
+   },prepare(sql){
+    assert.equal(sql,'PRAGMA journal_mode=WAL');
+    return {get(){
+     if(++attempts===1){now=busyAt;throw busy}
+     return {journal_mode:'wal'};
+    }};
+   }};
+   if(expectedAttempts===2)requireWal(db);
+   else assert.throws(()=>requireWal(db),e=>{
+    if(!restoreFails)return e===busy;
+    assert.ok(e instanceof AggregateError);
+    assert.equal(e.cause,busy);
+    assert.deepEqual(e.errors,[busy,restore]);
+    return true;
+   });
+   assert.equal(attempts,expectedAttempts);
+   assert.deepEqual(waits,busyAt===5000?[]:[Math.min(20,5000-busyAt)]);
+   assert.deepEqual(calls,expectedAttempts===2
+    ?['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5','PRAGMA busy_timeout=5000']
+    :['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
+  }
+ });
  test('WAL negotiation succeeds in the same invocation after observed BUSY',async t=>{
   const path=fixture(t);
   new ControlStore(path,handlers).close();
