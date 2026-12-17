@@ -364,3 +364,32 @@ test('Git SHA-256 init and format overflow clean isolated scratch on Linux',{ski
   assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
  }
 });
+
+test('Git version refusal cleans scratch and never starts SHA-256 init on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-version-scratch-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const sentinel=Buffer.from([0,255,10,13]);
+ writeFileSync(join(scratch,'unrelated'),sentinel);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const [body,reason] of [
+  ['process.exitCode=7','exit-7'],
+  ['console.log("   ")','missing-version-output'],
+  ['process.stderr.write("x".repeat(131072))','ENOBUFS'],
+  ['console.log("synthetic git")',null]
+ ]){
+  writeFileSync(trace,'');
+  put('git', 'const fs=require("node:fs");const a=process.argv[2];fs.appendFileSync('+JSON.stringify(trace)+',a+"\\n");fs.writeFileSync("partial","probe");if(a==="--version"){'+body+'}else if(a==="rev-parse")console.log("sha256");');
+  const checks=report(run([],env),reason?1:0);
+  assert.deepEqual(checks.git,reason?{ok:false,reason}:{ok:true,version:'synthetic git'});
+  assert.equal(checks.tar.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.equal(readFileSync(trace,'utf8'),reason?'--version\n':'--version\ninit\nrev-parse\n');
+  assert.deepEqual(readdirSync(scratch),['unrelated']);
+  assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+ }
+});
