@@ -1225,12 +1225,35 @@ if(process.argv[2]==='race-child'){
       assert.equal(observer.isTransaction,false);
       assertConnectionTimeouts();
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14]);
+      // A reader of the newest WAL frames permits FULL to copy every frame,
+      // but still prevents RESTART/TRUNCATE from recycling the WAL.
+      walPeer.exec('INSERT INTO witness VALUES(15)');
+      observer.exec('BEGIN');
+      try{
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15]);
+       const copied=walPeer.prepare('PRAGMA wal_checkpoint(FULL)').get();
+       assert.equal(copied.busy,0);
+       assert.ok(copied.log>0);
+       assert.equal(copied.checkpointed,copied.log);
+       for(const mode of ['RESTART','TRUNCATE']){
+        const pinned=walPeer.prepare(`PRAGMA wal_checkpoint(${mode})`).get();
+        assert.deepEqual([pinned.busy,pinned.log,pinned.checkpointed],[1,copied.log,copied.log]);
+        assert.equal(observer.isTransaction,true);
+        assert.equal(walPeer.isTransaction,false);
+        assertConnectionTimeouts();
+       }
+      }finally{observer.exec('ROLLBACK')}
+      const recycled=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      assert.deepEqual([recycled.busy,recycled.log,recycled.checkpointed],[0,0,0]);
+      assert.equal(observer.isTransaction,false);
+      assert.equal(walPeer.isTransaction,false);
+      assertConnectionTimeouts();
      }finally{observer.close()}
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
