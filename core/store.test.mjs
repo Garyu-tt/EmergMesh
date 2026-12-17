@@ -1388,17 +1388,23 @@ if(process.argv[2]==='race-child'){
      writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(99,99)');
      assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
      assert.equal(writer.isTransaction,true);
-     writer.exec('ROLLBACK');
-     assert.equal(writer.isTransaction,false);
-     assert.throws(()=>writer.exec('ROLLBACK TO outer_work'),/no such savepoint/);
-     assert.deepEqual(writer.prepare('SELECT * FROM child').all(),[]);
-     assert.deepEqual(reader.prepare('SELECT * FROM child').all(),[]);
-     assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
-     // An independent zero-wait writer must acquire the write lock after
-     // the full rollback, before the original writer begins its retry.
+     // The same independent zero-wait connection must be blocked while
+     // the failed outer RELEASE retains the lock, then succeed after rollback.
      const peer=new DatabaseSync(path);
      try{
-      peer.exec('PRAGMA busy_timeout=0; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE; INSERT INTO parent VALUES(88)');
+      peer.exec('PRAGMA busy_timeout=0; PRAGMA foreign_keys=ON');
+      assert.throws(()=>peer.exec('BEGIN IMMEDIATE'),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===5);
+      assert.equal(peer.isTransaction,false);
+      assert.equal(writer.isTransaction,true);
+      assert.equal(writer.prepare('SELECT count(*) AS n FROM child').get().n,1);
+      assert.deepEqual(reader.prepare('SELECT * FROM child').all(),[]);
+      writer.exec('ROLLBACK');
+      assert.equal(writer.isTransaction,false);
+      assert.throws(()=>writer.exec('ROLLBACK TO outer_work'),/no such savepoint/);
+      assert.deepEqual(writer.prepare('SELECT * FROM child').all(),[]);
+      assert.deepEqual(reader.prepare('SELECT * FROM child').all(),[]);
+      assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
+      peer.exec('BEGIN IMMEDIATE; INSERT INTO parent VALUES(88)');
       assert.equal(peer.isTransaction,true);
       assert.deepEqual(reader.prepare('SELECT id FROM parent').all(),[]);
       peer.exec('ROLLBACK');
