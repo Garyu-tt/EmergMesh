@@ -1085,8 +1085,21 @@ if(process.argv[2]==='race-child'){
       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
      }finally{db.exec('ROLLBACK')}
      assert.equal(db.isTransaction,false);
-     walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
-     assert.equal(walPeer.isTransaction,false);
+     // A reader's established snapshot must survive a peer commit. A
+     // truncating checkpoint cannot finish until that snapshot is released.
+     db.exec('BEGIN');
+     try{
+      assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
+      walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(9); COMMIT');
+      assert.equal(walPeer.isTransaction,false);
+      assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
+      assert.equal(walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,1);
+     }finally{db.exec('ROLLBACK')}
+     assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
+     const checkpoint=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+     assert.equal(checkpoint.busy,0);
+     assert.equal(checkpoint.log,0);
+     assert.equal(checkpoint.checkpointed,0);
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
