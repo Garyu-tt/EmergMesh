@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
-import {requireWal} from './sqlite-wal.mjs';
+import {busyTimeoutMs,requireWal} from './sqlite-wal.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -72,7 +72,11 @@ if(process.argv[2]==='race-child'){
  process.send('ready');
 }else if(process.argv[2]==='wal-child'){
  const db=new DatabaseSync(process.argv[3]);
- try{requireWal(db)}finally{db.close()}
+ try{
+  try{requireWal(db)}finally{
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+  }
+ }finally{db.close()}
 }else if(process.argv[2]==='open-child'){
  const s=new ControlStore(process.argv[3],handlers);
  console.log(s.snapshot().revision);
@@ -386,6 +390,20 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(meta(db),[0x454d4347,2]);
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ test('WAL negotiation restores the configured timeout after success and non-WAL refusal',t=>{
+  const db=new DatabaseSync(fixture(t));
+  const memory=new DatabaseSync(':memory:');
+  try{
+   db.exec('PRAGMA busy_timeout=1');
+   requireWal(db);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+   assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+   memory.exec('PRAGMA busy_timeout=1');
+   assert.throws(()=>requireWal(memory),{message:'wal_required'});
+   assert.equal(memory.prepare('PRAGMA journal_mode').get().journal_mode,'memory');
+   assert.equal(memory.prepare('PRAGMA busy_timeout').get().timeout,busyTimeoutMs);
+  }finally{memory.close();db.close()}
  });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
