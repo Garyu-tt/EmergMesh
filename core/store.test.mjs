@@ -1420,8 +1420,17 @@ if(process.argv[2]==='race-child'){
        assert.equal(peer.isTransaction,false);
        assert.equal(reader.isTransaction,true);
        assert.deepEqual(reader.prepare('SELECT id FROM parent').all(),[]);
+       // A zero-wait checkpoint must not truncate a WAL with a pinned reader.
+       assert.equal(peer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,1);
+       assert.equal(peer.isTransaction,false);
+       assert.equal(reader.isTransaction,true);
+       assert.deepEqual(reader.prepare('SELECT id FROM parent').all(),[]);
       }finally{if(reader.isTransaction)reader.exec('ROLLBACK')}
       assert.equal(reader.isTransaction,false);
+      const drained=peer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      assert.equal(drained.busy,0);
+      assert.equal(drained.log,0);
+      assert.equal(drained.checkpointed,0);
       assert.deepEqual(reader.prepare('SELECT id FROM parent ORDER BY id').all().map(row=>row.id),[89]);
       assert.equal(peer.prepare('PRAGMA busy_timeout').get().timeout,0);
       assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
