@@ -1100,6 +1100,18 @@ if(process.argv[2]==='race-child'){
      assert.equal(checkpoint.busy,0);
      assert.equal(checkpoint.log,0);
      assert.equal(checkpoint.checkpointed,0);
+     // An uncommitted writer must also block TRUNCATE, without leaking rows.
+     db.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(11)');
+     try{
+      assert.equal(walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,1);
+      assert.equal(db.isTransaction,true);
+      assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9]);
+     }finally{db.exec('ROLLBACK')}
+     assert.equal(db.isTransaction,false);
+     const afterRollback=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+     assert.equal(afterRollback.busy,0);
+     assert.equal(afterRollback.log,0);
+     assert.equal(afterRollback.checkpointed,0);
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
