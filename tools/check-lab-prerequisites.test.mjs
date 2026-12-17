@@ -343,6 +343,33 @@ test('Git format timeout cleans scratch and allows same-path recovery on Linux',
  assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
 });
 
+test('Git init timeout cleans scratch and allows same-path recovery on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-init-timeout-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch');
+ mkdirSync(bin);mkdirSync(scratch);
+ const sentinel=Buffer.from([0,255,10]);
+ writeFileSync(join(scratch,'unrelated'),sentinel);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const formatMarker=join(root,'format-called');
+ const gitPrefix='const a=process.argv[2];if(a==="--version")console.log("synthetic git");else if(a==="rev-parse")require("node:fs").writeFileSync(process.env.FORMAT_MARKER,"called");else ';
+ put('git',gitPrefix+'{require("node:fs").writeFileSync("partial","probe");process.on("SIGTERM",()=>{});setTimeout(()=>{},8000)}');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch,FORMAT_MARKER:formatMarker};
+ const failed=report(run([],env),1);
+ assert.deepEqual(failed.git,{ok:false,version:'synthetic git',reason:'sha256-init-ETIMEDOUT'});
+ assert.equal(existsSync(formatMarker),false);
+ assert.equal(failed.tar.ok,true);
+ assert.equal(failed.sqlite.ok,true);
+ assert.deepEqual(readdirSync(scratch),['unrelated']);
+ assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+ put('git','if(process.argv[2]==="--version")console.log("synthetic git");else if(process.argv[2]==="rev-parse")console.log("sha256");');
+ assert.equal(report(run([],env),0).git.ok,true);
+ assert.deepEqual(readdirSync(scratch),['unrelated']);
+ assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+});
+
 test('Git SHA-256 init and format overflow clean isolated scratch on Linux',{skip:process.platform!=='linux'},t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh-git-overflow-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
