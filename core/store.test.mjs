@@ -1085,7 +1085,11 @@ if(process.argv[2]==='race-child'){
       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8]);
       // Checkpoint must not report success while a separate writer is active.
       assert.equal(walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,1);
+      // A checkpoint on the connection owning the write transaction is LOCKED,
+      // not the BUSY result returned to a different connection.
+      assert.throws(()=>db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get(),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===6);
       assert.equal(db.isTransaction,true);
+      assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,10]);
       assert.equal(walPeer.isTransaction,false);
      }finally{db.exec('ROLLBACK')}
      assert.equal(db.isTransaction,false);
