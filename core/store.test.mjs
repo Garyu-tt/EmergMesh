@@ -1126,9 +1126,18 @@ if(process.argv[2]==='race-child'){
      try{
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
       assert.equal(observer.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+      // Integrate #1462: timeout policy is connection-local.
+      observer.exec('PRAGMA busy_timeout=37');
+      const assertTimeouts=()=>{
+       assert.equal(observer.prepare('PRAGMA busy_timeout').get().timeout,37);
+       assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+       assert.equal(walPeer.prepare('PRAGMA busy_timeout').get().timeout,0);
+      };
+      assertTimeouts();
       // A read-only observer must not mutate the recovered database.
       assert.throws(()=>observer.exec('INSERT INTO witness VALUES(99)'),error=>error.code==='ERR_SQLITE_ERROR'&&(error.errcode&255)===8);
       assert.equal(observer.isTransaction,false);
+      assertTimeouts();
       assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
       // The same read-only connection can establish a fresh snapshot after
       // the refused write, and release it to observe a concurrent commit.
@@ -1152,6 +1161,7 @@ if(process.argv[2]==='race-child'){
       assert.equal(observer.isTransaction,false);
       const afterObserver=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterObserver.busy,afterObserver.log,afterObserver.checkpointed],[0,0,0]);
+      assertTimeouts();
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
      }finally{observer.close()}
     }finally{walPeer.close()}
