@@ -1,3 +1,4 @@
+import {busyTimeoutMs,requireWal} from './sqlite-wal.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {isPromise,isProxy} from 'node:util/types';
@@ -194,10 +195,9 @@ export class ControlStore {
   this.#authorize=authorize;this.#transition=transition;this.#verifyReceipt=verifyReceipt;
   this.#db=new DatabaseSync(path);
   try{
-   this.#db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
+   this.#db.exec('PRAGMA busy_timeout='+busyTimeoutMs+'; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
    openSchema(this.#db,initial);
-   const mode=this.#db.prepare('PRAGMA journal_mode=WAL').get().journal_mode;
-   if(mode!=='wal')throw Error('wal_required');
+   requireWal(this.#db);
   }catch(e){this.#db.close();throw e}
  }
  // Internal trusted operator view only. Never expose this raw snapshot to tenants.
