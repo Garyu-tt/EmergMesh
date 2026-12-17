@@ -166,6 +166,32 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot().state,{value:[{x:1},{x:1}]});
   assert.equal(reopened.execute(actor,valid).replayed,true);
  });
+ test('deep acyclic JSON can be stored, authorized and replayed without recursive stack exhaustion',t=>{
+  const path=fixture(t),depth=12000;
+  let nested=7;
+  for(let i=0;i<depth;i++)nested=i%2?[nested]:{value:nested};
+  function leaf(value){
+   for(let i=depth-1;i>=0;i--)value=i%2?value[0]:value.value;
+   return value;
+  }
+  let policyCalls=0,transitionCalls=0;
+  const opts={initial:{nested},authorize:(subject,command,state)=>{
+   policyCalls++;assert.equal(leaf(state.nested),7);state.nested=null;return true;
+  },transition:(state,kind,args)=>{
+   transitionCalls++;assert.equal(leaf(state.nested),7);
+   state.nested=args.nested;return {ok:true,nested:args.nested};
+  }};
+  const store=new ControlStore(path,opts);cleanup.get(t).push(store);
+  const command={id:'deep',kind:'deep',expectedRevision:0,args:{nested}};
+  const result=store.execute(actor,command);
+  assert.equal(result.revision,1);assert.equal(leaf(result.result.nested),7);
+  assert.equal(leaf(store.snapshot().state.nested),7);
+  store.close();cleanup.get(t).pop();
+  const reopened=new ControlStore(path,opts);cleanup.get(t).push(reopened);
+  const replay=reopened.execute(actor,command);
+  assert.equal(replay.replayed,true);assert.equal(leaf(replay.result.nested),7);
+  assert.equal(policyCalls,2);assert.equal(transitionCalls,1);assert.equal(reopened.pending().length,1);
+ });
  test('canonical records reject accessors, hidden fields, symbols and proxies before replay',t=>{
   const s=use(t,fixture(t));
   assert.equal(s.execute(actor,req()).ok,true);

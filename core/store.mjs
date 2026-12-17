@@ -12,32 +12,40 @@ function asynchronous(value){
  return true;
 }
 
-function canonical(v,ancestors=new WeakSet()){
- if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
- // Reject proxies before inspecting shape, including revoked array proxies.
- if(isProxy(v)||!v||typeof v!=='object'||ancestors.has(v))throw Error('invalid_json');
- // Track only the active traversal path: shared acyclic references are JSON values.
- ancestors.add(v);
- try{
+function canonical(value){
+ // Explicit traversal avoids exhausting the JS call stack on deep JSON.
+ const ancestors=new WeakSet(),chunks=[],pending=[{value}];
+ while(pending.length){
+  const task=pending.pop();
+  if(Object.hasOwn(task,'literal')){chunks.push(task.literal);continue}
+  if(Object.hasOwn(task,'leave')){ancestors.delete(task.leave);continue}
+  const v=task.value;
+  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v)){
+   chunks.push(JSON.stringify(v));continue;
+  }
+  if(isProxy(v)||!v||typeof v!=='object'||ancestors.has(v))throw Error('invalid_json');
+  ancestors.add(v);
+  pending.push({leave:v});
   if(Array.isArray(v)){
-   // JSON arrays must have an own data value at every index. Never call map
-   // on caller-owned arrays; it can skip holes or be overridden.
-   const length=v.length,items=[];
-   for(let i=0;i<length;i++){
+   chunks.push('[');pending.push({literal:']'});
+   for(let i=v.length-1;i>=0;i--){
     const entry=Object.getOwnPropertyDescriptor(v,String(i));
     if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
-    items.push(canonical(entry.value,ancestors));
+    pending.push({value:entry.value});
+    if(i>0)pending.push({literal:','});
    }
-   return '['+items.join(',')+']';
-  }
-  if(Object.getPrototypeOf(v)===Object.prototype){
-   const fields=Reflect.ownKeys(v);
-   const descriptors=Object.getOwnPropertyDescriptors(v);
+  }else if(Object.getPrototypeOf(v)===Object.prototype){
+   const fields=Reflect.ownKeys(v),descriptors=Object.getOwnPropertyDescriptors(v);
    if(fields.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
-   return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value,ancestors)).join(',')+'}';
-  }
-  throw Error('invalid_json');
- }finally{ancestors.delete(v)}
+   fields.sort();chunks.push('{');pending.push({literal:'}'});
+   for(let i=fields.length-1;i>=0;i--){
+    const k=fields[i];
+    pending.push({value:descriptors[k].value},{literal:JSON.stringify(k)+':'});
+    if(i>0)pending.push({literal:','});
+   }
+  }else throw Error('invalid_json');
+ }
+ return chunks.join('');
 }
 // JSON.parse accepts exponent overflow as +/-Infinity, which the canonical
 // writer rejects. Refuse those persisted values before accepting a database.
@@ -232,7 +240,7 @@ export class ControlStore {
   try{
    const snap=this.snapshot();
    // This function is a trusted internal policy hook, not client-supplied evidence.
-   const authorized=this.#authorize(JSON.parse(subjectJson),{...command,args:JSON.parse(argsJson)},structuredClone(snap.state));
+   const authorized=this.#authorize(JSON.parse(subjectJson),{...command,args:JSON.parse(argsJson)},JSON.parse(canonical(snap.state)));
    if(asynchronous(authorized)||authorized!==true){this.#db.exec('ROLLBACK');return deny('authorization')}
    const prior=this.#db.prepare('SELECT fingerprint,result,revision FROM operations WHERE id=?').get(command.id);
    if(prior){this.#db.exec('ROLLBACK');return prior.fingerprint===fingerprint?{ok:true,replayed:true,result:JSON.parse(prior.result),revision:prior.revision}:deny('id_conflict')}
