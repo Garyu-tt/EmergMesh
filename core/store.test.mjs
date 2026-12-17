@@ -1118,6 +1118,15 @@ if(process.argv[2]==='race-child'){
      assert.equal(walPeer.isTransaction,false);
      walPeer.exec('BEGIN IMMEDIATE; INSERT INTO witness VALUES(12); COMMIT');
      assert.equal(walPeer.isTransaction,false);
+     // Both committed generations must survive an explicit checkpoint and a
+     // third connection before either of the recovered writers is closed.
+     const finalCheckpoint=db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+     assert.deepEqual([finalCheckpoint.busy,finalCheckpoint.log,finalCheckpoint.checkpointed],[0,0,0]);
+     const observer=new DatabaseSync(path,{readOnly:true});
+     try{
+      assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
+      assert.equal(observer.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+     }finally{observer.close()}
     }finally{walPeer.close()}
     const reopened=new DatabaseSync(path);
     try{
