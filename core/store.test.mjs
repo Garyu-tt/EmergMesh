@@ -934,25 +934,25 @@ if(process.argv[2]==='race-child'){
   }
  });
  test('WAL preserves fractional retry setup failures when restoring timeout also fails',t=>{
-  for(const [budget,expected] of [[0.25,0],[0.75,0],[1,1],[1.5,1],[19.75,19],[20,20],[20.25,20]])for(const expires of [false,true])for(const restore of [undefined,null,false,0,-0,NaN,'',Error('restore')]){
+  for(const retries of [1,2,3])for(const [budget,expected] of [[0.25,0],[0.75,0],[1,1],[1.5,1],[19.75,19],[20,20],[20.25,20]])for(const expires of [false,true])for(const restore of [undefined,null,false,0,-0,NaN,'',Error('restore')]){
    const db=new DatabaseSync(':memory:');
-   const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+   const busy=Array.from({length:retries},(_,j)=>Object.assign(Error(`busy ${j}`),{code:'ERR_SQLITE_ERROR',errcode:5}));
    const terminal=Error('terminal');
    let now=0,attempts=0;
    const timeouts=[],waits=[];
    const clock=t.mock.method(performance,'now',()=>now);
-   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now=5000-budget;return 'timed-out'});
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now=waits.length===retries?5000-budget:now+ms;return 'timed-out'});
    try{
     const wrapped={exec(sql){
      timeouts.push(sql);
-     if(timeouts.length===3)throw restore;
+     if(timeouts.length===retries+2)throw restore;
      db.exec(sql);
-     if(timeouts.length===2&&expires)now=5000;
+     if(timeouts.length===retries+1&&expires)now=5000;
     },prepare(sql){
      assert.equal(sql,'PRAGMA journal_mode=WAL');attempts++;
-     return {get(){throw attempts===1?busy:terminal}};
+     return {get(){throw attempts<=retries?busy[attempts-1]:terminal}};
     }};
-    const primary=expires?busy:terminal;
+    const primary=expires?busy[retries-1]:terminal;
     assert.throws(()=>requireWal(wrapped),error=>{
      assert.ok(error instanceof AggregateError);
      assert.equal(error.errors.length,2);
@@ -961,9 +961,9 @@ if(process.argv[2]==='race-child'){
      assert.ok(Object.is(error.errors[1],restore));
      return true;
     });
-    assert.equal(attempts,expires?1:2);
-    assert.deepEqual(waits,[20]);
-    assert.deepEqual(timeouts,['PRAGMA busy_timeout=20',`PRAGMA busy_timeout=${expected}`,'PRAGMA busy_timeout=5000']);
+    assert.equal(attempts,expires?retries:retries+1);
+    assert.deepEqual(waits,Array(retries).fill(20));
+    assert.deepEqual(timeouts,[...Array(retries).fill('PRAGMA busy_timeout=20'),`PRAGMA busy_timeout=${expected}`,'PRAGMA busy_timeout=5000']);
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,expected);
     db.exec('PRAGMA busy_timeout=5000');
     assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
