@@ -1244,6 +1244,13 @@ if(process.argv[2]==='race-child'){
         assert.equal(copied.checkpointed,copied.log);
         const pinned=walPeer.prepare('PRAGMA wal_checkpoint(RESTART)').get();
         assert.deepEqual([pinned.busy,pinned.log,pinned.checkpointed],[1,copied.log,copied.checkpointed]);
+        // A fully copied WAL still cannot be truncated while the newer reader pins it.
+        const truncatePinned=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+        assert.deepEqual([truncatePinned.busy,truncatePinned.log,truncatePinned.checkpointed],[1,copied.log,copied.checkpointed]);
+        assert.equal(observer.isTransaction,false);
+        assert.equal(walPeer.isTransaction,false);
+        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),latest);
+        assert.equal(observer.isTransaction,false);
         assert.deepEqual(survivingObserver.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),latest);
         assert.equal(survivingObserver.isTransaction,true);
         assert.equal(survivingObserver.prepare('PRAGMA busy_timeout').get().timeout,73);
