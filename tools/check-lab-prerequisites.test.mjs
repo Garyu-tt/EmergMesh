@@ -354,8 +354,8 @@ test('Git SHA-256 init and format overflow clean isolated scratch on Linux',{ski
  put('tar','console.log("synthetic tar version")');
  const run=fixture(t,process.versions.node);
  const env={...process.env,PATH:bin,TMPDIR:scratch};
- for(const stage of ['init','rev-parse',null]){
-  put('git',`const a=process.argv[2];if(a==="--version")console.log("synthetic git");else {require("node:fs").writeFileSync("partial","probe");if(a===${JSON.stringify(stage)})process.stderr.write("x".repeat(131072));else if(a==="rev-parse")console.log("sha256");}`);
+ for(const [stage,channel] of [['init','stderr'],['rev-parse','stderr'],['init','stdout'],['rev-parse','stdout'],[null,'stdout']]){
+  put('git',`const a=process.argv[2];if(a==="--version")console.log("synthetic git");else {require("node:fs").writeFileSync("partial","probe");if(a===${JSON.stringify(stage)})process[${JSON.stringify(channel)}].write("sha256\\n"+"x".repeat(131072));else if(a==="rev-parse")console.log("sha256");}`);
   const checks=report(run([],env),stage?1:0);
   assert.deepEqual(checks.git,stage?{ok:false,version:'synthetic git',reason:'sha256-'+(stage==='init'?'init':'format')+'-ENOBUFS'}:{ok:true,version:'synthetic git'});
   assert.equal(checks.tar.ok,true);
