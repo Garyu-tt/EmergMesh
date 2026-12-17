@@ -1440,10 +1440,24 @@ if(process.argv[2]==='race-child'){
      writer.exec('INSERT INTO child VALUES(1,42)');
      assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
      assert.equal(writer.isTransaction,true);
-     writer.exec('INSERT INTO parent VALUES(42); RELEASE outer_work');
-     assert.equal(writer.isTransaction,false);
+     // Both sides of the deferred foreign key must become visible together.
+     // A reader pinned before repair must retain the old consistent snapshot.
+     reader.exec('BEGIN');
+     try{
+      assert.deepEqual(reader.prepare('SELECT id FROM parent ORDER BY id').all().map(row=>row.id),[89]);
+      assert.deepEqual(reader.prepare('SELECT * FROM child').all(),[]);
+      writer.exec('INSERT INTO parent VALUES(42); RELEASE outer_work');
+      assert.equal(writer.isTransaction,false);
+      assert.equal(reader.isTransaction,true);
+      assert.deepEqual(reader.prepare('SELECT id FROM parent ORDER BY id').all().map(row=>row.id),[89]);
+      assert.deepEqual(reader.prepare('SELECT * FROM child').all(),[]);
+      assert.deepEqual(reader.prepare('PRAGMA foreign_key_check').all(),[]);
+     }finally{if(reader.isTransaction)reader.exec('ROLLBACK')}
+     assert.equal(reader.isTransaction,false);
      assert.throws(()=>writer.exec('ROLLBACK TO outer_work'),/no such savepoint/);
-     assert.equal(reader.prepare('SELECT count(*) AS n FROM child').get().n,1);
+     assert.deepEqual(reader.prepare('SELECT id FROM parent ORDER BY id').all().map(row=>row.id),[42,89]);
+     assert.deepEqual(reader.prepare('SELECT id,parent_id FROM child').all().map(row=>[row.id,row.parent_id]),[[1,42]]);
+     assert.deepEqual(reader.prepare('PRAGMA foreign_key_check').all(),[]);
      assert.equal(writer.prepare('PRAGMA busy_timeout').get().timeout,5000);
      assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
     }finally{reader.close()}
