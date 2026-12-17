@@ -1203,6 +1203,13 @@ if(process.argv[2]==='race-child'){
        assert.equal(next.busy,0);
        assert.equal(next.log,nextFull.log);
        assert.equal(next.checkpointed,nextFull.checkpointed);
+       // TRUNCATE must not discard frames still pinned by this reader.
+       const nextTruncate=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+       assert.equal(nextTruncate.busy,1);
+       assert.equal(nextTruncate.log,nextFull.log);
+       assert.equal(nextTruncate.checkpointed,nextFull.checkpointed);
+       assert.equal(db.isTransaction,false);
+       assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        assert.equal(observer.isTransaction,true);
        assert.equal(walPeer.isTransaction,false);
