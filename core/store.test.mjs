@@ -972,7 +972,7 @@ if(process.argv[2]==='race-child'){
  });
  test('WAL preserves restoration outcome after successful fractional retry',t=>{
   const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
-  for(const retries of [1,2,3])for(const [budget,expected] of [[0.25,0],[0.75,0],[1,1],[1.5,1],[19.75,19],[20,20],[20.25,20]])for(const [i,restore] of [null,...restorations].entries()){
+  for(const retries of [1,2,3])for(const busySite of ['get','prepare','mixed'])for(const [budget,expected] of [[0.25,0],[0.75,0],[1,1],[1.5,1],[19.75,19],[20,20],[20.25,20]])for(const [i,restore] of [null,...restorations].entries()){
    const dir=mkdtempSync(join(tmpdir(),'wal-fractional-success-'));
    const db=new DatabaseSync(join(dir,'db.sqlite'));
    const busy=Array.from({length:retries},(_,j)=>Object.assign(Error(`busy ${j}`),{code:'ERR_SQLITE_ERROR',errcode:5}));
@@ -988,7 +988,9 @@ if(process.argv[2]==='race-child'){
      db.exec(sql);
     },prepare(sql){
      assert.equal(sql,'PRAGMA journal_mode=WAL');attempts++;
-     return attempts<=retries?{get(){throw busy[attempts-1]}}:db.prepare(sql);
+     if(attempts>retries)return db.prepare(sql);
+     if(busySite==='prepare'||(busySite==='mixed'&&attempts%2===1))throw busy[attempts-1];
+     return {get(){throw busy[attempts-1]}};
     }};
     if(i===0)requireWal(wrapped);
     else assert.throws(()=>requireWal(wrapped),error=>Object.is(error,restore));
