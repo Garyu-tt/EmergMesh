@@ -1188,11 +1188,21 @@ if(process.argv[2]==='race-child'){
        const next=walPeer.prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
        assert.equal(next.busy,0);
        assert.ok(next.log>0&&next.checkpointed>=0&&next.checkpointed<next.log);
+       // FULL must report BUSY with a zero peer timeout while the new snapshot is pinned.
+       const nextFull=walPeer.prepare('PRAGMA wal_checkpoint(FULL)').get();
+       assert.equal(nextFull.busy,1);
+       assert.deepEqual([nextFull.log,nextFull.checkpointed],[next.log,next.checkpointed]);
+       assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        assert.equal(observer.isTransaction,true);
        assert.equal(walPeer.isTransaction,false);
        assertConnectionTimeouts();
       }finally{observer.exec('ROLLBACK')}
+      const nextFullDrained=walPeer.prepare('PRAGMA wal_checkpoint(FULL)').get();
+      assert.equal(nextFullDrained.busy,0);
+      assert.ok(nextFullDrained.log>0);
+      assert.equal(nextFullDrained.checkpointed,nextFullDrained.log);
+      assertConnectionTimeouts();
       const nextDrained=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([nextDrained.busy,nextDrained.log,nextDrained.checkpointed],[0,0,0]);
       assert.equal(observer.isTransaction,false);
