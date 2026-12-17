@@ -805,6 +805,45 @@ if(process.argv[2]==='race-child'){
    }
   }finally{rmSync(dir,{recursive:true,force:true})}
  });
+ test('WAL preserves timeout setup failure after repeated BUSY handshakes',t=>{
+  const values=[undefined,null,false,0,-0,NaN,'',Error('restore')];
+  for(const failures of [1,2,3])for(const errcode of [5,6])for(const [i,restore] of [null,...values].entries()){
+   const dual=i!==0,db=new DatabaseSync(':memory:');
+   const setup=Object.assign(Error('timeout setup refused'),{code:'ERR_SQLITE_ERROR',errcode});
+   let now=0,attempts=0,setups=0,restored=0,caught=false;
+   const waits=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);now+=ms;return 'timed-out'});
+   try{
+    db.exec('CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(7)');
+    const wrapped={exec(sql){
+     if(sql==='PRAGMA busy_timeout=5000'){restored++;if(dual)throw restore}
+     else if(++setups===failures+1)throw setup;
+     db.exec(sql);
+    },prepare(){attempts++;return {get(){throw Object.assign(Error(`busy ${attempts}`),{code:'ERR_SQLITE_ERROR',errcode:5})}}}};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     if(dual){
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause,setup);
+      assert.equal(error.errors.length,2);
+      assert.equal(error.errors[0],setup);
+      assert.ok(Object.is(error.errors[1],restore));
+     }else assert.equal(error,setup);
+    }
+    assert.ok(caught);
+    assert.equal(attempts,failures);
+    assert.equal(setups,failures+1);
+    assert.equal(restored,1);
+    assert.deepEqual(waits,Array(failures).fill(20));
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?20:5000);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+    assert.equal(db.prepare('SELECT id FROM probe').get().id,7);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL preserves an interrupted retry wait and restores timeout',t=>{
   const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
   for(const phase of [1,2,3])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('wait')])for(const [i,restore] of [null,...restorations].entries()){
