@@ -403,6 +403,7 @@ test('TAR version refusal preserves independent successful Git and SQLite checks
   ['console.log("   ")','missing-version-output'],
   ['process.kill(process.pid,"SIGKILL")','signal-SIGKILL'],
   ['process.stderr.write("x".repeat(131072))','ENOBUFS'],
+  ['process.on("SIGTERM",()=>{});setTimeout(()=>{},8000)','ETIMEDOUT'],
   ['console.log("synthetic tar")',null]
  ]){
   put('tar',body);
