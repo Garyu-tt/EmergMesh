@@ -1242,6 +1242,17 @@ if(process.argv[2]==='race-child'){
         assert.equal(walPeer.isTransaction,false);
         assertConnectionTimeouts();
        }
+       // A subsequent commit must append frames rather than recycle the pinned WAL.
+       walPeer.exec('INSERT INTO witness VALUES(16)');
+       const appended=walPeer.prepare('PRAGMA wal_checkpoint(FULL)').get();
+       assert.equal(appended.busy,1);
+       assert.ok(appended.log>copied.log);
+       assert.equal(appended.checkpointed,copied.log);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15]);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16]);
+       assert.equal(observer.isTransaction,true);
+       assert.equal(walPeer.isTransaction,false);
+       assertConnectionTimeouts();
       }finally{observer.exec('ROLLBACK')}
       const recycled=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([recycled.busy,recycled.log,recycled.checkpointed],[0,0,0]);
@@ -1253,7 +1264,7 @@ if(process.argv[2]==='race-child'){
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
