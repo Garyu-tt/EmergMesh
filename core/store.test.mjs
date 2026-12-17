@@ -1274,6 +1274,21 @@ if(process.argv[2]==='race-child'){
       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),committed);
       db.exec('INSERT INTO witness VALUES(18)');
       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
+      // Roll back only a nested savepoint; retain the outer transaction and commit it.
+      walPeer.exec('BEGIN IMMEDIATE');
+      try{
+       walPeer.exec('INSERT INTO witness VALUES(19); SAVEPOINT nested; INSERT INTO witness VALUES(20)');
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19,20]);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
+       walPeer.exec('ROLLBACK TO nested; RELEASE nested');
+       assert.equal(walPeer.isTransaction,true);
+       assert.deepEqual(walPeer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19]);
+       assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18]);
+       assertConnectionTimeouts();
+       walPeer.exec('COMMIT');
+      }finally{if(walPeer.isTransaction)walPeer.exec('ROLLBACK')}
+      assert.equal(walPeer.isTransaction,false);
+      assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[...committed,18,19]);
       const afterRollback=db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterRollback.busy,afterRollback.log,afterRollback.checkpointed],[0,0,0]);
       assertConnectionTimeouts();
@@ -1282,7 +1297,7 @@ if(process.argv[2]==='race-child'){
     const reopened=new DatabaseSync(path);
     try{
      assert.equal(reopened.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
-     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16,18]);
+     assert.deepEqual(reopened.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13,14,15,16,18,19]);
      assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     }finally{reopened.close()}
    }finally{wait.mock.restore();clock.mock.restore();db.close();rmSync(dir,{recursive:true,force:true})}
