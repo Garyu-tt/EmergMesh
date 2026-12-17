@@ -414,3 +414,28 @@ test('TAR version refusal preserves independent successful Git and SQLite checks
   assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
  }
 });
+
+test('Git SHA-256 rejects valid-looking output on failed commands and stops before later stages on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-exit-output-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ const sentinel=Buffer.from([0,255,10]);
+ writeFileSync(join(scratch,'unrelated'),sentinel);
+ const put=(name,body)=>writeFileSync(join(bin,name),'#!'+process.execPath+'\n'+body+'\n',{mode:0o700});
+ put('tar','console.log("synthetic tar version")');
+ const run=fixture(t,process.versions.node);
+ const env={...process.env,PATH:bin,TMPDIR:scratch};
+ for(const stage of ['--version','init','rev-parse',null]){
+  writeFileSync(trace,'');
+  put('git','const fs=require("node:fs"),a=process.argv[2];fs.appendFileSync('+JSON.stringify(trace)+',a+"\\n");fs.writeFileSync("partial","probe");console.log(a==="--version"?"synthetic git":a==="rev-parse"?"sha256":"Initialized empty Git repository");if(a==='+JSON.stringify(stage)+')process.exitCode=7;');
+  const checks=report(run([],env),stage?1:0);
+  const expected=stage==='--version'?{ok:false,reason:'exit-7'}:stage?{ok:false,version:'synthetic git',reason:'sha256-'+(stage==='init'?'init':'format')+'-exit-7'}:{ok:true,version:'synthetic git'};
+  assert.deepEqual(checks.git,expected);
+  assert.equal(readFileSync(trace,'utf8'),stage==='--version'?'--version\n':stage==='init'?'--version\ninit\n':'--version\ninit\nrev-parse\n');
+  assert.equal(checks.tar.ok,true);
+  assert.equal(checks.sqlite.ok,true);
+  assert.deepEqual(readdirSync(scratch),['unrelated']);
+  assert.deepEqual(readFileSync(join(scratch,'unrelated')),sentinel);
+ }
+});
