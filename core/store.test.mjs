@@ -1145,7 +1145,10 @@ if(process.argv[2]==='race-child'){
        assert.deepEqual(db.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12,13]);
        assert.deepEqual(observer.prepare('SELECT value FROM witness ORDER BY value').all().map(row=>row.value),[6,7,8,9,11,12]);
        // The refused write must not release the read lock protecting the old snapshot.
-       assert.equal(walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy,1);
+       const blockedCheckpoint=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+       assert.equal(blockedCheckpoint.busy,1);
+       assert.ok(blockedCheckpoint.log>0);
+       assert.ok(blockedCheckpoint.checkpointed>=0&&blockedCheckpoint.checkpointed<blockedCheckpoint.log);
        assert.equal(observer.isTransaction,true);
        assert.equal(walPeer.isTransaction,false);
       }finally{observer.exec('ROLLBACK')}
