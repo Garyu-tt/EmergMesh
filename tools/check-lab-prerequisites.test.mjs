@@ -162,12 +162,28 @@ test('real Git SHA-256 probe does not touch an inherited repository or global co
   GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'invalid-key-without-section',GIT_CONFIG_VALUE_0:'poison'};
  const headBefore=readFileSync(join(caller,'HEAD'));
  const callerEntries=readdirSync(caller).sort();
- const checks=report(fixture(t,process.versions.node)([],env),0);
- assert.equal(checks.git.ok,true);
- assert.deepEqual(readFileSync(join(caller,'config')),before);
- assert.deepEqual(readFileSync(config),configBefore);
- assert.deepEqual(readFileSync(join(caller,'HEAD')),headBefore);
- assert.deepEqual(readdirSync(caller).sort(),callerEntries);
+ const run=fixture(t,process.versions.node);
+ // Prove both poison forms are effective against real Git before testing
+ // isolation; otherwise a harmless fixture could give a false green.
+ const parameters={...env};
+ delete parameters.GIT_CONFIG_COUNT;
+ delete parameters.GIT_CONFIG_KEY_0;
+ delete parameters.GIT_CONFIG_VALUE_0;
+ parameters.GIT_CONFIG_PARAMETERS='malformed-command-scope-config';
+ for(const poisoned of [env,parameters]){
+  const direct=spawnSync('git',['config','--get','init.defaultObjectFormat'],{env:poisoned,encoding:'utf8'});
+  assert.ifError(direct.error);
+  assert.equal(direct.signal,null);
+  assert.notEqual(direct.status,0,'poison must cause real Git to fail');
+  assert.match(direct.stderr,/config|key/i);
+  const checks=report(run([],poisoned),0);
+  assert.equal(checks.git.ok,true);
+  assert.deepEqual(readFileSync(join(caller,'config')),before);
+  assert.deepEqual(readFileSync(config),configBefore);
+  assert.deepEqual(readFileSync(join(caller,'HEAD')),headBefore);
+  assert.deepEqual(readdirSync(caller).sort(),callerEntries);
+  assert.deepEqual(readdirSync(scratch),[]);
+ }
  const format=spawnSync('git',['--git-dir='+caller,'rev-parse','--show-object-format'],{env:clean,encoding:'utf8'});
  assert.equal(format.status,0,format.stderr); assert.equal(format.stdout.trim(),'sha1');
  // fixture() also uses TMPDIR from this process, not the child override.
