@@ -841,10 +841,11 @@ if(process.argv[2]==='race-child'){
   }
  });
  test('WAL preserves clock read errors inside retry loop',t=>{
-  for(const phase of [2,3,4,5,6,7,8,9,10,11])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const dual of [false,true]){
+  const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
+  for(const phase of [2,3,4,5,6,7,8,9,10,11])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const [i,restore] of [null,...restorations].entries()){
+   const dual=i!==0;
    const db=new DatabaseSync(':memory:');
    const busy=Object.assign(Error('busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
-   const restore=Error('restore');
    let reads=0,attempts=0,restored=0,caught=false;
    const waits=[],setups=[];
    db.exec('PRAGMA busy_timeout=73');
@@ -864,7 +865,7 @@ if(process.argv[2]==='race-child'){
       assert.ok(Object.is(error.cause,primary));
       assert.equal(error.errors.length,2);
       assert.ok(Object.is(error.errors[0],primary));
-      assert.equal(error.errors[1],restore);
+      assert.ok(Object.is(error.errors[1],restore));
      }else assert.ok(Object.is(error,primary));
     }
     assert.ok(caught);
