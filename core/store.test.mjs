@@ -840,6 +840,43 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL preserves an interrupted fractional retry wait',t=>{
+  const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
+  for(const phase of [1,2,3])for(const budget of [0.25,1.5,19.75])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('wait')])for(const [i,restore] of [null,...restorations].entries()){
+   const dual=i!==0;
+   const db=new DatabaseSync(':memory:');
+   let now=0,attempts=0,restored=0,caught=false;
+   const waits=[],timeouts=[];
+   const clock=t.mock.method(performance,'now',()=>now);
+   const wait=t.mock.method(Atomics,'wait',(_a,_i,_v,ms)=>{waits.push(ms);if(waits.length===phase)throw primary;now+=ms;return 'timed-out'});
+   try{
+    const wrapped={exec(sql){
+     timeouts.push(sql);
+     if(sql==='PRAGMA busy_timeout=5000'){restored++;if(dual)throw restore}
+     db.exec(sql);
+    },prepare(){attempts++;return {get(){if(attempts===phase)now=5000-budget;throw Object.assign(Error(`busy ${attempts}`),{code:'ERR_SQLITE_ERROR',errcode:5})}}}};
+    try{requireWal(wrapped)}catch(error){
+     caught=true;
+     if(dual){
+      assert.ok(error instanceof AggregateError);
+      assert.ok(Object.hasOwn(error,'cause'));
+      assert.ok(Object.is(error.cause,primary));
+      assert.equal(error.errors.length,2);
+      assert.ok(Object.is(error.errors[0],primary));
+      assert.ok(Object.is(error.errors[1],restore));
+     }else assert.ok(Object.is(error,primary));
+    }
+    assert.ok(caught);
+    assert.equal(attempts,phase);
+    assert.equal(restored,1);
+    assert.deepEqual(waits,[...Array(phase-1).fill(20),budget]);
+    assert.deepEqual(timeouts,[...Array(phase).fill('PRAGMA busy_timeout=20'),'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,dual?20:5000);
+    db.exec('PRAGMA busy_timeout=5000');
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL preserves clock read errors inside retry loop',t=>{
   const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
   for(const phase of [2,3,4,5,6,7,8,9,10,11])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const [i,restore] of [null,...restorations].entries()){
