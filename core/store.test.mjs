@@ -586,6 +586,23 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(waits,[5]);
   assert.deepEqual(calls,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=5000']);
  });
+ test('WAL expiration preserves the most recent BUSY and bounds the final pause',t=>{
+  let now=0,attempts=0;
+  const calls=[],waits=[],first=Object.assign(Error('first busy'),{code:'ERR_SQLITE_ERROR',errcode:5}),
+   second=Object.assign(Error('second busy'),{code:'ERR_SQLITE_ERROR',errcode:5});
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(Atomics,'wait',(_signal,_index,_value,ms)=>{waits.push(ms);now+=ms;return 'timed-out'});
+  const db={exec(sql){calls.push(sql)},prepare(sql){
+   assert.equal(sql,'PRAGMA journal_mode=WAL');
+   if(++attempts===1){now=4978;throw first}
+   if(attempts===2){now=4999.5;throw second}
+   assert.fail('handshake after deadline');
+  }};
+  assert.throws(()=>requireWal(db),e=>e===second);
+  assert.equal(attempts,2);
+  assert.deepEqual(waits,[20,0.5]);
+  assert.deepEqual(calls,['PRAGMA busy_timeout=20','PRAGMA busy_timeout=2','PRAGMA busy_timeout=5000']);
+ });
  test('WAL refuses expired pre-handshake budgets and preserves the last BUSY',t=>{
   for(const phase of ['initial-before-setup','initial-after-setup','retry-after-setup'])for(const restoreFails of [false,true]){
    let now=0,reads=0,attempts=0;
