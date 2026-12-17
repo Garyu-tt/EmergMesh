@@ -1388,6 +1388,16 @@ if(process.argv[2]==='race-child'){
      writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(99,99)');
      assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
      assert.equal(writer.isTransaction,true);
+     // The failed RELEASE retains the write lock until the full rollback.
+     const blockedPeer=new DatabaseSync(path);
+     try{
+      blockedPeer.exec('PRAGMA busy_timeout=0');
+      assert.throws(()=>blockedPeer.exec('BEGIN IMMEDIATE'),error=>error.errcode===5);
+      assert.equal(blockedPeer.isTransaction,false);
+      assert.equal(blockedPeer.prepare('PRAGMA busy_timeout').get().timeout,0);
+      assert.equal(writer.isTransaction,true);
+      assert.deepEqual(reader.prepare('SELECT * FROM child').all(),[]);
+     }finally{if(blockedPeer.isTransaction)blockedPeer.exec('ROLLBACK');blockedPeer.close()}
      writer.exec('ROLLBACK');
      assert.equal(writer.isTransaction,false);
      assert.throws(()=>writer.exec('ROLLBACK TO outer_work'),/no such savepoint/);
