@@ -146,6 +146,31 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
  }
 });
 
+test('Git version failure is isolated and removes scratch without running format probes on Linux',{skip:process.platform!=='linux'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-git-version-cleanup-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const bin=join(root,'bin'),scratch=join(root,'scratch'),trace=join(root,'trace');
+ mkdirSync(bin);mkdirSync(scratch);
+ writeFileSync(join(bin,'tar'),`#!${process.execPath}\nconsole.log('synthetic tar version');\n`,{mode:0o700});
+ writeFileSync(join(bin,'git'),`#!${process.execPath}\n
+ const assert=require('node:assert/strict');
+ const {appendFileSync,writeFileSync}=require('node:fs');
+ const {dirname}=require('node:path');
+ appendFileSync(${JSON.stringify(trace)},process.argv[2]+'\\n');
+ assert.equal(dirname(process.cwd()),${JSON.stringify(scratch)});
+ assert.equal(process.env.GIT_CONFIG_SYSTEM,undefined);
+ assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
+ assert.equal(dirname(process.env.GIT_CONFIG_GLOBAL),process.cwd());
+ writeFileSync('version-probe-residue','scratch only');
+ process.exitCode=7;
+ `,{mode:0o700});
+ const checks=report(fixture(t,process.versions.node)([],{...process.env,PATH:bin,TMPDIR:scratch,GIT_CONFIG_SYSTEM:join(root,'poison')}),1);
+ assert.deepEqual(checks.git,{ok:false,reason:'exit-7'});
+ assert.equal(checks.tar.ok,true);
+ assert.equal(readFileSync(trace,'utf8'),'--version\n');
+ assert.deepEqual(readdirSync(scratch),[]);
+});
+
 test('real Git SHA-256 probe does not touch an inherited repository or global configuration',{skip:process.platform!=='linux'},t=>{
  const root=mkdtempSync(join(tmpdir(),'emergmesh-real-git-isolation-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
