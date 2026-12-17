@@ -1383,6 +1383,17 @@ if(process.argv[2]==='race-child'){
     writer.exec('PRAGMA foreign_keys=ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)');
     const reader=new DatabaseSync(path,{readOnly:true});
     try{
+     // Full rollback after a failed outer release must end the transaction,
+     // invalidate the marker and leave no durable orphan before a fresh retry.
+     writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(99,99)');
+     assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
+     assert.equal(writer.isTransaction,true);
+     writer.exec('ROLLBACK');
+     assert.equal(writer.isTransaction,false);
+     assert.throws(()=>writer.exec('ROLLBACK TO outer_work'),/no such savepoint/);
+     assert.deepEqual(writer.prepare('SELECT * FROM child').all(),[]);
+     assert.deepEqual(reader.prepare('SELECT * FROM child').all(),[]);
+     assert.deepEqual(writer.prepare('PRAGMA foreign_key_check').all(),[]);
      writer.exec('SAVEPOINT outer_work; INSERT INTO child VALUES(1,42)');
      assert.throws(()=>writer.exec('RELEASE outer_work'),/FOREIGN KEY constraint failed/);
      assert.equal(writer.isTransaction,true);
@@ -1406,7 +1417,7 @@ if(process.argv[2]==='race-child'){
    }finally{if(writer.isTransaction)writer.exec('ROLLBACK');writer.close()}
    const reopened=new DatabaseSync(path);
    try{
-    assert.equal(reopened.prepare('SELECT parent_id FROM child').get().parent_id,42);
+    assert.deepEqual(reopened.prepare('SELECT id, parent_id FROM child ORDER BY id').all().map(row=>[row.id,row.parent_id]),[[1,42]]);
     assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
    }finally{reopened.close()}
   }finally{rmSync(dir,{recursive:true,force:true})}
