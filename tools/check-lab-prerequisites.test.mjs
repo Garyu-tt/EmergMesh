@@ -118,6 +118,8 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   ['process.exitCode=129','console.log("sha256")','sha256-init-exit-129'],
   ['','console.log("sha1")','sha256-format-mismatch'],
   ['','process.exitCode=3','sha256-format-exit-3'],
+  ['','process.kill(process.pid,"SIGTERM")','sha256-format-signal-SIGTERM'],
+  ['','console.log("   ")','sha256-format-mismatch'],
   ['','console.log("sha256")',null]
  ]){
   put('git',`
@@ -130,9 +132,13 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
     assert.equal(process.env.GIT_CONFIG_NOSYSTEM,'1');
     if(args[0]==='init'){
      assert.deepEqual(args,['init','--bare','--object-format=sha256','--template=','.']);
+     const fs=require('node:fs');
+     fs.mkdirSync('objects/pack',{recursive:true});
+     fs.writeFileSync('objects/pack/probe-artifact',Buffer.from([0,255,10]));
      ${init}
     }else{
      assert.deepEqual(args,['rev-parse','--show-object-format']);
+     assert.deepEqual(require('node:fs').readFileSync('objects/pack/probe-artifact'),Buffer.from([0,255,10]));
      ${format}
     }
    }
