@@ -1160,8 +1160,22 @@ if(process.argv[2]==='race-child'){
        assert.equal(observer.isTransaction,true);
        assert.equal(walPeer.isTransaction,false);
        assertConnectionTimeouts();
+       // PASSIVE does not report BUSY for a pinned reader, but must not
+       // claim all frames were checkpointed while the old snapshot exists.
+       const passive=walPeer.prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
+       assert.equal(passive.busy,0);
+       assert.equal(passive.log,blockedCheckpoint.log);
+       assert.equal(passive.checkpointed,blockedCheckpoint.checkpointed);
+       assert.equal(observer.isTransaction,true);
+       assert.equal(walPeer.isTransaction,false);
+       assertConnectionTimeouts();
       }finally{observer.exec('ROLLBACK')}
       assert.equal(observer.isTransaction,false);
+      const drained=walPeer.prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
+      assert.equal(drained.busy,0);
+      assert.ok(drained.log>0);
+      assert.equal(drained.checkpointed,drained.log);
+      assertConnectionTimeouts();
       const afterObserver=walPeer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
       assert.deepEqual([afterObserver.busy,afterObserver.log,afterObserver.checkpointed],[0,0,0]);
       assertConnectionTimeouts();
