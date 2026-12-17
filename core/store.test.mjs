@@ -877,6 +877,34 @@ if(process.argv[2]==='race-child'){
    }finally{wait.mock.restore();clock.mock.restore();db.close()}
   }
  });
+ test('WAL floors fractional setup budgets and rechecks the deadline',t=>{
+  for(const [budget,expected] of [[0.25,0],[0.75,0],[1,1],[1.5,1],[19.75,19],[20,20],[20.25,20]])for(const expires of [false,true]){
+   const db=new DatabaseSync(':memory:');
+   const primary=Error('handshake');
+   let reads=0,now=5000-budget,attempts=0;
+   const timeouts=[],waits=[];
+   const clock=t.mock.method(performance,'now',()=>++reads===1?0:now);
+   const wait=t.mock.method(Atomics,'wait',(...args)=>{waits.push(args);throw Error('unexpected wait')});
+   try{
+    db.exec('PRAGMA busy_timeout=73');
+    const wrapped={exec(sql){
+     timeouts.push(sql);db.exec(sql);
+     if(timeouts.length===1){
+      assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,expected);
+      if(expires)now=5000;
+     }
+    },prepare(sql){
+     assert.equal(sql,'PRAGMA journal_mode=WAL');attempts++;
+     return {get(){throw primary}};
+    }};
+    assert.throws(()=>requireWal(wrapped),error=>expires?error.message==='wal_timeout':error===primary);
+    assert.equal(attempts,expires?0:1);
+    assert.deepEqual(waits,[]);
+    assert.deepEqual(timeouts,[`PRAGMA busy_timeout=${expected}`,'PRAGMA busy_timeout=5000']);
+    assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout,5000);
+   }finally{wait.mock.restore();clock.mock.restore();db.close()}
+  }
+ });
  test('WAL preserves clock read errors inside retry loop',t=>{
   const restorations=[undefined,null,false,0,-0,NaN,'',Error('restore')];
   for(const phase of [2,3,4,5,6,7,8,9,10,11])for(const primary of [undefined,null,false,0,-0,NaN,'',Error('clock')])for(const [i,restore] of [null,...restorations].entries()){
