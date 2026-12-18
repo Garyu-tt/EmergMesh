@@ -4,17 +4,18 @@
 from __future__ import annotations
 
 import hashlib
+import argparse
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
 
 from verify_pe import PEVerificationError, verify_native_pe, verify_release
+import quality_gate
 
 VERSION = "0.6.0"
 ROOT = Path(__file__).resolve().parents[1]
@@ -234,7 +235,29 @@ def source_bundle(exoui_files: dict[str, bytes], provenance: dict,
     return source
 
 
-def package(build: Path, out: Path) -> dict:
+def qualification_sources(sources: dict[str, bytes]) -> dict[str, bytes]:
+    """Map frozen archive content to the existing build-stage inventory roots."""
+    prefix = f"EmergMesh-Companion-{VERSION}/"
+    dependency_prefix = "companion/native/dependencies/exoui/"
+    result = {}
+    for name, content in sources.items():
+        relative = name.removeprefix(prefix)
+        if relative == "companion/native/dependencies/ExoUI-SOURCE.json":
+            continue  # Generated packaging provenance, not a compilation input.
+        mapped = ("exoui/" + relative[len(dependency_prefix):] if relative.startswith(dependency_prefix)
+                  else "repository/" + relative)
+        result[mapped] = content
+    return result
+
+
+def package(build: Path, out: Path, *, release_mode: str = "candidate",
+            quality_manifest: Path | None = None, evidence_root: Path | None = None) -> dict:
+    if release_mode not in ("candidate", "stable"):
+        raise ValueError("Release mode must be candidate or stable")
+    if (quality_manifest is None) != (evidence_root is None):
+        raise ValueError("Supply --quality-gate and --evidence-root together")
+    if release_mode == "stable" and quality_manifest is None:
+        raise ValueError("Stable packaging requires --quality-gate and --evidence-root")
     application, setup = build / "EmergMeshCompanion.exe", build / "EmergMeshSetup.exe"
     names = (
         application.name,
@@ -243,7 +266,7 @@ def package(build: Path, out: Path) -> dict:
         f"EmergMesh-Companion-{VERSION}-Windows-x64-Tests.zip",
         f"EmergMesh-Companion-{VERSION}-Source.zip",
     )
-    metadata_names = ("SHA256SUMS.txt", "build-artifacts.json")
+    metadata_names = ("SHA256SUMS.txt", "build-artifacts.json", "release-quality.json")
     test_outputs = {name: built_binary(build, name, name in EXOUI_TEST_NAMES) for name in TEST_NAMES}
     benchmark_outputs = {name: built_binary(build, name, True) for name in BENCHMARK_NAMES}
     for path in (application, setup, *test_outputs.values(), *benchmark_outputs.values()):
@@ -253,6 +276,35 @@ def package(build: Path, out: Path) -> dict:
     _, exoui_files, provenance = dependency(build, require_lock=True)
     validate_notices(exoui_files)
     verification = verify_release(setup, application, ROOT)
+    # Freeze included source before gate evaluation and serialize these same bytes.
+    sources = source_bundle(exoui_files, provenance, (out,))
+    source_prefix = f"EmergMesh-Companion-{VERSION}/companion/native/"
+    def native_source(name: str) -> bytes:
+        try:
+            return sources[source_prefix + name]
+        except KeyError as error:
+            raise FileNotFoundError(f"Required package source is missing: {name}") from error
+    # Validate before touching an output directory. A candidate may truthfully
+    # carry failed/blocked gates; stable requires every required gate to PASS.
+    release_quality = (quality_gate.evaluate(quality_manifest, evidence_root, application,
+                        ROOT / "EXOUI.lock.json", version=VERSION, mode=release_mode,
+                        packaged_sources=qualification_sources(sources))
+                       if quality_manifest is not None and evidence_root is not None
+                       else quality_gate.unreviewed(application, ROOT / "EXOUI.lock.json"))
+    if (release_quality["exoui"]["commit"] != provenance["locked_commit"] or
+            release_quality["exoui"]["source_tree_sha256"] != provenance["source_tree_sha256"] or
+            release_quality["exoui"] != quality_gate.lock_bytes_identity(native_source("EXOUI.lock.json"))):
+        raise ValueError("ExoUI lock changed after dependency source verification")
+    release_bytes = (json.dumps(release_quality, indent=2) + "\n").encode("utf-8")
+    # Freeze the exact bytes that passed the gate; reuse them in every artifact.
+    application_bytes = application.read_bytes()
+    if sha_bytes(application_bytes) != release_quality["application_sha256"]:
+        raise ValueError("Application changed after UX gate verification")
+    setup_bytes = setup.read_bytes()
+    for label, content in (("application", application_bytes), ("setup", setup_bytes)):
+        if (verification[label]["sha256"] != sha_bytes(content) or
+                verification[label]["bytes"] != len(content)):
+            raise ValueError(f"{label} changed after installer payload verification")
     if out.exists():
         unexpected = [path.name for path in out.iterdir()
                       if path.name not in names + metadata_names or not path.is_file() or path.is_symlink()]
@@ -261,38 +313,46 @@ def package(build: Path, out: Path) -> dict:
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".emergmesh-package-", dir=out.parent) as temporary:
         stage = Path(temporary)
-        shutil.copyfile(application, stage / names[0])
-        legal = {"NOTICE.md": (ROOT / "NOTICE.md").read_bytes()}
-        for path in sorted((ROOT / "LICENSES").glob("*")):
-            if path.is_file():
-                legal["LICENSES/" + path.name] = path.read_bytes()
+        (stage / names[0]).write_bytes(application_bytes)
+        legal = {"NOTICE.md": native_source("NOTICE.md")}
+        for name, content in sources.items():
+            relative = name.removeprefix(source_prefix)
+            if relative.startswith("LICENSES/") and len(PurePosixPath(relative).parts) == 2:
+                legal[relative] = content
         portable = {
-            **legal, "EmergMeshCompanion.exe": application.read_bytes(),
+            **legal, "EmergMeshCompanion.exe": application_bytes,
+            "release-quality.json": release_bytes,
             "portable.mode": b"EmergMesh Companion portable profile\n",
-            "README.md": (ROOT / "README.md").read_bytes(),
+            "README.md": native_source("README.md"),
         }
         # Preserve the README's local links in the offline Portable artifact.
         for name in ("docs/install.md", "docs/build.md", "docs/architecture.md",
-                     "docs/topology.md", "docs/live-r05.md", "tests/windows-test-bundle.md"):
-            portable[name] = (ROOT / name).read_bytes()
+                     "docs/topology.md", "docs/live-r05.md", "docs/quality-gate.md", "tests/windows-test-bundle.md",
+                     "release-gates/companion-0.6.0-r5.json", "release-gates/owner-visual-baseline.md"):
+            portable[name] = native_source(name)
         archive(stage / names[1], portable)
-        shutil.copyfile(setup, stage / names[2])
+        (stage / names[2]).write_bytes(setup_bytes)
         tests = {
             **legal, **{name: path.read_bytes() for name, path in test_outputs.items()},
+            "release-quality.json": release_bytes,
             **{name: path.read_bytes() for name, path in benchmark_outputs.items()},
-            "README.md": (ROOT / "tests" / "windows-test-bundle.md").read_bytes(),
+            "README.md": native_source("tests/windows-test-bundle.md"),
         }
         for name in ("run_native_ui.ps1", "installer_smoke.ps1", "run_live_gateway.ps1", "measure_windows.ps1"):
-            tests["tests/" + name] = (ROOT / "tests" / name).read_bytes()
+            tests["tests/" + name] = native_source("tests/" + name)
         for name in ("tests/r05_bridge_integration.mjs", "tests/r05_visual_integration.mjs",
                      "labs/r05-readonly-bridge.mjs", "labs/r05-upstream.lock.json"):
-            tests[name] = (ROOT / name).read_bytes()
+            tests[name] = native_source(name)
         archive(stage / names[3], tests)
-        archive(stage / names[4], source_bundle(exoui_files, provenance, (stage, out)))
+        sources[f"EmergMesh-Companion-{VERSION}/release-quality.json"] = release_bytes
+        archive(stage / names[4], sources)
+        (stage / "release-quality.json").write_bytes(release_bytes)
+        quality_record = {"file": "release-quality.json", "bytes": len(release_bytes), "sha256": sha_bytes(release_bytes)}
         records = [{"file": name, "bytes": (stage / name).stat().st_size, "sha256": sha(stage / name)}
                    for name in sorted(names)]
         manifest = {
             "version": VERSION, "format": "native Windows PE32+ x86_64", "artifacts": records,
+            "release_quality": release_quality, "release_quality_record": quality_record,
             "embedded_resources": verification, "exoui": provenance,
             "source_complete_without_private_clone": True,
             "isolated_r05_lab_requires_pinned_gateway_checkout": True,
@@ -302,7 +362,7 @@ def package(build: Path, out: Path) -> dict:
                                       for name, path in sorted(benchmark_outputs.items())],
             "test_bundle_note": "Executable inclusion is not a test result. LiveHttp requires the isolated pinned R05 gateway harness; graph benchmark measures CPU scene construction, not GPU Present.",
         }
-        (stage / "SHA256SUMS.txt").write_text("".join(f"{record['sha256']}  {record['file']}\n" for record in records), encoding="utf-8")
+        (stage / "SHA256SUMS.txt").write_text("".join(f"{record['sha256']}  {record['file']}\n" for record in [*records, quality_record]), encoding="utf-8")
         (stage / "build-artifacts.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         out.mkdir(parents=True, exist_ok=True)
         for name in names + metadata_names:
@@ -311,12 +371,20 @@ def package(build: Path, out: Path) -> dict:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print("Usage: package.py BUILD_DIRECTORY OUTPUT_DIRECTORY (requires app, installer, test EXEs and complete ExoUI source)", file=sys.stderr)
-        return 2
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--release-mode", choices=("candidate", "stable"), default="candidate")
+    parser.add_argument("--quality-gate", type=Path)
+    parser.add_argument("--evidence-root", type=Path)
+    args = parser.parse_args()
     try:
-        result = package(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
-    except (OSError, ValueError, PEVerificationError) as error:
+        result = package(args.build.resolve(), args.output.resolve(), release_mode=args.release_mode,
+                         quality_manifest=args.quality_gate, evidence_root=args.evidence_root)
+    except quality_gate.StableBlocked as error:
+        print(json.dumps({"validation": "BLOCKED", "error": str(error), "assessment": error.result}, indent=2), file=sys.stderr)
+        return 1
+    except (OSError, ValueError, PEVerificationError, RecursionError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
     print(json.dumps({
@@ -324,6 +392,9 @@ def main() -> int:
         "exoui_source_tree_sha256": result["exoui"]["source_tree_sha256"],
         "exoui_source_files": len(result["exoui"]["files"]),
         "source_complete_without_private_clone": True,
+        "release_mode": result["release_quality"]["release_mode"],
+        "quality_status": result["release_quality"]["status"],
+        "stable_eligible": result["release_quality"]["stable_eligible"],
     }, indent=2))
     return 0
 

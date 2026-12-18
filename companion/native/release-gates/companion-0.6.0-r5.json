@@ -1,0 +1,313 @@
+{
+  "schema": 1,
+  "candidate_id": "companion-0.6.0-r5-frozen",
+  "version": "0.6.0",
+  "candidate": {
+    "application_revision": "097875c2edcb35780bac149f30cbde65bb0cce01",
+    "application_sha256": "e520f5688291854384f3619de4d747ab069c56ea4de5caf1243fa714568c63fa",
+    "exoui": {
+      "commit": "09c3abd4ce470fc8b1204d856c7a49240a53d714",
+      "source_tree_sha256": "398e4fda31b2bba639703baeac4ec973db5cb8795f1fb3c499b0ac9af690304b",
+      "lock_sha256": "90c9ea1638ab196ba129e84088829d3785ccb05bf19d397e175cbacf4340d7f1"
+    }
+  },
+  "authors": [
+    "OpenAI/ChatGPT-companion-lane"
+  ],
+  "evidence": [
+    {
+      "id": "build",
+      "kind": "build_receipt",
+      "path": "companion-060-recovery/Windows-R5-evidence/build-evidence/Build-R5.json",
+      "sha256": "d1ed17c9e846470d36a794cbb6a5f4e7e061bfa1a89df545da98d55c753e09e4",
+      "bytes": 5382
+    },
+    {
+      "id": "windows",
+      "kind": "test_report",
+      "path": "companion-060-recovery/Windows-R5-evidence/results/Windows-R5.json",
+      "sha256": "83b6bb70a9b779a4901217e649c3018f3e7ee933b50e82eb6e13f3fb7bc3a2b4",
+      "bytes": 23512
+    },
+    {
+      "id": "installer",
+      "kind": "test_report",
+      "path": "companion-060-recovery/Windows-R5-evidence/results/installer-r5.json",
+      "sha256": "cd92e65157b3347f0c281335630d873707b62da03b1d19ba74d9e8d2a79e71b5",
+      "bytes": 20725
+    },
+    {
+      "id": "r05",
+      "kind": "test_report",
+      "path": "companion-060-recovery/Windows-R5-evidence/results/live-r05-windows.json",
+      "sha256": "66d6bcf232a25c5ee918720399afbc1ff815a2a21351e0505b68b0c05a436a52",
+      "bytes": 794
+    },
+    {
+      "id": "home-dark",
+      "kind": "screenshot",
+      "path": "companion-060-recovery/Windows-R5-evidence/results/captures/After-060-dark-home.png",
+      "sha256": "3023347cda4733ab0cc7ade58c1f12f8115799f43d41ab9001b138f33b565fea",
+      "bytes": 142844
+    },
+    {
+      "id": "frames",
+      "kind": "performance_report",
+      "path": "companion-060-recovery/Windows-R5-evidence/results/captures/frame-benchmark.json",
+      "sha256": "f23aa030f7126bc2c2d6137ae9d016b487a7002aa1ddc7b5da305222bd46e94b",
+      "bytes": 27763
+    },
+    {
+      "id": "idle",
+      "kind": "performance_report",
+      "path": "companion-060-recovery/Windows-R5-evidence/results/idle-r5.json",
+      "sha256": "a5da988914d674edf034514d111b492acbb3420f0c9c5751f9f9abc828775947",
+      "bytes": 286610
+    },
+    {
+      "id": "surface-corpus",
+      "kind": "test_report",
+      "path": "exoui-surface-conformance-final-evidence/surface-conformance.json",
+      "sha256": "2ab6cdac43e3e737a900bc2b0c373e431de92ef4dea2095af2978c8db4208196",
+      "bytes": 12318
+    },
+    {
+      "id": "source-inventory",
+      "path": "companion-060-recovery/Windows-R5-evidence/build-evidence/stage-manifest.json",
+      "sha256": "c45473ea775a560f693822316d4cf9946d837b2e9732f58d593c50513f6f82c9",
+      "bytes": 33131,
+      "kind": "source_inventory"
+    },
+    {
+      "id": "owner-baseline",
+      "path": "companion-060-recovery/owner-visual-baseline.md",
+      "sha256": "3912c21695129173047e381f8313161263c812673e5fe6cac6333370e1bed3b6",
+      "bytes": 1588,
+      "kind": "owner_acceptance"
+    }
+  ],
+  "build_evidence": "build",
+  "categories": {
+    "Functional": {
+      "checks": {
+        "backend_contract": {
+          "status": "PASS",
+          "reason": "Actual supported R05 workspace.list contract exercised. This is a workspace catalogue, not device telemetry or a remote-control transport.",
+          "evidence": [
+            "r05",
+            "windows"
+          ]
+        },
+        "cardinality_0_1_n": {
+          "status": "BLOCKED",
+          "reason": "Real 0/1/N machine infrastructure is outside the available R05 workspace contract; synthetic rows do not satisfy this criterion.",
+          "evidence": [
+            "r05"
+          ]
+        },
+        "lifecycle": {
+          "status": "BLOCKED",
+          "reason": "Native readiness and local stop are tested; the full real-device connect/cancel/retry lifecycle is not implemented by R05.",
+          "evidence": [
+            "windows",
+            "r05"
+          ]
+        },
+        "installation_recovery": {
+          "status": "PASS",
+          "reason": "Actual Windows installer install/repair/uninstall and lifecycle evidence exists for this exact binary.",
+          "evidence": [
+            "installer"
+          ]
+        }
+      },
+      "status": "BLOCKED"
+    },
+    "Visual": {
+      "checks": {
+        "real_application": {
+          "status": "PASS",
+          "reason": "Real presented hardware application frame; this confirms provenance, not owner approval of all layout/interaction quality.",
+          "evidence": [
+            "home-dark",
+            "windows"
+          ]
+        },
+        "themes_sizes_dpi": {
+          "status": "NOT_RUN",
+          "reason": "Full release criterion has not been independently accepted for this exact candidate.",
+          "evidence": []
+        },
+        "layout_flicker_fullscreen": {
+          "status": "NOT_RUN",
+          "reason": "Full release criterion has not been independently accepted for this exact candidate.",
+          "evidence": []
+        }
+      },
+      "status": "NOT_RUN"
+    },
+    "Interaction": {
+      "checks": {
+        "focus_not_activation": {
+          "status": "PASS",
+          "reason": "Own-HWND keyboard and compact graph route tests preserve explicit activation.",
+          "evidence": [
+            "windows"
+          ]
+        },
+        "interruptible_motion": {
+          "status": "NOT_RUN",
+          "reason": "Full release criterion has not been independently accepted for this exact candidate.",
+          "evidence": []
+        },
+        "rapid_mixed_input": {
+          "status": "FAIL",
+          "reason": "The pinned Surface runner exposes unresolved gesture/source and select-first mismatches; later 0.7 fixes do not alter this frozen R5 EXE.",
+          "evidence": [
+            "surface-corpus"
+          ]
+        },
+        "modal_back_reconnect": {
+          "status": "FAIL",
+          "reason": "Shared scoped Back and empty-scope contract mismatches remain on this R5 dependency.",
+          "evidence": [
+            "surface-corpus"
+          ]
+        }
+      },
+      "status": "FAIL"
+    },
+    "Performance": {
+      "checks": {
+        "footprint": {
+          "status": "NOT_RUN",
+          "reason": "Full release criterion has not been independently accepted for this exact candidate.",
+          "evidence": []
+        },
+        "bounded_queues": {
+          "status": "NOT_RUN",
+          "reason": "Full release criterion has not been independently accepted for this exact candidate.",
+          "evidence": []
+        },
+        "active_frames": {
+          "status": "PASS",
+          "reason": "Eight synthetic graph cases on real hardware with all raw frames retained; this does not assert 60 FPS for 5000 nodes.",
+          "evidence": [
+            "frames"
+          ]
+        },
+        "idle_cpu_ram": {
+          "status": "FAIL",
+          "reason": "All five raw runs retained; run 1 sustained 20.334995 percent of one logical core. Cause unresolved; lower-run median does not waive this defect.",
+          "evidence": [
+            "idle"
+          ]
+        },
+        "idle_redraw": {
+          "status": "BLOCKED",
+          "reason": "Paint/invalidation trace was not recorded, so absence of constant idle repaint is not established.",
+          "evidence": [
+            "idle"
+          ]
+        }
+      },
+      "status": "FAIL"
+    },
+    "Security": {
+      "checks": {
+        "authorization_scopes": {
+          "status": "BLOCKED",
+          "reason": "The full real-device permission/consent/controller/audit lifecycle is not available in the limited R05 contract. Existing local and workspace tests do not establish this broader gate.",
+          "evidence": [
+            "r05",
+            "windows"
+          ]
+        },
+        "expiry_revocation": {
+          "status": "BLOCKED",
+          "reason": "The full real-device permission/consent/controller/audit lifecycle is not available in the limited R05 contract. Existing local and workspace tests do not establish this broader gate.",
+          "evidence": [
+            "r05",
+            "windows"
+          ]
+        },
+        "consent_policy": {
+          "status": "BLOCKED",
+          "reason": "The full real-device permission/consent/controller/audit lifecycle is not available in the limited R05 contract. Existing local and workspace tests do not establish this broader gate.",
+          "evidence": [
+            "r05",
+            "windows"
+          ]
+        },
+        "observer_single_controller": {
+          "status": "BLOCKED",
+          "reason": "The full real-device permission/consent/controller/audit lifecycle is not available in the limited R05 contract. Existing local and workspace tests do not establish this broader gate.",
+          "evidence": [
+            "r05",
+            "windows"
+          ]
+        },
+        "handoff_emergency_stop": {
+          "status": "BLOCKED",
+          "reason": "The full real-device permission/consent/controller/audit lifecycle is not available in the limited R05 contract. Existing local and workspace tests do not establish this broader gate.",
+          "evidence": [
+            "r05",
+            "windows"
+          ]
+        },
+        "audit_secret_protection": {
+          "status": "BLOCKED",
+          "reason": "The full real-device permission/consent/controller/audit lifecycle is not available in the limited R05 contract. Existing local and workspace tests do not establish this broader gate.",
+          "evidence": [
+            "r05",
+            "windows"
+          ]
+        }
+      },
+      "status": "BLOCKED"
+    }
+  },
+  "known_issues": [
+    {
+      "id": "EmergMesh#1585",
+      "url": "https://github.com/Garyu-tt/EmergMesh/issues/1585",
+      "assessment": {
+        "status": "FAIL",
+        "reason": "Sustained unexplained CPU in R5 idle run 1 blocks stable acceptance.",
+        "evidence": [
+          "idle"
+        ]
+      }
+    },
+    {
+      "id": "ExoUI#33",
+      "url": "https://github.com/Garyu-tt/ExoUI/pull/33",
+      "assessment": {
+        "status": "FAIL",
+        "reason": "Shared corpus on the frozen R5 Surface runtime: 18 PASS / 13 FAIL / 16 SKIP. A later branch fix is not evidence for this binary.",
+        "evidence": [
+          "surface-corpus"
+        ]
+      }
+    }
+  ],
+  "review": {
+    "reviewer": null,
+    "assessment": {
+      "status": "NOT_RUN",
+      "reason": "Independent code-slice reviews exist; no complete five-category release review is recorded for this gate.",
+      "evidence": []
+    }
+  },
+  "owner_ux_acceptance": {
+    "actor": "Owner / current direct user instruction",
+    "assessment": {
+      "status": "PASS",
+      "reason": "Persistent owner acceptance of Companion 0.5.0 as ecosystem visual baseline and authorization for autonomous reversible engineering. Carried forward within that scope; this does not assert acceptance of the R5 EXE or replace technical qualification. No fresh per-build confirmation is required.",
+      "evidence": [
+        "owner-baseline"
+      ]
+    }
+  },
+  "source_evidence": "source-inventory"
+}
