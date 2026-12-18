@@ -2090,4 +2090,39 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+
+test('direct store close retries only while the driver handle remains open',async t=>{
+ for(const afterRelease of [false,true]){
+  await t.test(afterRelease?'failure after release':'failure before release',t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).revision,1);
+   const nativeClose=DatabaseSync.prototype.close;
+   const failure=Error('fixture: uncertain close response');
+   let calls=0;
+   DatabaseSync.prototype.close=function(){
+    calls++;
+    if(calls===1){
+     if(afterRelease)nativeClose.call(this);
+     throw failure;
+    }
+    return nativeClose.call(this);
+   };
+   try{
+    assert.throws(()=>s.close(),e=>e===failure);
+    s.close();
+    s.close();
+    assert.equal(calls,afterRelease?1:2);
+   }finally{DatabaseSync.prototype.close=nativeClose}
+   const reader=inspect(t,path);
+   assert.equal(reader.prepare('SELECT count(*) n FROM operations').get().n,1);
+   assert.equal(reader.prepare('SELECT count(*) n FROM outbox').get().n,1);
+   const next=use(t,path);
+   assert.equal(next.execute(actor,req()).replayed,true);
+   assert.equal(next.snapshot().revision,1);
+   assert.equal(reader.prepare('SELECT count(*) n FROM operations').get().n,1);
+   assert.equal(reader.prepare('SELECT count(*) n FROM outbox').get().n,1);
+  });
+ }
+});
+
 }
