@@ -467,3 +467,23 @@ test('verification rejected after close remains unavailable and never writes',as
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('closed gateway cannot observe or change newer state via pending requests',async t=>{
+ const {api,reopen,close,grants,counts}=setup(t);
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=[api.handle(ctxA,get()),api.handle(ctxA,freeze('a','old')),
+  api.handle(ctxA,{version:1,kind:'workspace.list'})];
+ close(api);
+ const next=reopen();
+ const principal=who('red','a');
+ grants.set(ctxA,principal);
+ const request=freeze('a','new');
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ try{
+  assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ }finally{release(principal)}
+ assert.deepEqual(await Promise.all(pending),Array(3).fill({ok:false,reason:'unavailable'}));
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+});

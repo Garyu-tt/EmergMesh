@@ -171,3 +171,69 @@ test('engine rollback during '+column+' update preserves durable claim',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// A raised first-write error must also prevent any delivery update.
+test('aborted receipt digest update never attempts delivery flag update',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-first-write-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,reader;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=open(path);
+  db.exec("CREATE TEMP TRIGGER abort_receipt BEFORE UPDATE OF receipt_digest ON delivery_receipts BEGIN SELECT RAISE(ABORT,'injected_first_write_failure'); END");
+  db.exec("CREATE TEMP TRIGGER forbid_delivery BEFORE UPDATE OF delivered ON outbox BEGIN SELECT RAISE(ABORT,'unexpected_delivery_update'); END");
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/injected_first_write_failure/);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(rows(reader),[consumer,null,0]);
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  db.close();db=undefined;
+  db=open(path);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ }finally{
+  try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
+
+// A competing writer owns the database lock; a failed BEGIN must not roll it
+// back or turn a transient lock conflict into a false reservation/completion.
+test('receipt operations recover after real competing writer lock',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-busy-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,other;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('PRAGMA busy_timeout=0; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  other=open(path);
+  other.exec('BEGIN IMMEDIATE');
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),e=>!(e instanceof AggregateError)&&/locked/.test(e.message));
+  assert.equal(db.isTransaction,false);
+  assert.equal(other.isTransaction,true);
+  assert.equal(other.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  other.exec('COMMIT');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  other.exec('BEGIN IMMEDIATE');
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),e=>!(e instanceof AggregateError)&&/locked/.test(e.message));
+  assert.equal(db.isTransaction,false);
+  assert.equal(other.isTransaction,true);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(rows(other),[consumer,null,0]);
+  other.exec('COMMIT');
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(other),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ }finally{
+  try{other?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
