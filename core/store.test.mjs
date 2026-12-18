@@ -635,6 +635,38 @@ if(process.argv[2]==='race-child'){
   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ test('durable migration COMMIT and close exceptions retain both causes and allow reopen',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('injected after durable migration commit'),cleanupError=Error('injected after connection close');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let rollbacks=0,closes=0;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   const result=originalExec.call(this,sql);
+   if(sql==='COMMIT')throw primary;
+   return result;
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   closes++;originalClose.call(this);throw cleanupError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>{
+    assert.ok(e instanceof AggregateError);
+    assert.equal(e.cause,primary);
+    assert.deepEqual(e.errors,[primary,cleanupError]);
+    return true;
+   });
+   assert.equal(rollbacks,0);assert.equal(closes,1);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=inspect(t,path);
+  assert.deepEqual(meta(before),[0x454d4347,2]);
+  assert.deepEqual(JSON.parse(before.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+  assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('failed migration rollback is reported and close permits retry',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);
