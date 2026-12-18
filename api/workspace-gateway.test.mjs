@@ -615,3 +615,30 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('failed close fences both resolved and rejected verifier work across replacement',async t=>{
+ const {api,reopen,counts,grants}=setup(t);
+ let resolve,reject;
+ grants.set(ctxA,new Promise(r=>{resolve=r}));
+ grants.set(ctxB,new Promise((_,r)=>{reject=r}));
+ const pending=[api.handle(ctxA,freeze()),api.handle(ctxB,freeze('b'))];
+ const close=DatabaseSync.prototype.close;
+ const failure=Error('fixture: close refused before release');
+ const hook=t.mock.method(DatabaseSync.prototype,'close',function(){throw failure});
+ try{assert.throws(()=>api.close(),error=>error===failure)}
+ finally{hook.mock.restore()}
+ const next=reopen();
+ grants.set(ctxA,who('red','a'));grants.set(ctxB,who('blue','b'));
+ assert.deepEqual(counts(),[0,0]);
+ const changed={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:changed});
+ reject(Error('fixture: identity service stopped'));resolve(who('red','a'));
+ assert.deepEqual(await Promise.all(pending),[
+  {ok:false,reason:'unavailable'},{ok:false,reason:'unavailable'}]);
+ assert.deepEqual(await api.handle(ctxB,freeze('b')),{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ api.close();api.close();
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(await next.handle(ctxB,get('b')),{ok:true,workspace:{workspaceId:'b',epoch:7,active:true}});
+ assert.deepEqual(counts(),[1,1]);
+});
