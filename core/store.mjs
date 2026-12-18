@@ -184,6 +184,9 @@ function openSchema(db,initial){
   if(version!==SCHEMA_VERSION){
    db.exec(deliverySql);
    db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION}`);
+   if(db.prepare('PRAGMA application_id').get().application_id!==APPLICATION_ID||
+      db.prepare('PRAGMA user_version').get().user_version!==SCHEMA_VERSION)
+    throw Error('schema_stamp_failed');
   }
   db.exec('COMMIT');
  }catch(e){

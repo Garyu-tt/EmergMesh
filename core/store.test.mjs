@@ -2075,4 +2075,41 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+ // A successful return from the driver is not a substitute for schema identity.
+ for(const version of [0,1])for(const field of (version===0?['application_id','user_version']:['user_version']))
+ test('schema stamp omission rolls back version '+version+' '+field,t=>{
+  const path=fixture(t);
+  if(version===1){
+   const old=new DatabaseSync(path);
+   try{
+    legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+    old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+   }finally{old.close()}
+  }
+  const originalExec=DatabaseSync.prototype.exec;
+  let omitted=0;
+  const hook=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql.startsWith('PRAGMA application_id=')&&sql.includes('; PRAGMA user_version=')){
+    omitted++;
+    return originalExec.call(this,sql.split('; ').filter(part=>!part.startsWith('PRAGMA '+field+'=')).join('; '));
+   }
+   return originalExec.call(this,sql);
+  });
+  try{assert.throws(()=>{const unexpected=new ControlStore(path,handlers);unexpected.close()},/schema_stamp_failed/)}
+  finally{hook.mock.restore()}
+  assert.equal(omitted,1);
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(db),version===0?[0,0]:[0x454d4347,1]);
+   const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all().map(r=>r.name);
+   assert.deepEqual(tables,version===0?[]:['control_state','operations','outbox']);
+   if(version===1)assert.equal(db.prepare('SELECT revision FROM control_state').get().revision,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+  const recovered=use(t,path);
+  assert.deepEqual(recovered.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(recovered.execute(actor,req()).revision,1);
+  assert.equal(recovered.execute(actor,req()).replayed,true);
+ });
+
 }
