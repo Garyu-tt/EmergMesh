@@ -1769,6 +1769,22 @@ if(process.argv[2]==='race-child'){
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
+ test('delivery reservation refuses silently ignored claim insert',t=>{
+  const path=fixture(t),s=use(t,path);s.execute(actor,req());
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('CREATE TRIGGER claim_ignore BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(IGNORE); END;');
+   assert.throws(()=>s.reserveDelivery(event,'worker'),/outbox_receipt_invariant/);
+   assert.deepEqual(s.pending().map(x=>({...x})),[event]);
+   assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,0);
+  }finally{db.exec('DROP TRIGGER claim_ignore');db.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.reserveDelivery(event,'other'),{ok:true,state:'reconcile'});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(s.pending(),[]);
+  assert.deepEqual(use(t,path).reserveDelivery(event,'other'),{ok:true,state:'delivered'});
+ });
  test('reservation and verified receipt persist; retry does not dispatch twice',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());
   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});s.close();
