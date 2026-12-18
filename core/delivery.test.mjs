@@ -104,3 +104,24 @@ test('ignored claim insert cannot report reserved or authorize delivery',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+
+test('reservation requires the persisted pending claim to match the requested consumer',t=>{
+ for(const mutation of ["DELETE FROM delivery_receipts WHERE id=NEW.id",
+  "UPDATE delivery_receipts SET consumer='other' WHERE id=NEW.id",
+  "UPDATE delivery_receipts SET receipt_digest='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' WHERE id=NEW.id"]){
+  const db=fixture(t);
+  db.exec(`CREATE TRIGGER corrupt_claim AFTER INSERT ON delivery_receipts BEGIN ${mutation}; END`);
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();
+  assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(finishDelivery(db,()=>{throw Error('unexpected verifier')},event,'worker',digest),rejected);
+  db.exec('DROP TRIGGER corrupt_claim');
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,'other'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }
+});

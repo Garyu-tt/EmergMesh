@@ -58,6 +58,10 @@ export function reserveDelivery(db,verify,event,consumer){
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
   if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
    throw Error('outbox_receipt_invariant');
+  // A successful INSERT count alone does not prove the pending claim survived.
+  const claim=claimRow(db,e.id);
+  if(!claim||claim.consumer!==consumer||claim.receipt_digest!==null)
+   throw Error('outbox_receipt_invariant');
   return {ok:true,state:'reserved'};
  });
 }
