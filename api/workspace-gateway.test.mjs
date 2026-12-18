@@ -530,3 +530,43 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('lost thaw response replays its historical result after a refreeze without reactivating the workspace',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const T='workspace.thaw';
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ assert.deepEqual(await api.handle(ctxA,freeze('a','initial-freeze')),
+  {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ const request={...freeze('a','lost-thaw',8),kind:T};
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost thaw commit response')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[2,2]);
+ close(api);
+ const next=reopen();
+ const thawed={workspaceId:'a',epoch:9,active:true};
+ const refrozen={workspaceId:'a',epoch:10,active:false};
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:thawed});
+ assert.deepEqual(await next.handle(ctxA,freeze('a','refreeze',9)),{ok:true,replayed:false,workspace:refrozen});
+ grants.set(ctxA,who('red','a',[G,F]));
+ assert.deepEqual(await next.handle(ctxA,request),denial);
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:thawed});
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:refrozen});
+ assert.deepEqual(await next.handle(ctxA,{...request,expectedEpoch:10}),conflict);
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+ close(next);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:thawed});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:refrozen});
+ assert.deepEqual(counts(),[3,3]);
+});
