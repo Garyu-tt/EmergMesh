@@ -467,3 +467,39 @@ test('verification rejected after close remains unavailable and never writes',as
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+// The trusted verifier may close the gateway synchronously before it returns
+// or throws. In both cases the current operation must be fenced, and the
+// closed instance must never dispatch another verification.
+for(const throwsAfterClose of [false,true]){
+ test('reentrant verifier close fences '+(throwsAfterClose?'synchronous throw':'synchronous result'),async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-reentrant-close-'));const path=join(dir,'db');
+  const initial={workspaces:{a:{tenant:'red',active:true,epoch:7}}};
+  const principal=who('red','a');
+  let api,calls=0;
+  api=openWorkspaceGateway(path,{initial,verifyPrincipal:()=>{
+   calls++;api.close();
+   if(throwsAfterClose)throw Error('closed by verifier');
+   return principal;
+  }});
+  t.after(()=>{api.close();rmSync(dir,{recursive:true,force:true})});
+  const request=freeze();
+  const unavailable={ok:false,reason:'unavailable'};
+  assert.deepEqual(await api.handle(ctxA,request),unavailable);
+  for(const input of [get(),request,{version:1,kind:'workspace.list'},null])
+   assert.deepEqual(await api.handle(ctxA,input),unavailable);
+  assert.equal(calls,1);
+  const reader=new DatabaseSync(path,{readOnly:true});
+  try{
+   for(const table of ['operations','outbox'])
+    assert.equal(reader.prepare('SELECT count(*) n FROM '+table).get().n,0);
+  }finally{reader.close()}
+  const fresh=openWorkspaceGateway(path,{initial,verifyPrincipal:()=>principal});
+  try{
+   assert.deepEqual(await fresh.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+   const workspace={workspaceId:'a',epoch:8,active:false};
+   assert.deepEqual(await fresh.handle(ctxA,request),{ok:true,replayed:false,workspace});
+   assert.deepEqual(await fresh.handle(ctxA,request),{ok:true,replayed:true,workspace});
+  }finally{fresh.close()}
+ });
+}
