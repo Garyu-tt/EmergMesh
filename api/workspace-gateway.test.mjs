@@ -615,3 +615,34 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('repeated close failures do not revive a fenced gateway after replacement',async t=>{
+ const {api,reopen,counts,grants}=setup(t);
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,freeze());
+ const nativeClose=DatabaseSync.prototype.close;
+ let calls=0;
+ DatabaseSync.prototype.close=function(){
+  calls++;
+  if(calls===1)throw Error('fixture: close refused');
+  nativeClose.call(this);
+  throw Error('fixture: close acknowledgement lost');
+ };
+ try{
+  assert.throws(()=>api.close(),/fixture: close refused/);
+  assert.throws(()=>api.close(),/fixture: close acknowledgement lost/);
+ }finally{DatabaseSync.prototype.close=nativeClose}
+ assert.equal(calls,2);
+ grants.set(ctxA,who('red','a'));
+ const next=reopen();
+ const changed={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:changed});
+ release(who('red','a'));
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:false,reason:'unavailable'});
+ api.close();
+ api.close();
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(counts(),[1,1]);
+});
