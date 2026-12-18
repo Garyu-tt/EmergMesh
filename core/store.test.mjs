@@ -282,6 +282,32 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(operation(reopened),stage==='reserve'?{ok:true,state:ended?'reconcile':'reserved'}:{ok:true,replayed:ended});
   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('receipt verifier cannot reenter writes or fence its outer delivery',t=>{
+  const path=fixture(t);
+  let store,calls=0;
+  const opts={...handlers,verifyReceipt:e=>{
+   calls++;
+   assert.throws(()=>store.execute(actor,req('nested')),/command_transaction_active/);
+   assert.throws(()=>store.reserveDelivery(event,'worker'),/delivery_transaction_active/);
+   assert.throws(()=>store.finishDelivery(event,'worker',receipt),/delivery_transaction_active/);
+   return handlers.verifyReceipt(e);
+  }};
+  store=new ControlStore(path,opts);cleanup.get(t).push(store);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(calls,2);
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(store.pending(),[]);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,1);
+  assert.deepEqual({...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get()},{consumer:'worker',receipt_digest:receipt});
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,1);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+ });
  test('nested delivery refusal does not fence the outer command',t=>{
   const path=fixture(t);
   let store;
