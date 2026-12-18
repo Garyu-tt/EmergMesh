@@ -171,3 +171,42 @@ test('engine rollback during '+column+' update preserves durable claim',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// RAISE(FAIL) does not undo preceding changes in the current statement.
+// Even an AFTER trigger that observes the actual write must not publish it.
+for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','delivered']])
+test('statement FAIL after '+column+' write rolls back transaction',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-fail-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,reader;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=open(path);
+  const delivered=column==='delivered'?1:0;
+  db.exec(`CREATE TEMP TRIGGER fail_after_write AFTER UPDATE OF ${column} ON main.${table}
+    BEGIN
+      SELECT CASE WHEN (SELECT receipt_digest FROM delivery_receipts WHERE id='${event.id}') IS NOT '${digest}'
+        OR (SELECT delivered FROM outbox WHERE id='${event.id}') IS NOT ${delivered}
+        THEN RAISE(ABORT,'write_not_observed') END;
+      SELECT RAISE(FAIL,'injected_statement_fail');
+    END`);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),e=>
+    !(e instanceof AggregateError)&&e.message==='injected_statement_fail');
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(rows(reader),[consumer,null,0]);
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ }finally{
+  try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
