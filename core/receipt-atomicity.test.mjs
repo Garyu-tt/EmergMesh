@@ -26,7 +26,8 @@ function rows(db){
 }
 for(const [name,fault,expected] of [
  ['aborted update',"RAISE(ABORT,'injected_second_write_failure')",/injected_second_write_failure/],
- ['ignored update','RAISE(IGNORE)',/outbox_receipt_invariant/]
+ ['ignored update','RAISE(IGNORE)',/outbox_receipt_invariant/],
+ ['automatic transaction rollback',"RAISE(ROLLBACK,'injected_transaction_rollback')",/injected_transaction_rollback/]
 ])test('receipt and delivery flag remain atomic after '+name,()=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-atomicity-'));
  const path=join(dir,'fixture.sqlite');
@@ -46,7 +47,10 @@ for(const [name,fault,expected] of [
     END`);
   assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),expected);
   // Check before closing too: connection close must not mask a missing rollback.
+  assert.equal(db.isTransaction,false);
   assert.deepEqual(rows(db),[consumer,null,0]);
+  const peer=open(path);
+  try{assert.deepEqual(rows(peer),[consumer,null,0])}finally{peer.close()}
   db.close();db=undefined;
   db=open(path); // TEMP trigger disappears; the durable claim must survive.
   assert.deepEqual(rows(db),[consumer,null,0]);
@@ -92,6 +96,15 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
     END`);
   assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/FOREIGN KEY constraint failed/);
   assert.deepEqual(state(),[null,0,0]);
+  assert.equal(db.isTransaction,false);
+  const peer=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual([
+    peer.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,
+    peer.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,
+    peer.prepare('SELECT count(*) AS n FROM commit_guard').get().n
+   ],[null,0,0]);
+  }finally{peer.close()}
   // Prove rollback ended the failed transaction, not merely that close undid it.
   db.exec('BEGIN IMMEDIATE; COMMIT');
   db.close();db=undefined;open();
@@ -102,6 +115,74 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   db.close();db=undefined;open();
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
   assert.deepEqual(state(),[digest,1,0]);
+ }finally{
+  try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
+
+// Failure of the first write must stop the second write, not just undo it.
+for(const [name,fault,expected] of [
+ ['aborted digest update',"RAISE(ABORT,'injected_first_write_failure')",/injected_first_write_failure/],
+ ['ignored digest update','RAISE(IGNORE)',/outbox_receipt_invariant/]
+])test('receipt refuses delivery after '+name,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-first-write-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,reader;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=new DatabaseSync(path,{readOnly:true});
+  db.exec(`CREATE TEMP TRIGGER fail_digest BEFORE UPDATE OF receipt_digest ON delivery_receipts BEGIN SELECT ${fault}; END;
+   CREATE TEMP TRIGGER forbid_delivery BEFORE UPDATE OF delivered ON outbox BEGIN SELECT RAISE(ABORT,'second_write_attempted'); END`);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),expected);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(rows(reader),[consumer,null,0]);
+  db.close();db=undefined;
+  db=open(path);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{
+  try{reader?.close();db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
+
+// A silently ignored claim must not authorize a dispatch, even across WAL reopen.
+// Fault injection remains isolated to a TEMP trigger on the synthetic connection.
+test('ignored reservation survives reopen without a phantom claimant',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-reserve-reopen-'));
+ const path=join(dir,'fixture.sqlite');
+ let db;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  db.exec('CREATE TEMP TRIGGER ignore_claim BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(IGNORE); END');
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),/outbox_receipt_invariant/);
+  assert.equal(db.isTransaction,false);
+  assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,0);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+  db.close();db=undefined;db=open(path);
+  assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:false,reason:'rejected'});
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,'other'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(rows(db),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  }finally{
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
