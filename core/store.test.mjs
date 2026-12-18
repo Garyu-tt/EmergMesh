@@ -635,6 +635,43 @@ if(process.argv[2]==='race-child'){
   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
  });
+ test('closed driver during migration preserves primary and both cleanup failures',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('driver closed before migration commit');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let rollbacks=0,cleanupCalls=0;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='COMMIT'){originalClose.call(this);throw primary}
+   if(sql==='ROLLBACK')rollbacks++;
+   return originalExec.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){cleanupCalls++;return originalClose.call(this)});
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>{
+    assert.ok(e instanceof AggregateError);
+    const migrationError=e.cause;
+    assert.ok(migrationError instanceof AggregateError);
+    assert.equal(migrationError.cause,primary);
+    assert.equal(migrationError.errors[0],primary);
+    assert.equal(migrationError.errors[1].code,'ERR_INVALID_STATE');
+    assert.equal(e.errors[0],migrationError);
+    assert.equal(e.errors[1].code,'ERR_INVALID_STATE');
+    return true;
+   });
+   assert.equal(rollbacks,1);assert.equal(cleanupCalls,1);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(before),[0,0]);
+   assert.equal(before.prepare("SELECT name FROM sqlite_schema WHERE name='delivery_receipts'").get(),undefined);
+   assert.deepEqual(JSON.parse(before.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{before.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('failed migration rollback is reported and close permits retry',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);
