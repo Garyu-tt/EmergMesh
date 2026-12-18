@@ -67,7 +67,10 @@ try {
         pending=pending.then(async()=>{
           const value=JSON.parse(line);
           if(value.phase){phases.push(value.phase);
-            if(value.phase==='connected'){credential.revoked=true;await writeFile(credentialPath,JSON.stringify(credential));}
+            if(value.phase==='connected'){credential.principal.grants=[];await writeFile(credentialPath,JSON.stringify(credential));}
+            if(value.phase==='empty'){credential.principal.grants=[{kind:'workspace.get',workspaceId:'lab-workspace-b'}];await writeFile(credentialPath,JSON.stringify(credential));}
+            if(value.phase==='single'){credential.principal.grants=[{kind:'workspace.get',workspaceId:'lab-workspace-a'},{kind:'workspace.get',workspaceId:'lab-workspace-b'}];await writeFile(credentialPath,JSON.stringify(credential));}
+            if(value.phase==='multiple'){credential.revoked=true;await writeFile(credentialPath,JSON.stringify(credential));}
             if(value.phase==='revoked'){credential.revoked=false;await writeFile(credentialPath,JSON.stringify(credential));}
           }else{assert.equal(value.ok,true);assert.equal(value.realWinHTTP,true);assert.equal(value.revocationTested,true);}
         });
@@ -76,7 +79,7 @@ try {
     child.stderr.on('data',data=>{errors+=data.toString();});
     const status=await new Promise((accept,reject)=>{child.once('error',reject);child.once('exit',accept);});
     clearTimeout(timer);await pending;
-    assert.equal(status,0,errors);assert.deepEqual(phases,['connected','revoked','recovered']);passed('actual_windows_winhttp_revocation_recovery_stop');
+    assert.equal(status,0,errors);assert.deepEqual(phases,['connected','empty','single','multiple','revoked','recovered']);passed('actual_windows_winhttp_personal_0_1_n_revocation_recovery_stop');
   }
   const endpoint=lab.endpoint; await lab.close();
   const db=new DatabaseSync(lab.database,{readOnly:true});

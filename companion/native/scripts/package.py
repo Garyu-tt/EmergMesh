@@ -22,6 +22,7 @@ REPOSITORY = ROOT.parent.parent
 APP_TEST_NAMES = (
     "EmergMeshCoreTests.exe", "EmergMeshLayoutTests.exe", "EmergMeshPlatformTests.exe",
     "EmergMeshLiveTests.exe", "EmergMeshLiveHttpTests.exe", "EmergMeshTopologyTests.exe",
+    "EmergMeshPersonalWorkspaceTests.exe",
 )
 EXOUI_TEST_NAMES = (
     "exoui_widget_tests.exe", "exoui_layout_tests.exe", "exoui_polish_tests.exe",
@@ -285,6 +286,7 @@ def package(build: Path, out: Path) -> dict:
         for name in ("run_native_ui.ps1", "installer_smoke.ps1", "run_live_gateway.ps1", "measure_windows.ps1"):
             tests["tests/" + name] = (ROOT / "tests" / name).read_bytes()
         for name in ("tests/r05_bridge_integration.mjs", "tests/r05_visual_integration.mjs",
+                     "tests/r05_visual_phases.mjs", "tests/r05_visual_phases_tests.mjs",
                      "labs/r05-readonly-bridge.mjs", "labs/r05-upstream.lock.json"):
             tests[name] = (ROOT / name).read_bytes()
         archive(stage / names[3], tests)
