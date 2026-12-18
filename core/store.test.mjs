@@ -2090,4 +2090,37 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+
+test('receipt verifier reentrancy cannot alter the outer delivery transaction',t=>{
+ const path=fixture(t);
+ let store,checks=0,reader;
+ const next={...req('next',1),args:{...req().args,epoch:2,target:'n3'}};
+ store=new ControlStore(path,{...handlers,verifyReceipt:e=>{
+  checks++;
+  assert.equal(e.digest,receipt);
+  assert.throws(()=>store.execute(actor,next),/command_transaction_active/);
+  assert.throws(()=>store.reserveDelivery(event,'worker'),/delivery_transaction_active/);
+  assert.throws(()=>store.finishDelivery(event,'worker',receipt),/delivery_transaction_active/);
+  assert.equal(reader.prepare('SELECT count(*) n FROM operations').get().n,1);
+  assert.equal(reader.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,0);
+  assert.equal(reader.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,null);
+  return true;
+ }});
+ cleanup.get(t).push(store);
+ assert.equal(store.execute(actor,req()).ok,true);
+ assert.deepEqual(store.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+ reader=inspect(t,path);
+ assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+ assert.equal(checks,1);
+ assert.equal(reader.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+ assert.equal(reader.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,receipt);
+ assert.equal(store.snapshot().revision,1);
+ assert.deepEqual(store.pending(),[]);
+ const reopened=use(t,path);
+ assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+ assert.equal(reopened.execute(actor,next).ok,true);
+ assert.equal(reopened.snapshot().revision,2);
+ assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+});
+
 }
