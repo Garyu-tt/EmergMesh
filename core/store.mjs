@@ -262,7 +262,11 @@ export class ControlStore {
    faultHook?.('after_commit');
    return {ok:true,result:durableResult,revision};
   }catch(e){
-   if(!committed){try{this.#db.exec('ROLLBACK')}catch(rollbackError){
+   // A native COMMIT may finish before its exception reaches the caller.
+   // Do not manufacture a rollback error for a confirmed ended transaction.
+   let ended=committed;
+   if(!ended){try{ended=this.#db.isTransaction===false}catch{}}
+   if(!ended){try{this.#db.exec('ROLLBACK')}catch(rollbackError){
     // Only a confirmed end of the transaction permits reuse. Close remains available.
     this.#rollbackUncertain=true;
     try{this.#rollbackUncertain=this.#db.isTransaction!==false}catch{}
