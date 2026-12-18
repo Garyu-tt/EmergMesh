@@ -30,7 +30,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import numpy as np
 
-from .audio import MAX_FRAME_SECONDS, PCMFrame, encode_pcm
+from .audio import MAX_FRAME_SECONDS, PCMFrame, SAMPLE_RATES, encode_pcm
 from .protocol import AudioPacket, DIRECTIONS, LANGUAGES, MAX_PACKET, decode_control
 from .session import DirectionSession
 from .transport_codec import WireCodec
@@ -41,6 +41,13 @@ PACKET_FRAMES = 960
 MODES = ("Muted", "Original", "Translated")
 HANDSHAKE_TIMEOUT = 5.0
 TIMESTAMP_ROUNDING_S = 1e-6
+
+
+def validate_native_buffer_ms(value):
+    """Native capacity is separate from the unchanged 20 ms packet."""
+    if type(value) is not int or not 20 <= value <= 160:
+        raise ValueError("native_buffer_ms must be an integer between 20 and 160")
+    return value
 
 
 def validate_url(url: str) -> str:
@@ -93,10 +100,11 @@ class EndpointConfig:
     reconnect_attempts: int = 8
     codec: str = "pcm_s16le"
     ca_file: str | None = None
+    native_buffer_ms: int = 20
 
     @classmethod
     def from_dict(cls, value: dict):
-        if type(value) is not dict or set(value) - {"url", "routes", "token_env", "max_start_age_s", "reconnect_attempts", "codec", "ca_file"}:
+        if type(value) is not dict or set(value) - {"url", "routes", "token_env", "max_start_age_s", "reconnect_attempts", "codec", "ca_file", "native_buffer_ms"}:
             raise ValueError("invalid endpoint configuration fields; tokens belong only in the environment")
         url = validate_url(value.get("url", ""))
         url_codec = dict(parse_qsl(urlsplit(url).query)).get("codec")
@@ -119,6 +127,7 @@ class EndpointConfig:
             raise ValueError("max_start_age_s must be within the six-second capture history")
         if type(attempts) is not int or not 1 <= attempts <= 12:
             raise ValueError("reconnect_attempts must be between 1 and 12")
+        native_buffer_ms = validate_native_buffer_ms(value.get("native_buffer_ms", 20))
         raw_routes = value.get("routes")
         if type(raw_routes) is not list or not 1 <= len(raw_routes) <= 2:
             raise ValueError("select one or two explicit routes")
@@ -146,7 +155,7 @@ class EndpointConfig:
                     raise ValueError("select exact device IDs")
             names.add(route.direction)
             routes.append(route)
-        return cls(url, tuple(routes), token_env, float(age), attempts, codec, ca_file)
+        return cls(url, tuple(routes), token_env, float(age), attempts, codec, ca_file, native_buffer_ms)
 
 
 def validate_routes(routes, inventory):
@@ -172,10 +181,19 @@ def validate_routes(routes, inventory):
 
 class SoundcardBackend:
     """Create and close each WASAPI recorder/player on its owning audio thread."""
-    def __init__(self, *, audio_thread_probe=None):
+    def __init__(self, *, audio_thread_probe=None, native_buffer_ms=20):
         if os.name != "nt":
             raise RuntimeError("this endpoint adapter currently targets Windows WASAPI")
         self.audio_thread_probe = audio_thread_probe
+        self.native_buffer_ms = validate_native_buffer_ms(native_buffer_ms)
+
+    def _native_buffer_frames(self, sample_rate):
+        if type(sample_rate) is not int or sample_rate not in SAMPLE_RATES:
+            raise ValueError("native buffer requires a declared PCM sample rate")
+        # Preserve duration at native TTS rates: 160 ms at 24 kHz is 3840 frames.
+        # This requests device capacity; it neither changes the 20 ms read/play
+        # chunks nor resamples PCM or measures DAC latency.
+        return (sample_rate * self.native_buffer_ms + 999) // 1000
 
     @staticmethod
     def _soundcard():
@@ -194,9 +212,10 @@ class SoundcardBackend:
         matches = [d for d in self._soundcard().all_microphones(include_loopback=True) if d.id == source_id]
         if len(matches) != 1 or matches[0].channels < 2:
             raise ValueError("exact stereo capture endpoint is unavailable")
-        factory = lambda: matches[0].recorder(samplerate=RATE, channels=[0, 1], blocksize=PACKET_FRAMES)
+        frames = self._native_buffer_frames(RATE)
+        factory = lambda: matches[0].recorder(samplerate=RATE, channels=[0, 1], blocksize=frames)
         if self.audio_thread_probe is not None:
-            return self.audio_thread_probe.stream(factory, kind='capture', rate=RATE, requested_frames=PACKET_FRAMES)
+            return self.audio_thread_probe.stream(factory, kind='capture', rate=RATE, requested_frames=frames)
         return factory()
 
     def player(self, sink_id, rate):
@@ -205,9 +224,10 @@ class SoundcardBackend:
             raise ValueError("exact stereo playback endpoint is unavailable")
         # Native model rate is preserved. The shared WASAPI device performs the
         # final conversion; there is no per-packet software filter restart.
-        factory = lambda: matches[0].player(samplerate=rate, channels=[0, 1], blocksize=rate // 50)
+        frames = self._native_buffer_frames(rate)
+        factory = lambda: matches[0].player(samplerate=rate, channels=[0, 1], blocksize=frames)
         if self.audio_thread_probe is not None:
-            return self.audio_thread_probe.stream(factory, kind='render', rate=rate, requested_frames=rate // 50)
+            return self.audio_thread_probe.stream(factory, kind='render', rate=rate, requested_frames=frames)
         return factory()
 
 
@@ -311,7 +331,7 @@ class Endpoint:
     """Real endpoint coordinator; an injected backend is used only by tests."""
     def __init__(self, config: EndpointConfig, *, backend=None, clock=time.monotonic):
         self.config, self.clock = config, clock
-        self.backend = backend if backend is not None else SoundcardBackend()
+        self.backend = backend if backend is not None else SoundcardBackend(native_buffer_ms=config.native_buffer_ms)
         self.inventory = self.backend.inventory()
         validate_routes(config.routes, self.inventory)
         self.routes = {r.direction: EndpointDirection(r, config.max_start_age_s, clock) for r in config.routes}
@@ -919,14 +939,14 @@ def run_gui(initial=None, *, control_factory=None):
     from tkinter import messagebox, ttk
     from .endpoint_control import EndpointControlLifecycle
 
-    backend = SoundcardBackend()
+    initial = initial or {}
+    backend = SoundcardBackend(native_buffer_ms=initial.get("native_buffer_ms", 20))
     inventory = backend.inventory()
     root = tk.Tk()
     root.title("EmergMesh — голосовой перевод R02")
     root.geometry("1080x850")
     runtime = [None]
     lifecycle = [None]
-    initial = initial or {}
     url = tk.StringVar(value=initial.get("url", "ws://127.0.0.1:8766/v2/stream"))
     token_env = tk.StringVar(value=initial.get("token_env", "EMERGMESH_VOICE_TOKEN"))
     codec = tk.StringVar(value=initial.get("codec", dict(parse_qsl(urlsplit(url.get()).query)).get("codec", "pcm_s16le")))
@@ -1031,7 +1051,8 @@ def run_gui(initial=None, *, control_factory=None):
             config = EndpointConfig.from_dict(dict(url=url.get(), token_env=token_env.get(), codec=codec.get(),
                                                   ca_file=ca_file.get() or None, routes=routes,
                                                   max_start_age_s=initial.get("max_start_age_s", 3.0),
-                                                  reconnect_attempts=initial.get("reconnect_attempts", 8)))
+                                                  reconnect_attempts=initial.get("reconnect_attempts", 8),
+                                                  native_buffer_ms=initial.get("native_buffer_ms", 20)))
             runtime[0] = Endpoint(config, backend=backend)
             lifecycle[0] = EndpointControlLifecycle(runtime[0], control_factory)
             lifecycle[0].start()

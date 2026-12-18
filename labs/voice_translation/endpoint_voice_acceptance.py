@@ -549,7 +549,7 @@ def run_worker(args):
     os.environ[plan.endpoint.token_env] = token
     del token
     probe = WasapiThreadProbe(mmcss_audio=False)
-    backend = SoundcardBackend(audio_thread_probe=probe)
+    backend = SoundcardBackend(audio_thread_probe=probe, native_buffer_ms=plan.endpoint.native_buffer_ms)
     validate_virtual_topology(plan.endpoint, backend.inventory())
     begin = time.monotonic()
     deadline, stop = begin + args.timeout_s - 3, threading.Event()
@@ -564,6 +564,7 @@ def run_worker(args):
         physical_microphone_opened=False, routing_or_defaults_changed=False,
         voice_profile_origin='runtime_capture_only', enrollment_target_s=ENROLLMENT_SECONDS,
         actual_admission_max_start_age_s=plan.endpoint.max_start_age_s,
+        native_buffer_ms_requested=plan.endpoint.native_buffer_ms,
         diagnostic_relaxed_admission_limit=plan.endpoint.max_start_age_s > 3.,
         latency_goal_p95_s=3., latency_goal_status='not_proven', p50_ms=None, p95_ms=None,
         identity_quality_validated=False, full_prosody_transfer_validated=False,

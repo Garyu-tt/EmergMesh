@@ -745,7 +745,7 @@ def run_worker(args):
         os.environ[config.token_env] = token
         del token
     audio_threads = WasapiThreadProbe(mmcss_audio=args.mmcss_audio)
-    backend = SoundcardBackend(audio_thread_probe=audio_threads)
+    backend = SoundcardBackend(audio_thread_probe=audio_threads, native_buffer_ms=config.native_buffer_ms)
     inventory = backend.inventory()
     validate_virtual_topology(config, inventory)
     begin = time.monotonic()
@@ -765,6 +765,7 @@ def run_worker(args):
               'output_truncated_for_control_test': args.mute_after_output_s is not None,
               'requested_modes': primary_modes,
               'mmcss_audio_requested': args.mmcss_audio,
+              'native_buffer_ms_requested': config.native_buffer_ms,
               'recovery_observation_windows': timing,
               'actual_admission_max_start_age_s': config.max_start_age_s,
               'diagnostic_relaxed_admission_limit': config.max_start_age_s > 3.,
