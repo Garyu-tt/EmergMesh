@@ -615,3 +615,36 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('failed close fences mixed pending verifier outcomes across cleanup retry',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ let resolveRed,rejectBlue;
+ grants.set(ctxA,new Promise(resolve=>{resolveRed=resolve}));
+ grants.set(ctxB,new Promise((resolve,reject)=>{rejectBlue=reject}));
+ const red=api.handle(ctxA,freeze());
+ const blue=api.handle(ctxB,freeze('b'));
+ const unavailable={ok:false,reason:'unavailable'};
+ const close=DatabaseSync.prototype.close;
+ const failure=Error('fixture: close refused before release');
+ const hook=t.mock.method(DatabaseSync.prototype,'close',function(){throw failure});
+ try{assert.throws(()=>api.close(),e=>e===failure)}
+ finally{hook.mock.restore()}
+ rejectBlue(Error('fixture: verifier failed'));
+ assert.deepEqual(await blue,unavailable);
+ assert.deepEqual(counts(),[0,0]);
+ api.close();
+ api.close();
+ const next=reopen();
+ grants.set(ctxA,who('red','a'));
+ grants.set(ctxB,who('blue','b'));
+ assert.deepEqual(await next.handle(ctxB,freeze('b')),{ok:true,replayed:false,workspace:{workspaceId:'b',epoch:8,active:false}});
+ resolveRed(who('red','a'));
+ assert.deepEqual(await red,unavailable);
+ assert.deepEqual(await api.handle(ctxB,freeze('b')),unavailable);
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(await next.handle(ctxB,freeze('b')),{ok:true,replayed:true,workspace:{workspaceId:'b',epoch:8,active:false}});
+ assert.deepEqual(counts(),[2,2]);
+});
