@@ -242,6 +242,39 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.execute(actor,next).ok,true);
   assert.equal(store.snapshot().revision,2);
  });
+ // ID conflict must not look like a normal denial when rollback fails.
+ // If the recovery rollback completes before reporting failure, reuse is safe.
+ test('id conflict rollback and recovery rollback both report failure',t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  const conflict={...req(),args:{...req().args,target:'n3'}};
+  assert.equal(store.execute(actor,conflict).reason,'id_conflict');
+  const before=store.snapshot(),primary=Error('explicit rollback refused'),secondary=Error('recovery rollback completed then failed');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK'){
+    if(++rollbacks===1)throw primary;
+    original.call(this,sql);throw secondary;
+   }
+   return original.call(this,sql);
+  });
+  try{
+   assert.throws(()=>store.execute(actor,conflict),e=>e instanceof AggregateError&&e.cause===primary&&e.errors.length===2&&e.errors[0]===primary&&e.errors[1]===secondary);
+   assert.equal(rollbacks,2);
+  }finally{mock.mock.restore()}
+  assert.deepEqual(store.snapshot(),before);
+  assert.equal(store.execute(actor,conflict).reason,'id_conflict');
+  assert.equal(store.execute(actor,req()).replayed,true);
+  const reader=inspect(t,path);
+  for(const name of ['operations','outbox'])assert.equal(reader.prepare('SELECT count(*) n FROM '+name).get().n,1);
+  const next={...req('next',1),args:{...req().args,epoch:2,target:'n3'}};
+  assert.equal(store.execute(actor,next).ok,true);
+  assert.equal(store.execute(actor,next).replayed,true);
+  assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,2);
+  for(const name of ['operations','outbox'])assert.equal(reader.prepare('SELECT count(*) n FROM '+name).get().n,2);
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('nested command cannot roll back the outer command transaction',t=>{
   const path=fixture(t);
   let store;
