@@ -186,6 +186,10 @@ function openSchema(db,initial){
   }
   db.exec('COMMIT');
  }catch(e){
+  // A driver exception may arrive after the durable migration COMMIT.
+  let ended=false;
+  try{ended=db.isTransaction===false}catch{}
+  if(ended)throw e;
   try{db.exec('ROLLBACK')}catch(rollbackError){
    throw new AggregateError([e,rollbackError],'schema migration and rollback failed',{cause:e});
   }
