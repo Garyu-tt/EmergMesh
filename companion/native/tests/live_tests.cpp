@@ -131,6 +131,31 @@ int main(int argc, char** argv) {
             snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; }); require(!snap.connected, "same epoch changed active refused");
             channel->send({200, projection(10, false), {}}); snap = waitFor(*transport, [](const auto& s) { return s.connected; }); require(snap.workspaces.front().epoch == 10, "new epoch recovers");
         });
+        test("authenticated empty projection and HTTP status gate replace cached rows", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            channel->send({200, projection(11), {}});
+            auto snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            for (unsigned status : {201u, 204u, 302u, 401u, 403u, 500u}) {
+                const auto revision = snap.revision;
+                channel->send({status, projection(12), {}});
+                snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+                require(!snap.connected && snap.workspaces.empty() && snap.sourceObservedAt == 0, "non-200 never publishes valid-looking body");
+                require(!snap.sources.front().available, "source unavailable after non-200");
+                require(snap.sources.front().message == ((status == 401 || status == 403) ? "denied" : "unavailable"), "fixed status classification");
+                channel->send({200, projection(11), {}});
+                snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+                require(snap.workspaces.size() == 1, "valid reply restores scope");
+            }
+            auto revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(snap.connected && snap.workspaces.empty() && snap.sources.front().available, "authenticated empty scope replaces old rows");
+            revision = snap.revision;
+            channel->send({200, R"({"ok":false,"reason":"denied"})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty() && !snap.sources.front().available, "application denial clears source");
+            require(snap.sources.front().message == "denied", "application denial classified");
+        });
         test("monotonic freshness expires without socket completion", [] {
             auto channel = std::make_shared<TestChannel>(); auto options = config(); options.freshnessMs = 100;
             auto transport = makeR05Transport(options, channel); channel->send({200, projection(), {}});
