@@ -1781,6 +1781,26 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,req()).replayed,true);
   assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
  });
+ // A nonzero UPDATE row count does not prove that the final state matches the transition.
+ for(const mutation of [
+  'DELETE FROM control_state WHERE id=1',
+  'UPDATE control_state SET revision=2 WHERE id=1',
+  "UPDATE control_state SET payload='{}' WHERE id=1",
+  "UPDATE control_state SET payload=payload||char(0) WHERE id=1"
+ ])test('command refuses altered post-update state: '+mutation,t=>{
+  const path=fixture(t),s=use(t,path),db=new DatabaseSync(path);
+  try{
+   db.exec(`CREATE TRIGGER command_alter_state AFTER UPDATE ON control_state BEGIN ${mutation}; END`);
+   assert.throws(()=>s.execute(actor,req()),/command_state_write_failed/);
+   assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+   assert.deepEqual(s.pending(),[]);
+   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0);
+  }finally{db.exec('DROP TRIGGER command_alter_state');db.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(s.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });

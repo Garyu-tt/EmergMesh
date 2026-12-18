@@ -261,13 +261,22 @@ export class ControlStore {
    const durableResult=JSON.parse(resultJson);
    const revision=snap.revision+1;
    if(!Number.isSafeInteger(revision))throw Error('revision_overflow');
-   const updated=this.#db.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1 AND revision=?').run(revision,canonical(snap.state),snap.revision);
+   const payload=canonical(snap.state);
+   const updated=this.#db.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1 AND revision=?').run(revision,payload,snap.revision);
    if(updated.changes!==1)throw Error('revision_conflict');
    // Both journal records are mandatory even if SQLite returns without throwing.
    const operation=this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
    if(operation.changes!==1)throw Error('command_journal_insert_failed');
    const outbox=this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,identity.tenant,command.kind,revision);
    if(outbox.changes!==1)throw Error('command_journal_insert_failed');
+   // Check the final stored state, not only the reported UPDATE count.
+   // Compare raw bytes in the database encoding so NUL suffixes cannot vanish
+   // at the SQLite-to-JS boundary.
+   if(!this.#db.prepare(`SELECT 1 FROM control_state
+    WHERE id=1 AND typeof(revision)='integer' AND revision=?
+    AND typeof(payload)='text' AND CAST(payload AS BLOB)=CAST(? AS BLOB)
+    AND (SELECT count(*) FROM control_state)=1`).get(revision,payload))
+    throw Error('command_state_write_failed');
    faultHook?.('before_commit');
    this.#db.exec('COMMIT');committed=true;
    faultHook?.('after_commit');
