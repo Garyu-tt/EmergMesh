@@ -33,7 +33,11 @@ function setup(t,initialEpoch=7){
  const outboxKinds=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
   return db.prepare('SELECT kind FROM outbox ORDER BY revision').all().map(row=>row.kind);
  }finally{db.close()}};
- return {api:reopen(),reopen,close,counts,grants,outboxKinds};
+ const durableRows=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
+  return ['control_state','operations','outbox'].map(name=>db.prepare(
+   'SELECT * FROM '+name+' ORDER BY '+(name==='control_state'?'id':'revision')).all());
+ }finally{db.close()}};
+ return {api:reopen(),reopen,close,counts,grants,outboxKinds,durableRows};
 }
 test('requires a verifier; does not infer identity from public fields',async t=>{
  assert.throws(()=>openWorkspaceGateway(':memory:'),/trusted_principal_verifier_required/);
@@ -564,4 +568,217 @@ test('uncertain rollback fences gateway reads and writes until connection recove
  assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:after});
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
+});
+
+test('lost commit response does not poison same request ID in a different tenant',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds,durableRows}=setup(t);
+ const red=freeze('a','shared-lost-response'),blue=freeze('b','shared-lost-response');
+ const a={workspaceId:'a',epoch:8,active:false},b={workspaceId:'b',epoch:8,active:false};
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost commit response')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,red)}finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(ctxB,blue),{ok:true,replayed:false,workspace:b});
+ assert.deepEqual(await api.handle(ctxB,red),denial);
+ assert.deepEqual(counts(),[2,2]);
+ const persisted=durableRows();
+ close(api);const restored=reopen();
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await restored.handle(ctxA,red),denial);
+ assert.deepEqual(await restored.handle(ctxB,blue),{ok:true,replayed:true,workspace:b});
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,red),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await restored.handle(ctxA,blue),denial);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+ assert.deepEqual(durableRows(),persisted);
+});
+
+test('a lost commit response replays historical state after another authorized actor advances the epoch',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const thawKind='workspace.thaw';
+ const request=freeze('a','lost-before-thaw');
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ const active={workspaceId:'a',epoch:9,active:true};
+ const other=Object.freeze({});
+ grants.set(other,{...who('red','a',[G,thawKind]),id:'second-operator'});
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost commit before thaw')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ const second=reopen();
+ const thaw={...freeze('a','advance-epoch',8),kind:thawKind};
+ assert.deepEqual(await second.handle(other,thaw),{ok:true,replayed:false,workspace:active});
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:active});
+ close(api);close(second);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await restored.handle(ctxA,request),denial);
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,freeze('a','new-stale-id')),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,thawKind]);
+});
+
+test('lost thaw response replays its historical result after a refreeze without reactivating the workspace',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const T='workspace.thaw';
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ assert.deepEqual(await api.handle(ctxA,freeze('a','initial-freeze')),
+  {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ const request={...freeze('a','lost-thaw',8),kind:T};
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost thaw commit response')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[2,2]);
+ close(api);
+ const next=reopen();
+ const thawed={workspaceId:'a',epoch:9,active:true};
+ const refrozen={workspaceId:'a',epoch:10,active:false};
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:thawed});
+ assert.deepEqual(await next.handle(ctxA,freeze('a','refreeze',9)),{ok:true,replayed:false,workspace:refrozen});
+ grants.set(ctxA,who('red','a',[G,F]));
+ assert.deepEqual(await next.handle(ctxA,request),denial);
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:thawed});
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:refrozen});
+ assert.deepEqual(await next.handle(ctxA,{...request,expectedEpoch:10}),conflict);
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+ close(next);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:thawed});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:refrozen});
+ assert.deepEqual(counts(),[3,3]);
+});
+
+test('confirmed rollback with lost response permits same-handle authorized retry',async t=>{
+ const {api,counts,outboxKinds,grants,close,reopen}=setup(t);
+ const request=freeze('a','lost-rollback-response');
+ const before={workspaceId:'a',epoch:7,active:true};
+ const after={workspaceId:'a',epoch:8,active:false};
+ const exec=DatabaseSync.prototype.exec;
+ let commits=0,rollbacks=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){assert.equal(this.isTransaction,true);commits++;throw Error('fixture: commit refused')}
+  if(sql==='ROLLBACK'){
+   assert.equal(this.isTransaction,true);rollbacks++;
+   exec.call(this,sql,...args);
+   assert.equal(this.isTransaction,false);
+   throw Error('fixture: lost rollback response');
+  }
+  return exec.call(this,sql,...args);
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(outboxKinds(),[]);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:before});
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await api.handle(ctxA,request),denial);
+ assert.deepEqual(counts(),[0,0]);
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:after});
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:after});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
+
+test('pending verified requests cannot use a gateway poisoned during another request',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const principal=who('red','a',[G,F,'workspace.thaw']);
+ const commands=[get(),list,freeze('a','pending-poison'),
+  {version:1,kind:'workspace.thaw',workspaceId:'a',requestId:'pending-thaw',expectedEpoch:8}];
+ const releases=[],pending=[];
+ for(const command of commands){
+  grants.set(ctxA,new Promise(resolve=>releases.push(resolve)));
+  pending.push(api.handle(ctxA,command));
+ }
+ grants.set(ctxA,principal);
+ const exec=DatabaseSync.prototype.exec;
+ let commits=0,rollbacks=0;
+ const failed=freeze('a','poison-trigger');
+ const unavailable={ok:false,reason:'unavailable'};
+ let result;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){commits++;throw Error('fixture: commit refused')}
+  if(sql==='ROLLBACK'){rollbacks++;throw Error('fixture: rollback refused')}
+  return exec.call(this,sql,...args);
+ };
+ try{result=await api.handle(ctxA,failed)}
+ finally{DatabaseSync.prototype.exec=exec;for(const release of releases.reverse())release(principal)}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ assert.deepEqual(result,unavailable);
+ assert.deepEqual(await Promise.all(pending),commands.map(()=>unavailable));
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(outboxKinds(),[]);
+ close(api);
+ const restored=reopen();
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.deepEqual(await restored.handle(ctxA,failed),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,failed),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
+
+test('uncertain rollback preserves earlier durable receipts across tenants and reopen',async t=>{
+ const {api,reopen,close,counts,outboxKinds,durableRows}=setup(t);
+ const red=freeze('a','durable-before-poison'),blue=freeze('b','durable-before-poison');
+ const a={workspaceId:'a',epoch:8,active:false},b={workspaceId:'b',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,red),{ok:true,replayed:false,workspace:a});
+ const before=durableRows();
+ const exec=DatabaseSync.prototype.exec;
+ let commits=0,rollbacks=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){assert.equal(this.isTransaction,true);commits++;throw Error('fixture: commit refused')}
+  if(sql==='ROLLBACK'){assert.equal(this.isTransaction,true);rollbacks++;throw Error('fixture: rollback refused')}
+  return exec.call(this,sql,...args);
+ };
+ try{response=await api.handle(ctxB,blue)}finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(durableRows(),before);
+ assert.deepEqual(await api.handle(ctxA,red),{ok:false,reason:'unavailable'});
+ close(api);const next=reopen();
+ assert.deepEqual(durableRows(),before);
+ assert.deepEqual(await next.handle(ctxA,red),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(durableRows(),before);
+ assert.deepEqual(await next.handle(ctxB,blue),{ok:true,replayed:false,workspace:b});
+ const after=durableRows();
+ assert.deepEqual(await next.handle(ctxB,blue),{ok:true,replayed:true,workspace:b});
+ assert.deepEqual(durableRows(),after);
+ assert.deepEqual(counts(),[2,2]);assert.deepEqual(outboxKinds(),[F,F]);
 });
