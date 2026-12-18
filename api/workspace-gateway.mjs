@@ -92,7 +92,7 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
  const store=new ControlStore(path,{initial,
   authorize:(p,r,state)=>isWrite(r.kind)&&allowed(p,r.kind,r.args.workspaceId,state),
   transition:trustedTransition});
- let closed=false;
+ let closed=false,released=false;
  const unavailable=()=>({ok:false,reason:'unavailable'});
  return Object.freeze({
   async handle(context,input){
@@ -124,6 +124,7 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
     return {ok:true,replayed:r.replayed===true,workspace:r.result.workspace};
    }catch{return {ok:false,reason:'unavailable'}}
   },
-  close(){if(!closed){store.close();closed=true}}
+  // Fence dispatch even if the underlying handle cannot be released yet.
+  close(){closed=true;if(!released){store.close();released=true}}
  });
 }
