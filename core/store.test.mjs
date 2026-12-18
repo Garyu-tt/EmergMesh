@@ -920,6 +920,43 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
   assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
  });
+ // Once schema migration and the WAL switch are durable, failed restoration
+ // must not replay or roll back the schema. The constructor still owns cleanup.
+ test('durable migration survives WAL timeout restoration and close failures',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));old.close();
+  const primary=Error('injected WAL timeout restoration failure'),secondary=Error('injected post-release close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let committed=false,walSetup=false,restores=0,rollbacks=0,closes=0;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   if(sql==='PRAGMA busy_timeout=5000'&&walSetup){restores++;throw primary}
+   const result=originalExec.call(this,sql);
+   if(sql==='COMMIT')committed=true;
+   if(committed&&/^PRAGMA busy_timeout=\d+$/.test(sql))walSetup=true;
+   return result;
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   closes++;originalClose.call(this);throw secondary;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>{
+    assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);
+    assert.deepEqual(e.errors,[primary,secondary]);return true;
+   });
+   assert.equal(committed,true);assert.equal(restores,1);assert.equal(rollbacks,0);assert.equal(closes,1);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const db=inspect(t,path);
+  assert.deepEqual(meta(db),[0x454d4347,2]);
+  assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  const store=use(t,path);
+  assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(store.execute(actor,req()).revision,1);
+  assert.equal(store.execute(actor,req()).replayed,true);
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n,1);
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
