@@ -214,7 +214,7 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
  // A refusal is not a completed operation if its explicit rollback fails.
- for(const mode of ['denied','replay','stale','transition'])test('explicit command rollback failure after '+mode,t=>{
+ for(const mode of ['denied','replay','stale','transition'])for(const beforeRollback of [false,true])test('explicit command rollback failure after '+mode+' (before='+beforeRollback+')',t=>{
   const path=fixture(t),store=use(t,path);
   assert.equal(store.execute(actor,req()).ok,true);
   const next={...req('next',1),args:{...req().args,epoch:2,target:'n3'}};
@@ -222,20 +222,25 @@ if(process.argv[2]==='race-child'){
    mode==='replay'?()=>store.execute(actor,req()):
    mode==='stale'?()=>store.execute(actor,{...next,expectedRevision:0}):
    ()=>store.execute(actor,{...next,kind:'unknown'});
-  const before=store.snapshot(),primary=Error('driver failed after explicit rollback');
+  const before=store.snapshot(),primary=Error('driver failed during explicit rollback');
+  const reader=inspect(t,path);
+  const durable=()=>['control_state','operations','outbox','delivery_receipts'].map(name=>reader.prepare('SELECT * FROM '+name+' ORDER BY 1').all());
+  const rows=durable();
   const original=DatabaseSync.prototype.exec;
   let rollbacks=0;
   const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
-   const result=original.call(this,sql);
-   if(sql==='ROLLBACK'){rollbacks++;throw primary}
-   return result;
+   if(sql==='ROLLBACK'){
+    rollbacks++;
+    if(rollbacks===1){if(!beforeRollback)original.call(this,sql);throw primary}
+   }
+   return original.call(this,sql);
   });
   try{
    assert.throws(action,e=>e===primary);
-   assert.equal(rollbacks,1);
+   assert.equal(rollbacks,beforeRollback?2:1);
   }finally{mock.mock.restore()}
   assert.deepEqual(store.snapshot(),before);
-  const reader=inspect(t,path);
+  assert.deepEqual(durable(),rows);
   for(const name of ['operations','outbox'])assert.equal(reader.prepare('SELECT count(*) n FROM '+name).get().n,1);
   assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   assert.equal(store.execute(actor,req()).replayed,true);
