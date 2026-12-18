@@ -615,3 +615,55 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('cleanup retries after refused and acknowledged close preserve a live peer',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ const peer=reopen();
+ const unavailable={ok:false,reason:'unavailable'};
+ const red=freeze('a','red-peer'),blue=freeze('b','blue-peer');
+ const redFrozen={workspaceId:'a',epoch:8,active:false};
+ const blueFrozen={workspaceId:'b',epoch:8,active:false};
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,red);
+ const nativeClose=DatabaseSync.prototype.close;
+ let calls=0;
+ DatabaseSync.prototype.close=function(){
+  calls++;
+  assert.equal(this.isOpen,true);
+  throw Error('fixture: close refused');
+ };
+ try{assert.throws(()=>api.close(),/fixture: close refused/)}
+ finally{DatabaseSync.prototype.close=nativeClose}
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await peer.handle(ctxB,blue),{ok:true,replayed:false,workspace:blueFrozen});
+ assert.deepEqual(counts(),[1,1]);
+ DatabaseSync.prototype.close=function(){
+  calls++;
+  assert.equal(this.isOpen,true);
+  nativeClose.call(this);
+  throw Error('fixture: close acknowledgement lost');
+ };
+ try{assert.throws(()=>api.close(),/fixture: close acknowledgement lost/)}
+ finally{DatabaseSync.prototype.close=nativeClose}
+ release(who('red','a'));
+ assert.deepEqual(await pending,unavailable);
+ assert.deepEqual(await api.handle(ctxA,red),unavailable);
+ assert.deepEqual(await peer.handle(ctxA,red),{ok:true,replayed:false,workspace:redFrozen});
+ assert.deepEqual(counts(),[2,2]);
+ // Cleanup of the retired gateway must never call the native close again.
+ DatabaseSync.prototype.close=function(){calls++;throw Error('fixture: unexpected close')};
+ try{api.close();api.close()}
+ finally{DatabaseSync.prototype.close=nativeClose}
+ assert.equal(calls,2);
+ for(const [ctx,request,frozen] of [[ctxA,red,redFrozen],[ctxB,blue,blueFrozen]]){
+  assert.deepEqual(await api.handle(ctx,request),unavailable);
+  assert.deepEqual(await peer.handle(ctx,request),{ok:true,replayed:true,workspace:frozen});
+ }
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,red),{ok:true,replayed:true,workspace:redFrozen});
+ assert.deepEqual(await restored.handle(ctxB,blue),{ok:true,replayed:true,workspace:blueFrozen});
+ assert.deepEqual(await restored.handle(ctxA,get('b')),denial);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+});
