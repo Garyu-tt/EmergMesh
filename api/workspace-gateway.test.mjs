@@ -530,3 +530,32 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('an uncertain rollback fences a gateway until close and recovery',async t=>{
+ const {api,reopen,close,counts}=setup(t);
+ const request=freeze('a','uncertain-rollback');
+ const exec=DatabaseSync.prototype.exec;
+ let commits=0,rollbacks=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){commits++;throw Error('fixture: commit not executed')}
+  if(sql==='ROLLBACK'){rollbacks++;throw Error('fixture: rollback not executed')}
+  return exec.call(this,sql,...args);
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ const unavailable={ok:false,reason:'unavailable'};
+ assert.deepEqual(response,unavailable);
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(await api.handle(ctxA,get()),unavailable);
+ assert.deepEqual(await api.handle(ctxA,request),unavailable);
+ assert.deepEqual(await api.handle(ctxB,freeze('b')),unavailable);
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,get()),
+  {ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+});
