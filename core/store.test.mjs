@@ -134,6 +134,26 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.execute(actor,req()).replayed,true);
   assert.equal(store.snapshot().revision,1);
  });
+ test('command COMMIT completed before exception preserves original error and durable replay',t=>{
+  const path=fixture(t),store=use(t,path);
+  const primary=Error('injected after command commit');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   const result=original.call(this,sql);
+   if(sql==='COMMIT')throw primary;
+   return result;
+  });
+  try{assert.throws(()=>store.execute(actor,req()),e=>e===primary);assert.equal(rollbacks,0)}
+  finally{mock.mock.restore()}
+  const db=inspect(t,path);
+  assert.equal(store.snapshot().revision,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n,1);
+  assert.equal(store.execute(actor,req()).replayed,true);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('command rollback refusal fences uncertain transaction until close and reopen',t=>{
   const path=fixture(t),store=new ControlStore(path,handlers);
   const primary=Error('injected before commit'),secondary=Error('injected before rollback');

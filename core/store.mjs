@@ -262,7 +262,13 @@ export class ControlStore {
    faultHook?.('after_commit');
    return {ok:true,result:durableResult,revision};
   }catch(e){
-   if(!committed){try{this.#db.exec('ROLLBACK')}catch(rollbackError){
+   if(!committed){
+    // A COMMIT may have completed before the exception reached this boundary.
+    // Roll back unless SQLite confirms that there is no active transaction.
+    let ended=false;
+    try{ended=this.#db.isTransaction===false}catch{}
+    if(ended)throw e;
+    try{this.#db.exec('ROLLBACK')}catch(rollbackError){
     // Only a confirmed end of the transaction permits reuse. Close remains available.
     this.#rollbackUncertain=true;
     try{this.#rollbackUncertain=this.#db.isTransaction!==false}catch{}
