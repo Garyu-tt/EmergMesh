@@ -25,7 +25,7 @@ function localEmergencyStop(s,local){
 function localConsentCurrent(d,subject,r,env){
  if(!Object.hasOwn(d,"localStopGeneration"))return true;
  const c=env.localConsent,g=d.localStopGeneration;
- return Number.isSafeInteger(g)&&g>0&&c?.verified===true&&c.local===true&&
+ return Number.isSafeInteger(g)&&g>0&&c?.verified===true&&c.local===true&&c.active===true&&
   c.owner===d.owner&&c.tenant===d.tenant&&c.target===d.id&&c.epoch===d.epoch&&
   c.generation===g&&c.subject===subject.id&&c.task===r.task&&c.session===r.session&&
   Array.isArray(c.actions)&&c.actions.includes(r.action)&&Number.isFinite(c.expires)&&c.expires>env.now
@@ -110,12 +110,16 @@ stopState.devices.find(d=>d.id==="vm-1").online=true;
 check("old remote input and screen stay revoked",!execute(stopState,agent,r,env).ok&&!execute(stopState,agent,{...r,session:"view",action:"screen"},env).ok);
 const fresh={...r,session:"fresh"};
 check("broker approval alone cannot reconnect",!openSession(stopState,agent,fresh,env).ok);
-const approval={verified:true,local:true,owner:"u1",tenant:"t1",target:"vm-1",epoch:1,generation:1,subject:"a1",task:r.task,session:"fresh",actions:["input","screen"],expires:50};
+const approval={verified:true,local:true,active:true,owner:"u1",tenant:"t1",target:"vm-1",epoch:1,generation:1,subject:"a1",task:r.task,session:"fresh",actions:["input","screen"],expires:50};
 for(const bad of [{...approval,generation:0},{...approval,session:"s1"},{...approval,verified:false},{...approval,expires:10},{...approval,owner:"a1"},{...approval,tenant:"t2"},{...approval,epoch:2},{...approval,actions:["screen"]}]){
  check("stale or mismatched local consent cannot reconnect",!openSession(stopState,agent,fresh,{...env,localConsent:bad}).ok);
 }
 check("fresh local consent reconnects",openSession(stopState,agent,fresh,{...env,localConsent:approval}).ok);
 check("fresh local consent checked per action",execute(stopState,agent,{...fresh,action:"screen"},{...env,localConsent:approval}).ok&&!execute(stopState,agent,{...fresh,action:"repair"},{...env,localConsent:approval}).ok);
+check("withdrawn renewed local consent blocks further input",!execute(stopState,agent,fresh,{...env,localConsent:{...approval,active:false}}).ok);
+const {active:ignoredActive,...missingActive}=approval;
+check("missing active evidence denies continued input",!execute(stopState,agent,fresh,{...env,localConsent:missingActive}).ok);
+check("renewed local consent expires during session",!execute(stopState,agent,fresh,{...env,now:50,localConsent:approval}).ok);
 check("second local stop revokes fresh session",localEmergencyStop(stopState,owner)&&!execute(stopState,agent,fresh,{...env,localConsent:approval}).ok);
 check("old generation cannot open another session",!openSession(stopState,agent,{...fresh,session:"fresh2"},{...env,localConsent:{...approval,session:"fresh2"}}).ok);
 stopState.devices.find(d=>d.id==="vm-1").localStopGeneration=Number.MAX_SAFE_INTEGER;

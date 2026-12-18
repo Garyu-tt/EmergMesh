@@ -22,7 +22,9 @@ local consent generation. This is deliberately conservative: after a stop, even
 a new diagnostic session needs fresh local consent. Other endpoints are not
 changed. Remote grant approval alone cannot reconnect; new local evidence must
 bind the current generation, owner, tenant, target, epoch, subject, task,
-session, action and expiry. Existing personal consent, policy and grant checks
+session, action and expiry. Renewed consent must be explicitly active on every
+authorization; withdrawn or missing active evidence denies subsequent actions.
+Existing personal consent, policy and grant checks
 still apply. Generation exhaustion fails closed. The local stop does not wait
 for online state or broker acknowledgement in the model.
 
