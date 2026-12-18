@@ -178,6 +178,32 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "Source inventory digest differs from the build receipt"):
             self.evaluate(self.document)
 
+    def test_resealed_dependency_inventory_cannot_replace_pinned_exoui(self):
+        # Both receipts and the supplied bytes agree with the replacement;
+        # the independently pinned ExoUI tree must still reject it.
+        sources = dict(SYNTHETIC_SOURCES)
+        sources["exoui/src/graph.cpp"] += b"// substitute dependency\n"
+        root = self.manifest.parent
+        inventory_path = root / "source_inventory.json"
+        build_path = root / "build_receipt.json"
+        inventory = json.loads(inventory_path.read_bytes())
+        build = json.loads(build_path.read_bytes())
+        inventory["files"] = {name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                              for name, data in sources.items()}
+        tree = hashlib.sha256(json.dumps(inventory["files"], sort_keys=True,
+                                        separators=(",", ":")).encode()).hexdigest()
+        inventory["source_tree_sha256"] = tree
+        build["source"]["source_tree_sha256"] = tree
+        for path, value in ((inventory_path, inventory), (build_path, build)):
+            path.write_text(json.dumps(value), encoding="utf-8")
+            entry = next(e for e in self.document["evidence"] if e["path"] == path.name)
+            entry.update(bytes=path.stat().st_size, sha256=gate.sha(path))
+        self.manifest.write_text(json.dumps(self.document), encoding="utf-8")
+        for mode in ("candidate", "stable"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(gate.GateError, "ExoUI content differs from lock"):
+                gate.evaluate(self.manifest, root, self.application, self.lock,
+                              version="0.6.0", mode=mode, packaged_sources=sources)
+
     def test_independent_review_and_recorded_baseline_policy_required(self):
         document = copy.deepcopy(self.document)
         document["review"]["reviewer"] = "FIXTURE-AUTHOR"
