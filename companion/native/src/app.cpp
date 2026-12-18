@@ -991,9 +991,12 @@ public:
             const auto d=graphics.diagnostics();if(!d.hardware||!d.lastFramePresented||d.presentedFrames<=before||!graphics.capture(directory/w(name+".png"),&error))throw std::runtime_error("Live QA requires a freshly presented hardware frame");
             const auto frame=graphics.lastCapture();if(!frame.presented||!frame.hardware||frame.frameNumber!=d.frameNumber)throw std::runtime_error("Live capture provenance mismatch");
             std::string ids="[",actions="[";for(const auto& item:personal.workspaces){if(ids.size()>1)ids+=',';ids+='\"'+escaped(item.id)+'\"';}ids+=']';
-            for(const auto& item:surface.accessibility())if(item.id.starts_with("live-")){
-                if(actions.size()>1)actions+=',';actions+="{\"id\":\""+escaped(item.id)+"\",\"name\":\""+escaped(item.name)+"\",\"enabled\":"+(item.enabled?"true":"false")+"}";
-            }actions+=']';
+            for(const auto& item:surface.accessibility()){
+                if(item.id.starts_with("live-")){
+                    if(actions.size()>1)actions+=',';actions+="{\"id\":\""+escaped(item.id)+"\",\"name\":\""+escaped(item.name)+"\",\"enabled\":"+(item.enabled?"true":"false")+"}";
+                }
+            }
+            actions+=']';
             records.push_back("{\"file\":\""+name+".png\",\"phase\":\""+phaseName+"\",\"status\":\""+std::string(em::personalWorkspaceStatusName(personal.status))+"\",\"frame\":"+std::to_string(frame.frameNumber)+
                 ",\"width\":"+std::to_string(frame.pixelWidth)+",\"height\":"+std::to_string(frame.pixelHeight)+",\"dpi\":"+std::to_string(frame.dpi)+",\"os_dpi\":"+std::to_string(os::dpiForWindow(window))+
                 ",\"scale_method\":\""+(controlledRenderDpi?"explicit_renderer_dpi_on_real_hwnd":"per_monitor_v2_os_dpi")+"\",\"scale\":"+(renderScale?std::to_string(renderScale):"null")+
@@ -1004,7 +1007,7 @@ public:
         for(const auto& appearance:std::array<std::string,2>{"dark","light"}){settings.theme=appearance;applyTheme();focus.select(0);capture("Live-R05-"+appearance+"-home");focus.select(1);capture("Live-R05-"+appearance+"-workspaces");}
         settings.theme="dark";applyTheme();focus.select(4);views[4].context="integrations";capture("Live-R05-dark-source");focus.select(2);capture("Live-R05-dark-network-unavailable");focus.select(3);capture("Live-R05-dark-organization-unavailable");zephyr=true;capture("Live-R05-dark-zephyr");zephyr=false;
         struct Phase{const char* name;em::PersonalWorkspaceStatus status;std::vector<std::string> ids;};
-        const std::string longId=std::string("lab-long-workspace-")+std::string(78,'w');
+        std::string longId="lab-long-workspace-";longId.resize(96,'w');
         const std::array<Phase,6> plan={{{"empty",em::PersonalWorkspaceStatus::Empty,{}},{"single-long",em::PersonalWorkspaceStatus::Single,{longId}},
             {"multiple",em::PersonalWorkspaceStatus::Multiple,{"lab-workspace-a","lab-workspace-b"}},{"scope-reduced",em::PersonalWorkspaceStatus::Single,{"lab-workspace-b"}},
             {"denied",em::PersonalWorkspaceStatus::Denied,{}},{"recovered",em::PersonalWorkspaceStatus::Single,{"lab-workspace-a"}}}};
