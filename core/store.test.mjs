@@ -467,6 +467,40 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
   assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
  });
+ test('schema open retains rollback failure and does not leave partial schema',t=>{
+  const path=fixture(t);
+  const primary=Error('injected schema write failure'),rollbackError=Error('injected rollback failure');
+  const realExec=DatabaseSync.prototype.exec;
+  for(const rollbackFails of [false,true]){
+   let rollbacks=0;
+   const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    const value=realExec.call(this,sql);
+    if(sql.startsWith('CREATE TABLE control_state'))throw primary;
+    if(sql==='ROLLBACK'){
+     rollbacks++;
+     if(rollbackFails)throw rollbackError;
+    }
+    return value;
+   });
+   try{
+    assert.throws(()=>new ControlStore(path,handlers),e=>{
+     if(rollbackFails){
+      assert.ok(e instanceof AggregateError);
+      assert.equal(e.cause,primary);
+      assert.deepEqual(e.errors,[primary,rollbackError]);
+     }else assert.equal(e,primary);
+     return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{exec.mock.restore()}
+   const raw=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.deepEqual(meta(raw),[0,0]);
+    assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM sqlite_schema").get().n,0);
+   }finally{raw.close()}
+  }
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
