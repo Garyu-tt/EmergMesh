@@ -93,6 +93,7 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
   authorize:(p,r,state)=>isWrite(r.kind)&&allowed(p,r.kind,r.args.workspaceId,state),
   transition:trustedTransition});
  let closed=false;
+ const pendingVerification=new Set();
  const unavailable=()=>({ok:false,reason:'unavailable'});
  return Object.freeze({
   async handle(context,input){
@@ -101,12 +102,16 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
    try{request=decode(input)}catch{return invalid()}
    if(!request)return invalid();
    let principal;
+   let cancel;
+   const closing=new Promise(resolve=>{cancel=resolve});
+   pendingVerification.add(cancel);
    try{
-    const verified=await verifyPrincipal(context);
+    const verified=await Promise.race([verifyPrincipal(context),closing]);
     if(closed)return unavailable();
     principal=boundedPrincipal(verified);
     if(!principal)return denied();
    }catch{return closed?unavailable():denied()}
+   finally{pendingVerification.delete(cancel)}
    const {kind,workspaceId,expectedEpoch}=request;
    try{
     const snapshot=store.snapshot();
@@ -124,6 +129,11 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
     return {ok:true,replayed:r.replayed===true,workspace:r.result.workspace};
    }catch{return {ok:false,reason:'unavailable'}}
   },
-  close(){if(!closed){store.close();closed=true}}
+  close(){
+   if(closed)return;
+   store.close();closed=true;
+   for(const cancel of pendingVerification)cancel();
+   pendingVerification.clear();
+  }
  });
 }

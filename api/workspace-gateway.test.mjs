@@ -467,3 +467,29 @@ test('verification rejected after close remains unavailable and never writes',as
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('close settles pending verifier requests without waiting for the verifier',async t=>{
+ const {api,reopen,close,grants,counts}=setup(t);
+ let resolveLate,rejectLate;
+ grants.set(ctxA,new Promise(resolve=>{resolveLate=resolve}));
+ grants.set(ctxB,new Promise((resolve,reject)=>{rejectLate=reject}));
+ const pending=[api.handle(ctxA,freeze()),api.handle(ctxB,get('b'))];
+ try{
+  close(api);
+  const result=await Promise.race([
+   Promise.all(pending),
+   new Promise(resolve=>setImmediate(()=>resolve('still pending')))
+  ]);
+  assert.deepEqual(result,Array(2).fill({ok:false,reason:'unavailable'}));
+  assert.deepEqual(counts(),[0,0]);
+ }finally{
+  resolveLate(who('red','a'));
+  rejectLate(Error('late verifier failure'));
+  await Promise.all(pending);
+ }
+ const restored=reopen();
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,freeze()),
+  {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(counts(),[1,1]);
+});
