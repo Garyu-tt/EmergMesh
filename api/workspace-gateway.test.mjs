@@ -591,3 +591,42 @@ test('failed close fences pending and future requests, but permits cleanup retry
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('failed cleanup of poisoned writer preserves WAL isolation until retry',async t=>{
+ const {api,reopen,counts,outboxKinds}=setup(t);
+ const peer=reopen();
+ const request=freeze('a','poison-close-retry');
+ const unavailable={ok:false,reason:'unavailable'};
+ const before={workspaceId:'a',epoch:7,active:true};
+ const after={workspaceId:'a',epoch:8,active:false};
+ const exec=DatabaseSync.prototype.exec,close=DatabaseSync.prototype.close;
+ let poisoned,commits=0,rollbacks=0,closeFailures=0;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){assert.equal(this.isTransaction,true);poisoned=this;commits++;throw Error('fixture: commit refused')}
+  if(sql==='ROLLBACK'&&this===poisoned){assert.equal(this.isTransaction,true);rollbacks++;throw Error('fixture: rollback refused')}
+  return exec.call(this,sql,...args);
+ };
+ try{assert.deepEqual(await api.handle(ctxA,request),unavailable)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ DatabaseSync.prototype.close=function(){
+  if(this===poisoned){assert.equal(this.isTransaction,true);closeFailures++;throw Error('fixture: cleanup refused')}
+  return close.call(this);
+ };
+ try{assert.throws(()=>api.close(),/fixture: cleanup refused/)}
+ finally{DatabaseSync.prototype.close=close}
+ assert.equal(closeFailures,1);
+ assert.deepEqual(await api.handle(ctxA,request),unavailable);
+ assert.deepEqual(await peer.handle(ctxA,get()),{ok:true,workspace:before});
+ assert.deepEqual(await peer.handle(ctxA,request),unavailable);
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(outboxKinds(),[]);
+ assert.equal(poisoned.isTransaction,true);
+ api.close();
+ assert.equal(poisoned.isOpen,false);
+ assert.deepEqual(await peer.handle(ctxA,request),{ok:true,replayed:false,workspace:after});
+ assert.deepEqual(await peer.handle(ctxA,request),{ok:true,replayed:true,workspace:after});
+ assert.deepEqual(await api.handle(ctxA,get()),unavailable);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
