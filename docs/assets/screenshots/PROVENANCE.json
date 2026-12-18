@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "kind": "Unmodified presented-window captures; synthetic demo data",
+  "capture_application": "EmergMesh Companion 0.5.0",
+  "capture_application_commit": "eb5ac365d83a36e3e685984bfdf040ce22391e2e",
+  "capture_exoui_commit": "7c966710c0d4c80235bc898aa53d5905d64f85d2",
+  "final_application_commit": "4be6f012ab45310113a9019e81b32fd0b968196f",
+  "final_exoui_commit": "4f3e8574b35e54a92d57394614549f7d5d61830c",
+  "identity_evidence": "https://github.com/Garyu-tt/EmergMesh/pull/1576#issuecomment-7852503705",
+  "final_application_sha256": "a66dab1f58275c31f4fd0f741d98d587f9879b0e95e985c51776fb3ab124b853",
+  "adapter": "Intel(R) Iris(R) Xe Graphics",
+  "driverType": "hardware",
+  "capture": "last presented GPU frame of real HWND",
+  "files": [
+    {
+      "file": "companion-0.5.0-home-dark.png",
+      "source_file": "After-050-dark-home.png",
+      "bytes": 142487,
+      "sha256": "e361fb4538a592698b98f81e1f9c3e3f1c56e1fed5293c4d4332988d8bc31847",
+      "width": 1704,
+      "height": 982,
+      "dpi": 120.0,
+      "hardware": true,
+      "presented": true,
+      "frame": 2
+    },
+    {
+      "file": "companion-0.5.0-home-light.png",
+      "source_file": "After-050-light-home.png",
+      "bytes": 142629,
+      "sha256": "7f1540fb47e5959a78de62c330cb7c1e164470a31181107509bb206234006c23",
+      "width": 1704,
+      "height": 982,
+      "dpi": 120.0,
+      "hardware": true,
+      "presented": true,
+      "frame": 8
+    },
+    {
+      "file": "companion-0.5.0-network-dark.png",
+      "source_file": "After-050-dark-network.png",
+      "bytes": 127018,
+      "sha256": "2892cc5c461aaf827b47e89edb4dfa252da4bc9793515a05169ae1c675e4d6fd",
+      "width": 1704,
+      "height": 982,
+      "dpi": 120.0,
+      "hardware": true,
+      "presented": true,
+      "frame": 4
+    },
+    {
+      "file": "companion-0.5.0-zephyr-dark.png",
+      "source_file": "After-050-dark-zephyr-820.png",
+      "bytes": 90709,
+      "sha256": "bc604ed43a085575f4bcaf297b8fa4d5f8db8abfed786b5ce847c6f9b2963af9",
+      "width": 1025,
+      "height": 850,
+      "dpi": 120.0,
+      "hardware": true,
+      "presented": true,
+      "frame": 28
+    }
+  ]
+}
