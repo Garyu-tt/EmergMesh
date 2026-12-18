@@ -262,8 +262,11 @@ export class ControlStore {
    if(!Number.isSafeInteger(revision))throw Error('revision_overflow');
    const updated=this.#db.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1 AND revision=?').run(revision,canonical(snap.state),snap.revision);
    if(updated.changes!==1)throw Error('revision_conflict');
-   this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
-   this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,identity.tenant,command.kind,revision);
+   // Both journal records are mandatory even if SQLite returns without throwing.
+   const operation=this.#db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
+   if(operation.changes!==1)throw Error('command_journal_insert_failed');
+   const outbox=this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,identity.tenant,command.kind,revision);
+   if(outbox.changes!==1)throw Error('command_journal_insert_failed');
    faultHook?.('before_commit');
    this.#db.exec('COMMIT');committed=true;
    faultHook?.('after_commit');

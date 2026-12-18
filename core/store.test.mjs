@@ -1748,6 +1748,24 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
+ // A successful SQL call is not proof that its required journal row exists.
+ for(const table of ['operations','outbox'])test('command rolls back silently ignored '+table+' insert',t=>{
+  const path=fixture(t),s=use(t,path),db=new DatabaseSync(path);
+  try{
+   db.exec(`CREATE TRIGGER command_ignore BEFORE INSERT ON ${table} BEGIN SELECT RAISE(IGNORE); END;`);
+   assert.throws(()=>s.execute(actor,req()),/command_journal_insert_failed/);
+   assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+   assert.deepEqual(s.pending(),[]);
+   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0);
+  }finally{db.exec('DROP TRIGGER command_ignore');db.close()}
+  assert.equal(s.execute(actor,req()).revision,1);
+  const reopened=use(t,path),reader=inspect(t,path);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.snapshot().revision,1);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+  for(const name of ['operations','outbox'])assert.equal(reader.prepare('SELECT count(*) n FROM '+name).get().n,1);
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
