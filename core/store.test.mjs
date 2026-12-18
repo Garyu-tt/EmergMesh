@@ -1766,6 +1766,21 @@ if(process.argv[2]==='race-child'){
   for(const name of ['operations','outbox'])assert.equal(reader.prepare('SELECT count(*) n FROM '+name).get().n,1);
   assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('delivery reservation rolls back a silently ignored receipt insert',t=>{
+  const path=fixture(t),s=use(t,path),db=new DatabaseSync(path);
+  assert.equal(s.execute(actor,req()).revision,1);
+  try{
+   db.exec('CREATE TRIGGER ignore_receipt BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(IGNORE); END;');
+   assert.throws(()=>s.reserveDelivery(event,'worker'),/outbox_receipt_invariant/);
+   assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,0);
+   assert.deepEqual(s.pending().map(x=>({...x})),[event]);
+  }finally{db.exec('DROP TRIGGER ignore_receipt');db.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.reserveDelivery(event,'other'),{ok:true,state:'reconcile'});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(s.pending(),[]);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
