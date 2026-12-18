@@ -30,7 +30,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import numpy as np
 
-from .audio import PCMFrame, encode_pcm
+from .audio import MAX_FRAME_SECONDS, PCMFrame, encode_pcm
 from .protocol import AudioPacket, DIRECTIONS, LANGUAGES, MAX_PACKET, decode_control
 from .session import DirectionSession
 from .transport_codec import WireCodec
@@ -241,13 +241,19 @@ class CaptureHistory:
             self.total_frames -= self.frames.popleft().frames
 
     def extract(self, start, count, *, epoch, sequence, onset):
-        if (epoch != self.epoch or type(start) is not int or start < 0 or type(count) is not int
-                or not 0 < count <= self.maximum_frames):
+        if (type(epoch) is not int or epoch != self.epoch
+                or type(start) is not int or not 0 <= start < 2**63
+                or type(count) is not int or not 0 < count <= RATE * MAX_FRAME_SECONDS
+                or start + count >= 2**63):
             raise ValueError("invalid source segment")
         end = start + count
         if not self.frames or end > self.frames[-1].source_start_frame + self.frames[-1].frames:
             raise ValueError("server segment refers to uncaptured or future samples")
         if start < self.frames[0].source_start_frame:
+            # An ASR context can describe a legitimate past span longer than
+            # this six-second local history.  After validating type/range and
+            # the already-captured end, classify that unavailable source as a
+            # late result.  Keep the history, playback deadline and wire limits.
             raise SourceExpiredError("source samples expired from the six-second history")
         chunks, captured = [], None
         position = start

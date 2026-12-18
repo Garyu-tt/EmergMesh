@@ -34,6 +34,7 @@ from .endpoint_acceptance import (
     onset_metrics, phase_audio, read_json, supervise, validate_virtual_topology, write_wave,
 )
 from .wasapi_mmcss import WasapiThreadProbe
+from .segment_control import ASR_FIELDS, SCALAR_FIELDS
 
 
 SCHEMA = 'emergmesh.endpoint-voice-acceptance.v1'
@@ -234,6 +235,77 @@ def validate_live_capabilities(capabilities, direction, speaker):
             'min_voiced_seconds': caps.get('min_voiced_seconds'), 'identity_quality_validated': False}
 
 
+def control_diagnostics(value):
+    """Retain bounded stage measurements and explicit wire-preview provenance.
+
+    These fields describe observed server work, not local playback latency.
+    Unknown fields, credentials and full acoustic arrays are never copied.
+    """
+    def scalar(item):
+        return (item is None or type(item) is bool
+                or type(item) is int and -(2**63) < item < 2**63
+                or type(item) is float and math.isfinite(item) and abs(item) <= 1e12)
+
+    result = {}
+    fields = (*SCALAR_FIELDS, 'tts_queue_ms', 'tts_generation_elapsed_ms',
+              'tts_generation_rtf', 'server_playout_lead_ms',
+              'tts_slot_includes_output_backpressure')
+    for key in fields:
+        if key in value and scalar(value[key]):
+            result[key] = value[key]
+    for key, expected in (('asr_rtf_scope', 'retained_context_audio'),
+                          ('tts_elapsed_scope', 'generation_plus_paced_wire_delivery')):
+        if value.get(key) == expected:
+            result[key] = expected
+    stream = value.get('asr_stream')
+    if isinstance(stream, dict):
+        result['asr_stream'] = {key: item for key, item in stream.items()
+            if key in ASR_FIELDS and (scalar(item)
+                or key in ('policy', 'confirmation') and isinstance(item, str) and len(item) <= 96)}
+    metadata = value.get('wire_metadata')
+    if isinstance(metadata, dict) and metadata.get('schema') == 'emergmesh.segment-control.v1':
+        observed = {'schema': metadata['schema']}
+        for key in ('prosody_omitted', 'asr_stream_fields_omitted', 'asr_stream_strings_truncated'):
+            if type(metadata.get(key)) is bool:
+                observed[key] = metadata[key]
+        previews = metadata.get('text')
+        if isinstance(previews, dict):
+            observed['text'] = {}
+            for key in ('source_text', 'translated_text'):
+                item = previews.get(key)
+                if (isinstance(item, dict) and type(item.get('truncated')) is bool
+                        and type(item.get('original_characters')) is int
+                        and 0 <= item['original_characters'] <= 10000):
+                    observed['text'][key] = {name: item[name] for name in ('truncated', 'original_characters')}
+        result['wire_metadata'] = observed
+    return result
+
+
+def recording_network_losses(rows, primary, end):
+    """Use serialized event order to resolve equal Windows clock timestamps.
+
+    A disconnect logged after the phase-end marker is cleanup even when its
+    monotonic timestamp equals that marker. Missing/ambiguous phase markers
+    retain the conservative inclusive timestamp check used by older evidence.
+    """
+    starts = [i for i, row in enumerate(rows) if row.get('event') == 'phase_start'
+              and row.get('phase') == 'complete_authorized_recording' and row.get('at_monotonic') == primary]
+    ends = [i for i, row in enumerate(rows) if row.get('event') == 'phase_end'
+            and row.get('phase') == 'complete_authorized_recording' and row.get('at_monotonic') == end]
+    ordered = len(starts) == len(ends) == 1 and starts[0] < ends[0]
+    losses = []
+    for index, row in enumerate(rows):
+        if row.get('event') != 'endpoint_network_lost':
+            continue
+        at = row.get('at_monotonic', math.inf)
+        # EventLog obtains its timestamp before its append lock. A strictly
+        # in-phase event can therefore be appended after phase_end; keep it.
+        if primary < at < end or (at in (primary, end) and
+                (not ordered or starts[0] < index < ends[0])):
+            losses.append(row)
+    return losses, 'timestamp_with_equal_boundary_event_order' if ordered else 'inclusive_timestamp_fallback'
+
+
 class VoiceEvidenceEndpoint(Endpoint):
     """Observe current APIs; the worker receives exactly the ordinary live PCM."""
     def __init__(self, *args, evidence, **kwargs):
@@ -310,9 +382,13 @@ class VoiceEvidenceEndpoint(Endpoint):
                    'capture_monotonic', 'speech_onset_monotonic', 'code', 'error_type', 'reason',
                    'tts_first_chunk_ms', 'tts_elapsed_ms', 'server_since_enqueue_ms')
         fields = {key: value[key] for key in allowed if key in value}
+        fields.update(control_diagnostics(value))
         for key in ('source_text', 'translated_text'):
             if isinstance(value.get(key), str):
                 fields[key] = value[key][:1024]
+                fields.setdefault('evidence_text', {})[key] = dict(
+                    observed_characters=len(value[key]), logged_characters=len(fields[key]),
+                    truncated=len(value[key]) > len(fields[key]))
         row = self.evidence.add('worker_control', **fields)
         if value.get('type') == 'voice_status' and value.get('state') == 'ready':
             route = self.routes.get(value.get('direction'))
@@ -738,7 +814,9 @@ def analyze_run(plan, report, rows, endpoint, traces, output, early_original_s):
     report['enrollment_period_errors_and_drops'] = [r for r in errors if grant <= r['at_monotonic'] <= ready]
     if errors:
         failures.append('worker_dropped_rejected_or_failed_audio')
-    if any(r['event'] == 'endpoint_network_lost' and primary <= r['at_monotonic'] <= end for r in rows):
+    losses, scope = recording_network_losses(rows, primary, end)
+    report['recording_network_losses'] = dict(count=len(losses), scope=scope)
+    if losses:
         failures.append('connection_lost_during_recording')
     if args_control := report.get('control'):
         requested = args_control['requested_monotonic']

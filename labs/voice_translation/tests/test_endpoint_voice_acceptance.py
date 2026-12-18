@@ -17,9 +17,11 @@ from labs.voice_translation.endpoint import EndpointConfig
 from labs.voice_translation.endpoint_voice_acceptance import (
     AuthorizedClip, CASE_IDS, CONFIG_SCHEMA, CONSENT_BASIS, CONSENT_SCHEMA, TEST_SCOPE, VoicePlan,
     VoiceEvidenceEndpoint, active_now, analyze_run, any_active_block, cleanup_owned, control_checks, load_authorized_clip,
-    prepare_voice_plan, semantic_spans, sha256, timing_budget, validate_live_capabilities,
+    prepare_voice_plan, recording_network_losses, control_diagnostics,
+    semantic_spans, sha256, timing_budget, validate_live_capabilities,
 )
 from labs.voice_translation.protocol import AudioPacket
+from labs.voice_translation.segment_control import build_segment_control
 
 
 class FakeDevices:
@@ -244,8 +246,69 @@ class VoiceObservationTests(unittest.TestCase):
         self.assertGreater(row['decision_epoch'], epoch)
         self.assertFalse(row['accepted'])
 
+    def test_wire_preview_provenance_and_stage_metrics_survive_private_evidence(self):
+        route = self.endpoint.routes['incoming']
+        self.endpoint.captured('incoming', raw_samples(), 100., route.session.epoch)
+        frame = PCMFrame(encode_pcm(raw_samples()), 48000, 2, 0, 100., 0)
+        prepared = dict(source_text='Синтетичний текст. ' * 200, translated_text='Тестова відповідь.',
+            prosody={'f0_hz': [150.] * 400}, asr_ms=123., mt_ms=45., asr_rtf=.2,
+            asr_rtf_scope='retained_context_audio', asr_stream={'context_seconds': 8.,
+            'policy': 'synthetic', 'private_unknown': 'must-not-copy'})
+        event = build_segment_control('incoming', route.session.epoch, frame, prepared)
+        self.endpoint.receive_control(event)
+        row = self.log.rows[-1]
+        self.assertTrue(row['wire_metadata']['text']['source_text']['truncated'])
+        self.assertEqual(row['wire_metadata']['text']['source_text']['original_characters'], len(prepared['source_text']))
+        self.assertEqual(row['asr_ms'], 123.)
+        self.assertEqual(row['asr_rtf_scope'], 'retained_context_audio')
+        self.assertTrue(row['wire_metadata']['asr_stream_fields_omitted'])
+        self.assertNotIn('private_unknown', row['asr_stream'])
+        self.assertNotIn('prosody', row)
+        self.endpoint.receive_control(dict(type='segment_end', direction='incoming', epoch=route.session.epoch,
+            tts_generation_rtf=.25, tts_generation_elapsed_ms=500., tts_queue_ms=12.,
+            tts_elapsed_ms=2000., tts_elapsed_scope='generation_plus_paced_wire_delivery',
+            bearer='must-not-copy'))
+        row = self.log.rows[-1]
+        self.assertEqual(row['tts_generation_rtf'], .25)
+        self.assertEqual(row['tts_elapsed_ms'], 2000.)
+        self.assertEqual(row['tts_elapsed_scope'], 'generation_plus_paced_wire_delivery')
+        self.assertNotIn('bearer', row)
+
+    def test_malformed_nested_diagnostics_cannot_expand_or_poison_json_evidence(self):
+        event = dict(asr_ms=float('nan'), tts_generation_rtf=float('inf'),
+            asr_stream={'asr_model_ms': [1] * 10000, 'context_seconds': 8., 'private': 'secret',
+                        'policy': 'x' * 1000},
+            wire_metadata={'schema': 'emergmesh.segment-control.v1', 'secret': 'private',
+                'text': {'source_text': {'truncated': True, 'original_characters': 999999},
+                         'translated_text': {'truncated': False, 'original_characters': 4, 'secret': 'private'}}})
+        recorded = control_diagnostics(event)
+        self.assertEqual(recorded['asr_stream'], {'context_seconds': 8.})
+        self.assertEqual(recorded['wire_metadata']['text'], {'translated_text': {
+            'truncated': False, 'original_characters': 4}})
+        self.assertNotIn('asr_ms', recorded)
+        self.assertNotIn('tts_generation_rtf', recorded)
+        self.assertNotIn('secret', json.dumps(recorded, allow_nan=False))
+
 
 class AcceptanceCriteriaTests(unittest.TestCase):
+    def test_serialized_order_separates_same_tick_cleanup_from_recording_loss(self):
+        start = dict(event='phase_start', phase='complete_authorized_recording', at_monotonic=100.)
+        end = dict(event='phase_end', phase='complete_authorized_recording', at_monotonic=114.)
+        loss = dict(event='endpoint_network_lost', at_monotonic=114.)
+        self.assertEqual(recording_network_losses([start, end, loss], 100., 114.),
+                         ([], 'timestamp_with_equal_boundary_event_order'))
+        self.assertEqual(recording_network_losses([start, loss, end], 100., 114.),
+                         ([loss], 'timestamp_with_equal_boundary_event_order'))
+        # Timestamp is taken before EventLog's lock: an in-phase event may be
+        # appended late and must remain a failure regardless of append order.
+        delayed = dict(loss, at_monotonic=113.9)
+        self.assertEqual(recording_network_losses([start, end, delayed], 100., 114.),
+                         ([delayed], 'timestamp_with_equal_boundary_event_order'))
+        # Older/incomplete or ambiguous logs must not get an unsupported pass.
+        for rows in ([loss], [start, start, end, loss]):
+            self.assertEqual(recording_network_losses(rows, 100., 114.),
+                             ([loss], 'inclusive_timestamp_fallback'))
+
     def test_required_backend_and_six_second_runtime_profile(self):
         validate_live_capabilities(capabilities(), 'incoming', 'participant-synthetic')
         caps = capabilities()

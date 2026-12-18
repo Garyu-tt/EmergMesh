@@ -26,6 +26,8 @@ from .backends import Pipeline
 from .protocol import (AudioPacket, DIRECTIONS, MAX_PACKET, decode_control,
                        decode_packet, encode_packet, validate_config)
 from .transport_codec import WireCodec
+from .tts_errors import TTSFrontendRejected
+from .segment_control import build_segment_control
 from .voice_profiles import (VoiceBinding, VoiceProfileStore, VoiceProfileError,
                              ConsentRequired, ProfileNotReady, ProfileInvalidated)
 
@@ -600,17 +602,15 @@ class Worker:
                     except VoiceProfileError:
                         await self.drop(ws, name, epoch, frame, 'voice_profile_not_ready')
                         continue
-                await ws.send_json({'type': 'segment', 'direction': name, 'epoch': epoch,
-                                    'source_start_frame': frame.source_start_frame,
-                                    'source_frames': frame.frames, 'source_rate': frame.sample_rate,
-                                    'source_channels': frame.channels,
-                                    'capture_monotonic': frame.capture_monotonic,
-                                    'speech_onset_monotonic': frame.onset_monotonic,
-                                    **prepared.value})
+                await ws.send_json(build_segment_control(name, epoch, frame, prepared.value))
                 await self.render(ws, name, state, epoch, cancelled, frame,
                                   prepared.value, job.queued_at, wire, voice_binding=job.voice_binding)
             except asyncio.CancelledError:
                 raise
+            except TTSFrontendRejected as error:
+                if not ws.closed and epoch == state.epoch and not cancelled.is_set():
+                    await self.drop(ws, name, epoch, frame, 'tts_frontend_rejected',
+                                    error_type=error.error_type)
             except Exception as error:
                 if not ws.closed and epoch == state.epoch and not cancelled.is_set():
                     await ws.send_json({'type': 'error', 'direction': name, 'epoch': epoch,
@@ -618,10 +618,13 @@ class Worker:
             finally:
                 state.prepared_queue.task_done()
 
-    async def drop(self, ws, name, epoch, frame, code):
+    async def drop(self, ws, name, epoch, frame, code, *, error_type=None):
         if not ws.closed:
-            await ws.send_json({'type': 'dropped', 'direction': name, 'epoch': epoch,
-                                'code': code, 'source_start_frame': None if frame is None else frame.source_start_frame})
+            event = {'type': 'dropped', 'direction': name, 'epoch': epoch,
+                     'code': code, 'source_start_frame': None if frame is None else frame.source_start_frame}
+            if error_type is not None:
+                event['error_type'] = error_type
+            await ws.send_json(event)
 
     async def render(self, ws, name, state, epoch, cancelled, source, prepared, queued_at, wire=None,
                      *, voice_binding=None):
@@ -674,6 +677,7 @@ class Worker:
                 return False
         def produce():
             iterator = None
+            native_audio_seen = False
             try:
                 if stopped():
                     return
@@ -689,6 +693,7 @@ class Worker:
                 total_frames = total_bytes = 0
                 pending = bytearray()
                 for part in iterator:
+                    native_audio_seen = True
                     if stopped():
                         break
                     # Preserve a native chunk; only the async consumer applies
@@ -721,10 +726,18 @@ class Worker:
                 model_timing['end'] = time.perf_counter()
                 push(('done',))
             except Exception as error:
-                push(('error', type(error).__name__))
+                if isinstance(error, TTSFrontendRejected) and not native_audio_seen:
+                    push(('frontend_rejected', error.error_type))
+                else:
+                    push(('error', type(error).__name__))
             finally:
-                if iterator is not None and hasattr(iterator, 'close'):
-                    iterator.close()
+                try:
+                    if iterator is not None and hasattr(iterator, 'close'):
+                        iterator.close()
+                except TTSFrontendRejected:
+                    # The soft path is only the producer's pre-audio terminal
+                    # marker. A refusal raised by cleanup is a cleanup failure.
+                    raise RuntimeError('TTS iterator cleanup failed') from None
                 model_timing.setdefault('end', time.perf_counter())
         def admit_tts():
             if stopped():
@@ -748,6 +761,8 @@ class Worker:
                     break
                 if event[0] == 'error':
                     raise RuntimeError(event[1])
+                if event[0] == 'frontend_rejected':
+                    raise TTSFrontendRejected(event[1])
                 _, pcm, rate, channels = event
                 if first is None:
                     first = time.perf_counter()

@@ -29,6 +29,7 @@ from .voice_profiles import (synthesis_reference, guard_profile_output, ConsentR
                              ProfileScopeError, VoiceBinding, VoiceProfileError,
                              VoiceProfileLease)
 from .voice_permissions import OperatorVoicePermissions
+from .tts_errors import remote_frontend_rejection
 
 # All adapters consume provisioned local weights. Set before upstream imports.
 os.environ['HF_HUB_OFFLINE'] = '1'
@@ -420,6 +421,8 @@ class RemoteTTS:
         if self.remote_capabilities.get('schema') != 'emergmesh.voice.tts.v2':
             raise ValueError('incompatible TTS service')
         self.languages = frozenset(self.remote_capabilities['languages'])
+        self.recycle_required = any(value.get('recycle_required') is True
+                                    for value in self.remote_capabilities['languages'].values())
         self.streaming = 'see_per_language_remote_capabilities'
         self.prosody_controls = ('see_remote_capabilities',)
         identity = self.remote_capabilities.get('voice_identity') or {}
@@ -510,6 +513,7 @@ class RemoteTTS:
                     return
 
         total, duration, audio_format, completed = 0, 0., None, False
+        audio_seen = False
         try:
             guard_profile_output(voice_profile, voice_binding)
             if request_id is not None:
@@ -531,8 +535,15 @@ class RemoteTTS:
                         completed = True
                         return
                     if event.get('type') != 'audio':
-                        self.recycle_required = event.get('recycle_required') is True
+                        # Poison is sticky for this loaded remote instance. A
+                        # later input refusal cannot declare it healthy again.
+                        self.recycle_required = self.recycle_required or event.get('recycle_required') is True
+                        refusal = remote_frontend_rejection(event, audio_seen=audio_seen,
+                                                            recycle_required=self.recycle_required)
+                        if refusal is not None:
+                            raise refusal
                         raise RuntimeError('TTS service rejected synthesis')
+                    audio_seen = True  # Even a tiny/invalid native prefix forbids a soft refusal.
                     pcm = base64.b64decode(event['pcm'], validate=True)
                     total += len(pcm)
                     if total > 48_000*2*2*30:
