@@ -258,7 +258,12 @@ export class ControlStore {
    this.#db.exec('COMMIT');committed=true;
    faultHook?.('after_commit');
    return {ok:true,result:durableResult,revision};
-  }catch(e){if(!committed){try{this.#db.exec('ROLLBACK')}catch{}}throw e}
+  }catch(e){
+   if(!committed){try{this.#db.exec('ROLLBACK')}catch(rollbackError){
+    throw new AggregateError([e,rollbackError],'command and rollback failed',{cause:e});
+   }}
+   throw e;
+  }
  }
  pending(){return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision').all()}
  // Reserved for a trusted control-plane consumer; never expose to tenants.

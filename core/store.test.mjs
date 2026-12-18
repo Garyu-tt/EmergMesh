@@ -110,6 +110,30 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('command failure preserves rollback diagnostic and allows durable retry',t=>{
+  const path=fixture(t),store=use(t,path);
+  const primary=Error('injected before commit'),secondary=Error('injected rollback failure');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK'){rollbacks++;original.call(this,sql);throw secondary}
+   return original.call(this,sql);
+  });
+  try{
+   assert.throws(()=>store.execute(actor,req(),{faultHook:phase=>{if(phase==='before_commit')throw primary}}),e=>{
+    assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);assert.deepEqual(e.errors,[primary,secondary]);return true;
+   });
+   assert.equal(rollbacks,1);
+  }finally{mock.mock.restore()}
+  const db=inspect(t,path);
+  assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n,0);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.execute(actor,req()).replayed,true);
+  assert.equal(store.snapshot().revision,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
