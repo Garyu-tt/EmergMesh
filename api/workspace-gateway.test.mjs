@@ -498,3 +498,34 @@ test('closing one gateway fences all pending request kinds without fencing its r
  assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('a malformed final grant cannot authorize a thaw with an otherwise valid maximum-size principal',async t=>{
+ const {api,grants,counts,outboxKinds,reopen,close}=setup(t);
+ const T='workspace.thaw';
+ const thaw={version:1,kind:T,workspaceId:'a',requestId:'tail-thaw',expectedEpoch:8};
+ const read={kind:G,workspaceId:'a'};
+ const prefix=[{kind:T,workspaceId:'a'},...Array(254).fill(read)];
+ const valid={id:'operator',tenant:'red',grants:[...prefix,read]};
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ let accessed=0;
+ const accessor={kind:G,get workspaceId(){accessed++;return 'a'}};
+ const inherited=Object.create(read);
+ const sparse=[...prefix];sparse.length=256;
+ for(const bad of [[...prefix,{kind:'unknown',workspaceId:'a'}],
+                   [...prefix,accessor],[...prefix,inherited],sparse,[...valid.grants,read]]){
+  grants.set(ctxA,{...valid,grants:bad});
+  assert.deepEqual(await api.handle(ctxA,thaw),denial);
+  assert.deepEqual(await api.handle(viewer,get()),{ok:true,workspace:{workspaceId:'a',epoch:8,active:false}});
+  assert.deepEqual(counts(),[1,1]);
+ }
+ assert.equal(accessed,0);
+ grants.set(ctxA,valid);
+ const active={workspaceId:'a',epoch:9,active:true};
+ assert.deepEqual(await api.handle(ctxA,thaw),{ok:true,replayed:false,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,T]);
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+});
