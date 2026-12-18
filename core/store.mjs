@@ -156,6 +156,13 @@ function openSchema(db,initial){
    for(const ddl of TABLES.values())db.exec(ddl);
    if(db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(payload).changes!==1)
     throw Error('initial_state_insert_failed');
+   // A successful INSERT count does not include changes made by triggers.
+   // Verify the exact original row before publishing schema identity.
+   if(!db.prepare(`SELECT 1 FROM control_state
+    WHERE id=1 AND typeof(revision)='integer' AND revision=0
+      AND typeof(payload)='text' AND CAST(payload AS BLOB)=CAST(? AS BLOB)
+      AND (SELECT count(*) FROM control_state)=1`).get(payload))
+    throw Error('initial_state_insert_failed');
   }else{
    if(!exactSchema(rows,version===SCHEMA_VERSION?CURRENT_TABLES:TABLES))throw Error('unexpected_schema');
    // Check storage before converting SQLite TEXT to JS: embedded NUL can truncate
