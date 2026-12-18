@@ -18,11 +18,54 @@ from labs.voice_translation.endpoint import EndpointConfig, RouteConfig
 from labs.voice_translation.endpoint_acceptance import (
     ACTIVITY_RMS, EventLog, LoopbackTrace, RATE, first_active_run, load_fleurs_clip,
     mute_check_failures, observed_onset, onset_metrics, original_similarity, sha256, supervise, validate_virtual_topology,
-    WarningObserver, observed_recorder,
+    WarningObserver, observed_recorder, pass_timing_budget, complete_fixture_check, complete_similarity,
 )
 
 
 class AcceptanceLogicTests(unittest.TestCase):
+    def test_full_fixture_check_detects_tail_damage_missed_by_the_historical_early_metric(self):
+        random = np.random.default_rng(42).standard_normal(RATE * 6).astype(np.float32) * .03
+        source = np.column_stack((random, random))
+        candidate = source.copy()
+        candidate[RATE * 4:-1536] = source[RATE * 4 + 1536:]
+        candidate[-1536:] = 0
+        before = candidate.copy()
+        early = original_similarity(source[:RATE * 2], candidate)
+        self.assertGreater(early['normalized_correlation'], .999)
+        full = complete_fixture_check(source, source, candidate)
+        self.assertFalse(full['accepted'])
+        self.assertEqual(full['failed_comparisons'], ['output', 'captured_input_to_output'])
+        self.assertEqual(full['output']['reference_frames'], 288000)
+        self.assertFalse(full['output']['time_warp_or_resample'])
+        np.testing.assert_array_equal(candidate, before)
+
+    def test_complete_comparison_requires_every_frame_and_preserves_a_fixed_delay(self):
+        random = np.random.default_rng(7).standard_normal(RATE // 2).astype(np.float32) * .03
+        source = np.column_stack((random, random))
+        candidate = np.concatenate((np.zeros((1731, 2), dtype=np.float32), source * .7,
+                                    np.zeros((4800, 2), dtype=np.float32)))
+        result = complete_similarity(source, candidate)
+        self.assertEqual(result['alignment_frames'], 1731)
+        self.assertGreater(result['normalized_correlation'], .999)
+        self.assertAlmostEqual(result['fitted_gain'], .7, places=4)
+        self.assertIsNone(complete_similarity(source, candidate[:len(source) - 1]))
+        self.assertTrue(complete_fixture_check(source, candidate)['accepted'])
+
+    def test_explicit_recovery_twenty_seconds_preserves_global_deadline_and_old_default(self):
+        timing = pass_timing_budget(60, 6, 6, 20, 5)
+        self.assertEqual(timing['planned_pass_seconds'], 57)
+        self.assertEqual(timing['effective_disconnect_wait_s'], 5)
+        self.assertEqual(timing['requested_recovery_wait_s'], 20)
+        self.assertEqual(timing['cleanup_reserve_s'], 3)
+        old = pass_timing_budget(55, 6, 6, 10)
+        self.assertIsNone(old['requested_disconnect_wait_s'])
+        self.assertEqual(old['effective_disconnect_wait_s'], 10)
+        self.assertEqual(old['planned_pass_seconds'], 52)
+        for args in ((60, 6, 6, 21, 5), (55, 6, 6, 20, 5),
+                     (60, 6, 6, 20, None), (60, 6, 6, 0, 5), (61, 6, 6, 20, 5)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                pass_timing_budget(*args)
+
     def make_corpus(self, directory):
         root = Path(directory)
         license_data = json.dumps({'license': 'CC-BY-4.0', 'voice_identity_allowed': False,

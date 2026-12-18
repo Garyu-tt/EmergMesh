@@ -94,7 +94,7 @@
           "punctuation_hypotheses"
         ]
       },
-      "test_status": "offline_full_clip_and_external_streaming_profiles_complete_not_E2E_acceptance",
+      "test_status": "full_clip_small_turbo_comparison_and_prior_base_small_scheduler_profiles_complete_not_E2E_acceptance",
       "sources": [
         "https://github.com/SYSTRAN/faster-whisper",
         "https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/transcribe.py",
@@ -114,6 +114,51 @@
         "base_small_profile_cases_each": 12,
         "base_selected": false,
         "profile_findings": "Base faster but inspected Ukrainian text degraded; Small 600ms current compromise, not latency qualification"
+      },
+      "target_same_corpus_comparison_20261218": {
+        "measurement_scope": "full-clip ASR only; same nine unique FLEURS clips and one separate permitted19.88s no-gold recording",
+        "compute_type": "int8_float32",
+        "physical_gpu": 1,
+        "repetitions": 3,
+        "warm_measurements": 30,
+        "completed": true,
+        "fleurs": {
+          "warm_measurements": 27,
+          "unique_clips": 9,
+          "asr_ms_p50": 840.8752619999999,
+          "asr_ms_p95": 995.8969060000001,
+          "rtf_input_p50": 0.08846199109589041,
+          "rtf_input_p95": 0.12122060094850948,
+          "percentile_method": "nearest_rank",
+          "weighted_wer": 0.09937888198757763,
+          "reference_words": 483,
+          "word_edit_errors_reconstructed_from_exact_CLI_ratio": 48,
+          "quality_scope": "licensed FLEURS reference transcripts",
+          "end_to_end_latency_ms": null
+        },
+        "operator_no_gold": {
+          "warm_measurements": 3,
+          "unique_clips": 1,
+          "asr_ms_p50": 1132.4702470000002,
+          "asr_ms_p95": 1143.6965240000002,
+          "rtf_input_p50": 0.05696530417505031,
+          "rtf_input_p95": 0.057530006237424554,
+          "percentile_method": "nearest_rank",
+          "weighted_wer": null,
+          "reference_words": 0,
+          "word_edit_errors_reconstructed_from_exact_CLI_ratio": null,
+          "quality_scope": "unscored: no independent gold",
+          "end_to_end_latency_ms": null
+        },
+        "operator_code_switch_correctness": "known transcription errors remain; no gold WER/CER",
+        "cgroup_memory_peak_bytes": 1197625344,
+        "cgroup_memory_max_bytes": 4294967296,
+        "measurement_sha256": "66d9e99abce44997f19e6155766bc9ba0afc7efec5b96d8b96e4e6492d8aa7fa",
+        "end_to_end_latency_ms": null,
+        "runtime_profile_changed": false,
+        "previous_services_health_restored": true,
+        "requested_compute_type": "int8_float32",
+        "actual_compute_type": "int8_float32"
       }
     },
     {
@@ -261,7 +306,7 @@
         "torch": "2.3.1",
         "torchaudio": "2.3.1",
         "cuda_build": "cu121",
-        "precision": "test plain FP32 first; qualify any FP16 path separately",
+        "precision": "Native FP32 and native fp16-flag attempts failed; private attempt05 actually loaded FP16 LLM/flow and FP32 HiFT with CPU ORT.",
         "disabled_accelerators_on_pascal": [
           "vllm",
           "tensorrt",
@@ -272,9 +317,13 @@
         "source_revision": "06becc8476ae40d1cb9afe8143e7311e650a301c"
       },
       "pascal": {
-        "status": "plain_pytorch_candidate_unqualified",
+        "status": "actual_private_CPU_ORT_precast_FP16_core_synthesis_succeeded_on_one_4096_MiB_GPU_not_latency_qualified",
         "vram_measured_bytes": null,
-        "restriction": "Full upstream requirements include TensorRT; do not install/use its acceleration stack on Pascal by default."
+        "restriction": "Full upstream requirements include TensorRT; do not install/use its acceleration stack on Pascal by default.",
+        "observed_whole_device_peak_mib": 1993,
+        "observed_gpu_samples": 641,
+        "physical_gpu": 1,
+        "measurement_scope": "Sampled whole-device nvidia-smi use during isolated candidate; not an exact allocator or per-process peak. GPU0 idle; device memory not pooled."
       },
       "prosody": {
         "controls": [
@@ -285,7 +334,7 @@
         "source_transfer_automatic": false,
         "identity_transfer_requires_consent": true
       },
-      "test_status": "FP32_attempt01_cgroup_RAM_OOM_before_model_loaded_event_retry_pending",
+      "test_status": "attempts01_04_failed_retained_attempt05_loaded_and_generated8_WAVs_TTS_latency_goal_failed_not_E2E",
       "sources": [
         "https://github.com/QwenAudio/CosyVoice",
         "https://github.com/QwenAudio/CosyVoice/blob/main/requirements.txt",
@@ -300,6 +349,123 @@
         "memory_peak_gib": 5,
         "wall_seconds": 51.55,
         "gpu_oom_established": false
+      },
+      "target_attempt02": {
+        "process_memory_limit_gib": 8,
+        "free_ram_gate_gib": 8.5,
+        "free_ram_after_stopping_translator_units_bytes": 9389129728,
+        "model_load_seconds": 33.144,
+        "model_loaded": false,
+        "audio_generated": false,
+        "gpu_oom_established": true,
+        "error": "CUDA out of memory attempting 20 MiB allocation",
+        "gpu_index": 1,
+        "observed_whole_device_peak_mib": 3985,
+        "shared_model_weights_changed": false,
+        "previous_services_health_restored": true
+      },
+      "target_attempt03": {
+        "native_fp16_flag": true,
+        "resident_core_half_verified": false,
+        "process_memory_limit_gib": 8,
+        "free_ram_gate_gib": 8.5,
+        "free_ram_after_stopping_translator_units_bytes": 9351921664,
+        "model_load_seconds": 35.001574597,
+        "model_loaded": false,
+        "audio_generated": false,
+        "gpu_oom_established": true,
+        "error": "CUDA out of memory while native loader transfers checkpoint tensors; inference autocast does not change loading precision",
+        "gpu_index": 1,
+        "observed_whole_device_peak_mib": 3965,
+        "shared_model_weights_changed": false,
+        "previous_services_health_restored": true
+      },
+      "target_attempt04": {
+        "frontend_ort_providers": [
+          "CPUExecutionProvider"
+        ],
+        "process_memory_limit_bytes": 8589934592,
+        "free_ram_gate_gib": 8.5,
+        "systemd_result": "oom-kill",
+        "process_exit_status": 9,
+        "memory_peak_bytes": 8589934592,
+        "wall_seconds": 66.798,
+        "last_recorded_stage": "first_llm_checkpoint_load_start_cpu",
+        "destination_half_cast_reached": false,
+        "gpu_weight_transfer_reached": false,
+        "model_loaded": false,
+        "audio_generated": false,
+        "previous_services_health_restored": true,
+        "r02_start_to_observed_ready_ms": 10657.75043,
+        "startup_timing_scope": "same-clock observation during restoration; filesystem cache not cold; not the earlier endpoint recovery run"
+      },
+      "target_attempt05": {
+        "status": "actual_run_succeeded_not_latency_qualified",
+        "hypothesis": "CPU LLM and flow destinations precast to FP16 before any full checkpoint load; strict assign=False copy, release checkpoint storage, then sequential GPU transfer",
+        "llm_flow_weight_dtype": "float16",
+        "hift_weight_dtype": "float32",
+        "frontend_ort_providers": [
+          "CPUExecutionProvider"
+        ],
+        "process_memory_limit_bytes": 8589934592,
+        "minimum_memavailable_gib": 8.5,
+        "native_runtime_max_seconds": 300,
+        "numeric_cpu_probe_required_before_any_stop": true,
+        "model_loaded": true,
+        "audio_generated": true,
+        "numeric_cpu_probe_passed_before_any_stop": true,
+        "numeric_cpu_probe_torch": "2.3.1+cu121",
+        "numeric_probe_plain_and_weight_norm_state_values_bitwise_equal": true,
+        "actual_dtype_verified": true,
+        "actual_ort_providers_verified": true,
+        "model_load_ms": 36692.91925,
+        "cold_first_native_chunk_ms": 10359.521766,
+        "cold_native_chunks": 3,
+        "warm_measurements": 6,
+        "wav_artifacts": 8,
+        "audio_format": "PCM16 mono24000Hz",
+        "first_native_chunk_ms_p50": 15437.939589,
+        "first_native_chunk_ms_p95": 18325.597864,
+        "rtf_output_p50": 4.091451172321428,
+        "rtf_output_p95": 4.6552716234375,
+        "percentile_method": "nearest_rank",
+        "small_sample_warning": "n=6 is not a production P95 estimate",
+        "warm_native_chunk_observation": "Warmup and all six short warm calls emitted one complete waveform each (2.92-4.48 seconds of audio); only the cold call emitted multiple native blocks. Measured warm behavior is whole-utterance, not early incremental output.",
+        "observed_whole_gpu1_peak_mib": 1993,
+        "observed_gpu_samples": 641,
+        "observed_cgroup_samples": 435,
+        "observed_cgroup_memory_peak_bytes": 8589934592,
+        "observed_cgroup_memory_max_bytes": 8589934592,
+        "observed_cgroup_memory_events": {
+          "max": 8758,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "ram_headroom_demonstrated": false,
+        "process_exit_status": 0,
+        "systemd_result": "success",
+        "native_child_systemd_runtime_seconds": 221.104,
+        "previous_services_health_restored": true,
+        "r02_start_to_observed_ready_ms": 11194.625784,
+        "readiness_poll_interval_seconds": 0.5,
+        "startup_timing_scope": "Same host monotonic clock during restoration; filesystem cache not cold; not the earlier endpoint recovery experiment.",
+        "shared_model_weights_changed": false,
+        "shared_runtime_adapter_changed": false,
+        "runtime_profile_changed": false,
+        "measurement_scope": "Static permitted-reference TTS before transport or playback; no live profile enrollment.",
+        "measurement_sha256": "abb442fd579517ca94b7189701e3f88b731a510be8f34aa283cc4b43be15ff7b",
+        "end_to_end_latency_ms": null,
+        "real_audio_path_verified": false,
+        "voice_identity_quality_validated": false,
+        "source_prosody_transfer_validated": false,
+        "latency_goal_met": false,
+        "cold_first_native_chunk_audio_seconds": 0.84,
+        "warmup_native_chunks": 1,
+        "warm_native_chunk_count_each": 1,
+        "warm_output_duration_seconds_min": 2.92,
+        "warm_output_duration_seconds_max": 4.48,
+        "warm_output_rtf_min": 3.879478894103774,
+        "warm_output_rtf_max": 4.6552716234375
       }
     },
     {
@@ -385,7 +551,7 @@
         "small_sample_warning": true,
         "native_audio_streaming": false,
         "end_to_end_latency_ms": null,
-        "source": "VM105 results/tts_candidates_20261218/chatterbox-v2/measurements.jsonl",
+        "source": "Archived target TTS measurements; private compact export identified by reviewed_compact_export_sha256.",
         "reviewed_compact_export_sha256": "163ae6093bc62ab1a773fc0df3ed79cc528c0069ed0e05218834ae81b2343d06"
       },
       "sources": [
@@ -405,7 +571,12 @@
         "end_to_end_latency_ms": null,
         "identity_similarity_validated": false,
         "small_sample_warning": true,
-        "evidence": "private Chatterbox user-reference run chatterbox-v2-01"
+        "evidence": "private Chatterbox user-reference run chatterbox-v2-01",
+        "quantile_method": "nearest_rank",
+        "ordinary_even_sample_median_ms": 6396.111053,
+        "gpu1_warm_utilization_percent_median": 92.0,
+        "gpu1_warm_utilization_percent_max": 100.0,
+        "gpu1_warm_utilization_sample_count": 130
       }
     },
     {
@@ -458,7 +629,8 @@
         "error_code": "GatedRepo",
         "model_gate_bypassed": false,
         "terms_accepted_by_automation": false,
-        "target_authorization_audit": "pending"
+        "target_authorization_audit": "no active token found in current root environment and selected default/legacy/R02 service HF caches; arbitrary private directories not searched",
+        "available_login_binary": "/opt/emergmesh-speech/r02/envs/cosyvoice3/bin/hf"
       }
     },
     {
@@ -566,16 +738,188 @@
         "notes": "Same external bounded LocalAgreement policy must be measured independently."
       },
       "pascal": {
-        "status": "download_complete_actual_model_load_pending",
+        "status": "actual_CT2_4.4.0_int8_float32_30_warm_calls_succeeded",
         "vram_measured_bytes": null
       },
-      "test_status": "not_run_on_target",
+      "test_status": "full_clip_comparison_complete_not_streaming_or_E2E_acceptance",
       "source_alias": "mobiuslabsgmbh/faster-whisper-large-v3-turbo resolves to the recorded canonical HF repository",
       "sources": [
         "https://github.com/SYSTRAN/faster-whisper/blob/v1.1.1/faster_whisper/utils.py",
         "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo",
         "https://huggingface.co/openai/whisper-large-v3-turbo"
-      ]
+      ],
+      "target_same_corpus_comparison_20261218": {
+        "measurement_scope": "full-clip ASR only; same nine unique FLEURS clips and one separate permitted19.88s no-gold recording",
+        "compute_type": "int8_float32",
+        "physical_gpu": 1,
+        "repetitions": 3,
+        "warm_measurements": 30,
+        "completed": true,
+        "fleurs": {
+          "warm_measurements": 27,
+          "unique_clips": 9,
+          "asr_ms_p50": 2682.812703,
+          "asr_ms_p95": 2814.2938019999997,
+          "rtf_input_p50": 0.2887935896624473,
+          "rtf_input_p95": 0.37785176313559327,
+          "percentile_method": "nearest_rank",
+          "weighted_wer": 0.043478260869565216,
+          "reference_words": 483,
+          "word_edit_errors_reconstructed_from_exact_CLI_ratio": 21,
+          "quality_scope": "licensed FLEURS reference transcripts",
+          "end_to_end_latency_ms": null
+        },
+        "operator_no_gold": {
+          "warm_measurements": 3,
+          "unique_clips": 1,
+          "asr_ms_p50": 2925.129357,
+          "asr_ms_p95": 2933.504686,
+          "rtf_input_p50": 0.1471393036720322,
+          "rtf_input_p95": 0.14756059788732395,
+          "percentile_method": "nearest_rank",
+          "weighted_wer": null,
+          "reference_words": 0,
+          "word_edit_errors_reconstructed_from_exact_CLI_ratio": null,
+          "quality_scope": "unscored: no independent gold",
+          "end_to_end_latency_ms": null
+        },
+        "operator_code_switch_correctness": "known transcription errors remain; no gold WER/CER",
+        "cgroup_memory_peak_bytes": 3430199296,
+        "cgroup_memory_max_bytes": 4294967296,
+        "measurement_sha256": "b1e207ff81bd799578e9341fe2ac5cfc2e8e109a07f8c93794dd1f91414d0b8b",
+        "end_to_end_latency_ms": null,
+        "runtime_profile_changed": false,
+        "previous_services_health_restored": true,
+        "requested_compute_type": "int8_float32",
+        "actual_compute_type": "int8_float32"
+      },
+      "qualification_limit": "Lower FLEURS WER than Small but slower complete-clip inference; not promoted to live default."
+    },
+    {
+      "id": "holos-uk",
+      "role": "tts",
+      "upstream_ids": [
+        "patriotyk/HolosTTS"
+      ],
+      "languages": {
+        "tts": [
+          "uk"
+        ],
+        "unsupported_priority_tts": [
+          "ru",
+          "en"
+        ],
+        "code_switch": "unqualified; current frontend explicitly rejects mixed scripts/numeric text"
+      },
+      "streaming": {
+        "native_text_input": false,
+        "native_audio_output": true,
+        "notes": "Full text/stress preparation precedes native decoder chunks; first measured chunk contains460ms of audio."
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "MIT",
+        "gated": false,
+        "weights_url": "https://huggingface.co/patriotyk/HolosTTS",
+        "preset_voice_policy": "Do not download/use upstream presets whose card says owners did not consent; this task used an empty preset collection and the permitted reference only."
+      },
+      "runtime_candidate": {
+        "torch": "2.7.1+cu118",
+        "torchaudio": "2.7.1+cu118",
+        "precision": "float32",
+        "model_revision": "5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f",
+        "source_revision": "06d4a50610f781a217f38c465d8e0f96ddda6537",
+        "lock": "deploy/holos-torch-lock.json",
+        "frontend_lock": "deploy/holos-frontend-lock.json",
+        "old_environment_modified": false
+      },
+      "pascal": {
+        "status": "actual_fixed_UK_reference_synthesis_succeeded_full_live_path_unqualified",
+        "observed_whole_device_peak_mib": 853,
+        "physical_gpu": 1,
+        "ram_peak_bytes": null,
+        "ram_peak_note": "post-exit peak unavailable in fixed run; wrapper memory summary is not accepted as model RAM peak"
+      },
+      "prosody": {
+        "identity_reference_supported": true,
+        "identity_transfer_requires_consent": true,
+        "reference_embedding_dimensions": 256,
+        "source_transfer_automatic": false,
+        "hints_applied_in_measured_fixed_run": [],
+        "identity_quality_validated": false,
+        "source_prosody_transfer_validated": false
+      },
+      "test_status": "fixed_and_full_uk_frontend_TTS_WAVs_succeeded_live_profile_path_pending",
+      "target_fixed_reference_test": {
+        "date": "2026-12-18",
+        "measurement_scope": "TTS stage only, permitted6s reference encoded each call, three fixed manually stressed CC0 texts",
+        "model_load_ms": 9093.129715,
+        "cold_first_native_chunk_ms": 3133.809973,
+        "warm_measurements": 3,
+        "first_native_chunk_ms_p50": 164.459492,
+        "first_native_chunk_ms_p95": 171.005036,
+        "rtf_output_p50": 0.16770926051660517,
+        "rtf_output_p95": 0.16873759046424092,
+        "percentile_method": "nearest_rank",
+        "sample_size_warning": "n=3 is not production P95 acceptance",
+        "wav_artifacts": 5,
+        "unique_wav_waveforms": 3,
+        "audio_format": "PCM16 mono24000Hz",
+        "first_native_chunk_audio_ms": 460,
+        "observed_gpu1_peak_mib": 853,
+        "clipped_samples": 0,
+        "measurement_sha256": "82f1136a4e123ac1e5df236ad01f5a6009e6234d5359b72ec585d8be969e98a2",
+        "end_to_end_latency_ms": null,
+        "real_audio_path_verified": false,
+        "identity_quality_validated": false,
+        "source_prosody_transfer_validated": false
+      },
+      "target_frontend_cpu_smoke": {
+        "audio_generated": false,
+        "accepted_uk_conversions": 6,
+        "expected_unsupported_ru_en_rejections": 12,
+        "model_load_ms": 7320.1065,
+        "second_pass_frontend_ms_min": 55.851447,
+        "second_pass_frontend_ms_max": 83.173053,
+        "observed_cgroup_memory_max_bytes": 2147483648,
+        "observed_cgroup_memory_peak_bytes": 1207984128,
+        "oom_events": 0,
+        "services_stopped": [],
+        "linguistic_quality_validated": false,
+        "known_suspect_output": "Дяку́ю",
+        "end_to_end_latency_ms": null
+      },
+      "sources": [
+        "https://huggingface.co/patriotyk/HolosTTS",
+        "https://github.com/patriotyk/HolosTTS",
+        "https://huggingface.co/stanfordnlp/stanza-uk"
+      ],
+      "target_full_frontend_reference_test": {
+        "measurement_scope": "complete automatic UK text frontend plus reference-conditioned TTS; no ASR/MT/transport/playback",
+        "model_load_ms": 13037.520959,
+        "cold_first_native_chunk_ms": 14343.420106,
+        "warm_measurements": 3,
+        "first_native_chunk_ms_p50": 253.047481,
+        "first_native_chunk_ms_p95": 260.711249,
+        "rtf_output_p50": 0.1877236758873929,
+        "rtf_output_p95": 0.19395072915129152,
+        "percentile_method": "nearest_rank",
+        "sample_size_warning": "n=3 is not production P95 acceptance",
+        "observed_gpu1_peak_mib": 853,
+        "observed_gpu_samples": 99,
+        "observed_cgroup_memory_peak_bytes": 2560614400,
+        "observed_cgroup_memory_max_bytes": 5368709120,
+        "native_pid_cgroup_membership_verified": true,
+        "observed_oom_events": 0,
+        "wav_artifacts": 5,
+        "previous_services_health_restored": true,
+        "measurement_sha256": "b04b55ee14f91e425783752a41a177edf10563d8093e9a71ab2ee81f84c540cd",
+        "end_to_end_latency_ms": null,
+        "real_audio_path_verified": false,
+        "identity_quality_validated": false,
+        "source_prosody_transfer_validated": false,
+        "cold_start_followup": "synthetic non-human reference plus public-text startup warmup required before live readiness"
+      }
     }
   ],
   "mt_candidates": [
@@ -670,7 +1014,61 @@
     "diagnostic_6s_translated_loopback_ms_approx": 4670,
     "p95_ms": null,
     "actual_dac_observed": false,
-    "duplex": "failed",
-    "reconnection": "failed_not_exercised_within_observation"
+    "duplex": "postfix_scoped_isolation_checks_passed_diagnostic6_with_8_recording_discontinuity_warnings",
+    "reconnection": "postfix_failed_in_10s_window_after_successful_stop_pause_and_restore",
+    "postfix": {
+      "same_default_3s_goal_preserved": true,
+      "identity_profile_used": false,
+      "original_first_2s_correlation": 0.998715543348483,
+      "original_full_6s_continuity_accepted": false,
+      "original_recording_discontinuity_warnings": 7,
+      "duplex_outgoing_original_correlation": 0.9996209533705345,
+      "duplex_incoming_first_translated_read_return_ms": 4953,
+      "duplex_last_active_block_after_incoming_mute_ms": 109,
+      "duplex_recording_discontinuity_warnings": 8,
+      "duplex_outgoing_epoch_and_activity_retained": true,
+      "recovery_injection_succeeded": true,
+      "recovery_observation_window_s": 10,
+      "recovery_connected_inside_window": false,
+      "recovery_worker_startup_readiness_in_window_measured": false,
+      "recovery_services_restored_and_ready_verified_afterwards": true,
+      "recovery_recording_discontinuity_warnings": 0,
+      "actual_DAC_timestamp_available": false,
+      "n_per_case": 1,
+      "all_audio_owner_cleanup_complete": true,
+      "private_export_zip_sha256": "e7920a6a62a932abf17413227482ff44ec491c000a465af6c8821a82952fe981"
+    }
+  },
+  "translation_comparison_20261218": {
+    "candidates": [
+      "Marian six direct pairs CT2 CPU with INT8 stored weights; actual int8_float32 compute",
+      "M2M100418M CT2 CPU with INT8 stored weights; actual int8_float32 compute"
+    ],
+    "warm_cases_per_candidate": 44,
+    "incremental_comparisons_per_candidate": 8,
+    "beam_sizes": [
+      1,
+      4
+    ],
+    "all_measurements_completed": true,
+    "translation_gold_designated": false,
+    "bleu": null,
+    "semantic_quality_accepted": false,
+    "observed_defects": [
+      "Both models omit complete source sentences in some multi-sentence cases.",
+      "Marian fragment-only translation can omit the verb used; cumulative beam4 preserved it in one diagnostic.",
+      "Cumulative Marian restored the noun in the scientific diagnostic but still lost the source preposition In; the committed All scientific prefix cannot be prepended or revised.",
+      "M2M100 can generate digits that the current Holos lexical frontend explicitly rejects."
+    ],
+    "timing_scope": "CPU MT stage only; exact output strings and raw timings are retained in private archived measurement logs.",
+    "runtime_profile_changed": false,
+    "end_to_end_latency_ms": null,
+    "next_hypothesis": "bounded sentence-aware/context-preserving Marian; no production promotion without same-case replay",
+    "requested_compute_type": "int8",
+    "actual_compute_type_by_candidate": {
+      "marian": "int8_float32",
+      "m2m100": "int8_float32"
+    },
+    "forced_prefix_acceptance": "Two specific omissions improved; remaining preposition loss and irreversible earlier output are observed limitations, not full semantic acceptance."
   }
 }

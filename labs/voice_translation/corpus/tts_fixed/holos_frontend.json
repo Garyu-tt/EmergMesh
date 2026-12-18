@@ -1,0 +1,43 @@
+{
+  "schema": "emergmesh.holos-fixed-frontend.v1",
+  "scope": "three_fixed_CC0_texts_only_not_general_frontend",
+  "ipa_source_revision": "3faf05ec50fd4880965b6c76f8e479a4f82117f5",
+  "ipa_source_sha256": "81731fc798405a31b8568fa5e1f7a3252bdeaff662debabc96485560487d84ec",
+  "stress_evidence": {
+    "source": "https://github.com/patriotyk/ukrainian-word-stress",
+    "revision": "d5b37ea0abe9711930d9c3b0b13edec5a0675512",
+    "dictionary_sha256": "c84b7add428b9fc1698b3abdac5a13f53361114d687eaa9b5e6116f1ca4fbbec",
+    "dictionary_bytes": 12584944,
+    "method": "dictionary stress positions inspected; explicit contextual choices for ambiguous готові, речення, Дякую; not automatic POS tagging",
+    "independent_native_listener_review": false
+  },
+  "texts": [
+    {
+      "id": "uk_neutral",
+      "text": "Вітаю. Зустріч почнеться за п’ять хвилин. Ми готові продовжувати.",
+      "text_sha256": "8c1b80ddc8b9b34814255f55bc95b4067e132a2355905b21b025ce6e07ab8eec",
+      "stressed_text": "Віта́ю. Зу́стріч почне́ться за п’я́ть хвили́н. Ми гото́ві продо́вжувати.",
+      "stressed_sha256": "de973e47abd4897d0b92b10c6c5ecb62ec70486291aaf927b0084434ad0af687",
+      "phonemes": "ʋʲiˈtajʊ. ˈzustʲrʲit͡ʃ pɔt͡ʃˈnɛt͡sʲːɐ zɐ ˈpʲjatʲ xʋɪˈɫɪn. mɪ ɦɔˈtɔʋʲi prɔˈdɔu̯ʒʊʋɐtɪ.",
+      "phonemes_sha256": "9c5c59862fe8fb410adaa1f290489914b48fb6692f1af331febbda8134fc0e76"
+    },
+    {
+      "id": "uk_question",
+      "text": "Ви мене добре чуєте? Повторіть, будь ласка, останнє речення.",
+      "text_sha256": "66a8b91c4f47f31cd630265d9e76ff51cc31c35113d0727c45e746fd398fc476",
+      "stressed_text": "Ви мене́ до́бре чу́єте? Повторі́ть, будь ла́ска, оста́ннє ре́чення.",
+      "stressed_sha256": "e683735be09e80b19705cdc74382b4cbbd7de9ab59378d259121a7aba07bfcdd",
+      "phonemes": "ʋɪ meˈnɛ ˈdɔbre ˈt͡ʃujete? pɔu̯toˈrʲitʲ, bʊdʲ ˈɫaskɐ, ɔˈstanʲːe ˈrɛt͡ʃenʲːɐ.",
+      "phonemes_sha256": "4dee39e9db955c15eccbb77dd62986f1d80d2fbed9fae0b2a16b0bb378a9e165"
+    },
+    {
+      "id": "uk_expressive",
+      "text": "Чудово, вдалося! Дякую за допомогу!",
+      "text_sha256": "db9492b592cf165706fdb5223e37be62229adc4742051752e9707df7dbdaa7e4",
+      "stressed_text": "Чудо́во, вдало́ся! Дя́кую за допомо́гу!",
+      "stressed_sha256": "f43203594b119e7e5d4e9e0366c16a74435206bded3c53a7d139b349b904a258",
+      "phonemes": "t͡ʃʊˈdɔwɔ, wdɐˈɫɔsʲɐ! ˈdʲakʊjʊ zɐ dɔpɔˈmɔɦʊ!",
+      "phonemes_sha256": "30e63259ae2f1795d38d4556cc9d8cd7fc876335b1ac55cb407aadde47e1806e"
+    }
+  ]
+}

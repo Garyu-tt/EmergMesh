@@ -37,6 +37,17 @@ class Relay:
         self.token, self.upstream_token = token, upstream_token
         self.ssl = ssl.create_default_context(cafile=ca_file)
         self.sessions, self.max_sessions = 0, max_sessions
+        self.stopping = False
+        self.websockets = set()
+
+    async def shutdown(self, _app=None):
+        # aiohttp waits for handlers after on_shutdown. Wake both forwarding
+        # loops before that wait instead of leaving live audio sessions open
+        # until the server's general graceful-shutdown timeout.
+        self.stopping = True
+        await asyncio.gather(*(socket.close(
+            code=1012, message=b'relay restarting; start a fresh epoch')
+            for socket in tuple(self.websockets)), return_exceptions=True)
 
     async def health(self, request):
         return web.json_response({'service': 'EmergMesh local audio relay',
@@ -53,10 +64,13 @@ class Relay:
         codec = request.query.get('codec', 'pcm_s16le')
         if set(request.query) - {'codec'} or codec not in ('pcm_s16le', 'opus'):
             raise web.HTTPBadRequest(text='unsupported codec')
+        if self.stopping:
+            raise web.HTTPServiceUnavailable(text='relay is stopping')
         if self.sessions >= self.max_sessions:
             raise web.HTTPServiceUnavailable(text='session capacity reached')
         self.sessions += 1
         tasks = []
+        upstream = None
         downstream = web.WebSocketResponse(max_msg_size=MAX_PACKET, heartbeat=15, timeout=1, compress=False)
         try:
             async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=5)) as client:
@@ -69,7 +83,16 @@ class Relay:
                 except Exception:
                     raise web.HTTPServiceUnavailable(text='GPU service unavailable') from None
                 async with upstream:
+                    # A connection attempt may have completed while shutdown
+                    # was already closing the established sessions.
+                    if self.stopping:
+                        raise web.HTTPServiceUnavailable(text='relay is stopping')
+                    self.websockets.add(upstream)
                     await downstream.prepare(request)
+                    self.websockets.add(downstream)
+                    if self.stopping:
+                        await downstream.close(code=1012, message=b'relay is stopping')
+                        return downstream
                     async def copy(source, destination):
                         async for message in source:
                             if message.type == WSMsgType.BINARY:
@@ -88,6 +111,9 @@ class Relay:
                 await asyncio.gather(*tasks, return_exceptions=True)
             if downstream.prepared and not downstream.closed:
                 await downstream.close(code=1012, message=b'upstream session ended; start a fresh epoch')
+            self.websockets.discard(downstream)
+            if upstream is not None:
+                self.websockets.discard(upstream)
             self.sessions -= 1
         return downstream
 
@@ -97,6 +123,7 @@ def create_app(upstream, token, upstream_token, **kwargs):
     app = web.Application(client_max_size=MAX_PACKET)
     app.router.add_get('/healthz', relay.health)
     app.router.add_get('/v2/stream', relay.connect)
+    app.on_shutdown.append(relay.shutdown)
     return app
 
 

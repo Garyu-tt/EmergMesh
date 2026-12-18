@@ -1,5 +1,15 @@
 # WASAPI discontinuities and Original mismatch — 2026-12-18
 
+**Follow-up:** the guarded patch and queued warning writer were subsequently
+applied in the isolated Windows R02 environment and three real repeats were
+exported. See [WASAPI_POSTFIX_REVIEW_20261218.md](WASAPI_POSTFIX_REVIEW_20261218.md)
+for the reviewed evidence. The single Original still fails complete six-second
+fidelity; its seven warnings occurred during useful speech. The duplex repeat
+preserved its complete outgoing Original and exercised active mute; its eight
+warnings were outside useful fixture submission. Recovery remained unobserved
+inside its explicit window. The sections below preserve the pre-deployment
+investigation; their "prepared only" status describes that earlier stage.
+
 **One playback defect is reproduced in the exact installed SoundCard 0.4.6
 source.** The player can release more frames to WASAPI than it copied from the
 supplied block. A one-expression, source-hash-guarded correction is prepared.

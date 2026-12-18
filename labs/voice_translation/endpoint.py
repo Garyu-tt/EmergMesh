@@ -172,9 +172,10 @@ def validate_routes(routes, inventory):
 
 class SoundcardBackend:
     """Create and close each WASAPI recorder/player on its owning audio thread."""
-    def __init__(self):
+    def __init__(self, *, audio_thread_probe=None):
         if os.name != "nt":
             raise RuntimeError("this endpoint adapter currently targets Windows WASAPI")
+        self.audio_thread_probe = audio_thread_probe
 
     @staticmethod
     def _soundcard():
@@ -193,7 +194,10 @@ class SoundcardBackend:
         matches = [d for d in self._soundcard().all_microphones(include_loopback=True) if d.id == source_id]
         if len(matches) != 1 or matches[0].channels < 2:
             raise ValueError("exact stereo capture endpoint is unavailable")
-        return matches[0].recorder(samplerate=RATE, channels=[0, 1], blocksize=PACKET_FRAMES)
+        factory = lambda: matches[0].recorder(samplerate=RATE, channels=[0, 1], blocksize=PACKET_FRAMES)
+        if self.audio_thread_probe is not None:
+            return self.audio_thread_probe.stream(factory, kind='capture', rate=RATE, requested_frames=PACKET_FRAMES)
+        return factory()
 
     def player(self, sink_id, rate):
         matches = [d for d in self._soundcard().all_speakers() if d.id == sink_id]
@@ -201,7 +205,10 @@ class SoundcardBackend:
             raise ValueError("exact stereo playback endpoint is unavailable")
         # Native model rate is preserved. The shared WASAPI device performs the
         # final conversion; there is no per-packet software filter restart.
-        return matches[0].player(samplerate=rate, channels=[0, 1], blocksize=rate // 50)
+        factory = lambda: matches[0].player(samplerate=rate, channels=[0, 1], blocksize=rate // 50)
+        if self.audio_thread_probe is not None:
+            return self.audio_thread_probe.stream(factory, kind='render', rate=rate, requested_frames=rate // 50)
+        return factory()
 
 
 class SourceExpiredError(ValueError):
@@ -694,7 +701,8 @@ class Endpoint:
         if audio:
             for name in self.routes:
                 for target in (self._capture, self._play):
-                    thread = threading.Thread(target=target, args=(name,), daemon=True)
+                    thread = threading.Thread(target=target, args=(name,),
+                                              name=f'r02.{name}.{target.__name__.lstrip("_")}', daemon=True)
                     self.threads.append(thread)
                     thread.start()
         if network:

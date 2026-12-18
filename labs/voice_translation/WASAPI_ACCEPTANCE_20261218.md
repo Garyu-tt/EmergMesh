@@ -1,6 +1,16 @@
 # Observed Windows virtual-loopback checks — 2026-12-18
 
-**Seven passes have actually run.** Muted and Original behavior were observed;
+**Ten passes have actually run; the full audio path is not accepted.** The
+three later post-fix runs and complete six-second waveform review are recorded
+in [WASAPI_POSTFIX_REVIEW_20261218.md](WASAPI_POSTFIX_REVIEW_20261218.md).
+The post-fix single Original has full-excerpt correlations 0.77471750 at input
+and 0.75083987 at output, with seven discontinuities during primary speech.
+Its good early two-second metric is not a full-phrase pass. The later duplex
+control repeat preserved the complete outgoing Original and exercised active
+mute, but recovery was not observed inside its ten-second window. The seven
+earlier results below are retained as historical evidence.
+
+**Earlier seven passes:** Muted and early Original behavior were observed;
 the 3-second translated admission failed. A separate 6-second diagnostic
 produced real translated output at about 4.672 seconds and recorded two
 unattributed recording-discontinuity warnings. A later active-output mute was
@@ -33,7 +43,7 @@ passed before the primary phase. Voice identity transfer was disabled.
 | Device/endpoint/network owners left running | none | none |
 | Actual input-to-output active-block read-return difference | n/a | 250 ms |
 | Within-block sample-adjusted difference | n/a | 256.375 ms |
-| Input/output loopback normalized correlation | n/a | 0.9987155 |
+| Early two-second input/output loopback normalized correlation | n/a | 0.9987155 |
 | Analysis-only fitted gain | n/a | 0.9974278 |
 
 These are real selected-loopback observations. The onset detector requires
@@ -71,7 +81,10 @@ it must not be presented as a complete local seven-pass audio archive.
 | Original input | `ab5f632e26275e1cc33ed20e5d1a14fb9d7873005af66cf62e3cffefe75e2bb7` |
 | Original output | `3aedcc98a1fde55d89e0c6bc44e522af53c39c1c91da6874b9223e7ba18ff1c6` |
 
-This establishes the exercised single-direction Muted and Original behavior.
+This establishes the exercised single-direction Muted behavior and early
+Original activity; it does not establish full-phrase fidelity. A subsequent
+complete review of the same early Original found fixture→output correlation
+0.57493578 over all six seconds, despite its good two-second value.
 The subsequent sections report the later control attempts separately. A clean
 duplex result, server-outage recovery, translation quality, emotional prosody
 and a matched old/new translated-audio comparison remain outstanding.

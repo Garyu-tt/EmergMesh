@@ -25,7 +25,7 @@ Git. Only synthetic tests and the implementation belong in this repository.
 | Fun-CosyVoice 3.0 | TTS: RU/EN; no official UK | Text-in/audio-out streaming | Plain PyTorch TTS comparison on GPU 1 |
 | Chatterbox Multilingual | TTS: RU/EN; no official UK | Public `mtl_tts.generate()` returns complete audio | Compare phrase synthesis and quality; report non-streaming model |
 | Mova TTS | UK | Audio chunk generator | Codec access gate; use the permitted test reference after authorized access |
-| HolosTTS | UK | Whole-fragment text/prosody preparation, incremental audio decoder | Open-access alternative; qualify its custom-reference path on the target |
+| HolosTTS | UK | Whole-fragment text/prosody preparation, incremental audio decoder | Permitted-reference fixed-text GPU test passed; full frontend and live path qualified separately |
 | Piper Ukrainian | UK | Sentence-level output | Light control route; does not satisfy expressive transfer |
 
 Primary sources and exact code/weight licenses are in the machine-readable
@@ -36,7 +36,8 @@ matrix. The claims above come from [Faster-Whisper](https://github.com/SYSTRAN/f
 [CosyVoice3](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512),
 [Chatterbox languages](https://github.com/resemble-ai/chatterbox#supported-languages),
 [Chatterbox inference code](https://github.com/resemble-ai/chatterbox/blob/master/src/chatterbox/mtl_tts.py),
-[Mova](https://huggingface.co/Mikhailo/mova-tts), and
+[Mova](https://huggingface.co/Mikhailo/mova-tts),
+[HolosTTS](https://huggingface.co/patriotyk/HolosTTS), and
 [Piper Ukrainian voice](https://huggingface.co/rhasspy/piper-voices/blob/main/uk/uk_UA/ukrainian_tts/medium/MODEL_CARD).
 
 Surzhyk and intra-sentence code switching are separate evaluation strata. A
@@ -78,11 +79,92 @@ whole-device samples must not be presented as isolated process peaks.
   6165.75/7105.12 ms, output RTF 1.2635/1.4308 and observed whole-card peak
   3865 MiB. This is a small TTS-stage sample, not end-to-end latency or a
   perceptual identity score. Its private recordings are retained separately.
+  Percentiles use nearest rank; the ordinary even-sample median is 6396.11 ms.
+  GPU-1 utilization had median 92% and maximum 100% in 130 warm-phase samples.
 - The first plain-FP32 CosyVoice3 attempt was killed at its 5 GiB cgroup RAM
   limit before the model-loaded event. No WAV resulted. This proves that this
   bounded configuration failed; it is not a GPU-memory failure or proof that
   another precision/memory configuration cannot run. A separately recorded,
-  capacity-checked retry is required before judging the candidate.
+  capacity-checked retry followed.
+- That second FP32 attempt used an 8 GiB process limit only after stopping the
+  three translator services and observing 8.744 GiB available RAM. It reached
+  the GPU and failed with CUDA OOM during a 20 MiB allocation, at an observed
+  whole-card peak of 3985/4096 MiB. No WAV resulted; all three earlier services
+  were restored and returned ready.
+- The separate native `fp16=True` attempt also failed while loading, with a
+  CUDA OOM at an observed 3965 MiB. It produced no WAV. Inspection of the
+  pinned upstream loader showed that this flag enables inference autocast,
+  while the loader still places full-precision checkpoint tensors on the GPU.
+  Actual half-resident core weights and a CPU ONNX tokenizer are a distinct
+  candidate; that experiment must retain its own device/dtype evidence.
+- Attempt04 successfully selected CPU-only ONNX providers, but hit its
+  unchanged 8 GiB cgroup RAM limit during the first LLM checkpoint load on
+  CPU. The later half conversion and GPU transfer were never reached; no WAV
+  resulted. All three original services became ready after restoration.
+- Attempt05 **loaded and synthesized successfully** with a separate private
+  adapter: pre-cast the CPU LLM and flow destinations to FP16 before allocating
+  any checkpoint, then strict copy, release checkpoint storage and transfer
+  modules to the GPU sequentially. HiFT stayed FP32. The exact-runtime CPU
+  equivalence probe passed before any service stopped; the actual precision
+  receipt verified resident FP16 LLM/flow, FP32 HiFT and CPU-only ORT providers.
+  The original model files and shared runtime adapter were not changed.
+  Eight mono PCM16 24 kHz WAVs were produced using the permitted static
+  reference: cold, warmup and six warm RU/EN calls. Model loading took
+  36.693 s. Warm first-native-output nearest-rank P50/P95 were
+  **15.438/18.326 s**, with output RTF **4.091/4.655** and **n=6**.
+  The cold call yielded three native blocks; its first block contained 0.840 s
+  of audio and arrived at 10.360 s. Warmup and all six warm calls each yielded
+  the complete 2.92–4.48 s waveform as one block. The measured warm behavior is
+  whole-utterance output. Native streaming support therefore did not provide
+  low first-output latency for these samples.
+  The sampled whole-GPU-1 peak was 1993 MiB in 641 samples, with GPU 0 idle.
+  Live cgroup records reached the unchanged 8 GiB memory cap; `memory.events`
+  reported `max=8758`, `oom=0`, `oom_kill=0`. This is a successful bounded run
+  under RAM pressure, not evidence of memory headroom. The child exited zero
+  after 221.1 s within its 300 s bound. All three prior services returned ready;
+  R02 start-to-observed-ready was 11.195 s, sampled every 0.5 s on the same
+  host clock, separate from the earlier endpoint recovery experiment.
+  This proves this private Pascal configuration can run, while its measured
+  TTS latency fails the real-time goal. It does not validate live enrollment,
+  voice similarity, source expression or input-to-playback latency, and it
+  was not promoted to the working service. Exact aggregate fields are retained
+  in the `target_attempt05` record in [model_matrix.json](model_matrix.json).
+- Holos produced five Ukrainian WAV artifacts with the permitted reference
+  and empty preset-voice collection: one cold inference, one warmup, and
+  three distinct warm fixed texts. Warm first-native-chunk times were
+  171.005, 164.459 and 150.571 ms; nearest-rank P50/P95 were
+  164.459/171.005 ms with **n=3**. Output RTF was 0.1565–0.1687 and the
+  sampled whole-GPU-1 peak was 853 MiB. These calls include reference encoding
+  every time, but use three manually stressed, pre-phonemized test texts.
+  They do not measure unrestricted text preparation, live enrollment,
+  translation, transport or playback. First native chunks contain 460 ms of
+  audio; the upstream `chunk_frames=20` means model frames, not 20 ms packets.
+  Cold first output was 3133.810 ms and model loading took 9093.130 ms.
+  No clipped samples were observed. Neutral cold/warmup/warm WAVs are
+  byte-identical; five artifacts therefore represent three unique waveforms.
+  Perceptual identity and transfer of source prosody remain unvalidated.
+- The separate complete Holos text frontend passed six CPU-only Ukrainian
+  conversions (three texts, two passes) and twelve expected RU/EN rejections.
+  Loading took 7320.107 ms; second-pass frontend times were 55.851–83.173 ms.
+  Live cgroup observation confirmed a 2 GiB limit and 1,207,984,128-byte peak,
+  with no OOM events. No service stopped for this CPU test. A suspect stress
+  result, `Дяку́ю`, is preserved as a linguistic-quality issue; successful
+  phonemization does not certify correct stress. This CPU-only test generated
+  no audio. The first fixed-text Holos run's post-exit systemd memory peak was
+  unavailable; its misleading tiny wrapper-memory summary is not a model RAM
+  measurement.
+- The following Holos run used the complete automatic Ukrainian frontend and
+  produced five new WAVs. Three warm first-native-chunk times were
+  253.047, 260.711 and 212.633 ms (nearest-rank P95 260.711 ms, **n=3**),
+  with output RTF 0.1732–0.1940. The whole-card sampled peak remained 853 MiB;
+  live cgroup records verified the unchanged 5 GiB cap, native-child membership,
+  a 2,560,614,400-byte peak and zero OOM events. Model loading took
+  13.038 s; the first cold output took **14.343 s** after the synthesis call
+  began. Resident model loading alone therefore does not remove first-call
+  latency. A live service must perform and measure a separate non-human
+  synthetic-reference warmup before advertising readiness. This successful
+  text-to-audio run still does not validate live enrollment, pronunciation,
+  voice similarity, source expression or microphone-to-playback latency.
 - M2M100 418M was converted successfully to CT2 INT8 after a narrowly scoped
   compatibility alias for Transformers 4.53.3 / CT2 4.4.0. The converter leaves
   old environment files, model weights and forward functions unchanged. A
@@ -95,11 +177,76 @@ whole-device samples must not be presented as isolated process peaks.
   at revision `0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf`. Provisioning alone
   establishes neither CT2 compatibility nor better recognition.
 
+### Same-corpus Small/Turbo and CPU translation comparison
+
+The subsequent comparison did run both ASR candidates on GPU 1 under the same
+CT2 4.4.0 configuration, requesting and actually using `int8_float32`. Each
+completed 30 warm calls: three
+repetitions of nine FLEURS clips plus the separate 19.88-second permitted
+recording. Initial standalone attempts aborted because their launch environment
+omitted the pinned cuDNN library path. Those failed receipts are preserved;
+the corrected run supplies the verified R02 cuBLAS/cuDNN paths explicitly and
+does not modify the working service or system libraries.
+
+| Complete-clip ASR measurement | Small | Large-v3 Turbo |
+| --- | ---: | ---: |
+| FLEURS weighted WER, nine unique clips | 9.94% | 4.35% |
+| FLEURS warm ASR P50 / P95 | 0.841 / 0.996 s | 2.683 / 2.814 s |
+| Permitted mixed recording, warm ASR P50 | 1.132 s | 2.925 s |
+| Warm calls completed | 30 / 30 | 30 / 30 |
+
+These are complete-clip timings, not streaming input-to-playback times.
+Percentiles use nearest rank. Repetitions are not new independent speakers or
+new sentences. The operator recording has no independently verified transcript;
+its WER/CER remain null, and both observed transcripts still contain language
+switching errors. Turbo is an accuracy/latency tradeoff, not an automatic
+replacement for the faster live Small profile.
+
+Marian and M2M100 each completed 44 warm CPU translation cases and eight
+incremental comparisons with beams 1 and 4. Their stored weights and requested
+compute type were INT8; both native load receipts report actual
+`int8_float32`. On the fixed small text groups,
+Marian's per-pair beam-1 P50 was approximately 48–79 ms, compared with
+485–751 ms for M2M100. Increasing Marian to beam 4 gave approximately
+115–145 ms per-pair P50. No translation gold was designated, so no BLEU or
+general semantic score is reported.
+
+Reading the outputs found complete-sentence omissions in **both** models.
+For example, the Russian greeting/meeting/continuation text became only the
+meeting sentence in Marian RU→UK at both beams. Context helped two separately
+labelled fragment diagnostics: cumulative Marian beam 4 retained the previously
+lost verb in the ancient-China example, and cumulative translation retained
+“scientific matters” before “including psychology.” The scientific example
+still lost the source preposition “In”: the already emitted prefix
+“All scientific” cannot be prepended or revised by this append-only experiment.
+Restoring the noun did not repair that full fragment. These examples motivate a
+bounded sentence/context policy; they do not prove that increasing beam alone
+fixes translation. M2M100 also sometimes emits digits, which the current Holos
+lexical frontend explicitly rejects. No output is silently dropped to conceal
+that integration limit. The live runtime profile has not been switched by
+these benchmarks.
+
 The actual default three-second endpoint gate rejected late translated output.
 A separately labelled six-second diagnostic admitted sound at approximately
 4.67 s from the observed input onset. This is a real WASAPI loopback observation,
-not a DAC timestamp or P95 claim. Subsequent duplex and recovery tests failed;
-their full limitations are retained in the acceptance report.
+not a DAC timestamp or P95 claim. The first duplex and recovery tests failed.
+After the guarded SoundCard render-count correction and asynchronous warning
+logging, the repeated duplex case passed its scoped isolation checks: outgoing
+Original correlation 0.99962, incoming first translated read-return at 4953 ms,
+and independent incoming mute with outgoing activity retained. Eight recording
+discontinuity warnings remain. These changes were applied together, so that
+improvement cannot identify either one's individual contribution.
+
+The repeated Original case illustrates why a two-second waveform check is
+insufficient: its early correlation was 0.99872, but all seven discontinuity
+warnings occurred during the useful source phrase near its fifth second.
+The full six-second fixed-alignment comparison failed. The repeated recovery
+case did exercise a successful worker stop, an actual approximately two-second
+pause, and service restoration. The endpoint did not reconnect within that
+case's ten-second observation window. Model readiness during that window was
+not measured, and the next exponential retry lay beyond it. This remains a
+failed, bounded observation, not a successful recovery claim. The original
+failed results and all newer recordings are retained separately.
 
 ## Pascal compatibility and licenses
 
@@ -133,9 +280,18 @@ or unlock model access. Source voice identity remains disabled by default.
 Both NeuCodec repositories returned an anonymous `401 / GatedRepo` for the
 required pinned files. Their public pages require login and agreement to
 share Hugging Face account information. No gate was bypassed and no terms
-were accepted by automation. Existing on-server authorization is being checked
-without printing credentials; the exact login procedure is kept with the Mova
+were accepted by automation. On-server authorization was checked without
+printing credentials; the exact login procedure is kept with the Mova
 qualification notes.
+
+The completed scoped server audit found no active credential in the current
+root environment or selected default/legacy/R02 service caches. It did not
+search arbitrary private directories. The existing Cosy environment provides
+`hf` from Hub 0.36.2; the older main R02 environment has no `hf` command. See
+[HF_ACCESS.md](HF_ACCESS.md) for private interactive login and separate gate
+verification. The separate private directory and verifier are now staged on
+the target; `hf auth login --help` passed and the verifier explicitly reported
+the missing token. No login, gate acceptance or credential upload was performed.
 
 [HolosTTS](https://huggingface.co/patriotyk/HolosTTS) is an additional open-access
 Ukrainian candidate under MIT, with separate model and voice-encoder weights.
@@ -145,6 +301,16 @@ card states that the packaged preset voices were obtained without their
 owners' consent. This task therefore uses only the provided permitted sample,
 with a locally empty preset collection. Upstream RTX 3090/5090 timings are not
 measurements on the two Pascal cards.
+
+See [HOLOS_CANDIDATE.md](HOLOS_CANDIDATE.md) and
+[HOLOS_FRONTEND.md](HOLOS_FRONTEND.md) for the frozen reference and full-text
+paths. [UK_VOICE_CANDIDATE_TRIAGE.md](UK_VOICE_CANDIDATE_TRIAGE.md) also records
+the public Ukrainian Qwen3-TTS candidate and OpenVoice V2. Neither has a target
+inference result here. Qwen's nominal streaming layout option does not make
+its inspected whole-waveform API yield audio incrementally. OpenVoice is a
+tone-conversion candidate requiring a separate Ukrainian synthesizer; it
+cannot be credited with source emotion or native Ukrainian TTS coverage merely
+because its converter accepts a waveform.
 
 ## Separate runtime environments
 
@@ -334,10 +500,8 @@ new quality/latency experiment. The public `generate()` API returned a full
 utterance; slicing that result into network packets does not alter this limit.
 There are only six warm observations, so the P95 is a small-sample statistic.
 
-Evidence: VM105
-`/opt/emergmesh-speech/r02/results/tts_candidates_20261218/chatterbox-v2/measurements.jsonl`.
-The reviewed local compact export was
-`private-evidence/tts-compact-results.json`, SHA256
+Evidence: archived target TTS measurements and a reviewed private compact
+export, SHA256
 `163ae6093bc62ab1a773fc0df3ed79cc528c0069ed0e05218834ae81b2343d06`.
 Its individual WAV records carry their own hashes. Naturalness, source-prosody
 transfer, mixed-language speech and the user-device audio path are not qualified

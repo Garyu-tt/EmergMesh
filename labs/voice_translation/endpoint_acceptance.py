@@ -35,6 +35,7 @@ from scipy import signal
 
 from .audio import PCMFrame, decode_pcm, encode_pcm
 from .endpoint import Endpoint, EndpointConfig, MODES, PACKET_FRAMES, RATE, SoundcardBackend, validate_routes
+from .wasapi_mmcss import WasapiThreadProbe
 
 
 SCHEMA = 'emergmesh.endpoint-acceptance.v1'
@@ -278,6 +279,7 @@ class WarningObserver:
         row = dict(warning_monotonic=time.monotonic(), warning_perf_counter_ns=time.perf_counter_ns(),
                    category=category.__name__,
                    message=str(message)[:160], thread_name=threading.current_thread().name,
+                   native_tid=threading.get_native_id(),
                    source_module=Path(filename).name, source_line=lineno,
                    **(getattr(self.local, 'details', None) or
                       {'owner_label': 'unattributed', 'operation': 'unknown'}))
@@ -561,10 +563,28 @@ def mute_check_failures(control, continuity):
 
 
 def read_wav_samples(path):
-    with wave.open(str(path), 'rb') as wav:
-        if wav.getframerate() != RATE or wav.getnchannels() != 2 or wav.getnframes() > RATE * MAX_PASS_SECONDS:
-            raise ValueError('invalid recorded artifact format/bound')
-        return decode_pcm(wav.readframes(wav.getnframes()), RATE, 2)
+    """Decode one bounded recording artifact, which may span many wire frames.
+
+    The pass can record up to 60 seconds. Its WAV is not a single inference
+    frame: decode_pcm/PCMFrame keep their independent 30-second limit.
+    """
+    try:
+        with wave.open(str(path), 'rb') as wav:
+            frames = wav.getnframes()
+            if (wav.getframerate() != RATE or wav.getnchannels() != 2
+                    or wav.getsampwidth() != 2 or wav.getcomptype() != 'NONE'
+                    or not 0 < frames <= RATE * MAX_PASS_SECONDS):
+                raise ValueError('invalid recorded artifact format/bound')
+            # One extra frame also exposes an incomplete trailing frame in
+            # the declared data chunk. Reading remains bounded by 60s + 1 frame.
+            pcm = wav.readframes(frames + 1)
+    except (wave.Error, EOFError) as error:
+        raise ValueError('invalid recorded artifact WAV header') from error
+    if len(pcm) != frames * 2 * 2:
+        raise ValueError('recorded artifact PCM length differs from its declared frames')
+    # Explicit artifact checks above precede the only full-recording decode.
+    # Preserve the same PCM16 scale and float32 shape as the frame decoder.
+    return np.frombuffer(pcm, dtype='<i2').astype(np.float32).reshape(-1, 2) / 32768.0
 
 
 def original_similarity(source, candidate):
@@ -588,6 +608,64 @@ def original_similarity(source, candidate):
     return {'normalized_correlation': correlation, 'alignment_frames': index,
             'fitted_gain': gain, 'waveforms_modified_for_comparison': False,
             'comparison_scope': 'source loopback versus output loopback; delay/gain fitting only in analysis'}
+
+
+def complete_similarity(source, candidate):
+    """All fixture frames, one fixed delay, both channels; never repair the audio."""
+    reference = np.asarray(source, dtype=np.float64)
+    candidate = np.asarray(candidate, dtype=np.float64)
+    if (reference.ndim != 2 or candidate.ndim != 2 or reference.shape[1] != 2
+            or candidate.shape[1] != 2 or len(reference) > RATE * 20
+            or len(candidate) > RATE * MAX_PASS_SECONDS):
+        raise ValueError('invalid complete waveform comparison format/bound')
+    if len(reference) < RATE // 5 or len(candidate) < len(reference):
+        return None
+    a, b = reference[:, 0], candidate[:, 0]
+    energy = float(np.dot(a, a))
+    if energy < 1e-10:
+        return None
+    dots = signal.correlate(b, a, mode='valid', method='fft')
+    cumulative = np.concatenate(([0.], np.cumsum(b * b)))
+    window_energy = np.maximum(0, cumulative[len(a):] - cumulative[:-len(a)])
+    denominator = np.sqrt(energy * window_energy)
+    scores = np.divide(dots, denominator, out=np.zeros_like(dots), where=denominator > 1e-20)
+    index = int(np.argmax(scores))
+    matched = candidate[index:index + len(reference)]
+    numerator = float(np.sum(reference * matched))
+    both_energy = float(np.sum(reference * reference))
+    both_denominator = math.sqrt(both_energy * float(np.sum(matched * matched)))
+    return {'normalized_correlation': float(np.clip(numerator / both_denominator, -1, 1)) if both_denominator else 0.,
+            'alignment_frames': index, 'fitted_gain': numerator / both_energy,
+            'reference_frames': len(reference), 'reference_seconds': len(reference) / RATE,
+            'channels_scored': 2, 'waveforms_modified_for_comparison': False,
+            'time_warp_or_resample': False, 'comparison_scope': 'entire fixture; single integer alignment, no truncation'}
+
+
+def complete_fixture_check(reference, source, output=None):
+    """A separate criterion; the historical early-two-second metric is retained."""
+    metrics = {'threshold_correlation': .9, 'input': complete_similarity(reference, source),
+               'output': None, 'captured_input_to_output': None,
+               'output_comparison_applicable': output is not None}
+    checks = ['input']
+    if output is not None:
+        metrics['output'] = complete_similarity(reference, output)
+        if metrics['input'] is not None:
+            index = metrics['input']['alignment_frames']
+            captured = source[index:index + len(reference)]
+            metrics['captured_input_to_output'] = complete_similarity(captured, output)
+        checks.extend(('output', 'captured_input_to_output'))
+    metrics['failed_comparisons'] = [name for name in checks
+                                    if metrics[name] is None or metrics[name]['normalized_correlation'] < .9]
+    metrics['accepted'] = not metrics['failed_comparisons']
+    return metrics
+
+
+def phase_audio(trace, start, end):
+    rows = [row for row in trace.snapshot() if start - .1 <= row['read_return_monotonic'] <= end + .25]
+    if not rows:
+        return np.empty((0, 2), dtype=np.float32)
+    first, last = rows[0], rows[-1]
+    return read_wav_samples(trace.path)[first['source_start_frame']:last['source_start_frame'] + last['frames']]
 
 
 def prepare_plan(config_path, mode, timeout_s, clip_seconds):
@@ -620,6 +698,30 @@ def write_wave(path, pcm):
         wav.writeframes(pcm)
 
 
+def pass_timing_budget(timeout_s, clip_seconds, post_roll_s, recovery_wait_s, disconnect_wait_s=None):
+    """Validate requested observation windows before opening any audio device.
+
+    None preserves the historical equal disconnect/reconnect wait. A new
+    explicit outage wait can reserve more of the same absolute deadline for
+    loading models and observing a fresh connection, without changing retries.
+    """
+    if (not 10 <= timeout_s <= MAX_PASS_SECONDS or not 2 <= clip_seconds <= 20
+            or not .3 <= post_roll_s <= 12 or not 0 <= recovery_wait_s <= 20):
+        raise ValueError('test durations are outside bounded limits')
+    if disconnect_wait_s is not None and (not recovery_wait_s or not .1 <= disconnect_wait_s <= 20):
+        raise ValueError('explicit disconnect wait requires recovery and must be bounded')
+    disconnect = recovery_wait_s if disconnect_wait_s is None else disconnect_wait_s
+    required = 8 + clip_seconds + post_roll_s
+    if recovery_wait_s:
+        required += disconnect + recovery_wait_s + clip_seconds + post_roll_s
+    if required > timeout_s - 3:
+        raise ValueError('selected pass exceeds deadline including three-second cleanup reserve')
+    return {'requested_disconnect_wait_s': disconnect_wait_s,
+            'effective_disconnect_wait_s': disconnect, 'requested_recovery_wait_s': recovery_wait_s,
+            'planned_pass_seconds': required, 'supervisor_timeout_s': timeout_s,
+            'cleanup_reserve_s': 3}
+
+
 def run_worker(args):
     # The supervisor creates this new output directory. No path/config/token
     # values are copied into public event/report fields.
@@ -634,18 +736,16 @@ def run_worker(args):
     if args.recovery_wait_s and (args.mode != 'Translated' or args.mute_after_output_s is not None):
         raise ValueError('recovery observation requires an uninterrupted Translated pass')
     duration = max(clip.duration_s for clip in clips.values())
-    required = 8 + duration + args.post_roll_s
-    if args.recovery_wait_s:
-        required += 2 * args.recovery_wait_s + duration + args.post_roll_s
-    if required > args.timeout_s - 3:
-        raise ValueError('selected pass exceeds deadline; use a shorter fixed excerpt/recovery window')
+    timing = pass_timing_budget(args.timeout_s, duration, args.post_roll_s,
+                               args.recovery_wait_s, args.disconnect_wait_s)
     if args.mode == 'Translated':
         token = token_file.read_text(encoding='utf-8').strip()
         if not 32 <= len(token) <= 4096 or any(not 33 <= ord(ch) <= 126 for ch in token):
             raise ValueError('private bearer is invalid')
         os.environ[config.token_env] = token
         del token
-    backend = SoundcardBackend()
+    audio_threads = WasapiThreadProbe(mmcss_audio=args.mmcss_audio)
+    backend = SoundcardBackend(audio_thread_probe=audio_threads)
     inventory = backend.inventory()
     validate_virtual_topology(config, inventory)
     begin = time.monotonic()
@@ -664,6 +764,8 @@ def run_worker(args):
               'speech_translation_semantics_verified': False,
               'output_truncated_for_control_test': args.mute_after_output_s is not None,
               'requested_modes': primary_modes,
+              'mmcss_audio_requested': args.mmcss_audio,
+              'recovery_observation_windows': timing,
               'actual_admission_max_start_age_s': config.max_start_age_s,
               'diagnostic_relaxed_admission_limit': config.max_start_age_s > 3.,
               'latency_goal_p95_s': 3.,
@@ -772,7 +874,7 @@ def run_worker(args):
             previous = {name: route.session.epoch for name, route in endpoint.routes.items()}
             log.add('awaiting_root_controlled_server_disconnect')
             wait_for(lambda: any(not route.session.connected for route in endpoint.routes.values()),
-                     args.recovery_wait_s, 'external_disconnect_not_observed')
+                     timing['effective_disconnect_wait_s'], 'external_disconnect_not_observed')
             markers['disconnected'] = log.add('observed_disconnected')['at_monotonic']
             wait_for(lambda: all(route.session.connected and route.session.epoch > previous[name]
                                  for name, route in endpoint.routes.items()),
@@ -808,6 +910,7 @@ def run_worker(args):
         report['device_threads_still_running'] = [item.label for item in [*traces.values(), *players.values()] if item.thread.is_alive()]
         report['endpoint_threads_still_running'] = [thread.name for thread in endpoint.threads if thread.is_alive()]
         report['network_thread_still_running'] = bool(endpoint.network.thread and endpoint.network.thread.is_alive())
+        report['wasapi_owner_observations'] = audio_threads.snapshot()
         warning_observer.close()
         report['warnings'] = warning_observer.snapshot()
         report['warning_count_total'] = warning_observer.total
@@ -822,6 +925,9 @@ def run_worker(args):
         elif report['endpoint_threads_still_running'] or report['network_thread_still_running']:
             report['status'] = 'failed'
             report['reason'] = 'endpoint_did_not_stop_before_cleanup_deadline'
+        elif not report['wasapi_owner_observations']['requested_policy_and_cleanup_observed']:
+            report['status'] = 'failed'
+            report['reason'] = 'wasapi_owner_registration_or_telemetry_incomplete'
         elif (report['warning_event_writer']['writer_still_running']
                 or report['warning_event_writer']['writer_error_type'] is not None
                 or report['warning_event_writer']['queued_events_dropped']
@@ -875,6 +981,16 @@ def run_worker(args):
                     match = metrics.get('original_waveform_similarity')
                     if match is None or match['normalized_correlation'] < .9:
                         mode_failures.append(name + ':' + phase + ':original_waveform_does_not_match')
+                deliberately_truncated = (phase == 'primary' and report.get('mute_control') is not None
+                                          and name in report['mute_control']['directions'])
+                full_output = (phase_audio(output_trace, markers[phase], end)
+                               if mode == 'Original' and not deliberately_truncated else None)
+                full = complete_fixture_check(clip.samples(), phase_audio(source_trace, markers[phase], end), full_output)
+                full['output_not_evaluated_reason'] = ('intentionally_muted' if mode == 'Original' and deliberately_truncated
+                    else 'translated_or_muted_waveform_is_not_the_original' if mode != 'Original' else None)
+                metrics['complete_fixture_fidelity'] = full
+                for failed in full['failed_comparisons']:
+                    mode_failures.append(name + ':' + phase + ':complete_fixture_' + failed + '_does_not_match')
                 if mode == 'Translated' and output_onset is not None:
                     accepted = [row for row in log.rows if row['event'] == 'worker_audio'
                                 and row.get('direction') == name and row.get('accepted')
@@ -955,11 +1071,16 @@ def main(argv=None):
     parser.add_argument('--mute-direction', choices=('incoming', 'outgoing'), help='mute only this route during a duplex isolation test')
     parser.add_argument('--original-direction', choices=('incoming', 'outgoing'), help='keep this explicit second route in Original during a Translated isolation test')
     parser.add_argument('--recovery-wait-s', type=float, default=0, help='observe a root-controlled outage; never stop a service here')
+    parser.add_argument('--disconnect-wait-s', type=float, help='explicit outage-observation window; defaults to --recovery-wait-s')
+    parser.add_argument('--mmcss-audio', action='store_true', help='A/B only: explicitly register each WASAPI owner with MMCSS Audio; buffers unchanged')
     parser.add_argument('--_worker', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if (not 10 <= args.timeout_s <= MAX_PASS_SECONDS or not 2 <= args.clip_seconds <= 20
-            or not .3 <= args.post_roll_s <= 12 or not 0 <= args.recovery_wait_s <= 15
-            or (args.mute_after_output_s is not None and not .1 <= args.mute_after_output_s <= 2)):
+    try:
+        pass_timing_budget(args.timeout_s, args.clip_seconds, args.post_roll_s,
+                           args.recovery_wait_s, args.disconnect_wait_s)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.mute_after_output_s is not None and not .1 <= args.mute_after_output_s <= 2:
         parser.error('test duration/control parameters are outside bounded limits')
     if args.mute_direction is not None and args.mute_after_output_s is None:
         parser.error('--mute-direction requires --mute-after-output-s')
