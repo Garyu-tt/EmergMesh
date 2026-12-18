@@ -26,7 +26,8 @@ function rows(db){
 }
 for(const [name,fault,expected] of [
  ['aborted update',"RAISE(ABORT,'injected_second_write_failure')",/injected_second_write_failure/],
- ['ignored update','RAISE(IGNORE)',/outbox_receipt_invariant/]
+ ['ignored update','RAISE(IGNORE)',/outbox_receipt_invariant/],
+ ['implicit rollback',"RAISE(ROLLBACK,'injected_transaction_rollback')",/injected_transaction_rollback/]
 ])test('receipt and delivery flag remain atomic after '+name,()=>{
  const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-atomicity-'));
  const path=join(dir,'fixture.sqlite');
@@ -44,7 +45,12 @@ for(const [name,fault,expected] of [
         THEN RAISE(ABORT,'first_write_missing') END;
       SELECT ${fault};
     END`);
-  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),expected);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),err=>{
+   assert.match(err.message,expected);
+   assert.equal(err instanceof AggregateError,false);
+   return true;
+  });
+  assert.equal(db.isTransaction,false);
   // Check before closing too: connection close must not mask a missing rollback.
   assert.deepEqual(rows(db),[consumer,null,0]);
   db.close();db=undefined;
