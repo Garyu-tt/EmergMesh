@@ -1852,6 +1852,36 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(reopened.pending(),[]);
  });
+ test('receipt verifier cannot roll back its own transaction by nesting store writes',t=>{
+  const path=fixture(t);
+  let store,calls=0;
+  const verify=e=>{
+   calls++;
+   assert.equal(e.digest,receipt);
+   assert.throws(()=>store.execute(actor,req('nested',1)),/command_transaction_active/);
+   assert.throws(()=>store.reserveDelivery(event,'other'),/delivery_transaction_active/);
+   assert.throws(()=>store.finishDelivery(event,'worker',receipt),/delivery_transaction_active/);
+   return true;
+  };
+  store=new ControlStore(path,{...handlers,verifyReceipt:verify});
+  cleanup.get(t).push(store);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.deepEqual(store.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  const db=inspect(t,path);
+  const journal=()=>db.prepare('SELECT id,revision FROM operations ORDER BY revision').all().map(x=>({...x}));
+  assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(calls,2);
+  assert.deepEqual(journal(),[{id:'move',revision:1}]);
+  assert.deepEqual(store.pending(),[]);
+  assert.deepEqual({...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id)},{consumer:'worker',receipt_digest:receipt});
+  assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+  store.close();
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.deepEqual(journal(),[{id:'move',revision:1}]);
+ });
  test('SIGKILL after reservation leaves ambiguous outcome for reconciliation',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());s.close();
   const c=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reserve-child',path],{timeout:10000});
