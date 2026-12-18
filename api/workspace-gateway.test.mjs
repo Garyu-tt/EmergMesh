@@ -530,3 +530,32 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('lost commit response does not poison same request ID in a different tenant',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const red=freeze('a','shared-lost-response'),blue=freeze('b','shared-lost-response');
+ const a={workspaceId:'a',epoch:8,active:false},b={workspaceId:'b',epoch:8,active:false};
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost commit response')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,red)}finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(ctxB,blue),{ok:true,replayed:false,workspace:b});
+ assert.deepEqual(await api.handle(ctxB,red),denial);
+ assert.deepEqual(counts(),[2,2]);
+ close(api);const restored=reopen();
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await restored.handle(ctxA,red),denial);
+ assert.deepEqual(await restored.handle(ctxB,blue),{ok:true,replayed:true,workspace:b});
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,red),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await restored.handle(ctxA,blue),denial);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+});
