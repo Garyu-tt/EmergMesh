@@ -1429,6 +1429,30 @@ if(process.argv[2]==='race-child'){
  test('two connections serialize optimistic changes',t=>{
   const path=fixture(t),a=use(t,path),b=use(t,path);assert.equal(a.execute(actor,req()).ok,true);assert.equal(b.execute(actor,{...req('freeze'),kind:'freeze'}).reason,'revision_conflict');assert.equal(b.snapshot().revision,1);
  });
+ test('command failure preserves rollback diagnostic and allows durable retry',t=>{
+  const path=fixture(t),store=use(t,path);
+  const primary=Error('injected before commit'),secondary=Error('injected rollback failure');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK'){rollbacks++;original.call(this,sql);throw secondary}
+   return original.call(this,sql);
+  });
+  try{
+   assert.throws(()=>store.execute(actor,req(),{faultHook:phase=>{if(phase==='before_commit')throw primary}}),e=>{
+    assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);assert.deepEqual(e.errors,[primary,secondary]);return true;
+   });
+   assert.equal(rollbacks,1);
+  }finally{mock.mock.restore()}
+  const db=inspect(t,path);
+  assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n,0);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.execute(actor,req()).replayed,true);
+  assert.equal(store.snapshot().revision,1);
+ });
  test('exception rolls back all records',t=>{
   const s=use(t,fixture(t));assert.throws(()=>s.execute(actor,{...req(),kind:'fault'}),/injected/);assert.equal(s.snapshot().state.workspaces.w.owner,'n1');assert.equal(s.snapshot().revision,0);assert.equal(s.pending().length,0);
  });
