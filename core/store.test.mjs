@@ -608,6 +608,38 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
   assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
  });
+ test('driver exception after migration BEGIN closes the acquired transaction and permits retry',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('injected after migration begin');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let acquired=0,closes=0;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   const result=originalExec.call(this,sql);
+   if(sql==='BEGIN IMMEDIATE'){assert.equal(this.isTransaction,true);acquired++;throw primary}
+   return result;
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   assert.equal(this.isTransaction,true);closes++;return originalClose.call(this);
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>e===primary);
+   assert.equal(acquired,1);assert.equal(closes,1);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=new DatabaseSync(path);
+  try{
+   before.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
+   assert.deepEqual(meta(before),[0,0]);
+   assert.equal(before.prepare("SELECT name FROM sqlite_schema WHERE name='delivery_receipts'").get(),undefined);
+   assert.deepEqual(JSON.parse(before.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   before.exec('ROLLBACK');
+  }finally{before.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
+ });
  test('driver exception after durable migration COMMIT preserves primary error',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);
