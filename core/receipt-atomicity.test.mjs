@@ -171,3 +171,42 @@ test('engine rollback during '+column+' update preserves durable claim',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// A real competing WAL writer prevents BEGIN IMMEDIATE, not just COMMIT.
+test('delivery retries safely after a competing SQLite writer releases its lock',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-busy-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,locker;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('PRAGMA busy_timeout=0; CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  locker=open(path);
+  const busy=e=>e.code==='ERR_SQLITE_ERROR'&&e.errcode===5;
+  let verified=0;
+  const check=e=>{verified++;return verify(e)};
+  locker.exec('BEGIN IMMEDIATE');
+  assert.throws(()=>reserveDelivery(db,check,event,consumer),busy);
+  assert.equal(db.isTransaction,false);
+  assert.equal(locker.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  assert.equal(verified,0);
+  locker.exec('COMMIT');
+  assert.deepEqual(reserveDelivery(db,check,event,consumer),{ok:true,state:'reserved'});
+  locker.exec('BEGIN IMMEDIATE');
+  assert.throws(()=>finishDelivery(db,check,event,consumer,digest),busy);
+  assert.equal(db.isTransaction,false);
+  assert.equal(verified,0);
+  assert.deepEqual(rows(locker),[consumer,null,0]);
+  locker.exec('COMMIT');
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(locker),[consumer,digest,1]);
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(verified,2);
+  assert.deepEqual(rows(db),[consumer,digest,1]);
+ }finally{
+  try{locker?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
