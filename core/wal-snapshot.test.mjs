@@ -5,6 +5,7 @@ import {dirname, join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {openWorkspaceGateway} from '../api/workspace-gateway.mjs';
+import {ControlStore} from './store.mjs';
 
 test('WAL snapshots retain distinct committed generations and exclude an open write', async () => {
  const parent = realpathSync(tmpdir());
@@ -108,4 +109,51 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
  } finally {
   rmSync(root,{recursive:true,force:true});
  }
+});
+
+// A backup taken between reservation and delivery must preserve the unresolved
+// claim, not inherit the later receipt. Both snapshots must replay independently.
+test('WAL backups preserve the receipt boundary across delivery completion',()=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-receipt-snapshot-'));
+ const source=join(root,'source.sqlite'), before=join(root,'before.sqlite'), after=join(root,'after.sqlite');
+ const actor={id:'operator',tenant:'lab'}, consumer='worker', digest='a'.repeat(64);
+ const handlers={initial:{count:0},authorize:()=>true,
+  transition:state=>{state.count++;return {ok:true}},verifyReceipt:e=>e.digest===digest};
+ let store;
+ const backup=target=>{
+  const reader=new DatabaseSync(source,{readOnly:true});
+  try{reader.prepare('VACUUM INTO ?').run(target)}finally{reader.close()}
+ };
+ const check=(path,expected)=>{
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual([...db.prepare('SELECT consumer,receipt_digest,delivered FROM delivery_receipts JOIN outbox USING(id)').all()].map(r=>[r.consumer,r.receipt_digest,r.delivered]),[expected]);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+  }finally{db.close()}
+ };
+ try{
+  store=new ControlStore(source,handlers);
+  assert.equal(store.execute(actor,{id:'one',kind:'move',expectedRevision:0,args:{}}).ok,true);
+  const event=store.pending()[0];
+  assert.deepEqual(store.reserveDelivery(event,consumer),{ok:true,state:'reserved'});
+  backup(before);
+  const first=readFileSync(before);
+  assert.deepEqual(store.finishDelivery(event,consumer,digest),{ok:true,replayed:false});
+  backup(after);
+  assert.deepEqual(readFileSync(before),first);
+  store.close();store=undefined;
+  check(before,[consumer,null,0]);check(after,[consumer,digest,1]);
+  store=new ControlStore(before,handlers);
+  assert.deepEqual(store.reserveDelivery(event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(store.finishDelivery(event,'another',digest),{ok:false,reason:'rejected'});
+  assert.deepEqual(store.finishDelivery(event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(store.finishDelivery(event,consumer,digest),{ok:true,replayed:true});
+  store.close();store=undefined;
+  store=new ControlStore(after,handlers);
+  assert.deepEqual(store.pending(),[]);
+  assert.deepEqual(store.finishDelivery(event,consumer,digest),{ok:true,replayed:true});
+  store.close();store=undefined;
+  check(before,[consumer,digest,1]);check(after,[consumer,digest,1]);check(source,[consumer,digest,1]);
+ }finally{try{store?.close()}finally{rmSync(root,{recursive:true,force:true})}}
 });
