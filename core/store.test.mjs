@@ -110,6 +110,42 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ for(const phase of ['reserve','finish'])test('delivery rollback refusal fences uncertain '+phase,t=>{
+   const path=fixture(t),store=new ControlStore(path,handlers);
+   try{
+    assert.equal(store.execute(actor,req()).ok,true);
+    if(phase==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+    const primary=Error('delivery commit refused'),secondary=Error('delivery rollback refused');
+    const original=DatabaseSync.prototype.exec;
+    let rollbackCalls=0;
+    const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+     if(sql==='COMMIT')throw primary;
+     if(sql==='ROLLBACK'){rollbackCalls++;throw secondary}
+     return original.call(this,sql);
+    });
+    try{
+     assert.throws(()=>phase==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt),e=>{
+      assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);assert.deepEqual(e.errors,[primary,secondary]);return true;
+     });
+     assert.equal(rollbackCalls,1);
+    }finally{mock.mock.restore()}
+    for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+     assert.throws(action,/store_rollback_uncertain/);
+    const db=new DatabaseSync(path,{readOnly:true});
+    try{
+     assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+     const rows=db.prepare('SELECT receipt_digest FROM delivery_receipts').all();
+     assert.equal(rows.length,phase==='reserve'?0:1);
+     if(rows.length)assert.equal(rows[0].receipt_digest,null);
+    }finally{db.close()}
+   }finally{store.close()}
+   const reopened=use(t,path);
+   assert.equal(reopened.pending().length,1);
+   assert.equal(reopened.reserveDelivery(event,'worker').state,phase==='reserve'?'reserved':'reconcile');
+   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('command failure preserves rollback diagnostic and allows durable retry',t=>{
   const path=fixture(t),store=use(t,path);
   const primary=Error('injected before commit'),secondary=Error('injected rollback failure');

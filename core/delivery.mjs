@@ -31,12 +31,22 @@ function eventRow(db,e){
 function claimRow(db,id){
  return db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(id);
 }
-function write(db,fn){
+function write(db,fn,onRollbackFailure){
  db.exec('BEGIN IMMEDIATE');
  try{const result=fn();db.exec('COMMIT');return result}
- catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
+ catch(e){
+  // SQLite can end a transaction itself (e.g. RAISE(ROLLBACK)).
+  // Preserve that primary error rather than attempting a redundant rollback.
+  let ended=false;
+  try{ended=db.isTransaction===false}catch{}
+  if(!ended){try{db.exec('ROLLBACK')}catch(rollbackError){
+   onRollbackFailure?.();
+   throw new AggregateError([e,rollbackError],'delivery and rollback failed',{cause:e});
+  }}
+  throw e;
+ }
 }
-export function reserveDelivery(db,verify,event,consumer){
+export function reserveDelivery(db,verify,event,consumer,onRollbackFailure){
  if(typeof verify!=='function'||!isDeliveryId(consumer))return rejected();
  const snapshot=decodeEvent(event);
  if(!snapshot)return rejected();
@@ -47,9 +57,9 @@ export function reserveDelivery(db,verify,event,consumer){
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
   db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer);
   return {ok:true,state:'reserved'};
- });
+ },onRollbackFailure);
 }
-export function finishDelivery(db,verify,event,consumer,digest){
+export function finishDelivery(db,verify,event,consumer,digest,onRollbackFailure){
  if(typeof verify!=='function'||!isDeliveryId(consumer)||typeof digest!=='string'||digest.length!==64||!/^[a-f0-9]{64}$/.test(digest))
   return rejected();
  const snapshot=decodeEvent(event);
@@ -70,5 +80,5 @@ export function finishDelivery(db,verify,event,consumer,digest){
   if(db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND delivered=0').run(e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
   return {ok:true,replayed:false};
- });
+ },onRollbackFailure);
 }
