@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.pem
+*.key
+labs/voice_translation/corpus/fleurs_smoke/audio/
+labs/voice_translation/corpus/fleurs_smoke/originals/
+labs/voice_translation/results/

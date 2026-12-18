@@ -1,0 +1,358 @@
+{
+  "schema": "emergmesh.holos-bootstrap.v1",
+  "target_root": "/opt/emergmesh-speech/r02",
+  "environment": "envs/holos-torch",
+  "model_dir": "models/holos-torch",
+  "base_python": "/opt/emergmesh-s2st/venv/bin/python",
+  "python": "3.12",
+  "borrowed_packages": {
+    "torch": "2.7.1+cu118",
+    "torchaudio": "2.7.1+cu118",
+    "transformers": "4.53.3",
+    "huggingface-hub": "0.36.2"
+  },
+  "source_revision": "06d4a50610f781a217f38c465d8e0f96ddda6537",
+  "source_url": "https://github.com/patriotyk/HolosTTS",
+  "code_license": "MIT",
+  "weights_license": "MIT",
+  "model_repo": "patriotyk/HolosTTS",
+  "model_revision": "5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f",
+  "frontend_source_revision": "3faf05ec50fd4880965b6c76f8e479a4f82117f5",
+  "frontend_license": "MIT",
+  "packages": [
+    {
+      "name": "audioread",
+      "version": "3.1.0",
+      "filename": "audioread-3.1.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/7e/16/fbe8e1e185a45042f7cd3a282def5bb8d95bb69ab9e9ef6a5368aa17e426/audioread-3.1.0-py3-none-any.whl",
+      "size": 23143,
+      "sha256": "b30d1df6c5d3de5dcef0fb0e256f6ea17bdcf5f979408df0297d8a408e2971b4",
+      "requires_python": ">=3.9",
+      "destination": ".bootstrap/holos-torch/wheels/audioread-3.1.0-py3-none-any.whl"
+    },
+    {
+      "name": "certifi",
+      "version": "2026.11.20",
+      "filename": "certifi-2026.11.20-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
+      "size": 127913,
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+      "requires_python": ">=3.7",
+      "destination": ".bootstrap/holos-torch/wheels/certifi-2026.11.20-py3-none-any.whl"
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.1",
+      "filename": "cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/b1/db/dceb9dd5b231e1da801793f8acc9f3c52a7e1afe40bb1aae37e02b0faad5/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "size": 221822,
+      "sha256": "c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.5.3",
+      "filename": "charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/67/92/6db11254f4009dd980e17473a0ee4a4b54945df4d8346af4bef8999ab85a/charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "size": 257134,
+      "sha256": "e5e4785d8a0adeadfbdf75f4efc357911842674651cbafd7e97f69b11ec3cbc6",
+      "requires_python": ">=3.7",
+      "destination": ".bootstrap/holos-torch/wheels/charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+    },
+    {
+      "name": "cloudpickle",
+      "version": "3.1.3",
+      "filename": "cloudpickle-3.1.3-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/a4/42/3b121b42b114919ffc6195a81c1c7065a465f62f46477fbdb87a07699e51/cloudpickle-3.1.3-py3-none-any.whl",
+      "size": 22399,
+      "sha256": "1654f4f18e416447210a63c5c25a135d65a292156aa5fa519dfa4baf7726dddb",
+      "requires_python": ">=3.8",
+      "destination": ".bootstrap/holos-torch/wheels/cloudpickle-3.1.3-py3-none-any.whl"
+    },
+    {
+      "name": "decorator",
+      "version": "5.3.2",
+      "filename": "decorator-5.3.2-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/c0/bb/03ad4489fe19a410fe0065bbfb5424d28455eac9115e9cee7a56b6b1ec37/decorator-5.3.2-py3-none-any.whl",
+      "size": 11830,
+      "sha256": "d3fb2a434ac31e231d14175ecbda823d83f26b7e45270cd7cd4d0350264b79e2",
+      "requires_python": ">=3.8",
+      "destination": ".bootstrap/holos-torch/wheels/decorator-5.3.2-py3-none-any.whl"
+    },
+    {
+      "name": "holos-tts",
+      "version": "0.4",
+      "filename": "holos_tts-0.4-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/58/6f/fe151ab706853b370e9c84b3c8f8a89a9fe9fab8ef29284a7cb3ba709735/holos_tts-0.4-py3-none-any.whl",
+      "size": 25448,
+      "sha256": "d819be27c38f40c9e18cd7abcc957eb5f13f3f47d30db88bcb8ba8c41edff309",
+      "requires_python": ">=3.8",
+      "destination": ".bootstrap/holos-torch/wheels/holos_tts-0.4-py3-none-any.whl"
+    },
+    {
+      "name": "idna",
+      "version": "3.22",
+      "filename": "idna-3.22-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl",
+      "size": 70668,
+      "sha256": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/idna-3.22-py3-none-any.whl"
+    },
+    {
+      "name": "joblib",
+      "version": "1.6.0",
+      "filename": "joblib-1.6.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/18/53/84099323c2ec4be98d935f63c033ac4151ee83836ca1050ede3b3aadf155/joblib-1.6.0-py3-none-any.whl",
+      "size": 306115,
+      "sha256": "3dbbf9f6e4b592a2357b854608e980fe6390d131d7a82f011a377ef2ebef7aba",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/joblib-1.6.0-py3-none-any.whl"
+    },
+    {
+      "name": "lazy-loader",
+      "version": "0.6",
+      "filename": "lazy_loader-0.6-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/23/93/4e45e37f26c820216704b36b8e67cc55c490a7abd287a78a26a2c0e21386/lazy_loader-0.6-py3-none-any.whl",
+      "size": 8791,
+      "sha256": "77253be3391b06124a0e16105bd663b6c54470af1a9ca8e1cf026f38d58ed056",
+      "requires_python": ">=3.9",
+      "destination": ".bootstrap/holos-torch/wheels/lazy_loader-0.6-py3-none-any.whl"
+    },
+    {
+      "name": "librosa",
+      "version": "0.11.0",
+      "filename": "librosa-0.11.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/b5/ba/c63c5786dfee4c3417094c4b00966e61e4a63efecee22cb7b4c0387dda83/librosa-0.11.0-py3-none-any.whl",
+      "size": 260749,
+      "sha256": "0b6415c4fd68bff4c29288abe67c6d80b587e0e1e2cfb0aad23e4559504a7fa1",
+      "requires_python": ">=3.8",
+      "destination": ".bootstrap/holos-torch/wheels/librosa-0.11.0-py3-none-any.whl"
+    },
+    {
+      "name": "llvmlite",
+      "version": "0.44.0",
+      "filename": "llvmlite-0.44.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/cb/da/8341fd3056419441286c8e26bf436923021005ece0bff5f41906476ae514/llvmlite-0.44.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 42361901,
+      "sha256": "c0143a5ef336da14deaa8ec26c5449ad5b6a2b564df82fcef4be040b9cacfea9",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/llvmlite-0.44.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "name": "msgpack",
+      "version": "1.2.4",
+      "filename": "msgpack-1.2.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/1e/d9/f59bd841fc2fd2b74dc50ce85860a6a25f58e588dd48946aeaf2862cf990/msgpack-1.2.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "size": 475652,
+      "sha256": "c4d5bbdbea8f5669b3a734d6c226772804fb120848f99cbe63a0ddee63b049c9",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/msgpack-1.2.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "name": "numba",
+      "version": "0.61.2",
+      "filename": "numba-0.61.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/9a/2d/e518df036feab381c23a624dac47f8445ac55686ec7f11083655eb707da3/numba-0.61.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "size": 3885928,
+      "sha256": "5b1bb509d01f23d70325d3a5a0e237cbc9544dd50e50588bc581ba860c213546",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/numba-0.61.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+    },
+    {
+      "name": "numpy",
+      "version": "2.2.6",
+      "filename": "numpy-2.2.6-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/8c/3d/1e1db36cfd41f895d266b103df00ca5b3cbe965184df824dec5c08c6b803/numpy-2.2.6-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 16527618,
+      "sha256": "fd83c01228a688733f1ded5201c678f0c53ecc1006ffbc404db9f7a899ac6249",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/numpy-2.2.6-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "name": "packaging",
+      "version": "24.2",
+      "filename": "packaging-24.2-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/88/ef/eb23f262cca3c0c4eb7ab1933c3b1f03d021f2c48f54763065b6f0e321be/packaging-24.2-py3-none-any.whl",
+      "size": 65451,
+      "sha256": "09abb1bccd265c01f4a3aa3f7a7db064b36514d2cba19a2f694fe6150451a759",
+      "requires_python": ">=3.8",
+      "destination": ".bootstrap/holos-torch/wheels/packaging-24.2-py3-none-any.whl"
+    },
+    {
+      "name": "platformdirs",
+      "version": "4.16.0",
+      "filename": "platformdirs-4.16.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/f3/6a/0fa5bfa0587d7d9285b6d07bfbd1b27bd73cfd934119bd58998e77550c4d/platformdirs-4.16.0-py3-none-any.whl",
+      "size": 95660,
+      "sha256": "b1e850499b77dd0c1d949a34c72f54efa964c59e66eb94bcc9ea05ceeb33dc18",
+      "requires_python": ">=3.11",
+      "destination": ".bootstrap/holos-torch/wheels/platformdirs-4.16.0-py3-none-any.whl"
+    },
+    {
+      "name": "pooch",
+      "version": "1.9.0",
+      "filename": "pooch-1.9.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/2a/2d/d4bf65e47cea8ff2c794a600c4fd1273a7902f268757c531e0ee9f18aa58/pooch-1.9.0-py3-none-any.whl",
+      "size": 67175,
+      "sha256": "f265597baa9f760d25ceb29d0beb8186c243d6607b0f60b83ecf14078dbc703b",
+      "requires_python": ">=3.9",
+      "destination": ".bootstrap/holos-torch/wheels/pooch-1.9.0-py3-none-any.whl"
+    },
+    {
+      "name": "pycparser",
+      "version": "3.12",
+      "filename": "pycparser-3.12-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+      "size": 62600,
+      "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+      "requires_python": ">=3.11",
+      "destination": ".bootstrap/holos-torch/wheels/pycparser-3.12-py3-none-any.whl"
+    },
+    {
+      "name": "requests",
+      "version": "2.34.2",
+      "filename": "requests-2.34.2-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
+      "size": 73075,
+      "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/requests-2.34.2-py3-none-any.whl"
+    },
+    {
+      "name": "scikit-learn",
+      "version": "1.6.1",
+      "filename": "scikit_learn-1.6.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/29/7a/8bce8968883e9465de20be15542f4c7e221952441727c4dad24d534c6d99/scikit_learn-1.6.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 13147700,
+      "sha256": "2e69fab4ebfc9c9b580a7a80111b43d214ab06250f8a7ef590a4edf72464dd86",
+      "requires_python": ">=3.9",
+      "destination": ".bootstrap/holos-torch/wheels/scikit_learn-1.6.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "name": "scipy",
+      "version": "1.15.3",
+      "filename": "scipy-1.15.3-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/0b/1f/03f52c282437a168ee2c7c14a1a0d0781a9a4a8962d84ac05c06b4c5b555/scipy-1.15.3-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 37309455,
+      "sha256": "271e3713e645149ea5ea3e97b57fdab61ce61333f97cfae392c28ba786f9bb49",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/scipy-1.15.3-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "name": "soundfile",
+      "version": "0.13.1",
+      "filename": "soundfile-0.13.1-py2.py3-none-manylinux_2_28_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/57/5e/70bdd9579b35003a489fc850b5047beeda26328053ebadc1fb60f320f7db/soundfile-0.13.1-py2.py3-none-manylinux_2_28_x86_64.whl",
+      "size": 1313646,
+      "sha256": "03267c4e493315294834a0870f31dbb3b28a95561b80b134f0bd3cf2d5f0e618",
+      "requires_python": null,
+      "destination": ".bootstrap/holos-torch/wheels/soundfile-0.13.1-py2.py3-none-manylinux_2_28_x86_64.whl"
+    },
+    {
+      "name": "soxr",
+      "version": "0.5.0.post1",
+      "filename": "soxr-0.5.0.post1-cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/e1/1a/569ea0420a0c4801c2c8dd40d8d544989522f6014d51def689125f3f2935/soxr-0.5.0.post1-cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "size": 248455,
+      "sha256": "a3f16810dd649ab1f433991d2a9661e9e6a116c2b4101039b53b3c3e90a094fc",
+      "requires_python": ">=3.9",
+      "destination": ".bootstrap/holos-torch/wheels/soxr-0.5.0.post1-cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "name": "threadpoolctl",
+      "version": "3.8.0",
+      "filename": "threadpoolctl-3.8.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/54/1b/831f2de4840a25db1dd7b1afea433ccafe6bb10aca07e13264f2079462d0/threadpoolctl-3.8.0-py3-none-any.whl",
+      "size": 32091,
+      "sha256": "f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/threadpoolctl-3.8.0-py3-none-any.whl"
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0",
+      "filename": "typing_extensions-4.16.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+      "size": 45571,
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "requires_python": ">=3.9",
+      "destination": ".bootstrap/holos-torch/wheels/typing_extensions-4.16.0-py3-none-any.whl"
+    },
+    {
+      "name": "urllib3",
+      "version": "2.8.1",
+      "filename": "urllib3-2.8.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl",
+      "size": 137362,
+      "sha256": "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435",
+      "requires_python": ">=3.10",
+      "destination": ".bootstrap/holos-torch/wheels/urllib3-2.8.1-py3-none-any.whl"
+    }
+  ],
+  "assets": [
+    {
+      "path": "holos.pt",
+      "size": 542470875,
+      "sha256": "ecb427ea9dce0ec5d3587e36016cfd25f447581eb1eb9579d35d28cef5d7dda6",
+      "url": "https://huggingface.co/patriotyk/HolosTTS/resolve/5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f/holos.pt",
+      "destination": "models/holos-torch/holos.pt"
+    },
+    {
+      "path": "voice_encoder.pt",
+      "size": 192376731,
+      "sha256": "81d6134dbfe105131d908333f5132a01c471e80d9070f5f381745eabdd48fe74",
+      "url": "https://huggingface.co/patriotyk/HolosTTS/resolve/5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f/voice_encoder.pt",
+      "destination": "models/holos-torch/voice_encoder.pt"
+    },
+    {
+      "url": "https://huggingface.co/patriotyk/HolosTTS/resolve/5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f/README.md",
+      "size": 16524,
+      "sha256": "c06103564af69d7d36f127b47e73bd93e7d97a512d6d51eb2cb6f1a9b130b2cf",
+      "path": "README.md",
+      "destination": "models/holos-torch/README.md"
+    },
+    {
+      "url": "https://huggingface.co/patriotyk/HolosTTS/resolve/5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f/LICENSE",
+      "size": 1075,
+      "sha256": "aa536f68ba0b456322e502842b1d03a26eb1da510fb63c8776483a40b84d0b1e",
+      "path": "LICENSE",
+      "destination": "models/holos-torch/LICENSE"
+    }
+  ],
+  "frontend": [
+    {
+      "url": "https://raw.githubusercontent.com/patriotyk/ipa-uk/3faf05ec50fd4880965b6c76f8e479a4f82117f5/ipa_uk/__init__.py",
+      "size": 15316,
+      "sha256": "81731fc798405a31b8568fa5e1f7a3252bdeaff662debabc96485560487d84ec",
+      "path": "ipa_uk/__init__.py",
+      "destination": "envs/holos-torch/site/ipa_uk/__init__.py"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/patriotyk/ipa-uk/3faf05ec50fd4880965b6c76f8e479a4f82117f5/LICENSE",
+      "size": 1064,
+      "sha256": "2f4c8cca038e1748c35bacabc7eef608abdba63684041b7d24f2514ddae82f3f",
+      "path": "ipa_uk/LICENSE",
+      "destination": "envs/holos-torch/site/ipa_uk/LICENSE"
+    }
+  ],
+  "disk": {
+    "selected_model_bytes": 734865205,
+    "package_download_bytes": 117185352,
+    "frontend_bytes": 16380,
+    "overlay_expanded_bytes": 381053653,
+    "minimum_free_bytes_policy": 2147483648
+  },
+  "limitations": {
+    "native_audio_streaming": true,
+    "incremental_text_input": false,
+    "languages": [
+      "uk"
+    ],
+    "arbitrary_text_frontend_ready": false,
+    "identity_quality_validated": false,
+    "inference_measured": false,
+    "presets_selected": false
+  }
+}

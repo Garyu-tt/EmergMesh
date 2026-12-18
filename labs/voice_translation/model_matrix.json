@@ -1,0 +1,1946 @@
+{
+  "schema": "emergmesh.voice-model-matrix.v1",
+  "research_date": "2026-12-18",
+  "evidence_kind": "primary_source_research_and_scoped_target_measurements",
+  "target_hardware_verified": true,
+  "latency_target_seconds": {
+    "typical": [
+      1,
+      2
+    ],
+    "p95": 3
+  },
+  "latency_measured_seconds": null,
+  "memory_pooling_assumed": false,
+  "language_policy": {
+    "priority": [
+      "ru",
+      "uk",
+      "en"
+    ],
+    "surzhyk": "separate corpus condition; no claim of dedicated supported language",
+    "code_switch": "must test intra-sentence switches; multilingual language lists are insufficient"
+  },
+  "hardware_constraints": [
+    {
+      "fact": "GeForce GTX 1050 has CUDA compute capability 6.1",
+      "source": "https://developer.nvidia.com/cuda/gpus/legacy"
+    },
+    {
+      "fact": "CTranslate2 compute capability 6.1 supports int8_float32; its FP16/BF16 compute modes fall back to FP32",
+      "source": "https://opennmt.net/CTranslate2/quantization.html"
+    },
+    {
+      "fact": "cuDNN 9.11 removed Pascal, Maxwell and Volta support",
+      "source": "https://docs.nvidia.com/deeplearning/cudnn/backend/v9.11.0/release-notes.html"
+    },
+    {
+      "fact": "PyTorch 2.8 cu128/cu129 binaries omit Pascal; choose a supported older CUDA build and verify actual kernels",
+      "source": "https://dev-discuss.pytorch.org/t/cuda-toolkit-version-and-architecture-support-update-maxwell-and-pascal-architecture-support-removed-in-cuda-12-8-and-12-9-builds/3128"
+    },
+    {
+      "fact": "CUDA 13 removed offline compilation for pre-7.5 architectures; earlier compiled applications can continue with compatible drivers",
+      "source": "https://developer.nvidia.com/blog/navigating-gpu-architecture-support-a-guide-for-nvidia-cuda-developers"
+    }
+  ],
+  "models": [
+    {
+      "id": "faster-whisper-base-small",
+      "role": "asr",
+      "upstream_ids": [
+        "Systran/faster-whisper-base",
+        "Systran/faster-whisper-small"
+      ],
+      "languages": {
+        "asr": [
+          "ru",
+          "uk",
+          "en"
+        ],
+        "translation_target": [
+          "en"
+        ],
+        "tts": []
+      },
+      "streaming": {
+        "native_audio_input": false,
+        "native_audio_output": false,
+        "notes": "Sliding windows and stable-prefix commitment are an external scheduler, not native stateful Whisper streaming."
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "MIT",
+        "code_url": "https://github.com/SYSTRAN/faster-whisper/blob/master/LICENSE",
+        "weights_url": "https://huggingface.co/Systran/faster-whisper-small"
+      },
+      "runtime_candidate": {
+        "python": "3.12.3",
+        "faster_whisper": "1.1.1",
+        "ctranslate2": "4.4.0",
+        "nvidia_cublas_cu12": "12.1.3.1",
+        "nvidia_cudnn_cu12": "8.9.7.29",
+        "compute_type": "int8_float32",
+        "torch_required": false
+      },
+      "pascal": {
+        "status": "actual_base_and_small_int8_float32_inference_succeeded",
+        "vram_measured_bytes": null,
+        "restriction": "Actual model inference must succeed on each card; available compute types alone are not acceptance."
+      },
+      "prosody": {
+        "extracts_source_prosody": false,
+        "controls": [
+          "word_timestamps",
+          "punctuation_hypotheses"
+        ]
+      },
+      "test_status": "full_clip_small_turbo_comparison_and_prior_base_small_scheduler_profiles_complete_not_E2E_acceptance",
+      "sources": [
+        "https://github.com/SYSTRAN/faster-whisper",
+        "https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/transcribe.py",
+        "https://github.com/ufal/whisper_streaming"
+      ],
+      "target_measurement": {
+        "date": "2026-12-18",
+        "model": "small",
+        "unique_clips": 9,
+        "warm_calls": 27,
+        "asr_only_ms_p50": 854.047832,
+        "asr_only_ms_p95": 1012.409861,
+        "rtf_input_p50": 0.0896742858,
+        "rtf_input_p95": 0.1234897733,
+        "end_to_end_latency_ms": null,
+        "source": "ASR measurements.jsonl archived with private baseline evidence",
+        "base_small_profile_cases_each": 12,
+        "base_selected": false,
+        "profile_findings": "Base faster but inspected Ukrainian text degraded; Small 600ms current compromise, not latency qualification"
+      },
+      "target_same_corpus_comparison_20261218": {
+        "measurement_scope": "full-clip ASR only; same nine unique FLEURS clips and one separate permitted19.88s no-gold recording",
+        "compute_type": "int8_float32",
+        "physical_gpu": 1,
+        "repetitions": 3,
+        "warm_measurements": 30,
+        "completed": true,
+        "fleurs": {
+          "warm_measurements": 27,
+          "unique_clips": 9,
+          "asr_ms_p50": 840.8752619999999,
+          "asr_ms_p95": 995.8969060000001,
+          "rtf_input_p50": 0.08846199109589041,
+          "rtf_input_p95": 0.12122060094850948,
+          "percentile_method": "nearest_rank",
+          "weighted_wer": 0.09937888198757763,
+          "reference_words": 483,
+          "word_edit_errors_reconstructed_from_exact_CLI_ratio": 48,
+          "quality_scope": "licensed FLEURS reference transcripts",
+          "end_to_end_latency_ms": null
+        },
+        "operator_no_gold": {
+          "warm_measurements": 3,
+          "unique_clips": 1,
+          "asr_ms_p50": 1132.4702470000002,
+          "asr_ms_p95": 1143.6965240000002,
+          "rtf_input_p50": 0.05696530417505031,
+          "rtf_input_p95": 0.057530006237424554,
+          "percentile_method": "nearest_rank",
+          "weighted_wer": null,
+          "reference_words": 0,
+          "word_edit_errors_reconstructed_from_exact_CLI_ratio": null,
+          "quality_scope": "unscored: no independent gold",
+          "end_to_end_latency_ms": null
+        },
+        "operator_code_switch_correctness": "known transcription errors remain; no gold WER/CER",
+        "cgroup_memory_peak_bytes": 1197625344,
+        "cgroup_memory_max_bytes": 4294967296,
+        "measurement_sha256": "66d9e99abce44997f19e6155766bc9ba0afc7efec5b96d8b96e4e6492d8aa7fa",
+        "end_to_end_latency_ms": null,
+        "runtime_profile_changed": false,
+        "previous_services_health_restored": true,
+        "requested_compute_type": "int8_float32",
+        "actual_compute_type": "int8_float32"
+      }
+    },
+    {
+      "id": "seamless-streaming",
+      "role": "speech_to_speech",
+      "upstream_ids": [
+        "facebook/seamless-streaming"
+      ],
+      "parameters": 2500000000,
+      "languages": {
+        "asr": [
+          "ru",
+          "uk",
+          "en"
+        ],
+        "translation_target": [
+          "ru",
+          "uk",
+          "en"
+        ],
+        "tts": [
+          "ru",
+          "uk",
+          "en"
+        ]
+      },
+      "streaming": {
+        "native_audio_input": true,
+        "native_audio_output": true
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "CC-BY-NC-4.0",
+        "code_url": "https://github.com/facebookresearch/seamless_communication/blob/main/MIT_LICENSE",
+        "weights_url": "https://huggingface.co/facebook/seamless-streaming"
+      },
+      "runtime_candidate": {
+        "note": "Upstream demo uses PyTorch 2.1.1/cu118 plus a matching fairseq2 wheel; isolate and pin a tested revision."
+      },
+      "pascal": {
+        "status": "capacity_risk_not_qualified",
+        "vram_measured_bytes": null,
+        "calculated_weights_only_bytes": {
+          "fp16": 5000000000,
+          "fp32": 10000000000
+        },
+        "restriction": "Arithmetic lower bound excludes activations/vocoder/workspace. No automatic multi-GPU memory pooling. No qualified Pascal quantization path established."
+      },
+      "prosody": {
+        "source_expressive_transfer": false,
+        "note": "SeamlessStreaming alone does not include the Expressive PRETSSEL vocoder."
+      },
+      "test_status": "not_run_on_target",
+      "sources": [
+        "https://github.com/facebookresearch/seamless_communication/blob/main/docs/streaming/README.md",
+        "https://github.com/facebookresearch/seamless_communication/blob/main/docs/m4t/README.md"
+      ]
+    },
+    {
+      "id": "seamless-expressive",
+      "role": "speech_to_speech",
+      "upstream_ids": [
+        "facebook/seamless-expressive"
+      ],
+      "languages": {
+        "tts": [
+          "en",
+          "fr",
+          "de",
+          "es"
+        ],
+        "tts_experimental": [
+          "zh",
+          "it"
+        ],
+        "unsupported_priority_tts": [
+          "ru",
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_audio_input": false,
+        "native_audio_output": false,
+        "notes": "Expressive alone is not the combined Seamless streaming model."
+      },
+      "license": {
+        "code": "MIT for repository non-generative code",
+        "weights": "Seamless Licensing Agreement: noncommercial research",
+        "gated": true,
+        "code_url": "https://github.com/facebookresearch/seamless_communication/blob/main/MIT_LICENSE",
+        "weights_url": "https://github.com/facebookresearch/seamless_communication/blob/main/SEAMLESS_LICENSE"
+      },
+      "pascal": {
+        "status": "not_qualified",
+        "vram_measured_bytes": null
+      },
+      "prosody": {
+        "source_expressive_transfer": true,
+        "controls": [
+          "phrase_rate",
+          "pauses",
+          "utterance_style"
+        ],
+        "identity_transfer_requires_consent": true
+      },
+      "test_status": "not_run_on_target",
+      "sources": [
+        "https://huggingface.co/facebook/seamless-expressive",
+        "https://github.com/facebookresearch/seamless_communication/blob/main/docs/expressive/README.md"
+      ]
+    },
+    {
+      "id": "cosyvoice3",
+      "role": "tts",
+      "upstream_ids": [
+        "FunAudioLLM/Fun-CosyVoice3-0.5B-2512"
+      ],
+      "languages": {
+        "tts": [
+          "zh",
+          "en",
+          "ja",
+          "ko",
+          "de",
+          "es",
+          "fr",
+          "it",
+          "ru"
+        ],
+        "unsupported_priority_tts": [
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_text_input": true,
+        "native_audio_output": true
+      },
+      "license": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0",
+        "code_url": "https://github.com/QwenAudio/CosyVoice/blob/main/LICENSE",
+        "weights_url": "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512"
+      },
+      "runtime_candidate": {
+        "torch": "2.3.1",
+        "torchaudio": "2.3.1",
+        "cuda_build": "cu121",
+        "precision": "Private attempts05/06 use resident FP16 LLM/flow and FP32 HiFT with CPU ORT; matched attempt07 also ran original-checkpoint FP32 Flow with scoped Flow autocast disabled. None is promoted to the live default.",
+        "disabled_accelerators_on_pascal": [
+          "vllm",
+          "tensorrt",
+          "flash_attention"
+        ],
+        "lock": "deploy/cosyvoice3-lock.json",
+        "model_revision": "29e01c4e8d000f4bcd70751be16fa94bf3d85a18",
+        "source_revision": "06becc8476ae40d1cb9afe8143e7311e650a301c"
+      },
+      "pascal": {
+        "status": "actual_private_attempt07_FP32_flow_synthesis_succeeded_on_one_4096_MiB_GPU_first_output_still_over_3s",
+        "vram_measured_bytes": null,
+        "restriction": "Full upstream requirements include TensorRT; do not install/use its acceleration stack on Pascal by default.",
+        "observed_whole_device_peak_mib": 1993,
+        "observed_gpu_samples": 641,
+        "physical_gpu": 1,
+        "measurement_scope": "Sampled whole-device nvidia-smi use during isolated candidate; not an exact allocator or per-process peak. GPU0 idle; device memory not pooled.",
+        "observed_peak_record": "target_attempt05; newer scoped peaks and allocator counters are separately recorded in target_attempt07"
+      },
+      "prosody": {
+        "controls": [
+          "emotion_instruction",
+          "speed_instruction",
+          "volume_instruction"
+        ],
+        "source_transfer_automatic": false,
+        "identity_transfer_requires_consent": true
+      },
+      "test_status": "attempts01_04_failed_retained_attempt05_succeeded_attempt06_reset_partial_timeout_attempt07_both_completed_latency_and_quality_unaccepted",
+      "sources": [
+        "https://github.com/QwenAudio/CosyVoice",
+        "https://github.com/QwenAudio/CosyVoice/blob/main/requirements.txt",
+        "https://docs.vllm.ai/en/stable/getting_started/installation/gpu/"
+      ],
+      "target_attempt01": {
+        "model_loaded": false,
+        "audio_generated": false,
+        "systemd_result": "oom-kill",
+        "process_exit_status": 9,
+        "memory_limit_gib": 5,
+        "memory_peak_gib": 5,
+        "wall_seconds": 51.55,
+        "gpu_oom_established": false
+      },
+      "target_attempt02": {
+        "process_memory_limit_gib": 8,
+        "free_ram_gate_gib": 8.5,
+        "free_ram_after_stopping_translator_units_bytes": 9389129728,
+        "model_load_seconds": 33.144,
+        "model_loaded": false,
+        "audio_generated": false,
+        "gpu_oom_established": true,
+        "error": "CUDA out of memory attempting 20 MiB allocation",
+        "gpu_index": 1,
+        "observed_whole_device_peak_mib": 3985,
+        "shared_model_weights_changed": false,
+        "previous_services_health_restored": true
+      },
+      "target_attempt03": {
+        "native_fp16_flag": true,
+        "resident_core_half_verified": false,
+        "process_memory_limit_gib": 8,
+        "free_ram_gate_gib": 8.5,
+        "free_ram_after_stopping_translator_units_bytes": 9351921664,
+        "model_load_seconds": 35.001574597,
+        "model_loaded": false,
+        "audio_generated": false,
+        "gpu_oom_established": true,
+        "error": "CUDA out of memory while native loader transfers checkpoint tensors; inference autocast does not change loading precision",
+        "gpu_index": 1,
+        "observed_whole_device_peak_mib": 3965,
+        "shared_model_weights_changed": false,
+        "previous_services_health_restored": true
+      },
+      "target_attempt04": {
+        "frontend_ort_providers": [
+          "CPUExecutionProvider"
+        ],
+        "process_memory_limit_bytes": 8589934592,
+        "free_ram_gate_gib": 8.5,
+        "systemd_result": "oom-kill",
+        "process_exit_status": 9,
+        "memory_peak_bytes": 8589934592,
+        "wall_seconds": 66.798,
+        "last_recorded_stage": "first_llm_checkpoint_load_start_cpu",
+        "destination_half_cast_reached": false,
+        "gpu_weight_transfer_reached": false,
+        "model_loaded": false,
+        "audio_generated": false,
+        "previous_services_health_restored": true,
+        "r02_start_to_observed_ready_ms": 10657.75043,
+        "startup_timing_scope": "same-clock observation during restoration; filesystem cache not cold; not the earlier endpoint recovery run"
+      },
+      "target_attempt05": {
+        "status": "actual_run_succeeded_not_latency_qualified",
+        "hypothesis": "CPU LLM and flow destinations precast to FP16 before any full checkpoint load; strict assign=False copy, release checkpoint storage, then sequential GPU transfer",
+        "llm_flow_weight_dtype": "float16",
+        "hift_weight_dtype": "float32",
+        "frontend_ort_providers": [
+          "CPUExecutionProvider"
+        ],
+        "process_memory_limit_bytes": 8589934592,
+        "minimum_memavailable_gib": 8.5,
+        "native_runtime_max_seconds": 300,
+        "numeric_cpu_probe_required_before_any_stop": true,
+        "model_loaded": true,
+        "audio_generated": true,
+        "numeric_cpu_probe_passed_before_any_stop": true,
+        "numeric_cpu_probe_torch": "2.3.1+cu121",
+        "numeric_probe_plain_and_weight_norm_state_values_bitwise_equal": true,
+        "actual_dtype_verified": true,
+        "actual_ort_providers_verified": true,
+        "model_load_ms": 36692.91925,
+        "cold_first_native_chunk_ms": 10359.521766,
+        "cold_native_chunks": 3,
+        "warm_measurements": 6,
+        "wav_artifacts": 8,
+        "audio_format": "PCM16 mono24000Hz",
+        "first_native_chunk_ms_p50": 15437.939589,
+        "first_native_chunk_ms_p95": 18325.597864,
+        "rtf_output_p50": 4.091451172321428,
+        "rtf_output_p95": 4.6552716234375,
+        "percentile_method": "nearest_rank",
+        "small_sample_warning": "n=6 is not a production P95 estimate",
+        "warm_native_chunk_observation": "Warmup and all six short warm calls emitted one complete waveform each (2.92-4.48 seconds of audio); only the cold call emitted multiple native blocks. Measured warm behavior is whole-utterance, not early incremental output.",
+        "observed_whole_gpu1_peak_mib": 1993,
+        "observed_gpu_samples": 641,
+        "observed_cgroup_samples": 435,
+        "observed_cgroup_memory_peak_bytes": 8589934592,
+        "observed_cgroup_memory_max_bytes": 8589934592,
+        "observed_cgroup_memory_events": {
+          "max": 8758,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "ram_headroom_demonstrated": false,
+        "process_exit_status": 0,
+        "systemd_result": "success",
+        "native_child_systemd_runtime_seconds": 221.104,
+        "previous_services_health_restored": true,
+        "r02_start_to_observed_ready_ms": 11194.625784,
+        "readiness_poll_interval_seconds": 0.5,
+        "startup_timing_scope": "Same host monotonic clock during restoration; filesystem cache not cold; not the earlier endpoint recovery experiment.",
+        "shared_model_weights_changed": false,
+        "shared_runtime_adapter_changed": false,
+        "runtime_profile_changed": false,
+        "measurement_scope": "Static permitted-reference TTS before transport or playback; no live profile enrollment.",
+        "measurement_sha256": "abb442fd579517ca94b7189701e3f88b731a510be8f34aa283cc4b43be15ff7b",
+        "end_to_end_latency_ms": null,
+        "real_audio_path_verified": false,
+        "voice_identity_quality_validated": false,
+        "source_prosody_transfer_validated": false,
+        "latency_goal_met": false,
+        "cold_first_native_chunk_audio_seconds": 0.84,
+        "warmup_native_chunks": 1,
+        "warm_native_chunk_count_each": 1,
+        "warm_output_duration_seconds_min": 2.92,
+        "warm_output_duration_seconds_max": 4.48,
+        "warm_output_rtf_min": 3.879478894103774,
+        "warm_output_rtf_max": 4.6552716234375
+      },
+      "target_attempt06": {
+        "measurement_scope": "Same static permitted reference, fixed licensed RU/EN texts, TTS-only traced carryover versus per-call hop reset; no live profile, transport or playback",
+        "process_memory_limit_bytes": 8589934592,
+        "native_runtime_max_seconds": 300,
+        "limit_extended_or_retried": false,
+        "policies": {
+          "trace_carryover_control": {
+            "native_completed": true,
+            "native_returncode": 0,
+            "evidence_is_partial": false,
+            "recorded_restoration_verified": true,
+            "warm_measured_count": 6,
+            "expected_warm_count": 6,
+            "warm_first_native_chunk_ms": {
+              "n": 6,
+              "min": 12751.59596,
+              "median": 15992.962118,
+              "max": 18299.899157
+            },
+            "warm_total_synthesis_ms": {
+              "n": 6,
+              "min": 12754.127104000001,
+              "median": 15998.308216500001,
+              "max": 18304.54702
+            },
+            "warm_rtf_output": {
+              "n": 6,
+              "min": 3.8841469304245284,
+              "median": 4.226844068169031,
+              "max": 4.7213401640625
+            },
+            "warm_pre_native_ms": {
+              "n": 6,
+              "min": 721.85278,
+              "median": 788.137692,
+              "max": 852.521707
+            }
+          },
+          "reset_per_call": {
+            "native_completed": false,
+            "native_returncode": 1,
+            "evidence_is_partial": true,
+            "recorded_restoration_verified": true,
+            "warm_measured_count": 4,
+            "expected_warm_count": 6,
+            "warm_first_native_chunk_ms": {
+              "n": 4,
+              "min": 9097.150312,
+              "median": 9124.521914500001,
+              "max": 9220.289312
+            },
+            "warm_total_synthesis_ms": {
+              "n": 4,
+              "min": 19234.89813,
+              "median": 33676.5740305,
+              "max": 34775.056508
+            },
+            "warm_rtf_output": {
+              "n": 4,
+              "min": 6.587293880136987,
+              "median": 8.348641352002357,
+              "max": 9.480305206818182
+            },
+            "warm_pre_native_ms": {
+              "n": 4,
+              "min": 738.559354,
+              "median": 833.276646,
+              "max": 1100.94619
+            }
+          }
+        },
+        "scheduled_requests_per_policy": 8,
+        "completed_requests": {
+          "control": 8,
+          "reset": 6
+        },
+        "completed_wav_artifacts": {
+          "control": 8,
+          "reset": 6
+        },
+        "reset_systemd_result": "timeout",
+        "reset_signal": 15,
+        "reset_interrupted_case": "en_question",
+        "reset_not_started_case": "en_expressive",
+        "incomplete_results_in_completed_statistics": false,
+        "paired_warm_count": 4,
+        "warm_pairs": [
+          {
+            "text_case": "en_neutral",
+            "control": {
+              "first_native_chunk_ms": 16042.005337,
+              "total_synthesis_ms": 16048.989497,
+              "output_seconds": 4.0,
+              "rtf_output": 4.01224737425,
+              "benchmark_chunk_count": 1,
+              "first_pre_native_frontend_and_wrapper_ms": 742.450158
+            },
+            "reset": {
+              "first_native_chunk_ms": 9132.834864,
+              "total_synthesis_ms": 33982.473733,
+              "output_seconds": 4.0,
+              "rtf_output": 8.49561843325,
+              "benchmark_chunk_count": 3,
+              "first_pre_native_frontend_and_wrapper_ms": 760.408487
+            }
+          },
+          {
+            "text_case": "ru_expressive",
+            "control": {
+              "first_native_chunk_ms": 12751.59596,
+              "total_synthesis_ms": 12754.127104000001,
+              "output_seconds": 2.92,
+              "rtf_output": 4.367851747945205,
+              "benchmark_chunk_count": 1,
+              "first_pre_native_frontend_and_wrapper_ms": 852.521707
+            },
+            "reset": {
+              "first_native_chunk_ms": 9097.150312,
+              "total_synthesis_ms": 19234.89813,
+              "output_seconds": 2.92,
+              "rtf_output": 6.587293880136987,
+              "benchmark_chunk_count": 2,
+              "first_pre_native_frontend_and_wrapper_ms": 738.559354
+            }
+          },
+          {
+            "text_case": "ru_neutral",
+            "control": {
+              "first_native_chunk_ms": 16464.479032,
+              "total_synthesis_ms": 16468.782985,
+              "output_seconds": 4.24,
+              "rtf_output": 3.8841469304245284,
+              "benchmark_chunk_count": 1,
+              "first_pre_native_frontend_and_wrapper_ms": 772.13083
+            },
+            "reset": {
+              "first_native_chunk_ms": 9220.289312,
+              "total_synthesis_ms": 34775.056508,
+              "output_seconds": 4.24,
+              "rtf_output": 8.201664270754716,
+              "benchmark_chunk_count": 3,
+              "first_pre_native_frontend_and_wrapper_ms": 1100.94619
+            }
+          },
+          {
+            "text_case": "ru_question",
+            "control": {
+              "first_native_chunk_ms": 15943.918899,
+              "total_synthesis_ms": 15947.626936,
+              "output_seconds": 3.52,
+              "rtf_output": 4.530575834090909,
+              "benchmark_chunk_count": 1,
+              "first_pre_native_frontend_and_wrapper_ms": 810.824898
+            },
+            "reset": {
+              "first_native_chunk_ms": 9116.208965,
+              "total_synthesis_ms": 33370.674328,
+              "output_seconds": 3.52,
+              "rtf_output": 9.480305206818182,
+              "benchmark_chunk_count": 3,
+              "first_pre_native_frontend_and_wrapper_ms": 906.144805
+            }
+          }
+        ],
+        "p95_ms": null,
+        "hop_observations": {
+          "control_warm_entry_hop": 100,
+          "control_initial_nonfinal_threshold_tokens": 153,
+          "control_warm_generated_token_count_range": [
+            73,
+            112
+          ],
+          "reset_entry_hop": 25,
+          "reset_initial_nonfinal_threshold_tokens": 28,
+          "reset_first_chunk_audio_seconds": 0.84
+        },
+        "native_timing_scope": "First pre-native interval includes prompt/frontend/wrapper; producer and combined Flow/HiFT intervals overlap and are not additive exclusive compute",
+        "gpu_telemetry": {
+          "control_samples": 639,
+          "control_observed_gpu1_peak_mib": 1991,
+          "reset_samples_before_sampler_failure": 74,
+          "reset_failure": "TimeoutExpired during model loading",
+          "reset_warm_gpu_peak_mib": null,
+          "reset_early_3_MiB_is_not_inference_peak": true
+        },
+        "sampled_cgroup_memory_peak_bytes": 8589934592,
+        "observed_oom_events": 0,
+        "observed_oom_kill_events": 0,
+        "measurement_analysis_sha256": "2f6f0d1c8bd31368d3e0909067b05be8d5b81694175d925f129c69c800f9ec65",
+        "raw_evidence_archive_sha256": "1bcb25ccc39df554c7ccaf123cf30c3afd0446691e9fbf03a11339a57f22defd",
+        "recorded_previous_services_restored_both_policies": true,
+        "runtime_profile_changed": false,
+        "quality_accepted": false,
+        "voice_identity_quality_validated": false,
+        "source_prosody_transfer_validated": false,
+        "latency_goal_met": false,
+        "real_audio_path_verified": false,
+        "end_to_end_latency_ms": null
+      },
+      "target_attempt07": {
+        "measurement_scope": "Fresh matched control versus original-checkpoint FP32 Flow; one warmup plus two distinct warm fixed texts per policy; static permitted reference; native TTS only",
+        "model_revision": "29e01c4e8d000f4bcd70751be16fa94bf3d85a18",
+        "source_revision": "06becc8476ae40d1cb9afe8143e7311e650a301c",
+        "llm_resident_weight_dtype": "float16",
+        "control_flow_resident_weight_dtype": "float16",
+        "candidate_flow_resident_weight_dtype": "float32",
+        "hift_resident_weight_dtype": "float32",
+        "candidate_flow_loaded_strictly_from_original_fp32_checkpoint": true,
+        "half_roundtrip_for_fp32_flow": false,
+        "owner_fp16_flag_retained": true,
+        "autocast_disabled_only_inside_flow_inference": true,
+        "native_hift_and_f0_behavior_changed": false,
+        "observed_native_f0_dtype": "float64",
+        "hop_policy": "reset_to_25_before_each_native_call_in_both_policies",
+        "frontend_ort_providers": [
+          "CPUExecutionProvider"
+        ],
+        "process_memory_limit_bytes": 8589934592,
+        "swap_limit_bytes": 0,
+        "cpu_quota_percent": 200,
+        "native_runtime_max_seconds": 300,
+        "minimum_memavailable_gib": 8.5,
+        "limits_increased": false,
+        "policies": {
+          "control": {
+            "native_completed": true,
+            "native_returncode": 0,
+            "evidence_is_partial": false,
+            "recorded_restoration_verified": true,
+            "warm_measured_count": 2,
+            "expected_warm_count": 2,
+            "warm_first_native_chunk_ms": {
+              "n": 2,
+              "min": 8685.330442,
+              "median": 8799.519885000002,
+              "max": 8913.709328
+            },
+            "warm_total_synthesis_ms": {
+              "n": 2,
+              "min": 32921.510693000004,
+              "median": 33368.964753,
+              "max": 33816.418813
+            },
+            "warm_rtf_output": {
+              "n": 2,
+              "min": 8.539499700252525,
+              "median": 9.227808689433491,
+              "max": 9.916117678614459
+            },
+            "warm_pre_native_ms": {
+              "n": 2,
+              "min": 712.17307,
+              "median": 751.6933605,
+              "max": 791.213651
+            },
+            "model_load_ms": 37194.36796,
+            "completed_requests_including_warmup": 3,
+            "torch_allocator_scope": "current process on one visible GPU; not total device VRAM; peak counters reset separately before warmup and the warm pair",
+            "torch_allocator_bytes": {
+              "post_load": {
+                "memory_allocated": 1771371520,
+                "memory_reserved": 1799356416,
+                "max_memory_allocated": 1771371520,
+                "max_memory_reserved": 1799356416
+              },
+              "warmup_peak": {
+                "memory_allocated": 1801278464,
+                "memory_reserved": 1860173824,
+                "max_memory_allocated": 1878683648,
+                "max_memory_reserved": 1939865600
+              },
+              "warm_pair_peak": {
+                "memory_allocated": 1801278464,
+                "memory_reserved": 1860173824,
+                "max_memory_allocated": 1878187008,
+                "max_memory_reserved": 1979711488
+              }
+            },
+            "warm_gpu_windows": [
+              {
+                "text_case": "ru_expressive",
+                "available_samples": 32,
+                "sampled_device_gpu1_peak_mib": 2003.0,
+                "maximum_gap_including_edges_ms": 1035.553646,
+                "unobserved_transient_peak_possible": true
+              },
+              {
+                "text_case": "en_neutral",
+                "available_samples": 33,
+                "sampled_device_gpu1_peak_mib": 2003.0,
+                "maximum_gap_including_edges_ms": 1039.776245,
+                "unobserved_transient_peak_possible": true
+              }
+            ],
+            "warm_component_intervals": [
+              {
+                "text_case": "ru_expressive",
+                "flow": {
+                  "calls": 3,
+                  "first_host_wall_ms": 6469.056677,
+                  "first_cuda_stream_marker_ms": 7035.8671875,
+                  "all_calls_host_wall_sum_ms": 27398.147956,
+                  "all_calls_cuda_stream_marker_sum_ms": 29701.8134765625
+                },
+                "hift": {
+                  "calls": 3,
+                  "first_host_wall_ms": 701.511478,
+                  "first_cuda_stream_marker_ms": 135.372802734375,
+                  "all_calls_host_wall_sum_ms": 2893.87455,
+                  "all_calls_cuda_stream_marker_sum_ms": 598.3553619384766
+                },
+                "f0_nested_in_hift": {
+                  "calls": 3,
+                  "first_host_wall_ms": 576.320877,
+                  "first_cuda_stream_marker_ms": 13.804544448852539,
+                  "all_calls_host_wall_sum_ms": 2334.2254940000003,
+                  "all_calls_cuda_stream_marker_sum_ms": 51.60447883605957
+                }
+              },
+              {
+                "text_case": "en_neutral",
+                "flow": {
+                  "calls": 3,
+                  "first_host_wall_ms": 6608.913882,
+                  "first_cuda_stream_marker_ms": 7176.099609375,
+                  "all_calls_host_wall_sum_ms": 28146.531625,
+                  "all_calls_cuda_stream_marker_sum_ms": 30536.7236328125
+                },
+                "hift": {
+                  "calls": 3,
+                  "first_host_wall_ms": 709.479116,
+                  "first_cuda_stream_marker_ms": 143.05526733398438,
+                  "all_calls_host_wall_sum_ms": 3059.4619629999997,
+                  "all_calls_cuda_stream_marker_sum_ms": 674.3054504394531
+                },
+                "f0_nested_in_hift": {
+                  "calls": 3,
+                  "first_host_wall_ms": 576.387016,
+                  "first_cuda_stream_marker_ms": 16.523263931274414,
+                  "all_calls_host_wall_sum_ms": 2443.4938700000002,
+                  "all_calls_cuda_stream_marker_sum_ms": 78.50802993774414
+                }
+              }
+            ],
+            "sampled_cumulative_cgroup_memory_peak_bytes": 8589934592,
+            "cpu_stat_collected": false,
+            "cpu_throttled_usec_delta": null,
+            "cpu_nr_throttled_delta": null,
+            "warm_gpu1_utilization": [
+              {
+                "text_case": "ru_expressive",
+                "sample_count": 32,
+                "median_percent": 100.0,
+                "mean_is_time_weighted": false
+              },
+              {
+                "text_case": "en_neutral",
+                "sample_count": 33,
+                "median_percent": 100.0,
+                "mean_is_time_weighted": false
+              }
+            ]
+          },
+          "flow_fp32": {
+            "native_completed": true,
+            "native_returncode": 0,
+            "evidence_is_partial": false,
+            "recorded_restoration_verified": true,
+            "warm_measured_count": 2,
+            "expected_warm_count": 2,
+            "warm_first_native_chunk_ms": {
+              "n": 2,
+              "min": 4320.324502,
+              "median": 4391.268982,
+              "max": 4462.213462
+            },
+            "warm_total_synthesis_ms": {
+              "n": 2,
+              "min": 12030.008363,
+              "median": 12513.722765999999,
+              "max": 12997.437168999999
+            },
+            "warm_rtf_output": {
+              "n": 2,
+              "min": 3.282181103282828,
+              "median": 3.4528387990811735,
+              "max": 3.6234964948795185
+            },
+            "warm_pre_native_ms": {
+              "n": 2,
+              "min": 747.44642,
+              "median": 781.449244,
+              "max": 815.452068
+            },
+            "model_load_ms": 38642.695707,
+            "completed_requests_including_warmup": 3,
+            "torch_allocator_scope": "current process on one visible GPU; not total device VRAM; peak counters reset separately before warmup and the warm pair",
+            "torch_allocator_bytes": {
+              "post_load": {
+                "memory_allocated": 2436670464,
+                "memory_reserved": 2462056448,
+                "max_memory_allocated": 2436670464,
+                "max_memory_reserved": 2462056448
+              },
+              "warmup_peak": {
+                "memory_allocated": 2466970624,
+                "memory_reserved": 2529165312,
+                "max_memory_allocated": 2544074240,
+                "max_memory_reserved": 2608857088
+              },
+              "warm_pair_peak": {
+                "memory_allocated": 2466970624,
+                "memory_reserved": 2529165312,
+                "max_memory_allocated": 2544316928,
+                "max_memory_reserved": 2631925760
+              }
+            },
+            "warm_gpu_windows": [
+              {
+                "text_case": "ru_expressive",
+                "available_samples": 12,
+                "sampled_device_gpu1_peak_mib": 2623.0,
+                "maximum_gap_including_edges_ms": 1034.004492,
+                "unobserved_transient_peak_possible": true
+              },
+              {
+                "text_case": "en_neutral",
+                "available_samples": 12,
+                "sampled_device_gpu1_peak_mib": 2623.0,
+                "maximum_gap_including_edges_ms": 1040.370042,
+                "unobserved_transient_peak_possible": true
+              }
+            ],
+            "warm_component_intervals": [
+              {
+                "text_case": "ru_expressive",
+                "flow": {
+                  "calls": 3,
+                  "first_host_wall_ms": 2397.150724,
+                  "first_cuda_stream_marker_ms": 2619.474853515625,
+                  "all_calls_host_wall_sum_ms": 8194.892415999999,
+                  "all_calls_cuda_stream_marker_sum_ms": 8950.429443359375
+                },
+                "hift": {
+                  "calls": 3,
+                  "first_host_wall_ms": 372.169477,
+                  "first_cuda_stream_marker_ms": 150.18392944335938,
+                  "all_calls_host_wall_sum_ms": 1373.848408,
+                  "all_calls_cuda_stream_marker_sum_ms": 622.1334533691406
+                },
+                "f0_nested_in_hift": {
+                  "calls": 3,
+                  "first_host_wall_ms": 233.21861,
+                  "first_cuda_stream_marker_ms": 14.888640403747559,
+                  "all_calls_host_wall_sum_ms": 791.9551650000001,
+                  "all_calls_cuda_stream_marker_sum_ms": 56.371840476989746
+                }
+              },
+              {
+                "text_case": "en_neutral",
+                "flow": {
+                  "calls": 3,
+                  "first_host_wall_ms": 2466.780306,
+                  "first_cuda_stream_marker_ms": 2699.704345703125,
+                  "all_calls_host_wall_sum_ms": 8760.568875,
+                  "all_calls_cuda_stream_marker_sum_ms": 9587.64013671875
+                },
+                "hift": {
+                  "calls": 3,
+                  "first_host_wall_ms": 376.719601,
+                  "first_cuda_stream_marker_ms": 144.12594604492188,
+                  "all_calls_host_wall_sum_ms": 1509.7759,
+                  "all_calls_cuda_stream_marker_sum_ms": 683.8870849609375
+                },
+                "f0_nested_in_hift": {
+                  "calls": 3,
+                  "first_host_wall_ms": 243.863647,
+                  "first_cuda_stream_marker_ms": 15.392767906188965,
+                  "all_calls_host_wall_sum_ms": 885.797821,
+                  "all_calls_cuda_stream_marker_sum_ms": 82.66239833831787
+                }
+              }
+            ],
+            "sampled_cumulative_cgroup_memory_peak_bytes": 8589934592,
+            "cpu_stat_collected": false,
+            "cpu_throttled_usec_delta": null,
+            "cpu_nr_throttled_delta": null,
+            "warm_gpu1_utilization": [
+              {
+                "text_case": "ru_expressive",
+                "sample_count": 12,
+                "median_percent": 99.0,
+                "mean_is_time_weighted": false
+              },
+              {
+                "text_case": "en_neutral",
+                "sample_count": 12,
+                "median_percent": 99.0,
+                "mean_is_time_weighted": false
+              }
+            ]
+          }
+        },
+        "paired_warm_count": 2,
+        "warm_pairs": [
+          {
+            "text_case": "en_neutral",
+            "control": {
+              "first_native_chunk_ms": 8913.709328,
+              "total_synthesis_ms": 33816.418813,
+              "output_seconds": 3.96,
+              "rtf_output": 8.539499700252525,
+              "benchmark_chunk_count": 3,
+              "first_pre_native_frontend_and_wrapper_ms": 791.213651
+            },
+            "flow_fp32": {
+              "first_native_chunk_ms": 4462.213462,
+              "total_synthesis_ms": 12997.437168999999,
+              "output_seconds": 3.96,
+              "rtf_output": 3.282181103282828,
+              "benchmark_chunk_count": 3,
+              "first_pre_native_frontend_and_wrapper_ms": 815.452068
+            },
+            "equal_output_duration": true,
+            "waveform_bitwise_equal": false
+          },
+          {
+            "text_case": "ru_expressive",
+            "control": {
+              "first_native_chunk_ms": 8685.330442,
+              "total_synthesis_ms": 32921.510693000004,
+              "output_seconds": 3.32,
+              "rtf_output": 9.916117678614459,
+              "benchmark_chunk_count": 3,
+              "first_pre_native_frontend_and_wrapper_ms": 712.17307
+            },
+            "flow_fp32": {
+              "first_native_chunk_ms": 4320.324502,
+              "total_synthesis_ms": 12030.008363,
+              "output_seconds": 3.32,
+              "rtf_output": 3.6234964948795185,
+              "benchmark_chunk_count": 3,
+              "first_pre_native_frontend_and_wrapper_ms": 747.44642
+            },
+            "equal_output_duration": true,
+            "waveform_bitwise_equal": false
+          }
+        ],
+        "p95_ms": null,
+        "native_wav_count": 6,
+        "all_native_wavs_24k_mono_pcm16_verified": true,
+        "matched_waveform_pairs_bitwise_equal": 0,
+        "matched_waveform_pairs_compared_including_warmup": 3,
+        "post_export_loudness_or_resampling_processing": false,
+        "timing_limits": [
+          "Host component wall timers may include waits for earlier GPU work.",
+          "CUDA stream markers include queued stream work and gaps; they are not exclusive per-model kernel time.",
+          "F0 is nested inside HiFT and must not be added again.",
+          "Producer and Flow/HiFT intervals overlap.",
+          "Equal seeds, token counts and output durations do not guarantee identical generated tokens or PCM.",
+          "Two matched warm texts are not a production distribution or P95 estimate."
+        ],
+        "sampling_limits": [
+          "Device samples are independent per GPU, not pooled or summed.",
+          "Torch allocator counters are process-scoped and distinct from device memory.",
+          "The reset06 inference sampling gap remains unresolved by attempt07.",
+          "CPU throttling was not measured; no zero values or CPU-quota conclusion are substituted."
+        ],
+        "measured_bottleneck_conclusion": "Flow remains the largest measured first-block CUDA-stream interval; these data do not establish HiFT/F0 precision as the primary remaining cause.",
+        "measurement_analysis_sha256": "110b38a9108ff1c2665f3e63b05e3e59cdecf06abce0c0d98d0f58fbae5743a0",
+        "raw_evidence_archive_sha256": "805b4e73f2b1d576b12d6e6eb992e2936e1a6e4e0b945fa41503e51d27ea1755",
+        "independent_actual_audit_sha256": "f4eef69a9ac86ade0e64084d5b2532160a2ef576acbb8e1ab065e485671f045f",
+        "recorded_previous_services_restored_both_policies": true,
+        "runtime_profile_changed": false,
+        "quality_accepted": false,
+        "voice_identity_quality_validated": false,
+        "source_prosody_transfer_validated": false,
+        "latency_goal_met": false,
+        "real_audio_path_verified": false,
+        "end_to_end_latency_ms": null
+      }
+    },
+    {
+      "id": "chatterbox-multilingual",
+      "role": "tts",
+      "upstream_ids": [
+        "ResembleAI/chatterbox"
+      ],
+      "languages": {
+        "tts": [
+          "ar",
+          "da",
+          "de",
+          "el",
+          "en",
+          "es",
+          "fi",
+          "fr",
+          "he",
+          "hi",
+          "it",
+          "ja",
+          "ko",
+          "ms",
+          "nl",
+          "no",
+          "pl",
+          "pt",
+          "ru",
+          "sv",
+          "sw",
+          "tr",
+          "zh"
+        ],
+        "unsupported_priority_tts": [
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_text_input": false,
+        "native_audio_output": false,
+        "notes": "Inspected public mtl_tts.generate returns a complete waveform; chunking that result is transport streaming only."
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "MIT",
+        "code_url": "https://github.com/resemble-ai/chatterbox/blob/master/LICENSE",
+        "weights_url": "https://huggingface.co/ResembleAI/chatterbox"
+      },
+      "runtime_candidate": {
+        "python": "3.12",
+        "torch": "2.6.0+cu118",
+        "torchaudio": "2.6.0+cu118",
+        "chatterbox_tts": "0.1.7",
+        "lock": "deploy/chatterbox-v2-lock.json",
+        "variant": "chatterbox-v2-r02-ru-en-lazy-chinese"
+      },
+      "pascal": {
+        "status": "actual_ru_en_synthesis_succeeded_on_one_4096_MiB_1050Ti",
+        "vram_measured_bytes": null,
+        "observed_whole_device_peak_mib": 3717,
+        "gpu_index": 1,
+        "sampling_is_not_exact_process_peak": true
+      },
+      "prosody": {
+        "controls": [
+          "exaggeration",
+          "cfg_weight"
+        ],
+        "source_transfer_automatic": false,
+        "identity_transfer_requires_consent": true
+      },
+      "test_status": "actual_fixed_text_stage_complete_latency_goal_not_met_for_tested_utterances",
+      "target_measurement": {
+        "date": "2026-12-18",
+        "warm_count": 6,
+        "first_native_chunk_ms_p50": 4990.149326,
+        "first_native_chunk_ms_p95": 7315.003888,
+        "rtf_output_p50": 1.306269096904762,
+        "rtf_output_p95": 1.448302790140845,
+        "model_load_ms": 39589.733643,
+        "cold_first_native_chunk_ms": 17181.579843,
+        "small_sample_warning": true,
+        "native_audio_streaming": false,
+        "end_to_end_latency_ms": null,
+        "source": "Archived target TTS measurements; private compact export identified by reviewed_compact_export_sha256.",
+        "reviewed_compact_export_sha256": "163ae6093bc62ab1a773fc0df3ed79cc528c0069ed0e05218834ae81b2343d06"
+      },
+      "sources": [
+        "https://github.com/resemble-ai/chatterbox",
+        "https://github.com/resemble-ai/chatterbox/blob/master/src/chatterbox/mtl_tts.py",
+        "https://raw.githubusercontent.com/resemble-ai/chatterbox/master/pyproject.toml"
+      ],
+      "permitted_reference_measurement": {
+        "date": "2026-12-18",
+        "warm_count": 6,
+        "first_native_chunk_ms_p50": 6165.75,
+        "first_native_chunk_ms_p95": 7105.12,
+        "rtf_output_p50": 1.26349,
+        "rtf_output_p95": 1.43079,
+        "observed_whole_device_peak_mib": 3865,
+        "native_audio_streaming": false,
+        "end_to_end_latency_ms": null,
+        "identity_similarity_validated": false,
+        "small_sample_warning": true,
+        "evidence": "private Chatterbox user-reference run chatterbox-v2-01",
+        "quantile_method": "nearest_rank",
+        "ordinary_even_sample_median_ms": 6396.111053,
+        "gpu1_warm_utilization_percent_median": 92.0,
+        "gpu1_warm_utilization_percent_max": 100.0,
+        "gpu1_warm_utilization_sample_count": 130
+      }
+    },
+    {
+      "id": "mova-tts-uk-experimental",
+      "role": "tts",
+      "upstream_ids": [
+        "Mikhailo/mova-tts"
+      ],
+      "languages": {
+        "tts": [
+          "uk"
+        ],
+        "unsupported_priority_tts": [
+          "ru",
+          "en"
+        ]
+      },
+      "streaming": {
+        "native_text_input": false,
+        "native_audio_output": true,
+        "notes": "stream() emits 24kHz chunks; Ukrainian frontend transliterates Latin words."
+      },
+      "license": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0",
+        "gated_dependency": "neuphonic/neucodec and neucodec-onnx-decoder",
+        "code_url": "https://github.com/MykhailoMS/mova-tts",
+        "weights_url": "https://huggingface.co/Mikhailo/mova-tts"
+      },
+      "pascal": {
+        "status": "experimental_unqualified",
+        "vram_measured_bytes": null,
+        "published_gguf_disk_size_gb": {
+          "Q8_0": 0.8,
+          "Q4_K_M": 0.6
+        },
+        "restriction": "Disk size is not peak VRAM; codec/front-end and KV memory are additional. Use authorized codec access and the permitted current-test reference. Do not silently substitute a packaged voice."
+      },
+      "prosody": {
+        "source_transfer_automatic": false,
+        "identity_transfer_requires_consent": true
+      },
+      "test_status": "not_run_on_target",
+      "sources": [
+        "https://huggingface.co/Mikhailo/mova-tts",
+        "https://github.com/MykhailoMS/mova-tts"
+      ],
+      "access_probe": {
+        "anonymous_pinned_codec_files_http_status": 401,
+        "error_code": "GatedRepo",
+        "model_gate_bypassed": false,
+        "terms_accepted_by_automation": false,
+        "target_authorization_audit": "no active token found in current root environment and selected default/legacy/R02 service HF caches; arbitrary private directories not searched",
+        "available_login_binary": "/opt/emergmesh-speech/r02/envs/cosyvoice3/bin/hf"
+      }
+    },
+    {
+      "id": "piper-uk-control",
+      "role": "tts_control_baseline",
+      "upstream_ids": [
+        "rhasspy/piper-voices/uk/uk_UA/ukrainian_tts/medium"
+      ],
+      "languages": {
+        "tts": [
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_audio_output": false,
+        "notes": "Sentence/chunk transport does not establish intra-utterance model streaming."
+      },
+      "license": {
+        "code": "GPL-3.0 (current piper1-gpl)",
+        "weights": "Repository declares MIT; per-voice card records dataset CC0",
+        "code_url": "https://github.com/OHF-Voice/piper1-gpl",
+        "weights_url": "https://huggingface.co/rhasspy/piper-voices/blob/main/uk/uk_UA/ukrainian_tts/medium/MODEL_CARD"
+      },
+      "output_sample_rate": 22050,
+      "pascal": {
+        "status": "CPU_native_inference_succeeded",
+        "vram_measured_bytes": null
+      },
+      "prosody": {
+        "source_transfer_automatic": false,
+        "note": "This control does not satisfy expressive-transfer acceptance."
+      },
+      "test_status": "actual_native_WAV_generation_and_TEXT_normalization_rerun_complete",
+      "source_voice_identity_preserved": false,
+      "target_measurement": {
+        "date": "2026-12-18",
+        "warm_count": 3,
+        "first_native_ms_p50": 199.886,
+        "first_native_ms_p95": 243.808,
+        "rtf_output_p50": 0.05095,
+        "rtf_output_p95": 0.05499,
+        "normalization": "NFD with model-supported lowercase/apostrophe mapping; unknown codepoints fail before synthesis",
+        "subjective_voice_quality_accepted": false,
+        "end_to_end_latency_ms": null
+      }
+    },
+    {
+      "id": "qwen3-asr-0.6b",
+      "role": "asr_alternative",
+      "upstream_ids": [
+        "Qwen/Qwen3-ASR-0.6B"
+      ],
+      "languages": {
+        "priority_asr_supported": [
+          "ru",
+          "en"
+        ],
+        "unsupported_priority_asr": [
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_audio_input": true,
+        "notes": "Official streaming implementation requires vLLM; that route is unavailable on Pascal."
+      },
+      "license": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0",
+        "code_url": "https://github.com/QwenLM/Qwen3-ASR",
+        "weights_url": "https://huggingface.co/Qwen/Qwen3-ASR-0.6B"
+      },
+      "pascal": {
+        "status": "official_streaming_path_ineligible",
+        "vram_measured_bytes": null
+      },
+      "test_status": "not_run_on_target",
+      "sources": [
+        "https://github.com/QwenLM/Qwen3-ASR/blob/main/examples/example_qwen3_asr_vllm_streaming.py",
+        "https://docs.vllm.ai/en/stable/getting_started/installation/gpu/"
+      ]
+    },
+    {
+      "id": "faster-whisper-large-v3-turbo",
+      "role": "asr_alternative",
+      "upstream_ids": [
+        "openai/whisper-large-v3-turbo",
+        "dropbox-dash/faster-whisper-large-v3-turbo"
+      ],
+      "languages": {
+        "asr": [
+          "ru",
+          "uk",
+          "en"
+        ]
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "MIT"
+      },
+      "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+      "lock": "deploy/asr-turbo-lock.json",
+      "model_bytes": 1617884929,
+      "streaming": {
+        "native_audio_input": false,
+        "notes": "Same external bounded LocalAgreement policy must be measured independently."
+      },
+      "pascal": {
+        "status": "actual_CT2_4.4.0_int8_float32_30_warm_calls_succeeded",
+        "vram_measured_bytes": null
+      },
+      "test_status": "full_clip_comparison_complete_not_streaming_or_E2E_acceptance",
+      "source_alias": "mobiuslabsgmbh/faster-whisper-large-v3-turbo resolves to the recorded canonical HF repository",
+      "sources": [
+        "https://github.com/SYSTRAN/faster-whisper/blob/v1.1.1/faster_whisper/utils.py",
+        "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo",
+        "https://huggingface.co/openai/whisper-large-v3-turbo"
+      ],
+      "target_same_corpus_comparison_20261218": {
+        "measurement_scope": "full-clip ASR only; same nine unique FLEURS clips and one separate permitted19.88s no-gold recording",
+        "compute_type": "int8_float32",
+        "physical_gpu": 1,
+        "repetitions": 3,
+        "warm_measurements": 30,
+        "completed": true,
+        "fleurs": {
+          "warm_measurements": 27,
+          "unique_clips": 9,
+          "asr_ms_p50": 2682.812703,
+          "asr_ms_p95": 2814.2938019999997,
+          "rtf_input_p50": 0.2887935896624473,
+          "rtf_input_p95": 0.37785176313559327,
+          "percentile_method": "nearest_rank",
+          "weighted_wer": 0.043478260869565216,
+          "reference_words": 483,
+          "word_edit_errors_reconstructed_from_exact_CLI_ratio": 21,
+          "quality_scope": "licensed FLEURS reference transcripts",
+          "end_to_end_latency_ms": null
+        },
+        "operator_no_gold": {
+          "warm_measurements": 3,
+          "unique_clips": 1,
+          "asr_ms_p50": 2925.129357,
+          "asr_ms_p95": 2933.504686,
+          "rtf_input_p50": 0.1471393036720322,
+          "rtf_input_p95": 0.14756059788732395,
+          "percentile_method": "nearest_rank",
+          "weighted_wer": null,
+          "reference_words": 0,
+          "word_edit_errors_reconstructed_from_exact_CLI_ratio": null,
+          "quality_scope": "unscored: no independent gold",
+          "end_to_end_latency_ms": null
+        },
+        "operator_code_switch_correctness": "known transcription errors remain; no gold WER/CER",
+        "cgroup_memory_peak_bytes": 3430199296,
+        "cgroup_memory_max_bytes": 4294967296,
+        "measurement_sha256": "b1e207ff81bd799578e9341fe2ac5cfc2e8e109a07f8c93794dd1f91414d0b8b",
+        "end_to_end_latency_ms": null,
+        "runtime_profile_changed": false,
+        "previous_services_health_restored": true,
+        "requested_compute_type": "int8_float32",
+        "actual_compute_type": "int8_float32"
+      },
+      "qualification_limit": "Lower FLEURS WER than Small but slower complete-clip inference; not promoted to live default."
+    },
+    {
+      "id": "holos-uk",
+      "role": "tts",
+      "upstream_ids": [
+        "patriotyk/HolosTTS"
+      ],
+      "languages": {
+        "tts": [
+          "uk"
+        ],
+        "unsupported_priority_tts": [
+          "ru",
+          "en"
+        ],
+        "code_switch": "unqualified; current frontend explicitly rejects mixed scripts/numeric text"
+      },
+      "streaming": {
+        "native_text_input": false,
+        "native_audio_output": true,
+        "notes": "Full text/stress preparation precedes native decoder chunks; first measured chunk contains460ms of audio."
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "MIT",
+        "gated": false,
+        "weights_url": "https://huggingface.co/patriotyk/HolosTTS",
+        "preset_voice_policy": "Do not download/use upstream presets whose card says owners did not consent; this task used an empty preset collection and the permitted reference only."
+      },
+      "runtime_candidate": {
+        "torch": "2.7.1+cu118",
+        "torchaudio": "2.7.1+cu118",
+        "precision": "float32",
+        "model_revision": "5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f",
+        "source_revision": "06d4a50610f781a217f38c465d8e0f96ddda6537",
+        "lock": "deploy/holos-torch-lock.json",
+        "frontend_lock": "deploy/holos-frontend-lock.json",
+        "old_environment_modified": false
+      },
+      "pascal": {
+        "status": "actual_fixed_UK_reference_synthesis_succeeded_full_live_path_unqualified",
+        "observed_whole_device_peak_mib": 853,
+        "physical_gpu": 1,
+        "ram_peak_bytes": null,
+        "ram_peak_note": "post-exit peak unavailable in fixed run; wrapper memory summary is not accepted as model RAM peak"
+      },
+      "prosody": {
+        "identity_reference_supported": true,
+        "identity_transfer_requires_consent": true,
+        "reference_embedding_dimensions": 256,
+        "source_transfer_automatic": false,
+        "hints_applied_in_measured_fixed_run": [],
+        "identity_quality_validated": false,
+        "source_prosody_transfer_validated": false
+      },
+      "test_status": "fixed_and_full_frontend_TTS_generated_original_fixed_samples_naturalness_rejected_new_style_AB_listening_pending_live_identity_E2E_unqualified",
+      "target_fixed_reference_test": {
+        "date": "2026-12-18",
+        "measurement_scope": "TTS stage only, permitted6s reference encoded each call, three fixed manually stressed CC0 texts",
+        "model_load_ms": 9093.129715,
+        "cold_first_native_chunk_ms": 3133.809973,
+        "warm_measurements": 3,
+        "first_native_chunk_ms_p50": 164.459492,
+        "first_native_chunk_ms_p95": 171.005036,
+        "rtf_output_p50": 0.16770926051660517,
+        "rtf_output_p95": 0.16873759046424092,
+        "percentile_method": "nearest_rank",
+        "sample_size_warning": "n=3 is not production P95 acceptance",
+        "wav_artifacts": 5,
+        "unique_wav_waveforms": 3,
+        "audio_format": "PCM16 mono24000Hz",
+        "first_native_chunk_audio_ms": 460,
+        "observed_gpu1_peak_mib": 853,
+        "clipped_samples": 0,
+        "measurement_sha256": "82f1136a4e123ac1e5df236ad01f5a6009e6234d5359b72ec585d8be969e98a2",
+        "end_to_end_latency_ms": null,
+        "real_audio_path_verified": false,
+        "identity_quality_validated": false,
+        "source_prosody_transfer_validated": false
+      },
+      "target_frontend_cpu_smoke": {
+        "audio_generated": false,
+        "accepted_uk_conversions": 6,
+        "expected_unsupported_ru_en_rejections": 12,
+        "model_load_ms": 7320.1065,
+        "second_pass_frontend_ms_min": 55.851447,
+        "second_pass_frontend_ms_max": 83.173053,
+        "observed_cgroup_memory_max_bytes": 2147483648,
+        "observed_cgroup_memory_peak_bytes": 1207984128,
+        "oom_events": 0,
+        "services_stopped": [],
+        "linguistic_quality_validated": false,
+        "known_suspect_output": "Дяку́ю",
+        "end_to_end_latency_ms": null
+      },
+      "sources": [
+        "https://huggingface.co/patriotyk/HolosTTS",
+        "https://github.com/patriotyk/HolosTTS",
+        "https://huggingface.co/stanfordnlp/stanza-uk"
+      ],
+      "target_full_frontend_reference_test": {
+        "measurement_scope": "complete automatic UK text frontend plus reference-conditioned TTS; no ASR/MT/transport/playback",
+        "model_load_ms": 13037.520959,
+        "cold_first_native_chunk_ms": 14343.420106,
+        "warm_measurements": 3,
+        "first_native_chunk_ms_p50": 253.047481,
+        "first_native_chunk_ms_p95": 260.711249,
+        "rtf_output_p50": 0.1877236758873929,
+        "rtf_output_p95": 0.19395072915129152,
+        "percentile_method": "nearest_rank",
+        "sample_size_warning": "n=3 is not production P95 acceptance",
+        "observed_gpu1_peak_mib": 853,
+        "observed_gpu_samples": 99,
+        "observed_cgroup_memory_peak_bytes": 2560614400,
+        "observed_cgroup_memory_max_bytes": 5368709120,
+        "native_pid_cgroup_membership_verified": true,
+        "observed_oom_events": 0,
+        "wav_artifacts": 5,
+        "previous_services_health_restored": true,
+        "measurement_sha256": "b04b55ee14f91e425783752a41a177edf10563d8093e9a71ab2ee81f84c540cd",
+        "end_to_end_latency_ms": null,
+        "real_audio_path_verified": false,
+        "identity_quality_validated": false,
+        "source_prosody_transfer_validated": false,
+        "cold_start_followup": "synthetic non-human reference plus public-text startup warmup required before live readiness"
+      },
+      "target_naturalness_feedback": {
+        "scope": "operator listened to the original three fixed-text UK neutral/question/expressive samples as a set",
+        "subjective_naturalness_accepted": false,
+        "reported_defect": "robotic sounding speech",
+        "numeric_identity_rating": null,
+        "objective_cause_established": false,
+        "applies_to_unheard_other_models": false,
+        "original_waveforms_or_timings_modified": false
+      },
+      "target_naturalness_ab": {
+        "measurement_scope": "Six native renders; one full/stream question parity pair and two fixed texts comparing reference style with an alternate permitted same-speaker fragment style",
+        "native_renders_completed": 6,
+        "precision": "float32",
+        "speed": 1,
+        "stream_trim_silence": false,
+        "acoustic_reference_half_dimensions": 128,
+        "acoustic_half_held_fixed": true,
+        "style_half_dimensions": 128,
+        "embeddings_saved_or_exported": false,
+        "full_vs_stream_case_count": 1,
+        "full_vs_stream_frames": 96600,
+        "full_vs_stream_maximum_absolute_float_difference": 1.4901161193847656e-08,
+        "full_vs_stream_pcm16_byte_exact": true,
+        "scope_limit": "This controlled question showed no PCM concatenation difference; it does not identify the cause of the earlier robotic impression or rule out every artifact.",
+        "new_samples_listening_assessed": false,
+        "new_samples_naturalness_accepted": null,
+        "new_samples_identity_similarity_accepted": null,
+        "original_subjective_rejection_superseded": false,
+        "source_prosody_transfer_validated": false,
+        "real_audio_path_verified": false,
+        "end_to_end_latency_ms": null,
+        "observed_whole_gpu1_peak_mib": 927,
+        "observed_cgroup_memory_peak_bytes": 2345918464,
+        "recorded_previous_services_restored": true,
+        "waveform_audit_sha256": "856bb203a254b2227edfef9d598b5d79c2452a04c8d013024324d699f0577219"
+      }
+    },
+    {
+      "id": "omnivoice-uk-source-candidate",
+      "role": "tts",
+      "upstream_ids": [
+        "k2-fsa/OmniVoice"
+      ],
+      "revision": "3fc979d1cd72492cd679c5ac2611e0d7ac047ba1",
+      "languages": {
+        "publisher_declared_priority_tts": [
+          "ru",
+          "uk",
+          "en"
+        ],
+        "prepared_comparator_languages": [
+          "uk"
+        ],
+        "code_switch": "unqualified",
+        "surzhyk": "unqualified"
+      },
+      "streaming": {
+        "native_text_input": false,
+        "native_audio_output": false,
+        "notes": "Inspected generate API returns a complete waveform; transport chunking is not native streaming."
+      },
+      "license": {
+        "code": "Apache-2.0",
+        "weights": "CC-BY-NC",
+        "weights_version": null,
+        "weights_version_note": "Publisher model card does not specify the CC version; author confirms noncommercial use in discussion37. Do not infer4.0 from a dataset license.",
+        "codec": "Boson HiggsAudio2 Community License, release2025-06-20, incorporating Meta Llama3 terms",
+        "codec_restrictions_note": "Separate attribution/use restrictions and expanded-license user threshold; public access is not unrestricted commercial permission.",
+        "gated": false
+      },
+      "assets": {
+        "main_bytes": 2450344112,
+        "main_sha256": "730839316de585f4c8298ec0e1712efc10fb19c6fa4e36eb741cb8d51ebcf6aa",
+        "codec_bytes": 805665628,
+        "codec_sha256": "fe7c5e8785e0a05833e1bfc3e002ec7f55af21e306b2e7154a448c1f54ccfb0d",
+        "selected_asset_count": 11,
+        "selected_asset_total_bytes": 3267462731,
+        "tensor_weights_downloaded": false
+      },
+      "runtime_candidate": {
+        "code_package": "omnivoice==0.2.1",
+        "code_revision": "5ba967c4d5b0f08244ae856b033eea583d1e4517",
+        "code_wheel_sha256": "23f113ef51116a16308b55c4c2ac9c08efca7dfb594802f5c8adfb7523313ccc",
+        "torch": "2.7.1+cu118",
+        "torchaudio": "2.7.1+cu118",
+        "transformers": "5.3.0",
+        "attention": "math SDPA for main; native CPU codec path",
+        "main_device_dtype": "single GPU float32",
+        "codec_device_dtype": "CPU float32",
+        "new_overlay_distribution_count": 86,
+        "borrowed_read_only_distribution_count": 14,
+        "dependency_closure_kind": "official metadata only; merged CPU imports not yet measured",
+        "auto_asr_enabled": false,
+        "local_only_assets": true,
+        "packaged_voice_presets_used": false,
+        "source_only_contract_tests_passed": 11,
+        "independent_source_review_complete": true,
+        "owned_native_activation_supervisor_included": false
+      },
+      "pascal": {
+        "status": "source_compatible_candidate_not_installed_or_run",
+        "main_float32_parameters": 612577280,
+        "calculated_main_float32_parameter_bytes": 2450309120,
+        "estimated_bounded_context_gpu_peak_gib": [
+          3.0,
+          3.8
+        ],
+        "estimated_cgroup_ram_gib": [
+          6,
+          8
+        ],
+        "estimated_additional_disk_gib": [
+          3.6,
+          4.2
+        ],
+        "estimate_scope": "Arithmetic/source inspection, not observed fit; one independent4GiB GPU, no pooling",
+        "vram_measured_bytes": null
+      },
+      "prosody": {
+        "reference_conditioning_supported_by_source": true,
+        "identity_transfer_requires_consent": true,
+        "current_fragment_prosody_transferred": false,
+        "identity_quality_validated": false,
+        "naturalness_validated": false,
+        "source_prosody_transfer_validated": false
+      },
+      "reference_text_policy": {
+        "reviewed_mode_default": true,
+        "explicit_pinned_existing_asr_exploratory_mode_prepared": true,
+        "exploratory_audio_text_match_verified": false,
+        "exploratory_independent_human_verification": false,
+        "new_asr_or_voice_permission_created": false
+      },
+      "test_status": "source_only_plan_runner_and_contract_review_complete_target_import_fit_and_quality_pending",
+      "native_measurement_count": 0,
+      "end_to_end_latency_ms": null,
+      "real_audio_path_verified": false,
+      "sources": [
+        "https://huggingface.co/k2-fsa/OmniVoice/blob/3fc979d1cd72492cd679c5ac2611e0d7ac047ba1/README.md",
+        "https://huggingface.co/k2-fsa/OmniVoice/discussions/37",
+        "https://huggingface.co/k2-fsa/OmniVoice/blob/3fc979d1cd72492cd679c5ac2611e0d7ac047ba1/audio_tokenizer/LICENSE",
+        "https://github.com/k2-fsa/OmniVoice/blob/5ba967c4d5b0f08244ae856b033eea583d1e4517/omnivoice/models/omnivoice.py",
+        "https://pypi.org/project/omnivoice/0.2.1/",
+        "https://github.com/huggingface/transformers/tree/v5.3.0"
+      ]
+    },
+    {
+      "id": "qwen3-tts-uk-styles-source-candidate",
+      "role": "tts",
+      "upstream_ids": [
+        "aloudreader/qwen3-tts-0.6b-uk-styles"
+      ],
+      "revision": "117473bc495a17cde8d3198804d28dfa8a57d4a7",
+      "languages": {
+        "tts": [
+          "uk"
+        ],
+        "documented_training_language_id": "russian",
+        "code_switch": "unqualified"
+      },
+      "streaming": {
+        "native_text_input": false,
+        "native_audio_output": false,
+        "documented_non_streaming_mode": true,
+        "notes": "Inspected high-level API completes generation and codec decode before returning waveform."
+      },
+      "license": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0",
+        "gated": false,
+        "card_restriction": "The publisher explicitly prohibits impersonating identifiable Basis Global Emotions training participants; use only the permitted task reference."
+      },
+      "assets": {
+        "main_bytes": 1829344272,
+        "main_sha256": "c7b4344119458d6d1fe0131525bec99a1255f87f108875517cd354429cdff622",
+        "codec_bytes": 682293092,
+        "codec_sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
+        "tensor_weights_downloaded": false
+      },
+      "runtime_candidate": {
+        "package": "qwen-tts==0.1.1",
+        "package_wheel_sha256": "11a290d8dabc7ef91a90c54478c8ab19b3edb1d85c0882313721892bdc4af15d",
+        "transformers": "4.57.3",
+        "accelerate": "1.12.0",
+        "mandatory_flash_attention_dependency": false,
+        "stock_codec_inherits_common_placement_kwargs": true,
+        "cpu_codec_plan_status": "source-feasible hypothesis requiring reviewed placement and cached-device update; not implemented or native-tested",
+        "publisher_style_helper_mutates_generate_temporarily": true,
+        "future_concurrent_adapter_requires_whole_call_lock_and_finally_restore": true
+      },
+      "pascal": {
+        "status": "not_installed_or_run",
+        "reported_main_bfloat16_parameters": 914643008,
+        "calculated_main_float32_parameter_bytes": 3658572032,
+        "capacity_limit": "About3.407GiB for widened reported main parameters alone; context/activation/allocator headroom and CPU codec peak unmeasured",
+        "stock_bfloat16_example_qualified_on_pascal": false,
+        "vram_measured_bytes": null
+      },
+      "prosody": {
+        "publisher_claimed_instruction_styles": 40,
+        "publisher_claimed_style_examples": [
+          "whisper",
+          "laughter"
+        ],
+        "reference_audio_seconds_per_card": [
+          5,
+          10
+        ],
+        "matching_reference_transcript_required_by_card": true,
+        "style_instruction_is_not_measured_source_prosody_transfer": true,
+        "identity_transfer_requires_consent": true,
+        "identity_quality_validated": false,
+        "naturalness_validated": false
+      },
+      "test_status": "primary_source_triage_only_no_target_install_or_run",
+      "native_measurement_count": 0,
+      "end_to_end_latency_ms": null,
+      "real_audio_path_verified": false,
+      "sources": [
+        "https://huggingface.co/aloudreader/qwen3-tts-0.6b-uk-styles/blob/117473bc495a17cde8d3198804d28dfa8a57d4a7/README.md",
+        "https://huggingface.co/aloudreader/qwen3-tts-0.6b-uk-styles/blob/117473bc495a17cde8d3198804d28dfa8a57d4a7/uk_style.py",
+        "https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/inference/qwen3_tts_model.py",
+        "https://pypi.org/project/qwen-tts/0.1.1/"
+      ]
+    },
+    {
+      "id": "omnivoice-uk-lora-source-candidate",
+      "role": "tts_adapter",
+      "upstream_ids": [
+        "dkaraush/omnivoice-lora-uk"
+      ],
+      "revision": "d0087b8fe4100d9a16cdabdc8f29f8b19ef22efe",
+      "base_model": "k2-fsa/OmniVoice",
+      "languages": {
+        "tts_adaptation": [
+          "uk"
+        ],
+        "code_switch": "unqualified"
+      },
+      "streaming": {
+        "native_text_input": false,
+        "native_audio_output": false,
+        "notes": "Uses the base full-waveform API; no streaming implementation or target experiment prepared."
+      },
+      "license": {
+        "code": "Base OmniVoice code Apache-2.0; no separate adapter code license asserted",
+        "weights": "NOASSERTION",
+        "adapter_license_supplied": false,
+        "base_weights_restrictions_retained": "CC-BY-NC with unspecified version",
+        "base_codec_restrictions_retained": true,
+        "gated": false
+      },
+      "assets": {
+        "adapter_bytes": 107596368,
+        "adapter_sha256": "2a6b7cf4f85573dab8e4fe9f8f9d8ab4dc7a2da74387204a077508f7360928eb",
+        "tensor_weights_downloaded": false
+      },
+      "source_claims": {
+        "rank": 16,
+        "alpha": 32,
+        "publisher_reported_uk_training_hours_approx": 350,
+        "modules_to_save": [
+          "audio_embeddings",
+          "audio_heads"
+        ],
+        "purpose": "Ukrainian pronunciation/stress adaptation; not evidence that robotic sound or speaker identity is fixed"
+      },
+      "runtime_candidate": {
+        "separate_pinned_peft_and_merge_plan_required": true,
+        "included_in_base_omnivoice_comparator": false,
+        "license_clarification_required": true
+      },
+      "pascal": {
+        "status": "not_installed_or_run",
+        "vram_measured_bytes": null
+      },
+      "prosody": {
+        "identity_transfer_requires_consent": true,
+        "identity_quality_validated": false,
+        "naturalness_validated": false,
+        "source_prosody_transfer_validated": false
+      },
+      "test_status": "primary_source_triage_only_adapter_license_unspecified_no_target_run",
+      "native_measurement_count": 0,
+      "end_to_end_latency_ms": null,
+      "real_audio_path_verified": false,
+      "sources": [
+        "https://huggingface.co/dkaraush/omnivoice-lora-uk/blob/d0087b8fe4100d9a16cdabdc8f29f8b19ef22efe/README.md",
+        "https://huggingface.co/dkaraush/omnivoice-lora-uk/blob/d0087b8fe4100d9a16cdabdc8f29f8b19ef22efe/adapter_config.json"
+      ]
+    }
+  ],
+  "mt_candidates": [
+    {
+      "id": "Helsinki-NLP/opus-mt-en-uk",
+      "source": "en",
+      "target": "uk",
+      "weights_license": "Apache-2.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-uk-en",
+      "source": "uk",
+      "target": "en",
+      "weights_license": "Apache-2.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-ru-uk",
+      "source": "ru",
+      "target": "uk",
+      "weights_license": "Apache-2.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-uk-ru",
+      "source": "uk",
+      "target": "ru",
+      "weights_license": "Apache-2.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-ru-en",
+      "source": "ru",
+      "target": "en",
+      "weights_license": "CC-BY-4.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-en-ru",
+      "source": "en",
+      "target": "ru",
+      "weights_license": "Apache-2.0",
+      "verification_status": "pinned_model_card_checked_for_deployment",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru",
+      "revision": "bb09c99d180016eac6819df3dae68edb1690fdee"
+    },
+    {
+      "id": "facebook/nllb-200-distilled-600M",
+      "priority_languages": [
+        "ru",
+        "uk",
+        "en"
+      ],
+      "weights_license": "CC-BY-NC-4.0",
+      "url": "https://huggingface.co/facebook/nllb-200-distilled-600M"
+    },
+    {
+      "id": "facebook/m2m100_418M",
+      "priority_languages": [
+        "ru",
+        "uk",
+        "en"
+      ],
+      "weights_license": "MIT",
+      "revision": "55c2e61bbf05dfb8d7abccdc3fae6fc8512fd636",
+      "conversion_status": "actual_CT2_INT8_conversion_succeeded_with_recorded_scoped_embed_scale_compatibility",
+      "quality_tested": false,
+      "url": "https://huggingface.co/facebook/m2m100_418M"
+    }
+  ],
+  "target_hardware": {
+    "gpu_count": 2,
+    "gpu_model": "NVIDIA GeForce GTX 1050 Ti",
+    "vram_per_gpu_mib": 4096,
+    "compute_capability": "6.1",
+    "driver": "580.196.07",
+    "gpu_vm_memory_gib_approx": 10,
+    "gpu_vm_vcpus": 4,
+    "device_memory_pooled": false
+  },
+  "acceptance_status": "not_passed",
+  "voice_identity_requirement": {
+    "mandatory_for_consented_speakers": true,
+    "stock_voice_is_transport_baseline_only": true,
+    "speaker_permission_required": true,
+    "full_expression_preservation_validated": false
+  },
+  "real_audio_observations": {
+    "source": "WASAPI_ACCEPTANCE_20261218.md",
+    "default_3s_translated_gate": "failed_late_output_rejected",
+    "diagnostic_6s_translated_loopback_ms_approx": 4670,
+    "p95_ms": null,
+    "actual_dac_observed": false,
+    "duplex": "postfix_scoped_isolation_checks_passed_diagnostic6_with_8_recording_discontinuity_warnings",
+    "reconnection": "postfix_failed_in_10s_window_after_successful_stop_pause_and_restore",
+    "postfix": {
+      "same_default_3s_goal_preserved": true,
+      "identity_profile_used": false,
+      "original_first_2s_correlation": 0.998715543348483,
+      "original_full_6s_continuity_accepted": false,
+      "original_recording_discontinuity_warnings": 7,
+      "duplex_outgoing_original_correlation": 0.9996209533705345,
+      "duplex_incoming_first_translated_read_return_ms": 4953,
+      "duplex_last_active_block_after_incoming_mute_ms": 109,
+      "duplex_recording_discontinuity_warnings": 8,
+      "duplex_outgoing_epoch_and_activity_retained": true,
+      "recovery_injection_succeeded": true,
+      "recovery_observation_window_s": 10,
+      "recovery_connected_inside_window": false,
+      "recovery_worker_startup_readiness_in_window_measured": false,
+      "recovery_services_restored_and_ready_verified_afterwards": true,
+      "recovery_recording_discontinuity_warnings": 0,
+      "actual_DAC_timestamp_available": false,
+      "n_per_case": 1,
+      "all_audio_owner_cleanup_complete": true,
+      "private_export_zip_sha256": "e7920a6a62a932abf17413227482ff44ec491c000a465af6c8821a82952fe981"
+    }
+  },
+  "translation_comparison_20261218": {
+    "candidates": [
+      "Marian six direct pairs CT2 CPU with INT8 stored weights; actual int8_float32 compute",
+      "M2M100418M CT2 CPU with INT8 stored weights; actual int8_float32 compute"
+    ],
+    "warm_cases_per_candidate": 44,
+    "incremental_comparisons_per_candidate": 8,
+    "beam_sizes": [
+      1,
+      4
+    ],
+    "all_measurements_completed": true,
+    "translation_gold_designated": false,
+    "bleu": null,
+    "semantic_quality_accepted": false,
+    "observed_defects": [
+      "Both models omit complete source sentences in some multi-sentence cases.",
+      "Marian fragment-only translation can omit the verb used; cumulative beam4 preserved it in one diagnostic.",
+      "Cumulative Marian restored the noun in the scientific diagnostic but still lost the source preposition In; the committed All scientific prefix cannot be prepended or revised.",
+      "M2M100 can generate digits that the current Holos lexical frontend explicitly rejects."
+    ],
+    "timing_scope": "CPU MT stage only; exact output strings and raw timings are retained in private archived measurement logs.",
+    "runtime_profile_changed": false,
+    "end_to_end_latency_ms": null,
+    "next_hypothesis": "bounded sentence-aware/context-preserving Marian; no production promotion without same-case replay",
+    "requested_compute_type": "int8",
+    "actual_compute_type_by_candidate": {
+      "marian": "int8_float32",
+      "m2m100": "int8_float32"
+    },
+    "forced_prefix_acceptance": "Two specific omissions improved; remaining preposition loss and irreversible earlier output are observed limitations, not full semantic acceptance."
+  }
+}

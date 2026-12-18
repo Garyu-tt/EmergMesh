@@ -1,0 +1,22 @@
+--- a/chatterbox/models/tokenizers/tokenizer.py
++++ b/chatterbox/models/tokenizers/tokenizer.py
+@@ -257,7 +257,9 @@
+     def __init__(self, vocab_file_path):
+         self.tokenizer: Tokenizer = Tokenizer.from_file(vocab_file_path)
+         model_dir = Path(vocab_file_path).parent
+-        self.cangjie_converter = ChineseCangjieConverter(model_dir)
++        # EmergMesh RU/EN profile: defer unrelated Chinese assets until requested.
++        self._cangjie_model_dir = model_dir
++        self.cangjie_converter = None
+         self.check_vocabset_sot_eot()
+ 
+     def check_vocabset_sot_eot(self):
+@@ -287,6 +289,8 @@
+         
+         # Language-specific text processing
+         if language_id == 'zh':
++            if self.cangjie_converter is None:
++                self.cangjie_converter = ChineseCangjieConverter(self._cangjie_model_dir)
+             txt = self.cangjie_converter(txt)
+         elif language_id == 'ja':
+             txt = hiragana_normalize(txt)

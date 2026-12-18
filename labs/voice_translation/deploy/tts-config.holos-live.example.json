@@ -1,0 +1,18 @@
+{
+  "schema": "emergmesh.voice.tts.v2",
+  "voice_identity": {
+    "permission_store": "/etc/emergmesh-r02/voice-policy-tts.json"
+  },
+  "voices": {
+    "uk": {
+      "backend": "holos_live",
+      "model_path": "/opt/emergmesh-speech/r02/models/holos-torch",
+      "device": "cuda:0",
+      "threads": 2,
+      "chunk_frames": 20,
+      "seed": 20261218,
+      "frontend_profile": "official_default",
+      "require_runtime_profile": true
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "schema": "emergmesh.voice.tts.v2",
+  "voices": {
+    "ru": {
+      "backend": "cosyvoice3",
+      "model_path": "/opt/emergmesh-r02/models/tts/Fun-CosyVoice3-0.5B",
+      "device_index": 0,
+      "voice_path": "/opt/emergmesh-r02/voices/approved-reference.wav",
+      "voice_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "permission_ref": "REPLACE_WITH_VOICE_LICENSE_OR_SPEAKER_PERMISSION_REFERENCE"
+    },
+    "en": {
+      "backend": "cosyvoice3",
+      "model_path": "/opt/emergmesh-r02/models/tts/Fun-CosyVoice3-0.5B",
+      "device_index": 0,
+      "voice_path": "/opt/emergmesh-r02/voices/approved-reference.wav",
+      "voice_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "permission_ref": "REPLACE_WITH_VOICE_LICENSE_OR_SPEAKER_PERMISSION_REFERENCE"
+    }
+  }
+}
+

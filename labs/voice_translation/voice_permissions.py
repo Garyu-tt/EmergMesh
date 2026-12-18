@@ -1,0 +1,210 @@
+"""Private operator permission authority; clients cannot choose proof files.
+
+Records are provisioned by the operator from actual task authorization. This
+module checks their integrity/scope, not a person's biometric identity. Explicit
+withdrawals persist in a separately locked ledger shared by worker/TTS processes.
+Mute, disconnect and epoch changes do not withdraw the underlying permission.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+import time
+
+from .voice_profiles import ConsentGrant, ConsentRequired, VoiceBinding, _identifier
+
+
+ALLOWED_BASES = frozenset(('speaker_permission', 'speaker_explicit',
+                          'operator_submitted_in_reply_to_voice_transfer_request'))
+
+
+def _private_file(path, limit=131072):
+    path = Path(path)
+    if (not path.is_absolute() or path.is_symlink() or path.resolve() != path or not path.is_file()
+            or stat.S_IMODE(path.stat().st_mode) & 0o077 or path.stat().st_size > limit):
+        raise ValueError('permission data must be a bounded private absolute regular file')
+    return path.read_bytes()
+
+
+class OperatorVoicePermissions:
+    LOCK_TIMEOUT_SECONDS = .15
+
+    def __init__(self, path):
+        document = json.loads(_private_file(path))
+        expected = {'schema', 'test_id', 'identity_required', 'reference_root', 'revocations_path',
+                    'grant_seconds', 'target_seconds', 'min_voiced_seconds', 'speakers'}
+        if (set(document) != expected or document['schema'] != 'emergmesh.voice_permissions.v1'
+                or document['identity_required'] is not True):
+            raise ValueError('invalid private voice permission store')
+        _identifier(document['test_id'], 'active test identifier')
+        self.identity_required = True
+        self.reference_root = Path(document['reference_root'])
+        self.revocations_path = Path(document['revocations_path'])
+        for directory in (self.reference_root, self.revocations_path.parent):
+            if (not directory.is_absolute() or directory.is_symlink() or directory.resolve() != directory
+                    or not directory.is_dir() or stat.S_IMODE(directory.stat().st_mode) & 0o077):
+                raise ValueError('voice authority directories must already be private absolute directories')
+        if self.revocations_path.is_symlink() or self.revocations_path.resolve() != self.revocations_path:
+            raise ValueError('revocation ledger must not redirect')
+        self.target_seconds = document['target_seconds']
+        self.min_voiced_seconds = document['min_voiced_seconds']
+        self.grant_seconds = document['grant_seconds']
+        if (any(type(x) not in (float, int) for x in (self.target_seconds, self.min_voiced_seconds, self.grant_seconds))
+                or not 1 <= self.min_voiced_seconds <= self.target_seconds <= 12
+                or not 1 <= self.grant_seconds <= 600):
+            raise ValueError('invalid permission/enrollment budgets')
+        speakers = document['speakers']
+        if not isinstance(speakers, dict) or not 1 <= len(speakers) <= 16:
+            raise ValueError('bounded preauthorized speaker mapping required')
+        self._speakers = {}
+        self._pending_revocations = set()
+        for speaker_id, value in speakers.items():
+            _identifier(speaker_id, 'speaker identifier')
+            if (not isinstance(value, dict) or set(value) != {'directions', 'single_speaker_route', 'scope',
+                                                            'evidence_path', 'evidence_sha256', 'permission_ref'}
+                    or value['single_speaker_route'] is not True or value['scope'] != 'current_test_only'
+                    or not isinstance(value['directions'], list) or not value['directions']
+                    or len(value['directions']) != len(set(value['directions']))
+                    or set(value['directions']) - {'incoming', 'outgoing'}
+                    or not isinstance(value['evidence_sha256'], str)
+                    or not re.fullmatch(r'[a-f0-9]{64}', value['evidence_sha256'])):
+                raise ValueError('invalid preauthorized single-speaker route')
+            raw = _private_file(value['evidence_path'])
+            if hashlib.sha256(raw).hexdigest() != value['evidence_sha256']:
+                raise ValueError('permission evidence integrity failed')
+            evidence = json.loads(raw)
+            if (evidence.get('voice_identity_allowed') is not True or evidence.get('basis') not in ALLOWED_BASES
+                    or evidence.get('permission_for_unrelated_voices_or_future_tasks_inferred') is True):
+                raise ConsentRequired('operator record does not permit this identity-transfer test')
+            # Validate the private reference without creating a real grant.
+            ConsentGrant(VoiceBinding('validation-only', speaker_id, value['directions'][0], 0),
+                         'validation-only', value['evidence_sha256'], value['permission_ref'], 0)
+            self._speakers[speaker_id] = dict(value)
+        self._ledger(read_only=True)
+
+    @classmethod
+    def from_config(cls, config):
+        if config is None:
+            return None
+        if not isinstance(config, dict) or set(config) != {'permission_store'}:
+            raise ValueError('voice_identity requires only an operator permission_store path')
+        return cls(config['permission_store'])
+
+    def __repr__(self):
+        return '<OperatorVoicePermissions private>'
+
+    def public_speakers(self):
+        return [{'id': key, 'directions': list(value['directions'])}
+                for key, value in sorted(self._speakers.items())]
+
+    def _record(self, speaker_id, direction):
+        value = self._speakers.get(speaker_id)
+        if value is None or direction not in value['directions']:
+            raise ConsentRequired('speaker is not preauthorized for this capture route')
+        return value
+
+    def _key(self, speaker_id, direction):
+        record = self._record(speaker_id, direction)
+        return hashlib.sha256((speaker_id+'\0'+direction+'\0'+record['evidence_sha256']).encode()).hexdigest()
+
+    @contextmanager
+    def _locked(self):
+        import fcntl
+        path = self.revocations_path.with_name(self.revocations_path.name+'.lock')
+        if path.is_symlink():
+            raise ValueError('revocation lock must not redirect')
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        with os.fdopen(fd, 'a+') as stream:
+            mode = os.fstat(stream.fileno()).st_mode
+            if not stat.S_ISREG(mode) or stat.S_IMODE(mode) & 0o077:
+                raise ValueError('revocation lock must be a private regular file')
+            deadline = time.monotonic() + self.LOCK_TIMEOUT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError('voice authority lock deadline exceeded') from None
+                    time.sleep(min(.01, remaining))
+            yield
+
+    def _read_ledger(self):
+        if not self.revocations_path.exists():
+            return set()
+        value = json.loads(_private_file(self.revocations_path, 524288))
+        if (set(value) != {'schema', 'revoked'} or value['schema'] != 'emergmesh.voice_revocations.v1'
+                or not isinstance(value['revoked'], list) or len(value['revoked']) > 4096
+                or any(not isinstance(x, str) or not re.fullmatch(r'[a-f0-9]{64}', x) for x in value['revoked'])):
+            raise ValueError('invalid durable revocation ledger')
+        return set(value['revoked'])
+
+    def _ledger(self, *, read_only=False, add=None):
+        with self._locked():
+            values = self._read_ledger()
+            if add is not None and add not in values:
+                if len(values) >= 4096:
+                    raise ValueError('durable revocation ledger budget exhausted')
+                values.add(add)
+                fd, temporary = tempfile.mkstemp(prefix='.voice-revoke-', dir=self.revocations_path.parent)
+                try:
+                    with os.fdopen(fd, 'w') as stream:
+                        json.dump({'schema': 'emergmesh.voice_revocations.v1', 'revoked': sorted(values)}, stream)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(temporary, self.revocations_path)
+                    directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
+                finally:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+            return values
+
+    def check(self, grant):
+        """Distinguish a real withdrawal from unavailable private storage."""
+        if not isinstance(grant, ConsentGrant):
+            return 'unavailable'
+        try:
+            record = self._record(grant.binding.speaker_id, grant.binding.direction)
+            if (grant.evidence_sha256 != record['evidence_sha256']
+                    or grant.permission_ref != record['permission_ref']
+                    or grant.lifetime_seconds > self.grant_seconds):
+                return 'unavailable'
+            key = self._key(grant.binding.speaker_id, grant.binding.direction)
+            if key in self._pending_revocations or key in self._ledger(read_only=True):
+                return 'revoked'
+            return 'authorized'
+        except (ConsentRequired, ValueError, OSError):
+            return 'unavailable'
+
+    def verify(self, grant):
+        return self.check(grant) == 'authorized'
+
+    def make_grant(self, binding, grant_id, boundary, rate, channels, *, lifetime_seconds=None):
+        record = self._record(binding.speaker_id, binding.direction)
+        lifetime = self.grant_seconds if lifetime_seconds is None else min(self.grant_seconds, lifetime_seconds)
+        grant = ConsentGrant(binding, grant_id, record['evidence_sha256'], record['permission_ref'],
+                             boundary, rate, channels, lifetime)
+        if not self.verify(grant):
+            raise ConsentRequired('speaker authorization is withdrawn or unavailable')
+        return grant
+
+    def deny(self, speaker_id, direction):
+        """Fence grants in this process immediately, even before a disk write."""
+        self._pending_revocations.add(self._key(speaker_id, direction))
+
+    def revoke(self, speaker_id, direction):
+        # No session/epoch precondition: a queued withdrawal must survive
+        # disconnect, newer configure and process restart. Idempotent by key.
+        self.deny(speaker_id, direction)
+        self._ledger(add=self._key(speaker_id, direction))

@@ -1,0 +1,85 @@
+"""Private authority integrity and durable withdrawal, with synthetic records."""
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from labs.voice_translation.voice_permissions import OperatorVoicePermissions
+from labs.voice_translation.voice_profiles import ConsentRequired, VoiceBinding
+from labs.voice_translation.tests.test_worker_voice import permission_fixture
+
+
+class PermissionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.policy, self.path, self.value = permission_fixture(self.root)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def grant(self, policy=None, speaker='operator', direction='outgoing', session='session-a', epoch=1):
+        return (policy or self.policy).make_grant(VoiceBinding(session, speaker, direction, epoch),
+                                                 'nonce', 0, 48000, 2)
+
+    def test_exact_operator_submission_basis_and_bounded_private_mapping(self):
+        self.assertTrue(self.policy.verify(self.grant()))
+        with self.assertRaises(ConsentRequired):
+            self.grant(speaker='unlisted')
+        with self.assertRaises(ConsentRequired):
+            self.grant(direction='incoming')
+        with self.assertRaises(ValueError):
+            OperatorVoicePermissions.from_config({'permission_store': str(self.path),
+                                                   'permission_ref': 'client-supplied'})
+        self.assertNotIn(str(self.root), repr(self.policy))
+        self.assertEqual(set(self.policy.public_speakers()[0]), {'id', 'directions'})
+
+    def test_modified_evidence_or_public_permissions_file_is_rejected(self):
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        evidence.write_bytes(evidence.read_bytes() + b' ')
+        with self.assertRaisesRegex(ValueError, 'integrity'):
+            OperatorVoicePermissions(self.path)
+        evidence.write_bytes(evidence.read_bytes()[:-1])
+        self.path.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'private'):
+            OperatorVoicePermissions(self.path)
+
+    def test_revoke_persists_across_process_session_epoch_and_is_speaker_scoped(self):
+        grant = self.grant()
+        self.policy.revoke('operator', 'outgoing')
+        self.policy.revoke('operator', 'outgoing')
+        restarted = OperatorVoicePermissions(self.path)
+        self.assertFalse(restarted.verify(grant))
+        with self.assertRaises(ConsentRequired):
+            self.grant(restarted, session='fresh-session', epoch=4)
+        self.assertTrue(restarted.verify(self.grant(restarted, speaker='other', direction='incoming')))
+        ledger = json.loads((self.root / 'revocations.json').read_text())
+        self.assertEqual(len(ledger['revoked']), 1)
+        self.assertEqual((self.root / 'revocations.json').stat().st_mode & 0o777, 0o600)
+        self.assertNotIn('operator', json.dumps(ledger))
+
+    def test_failed_persistence_never_reenables_in_process_permission(self):
+        with mock.patch.object(self.policy, '_ledger', side_effect=OSError('synthetic disk failure')):
+            with self.assertRaises(OSError):
+                self.policy.revoke('operator', 'outgoing')
+        with self.assertRaises(ConsentRequired):
+            self.grant()
+
+    def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
+        import fcntl
+        grant = self.grant()
+        lock_path = self.root / 'revocations.json.lock'
+        with lock_path.open('a+') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            began = time.monotonic()
+            self.assertEqual(self.policy.check(grant), 'unavailable')
+            elapsed = time.monotonic() - began
+            self.assertGreaterEqual(elapsed, .10)
+            self.assertLess(elapsed, .60)
+        self.assertEqual(self.policy.check(grant), 'authorized')
+
+
+if __name__ == '__main__':
+    unittest.main()

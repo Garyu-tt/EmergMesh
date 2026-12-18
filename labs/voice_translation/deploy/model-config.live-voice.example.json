@@ -1,0 +1,73 @@
+{
+  "schema": "emergmesh.voice.models.v2",
+  "asr": {
+    "backend": "faster-whisper",
+    "model_path": "/opt/emergmesh-r02/models/asr/faster-whisper-small",
+    "device": "cuda",
+    "device_index": 0,
+    "compute_type": "int8_float32",
+    "beam_size": 1,
+    "cpu_threads": 2
+  },
+  "mt": {
+    "ru:en": {
+      "model_path": "/opt/emergmesh-r02/models/mt/ru-en/ct2",
+      "tokenizer_path": "/opt/emergmesh-r02/models/mt/ru-en/tokenizer",
+      "device": "cpu",
+      "compute_type": "int8",
+      "cpu_threads": 2
+    },
+    "en:ru": {
+      "model_path": "/opt/emergmesh-r02/models/mt/en-ru/ct2",
+      "tokenizer_path": "/opt/emergmesh-r02/models/mt/en-ru/tokenizer",
+      "device": "cpu",
+      "compute_type": "int8",
+      "cpu_threads": 2
+    },
+    "uk:en": {
+      "model_path": "/opt/emergmesh-r02/models/mt/uk-en/ct2",
+      "tokenizer_path": "/opt/emergmesh-r02/models/mt/uk-en/tokenizer",
+      "device": "cpu",
+      "compute_type": "int8",
+      "cpu_threads": 2
+    },
+    "en:uk": {
+      "model_path": "/opt/emergmesh-r02/models/mt/en-uk/ct2",
+      "tokenizer_path": "/opt/emergmesh-r02/models/mt/en-uk/tokenizer",
+      "device": "cpu",
+      "compute_type": "int8",
+      "cpu_threads": 2
+    },
+    "ru:uk": {
+      "model_path": "/opt/emergmesh-r02/models/mt/ru-uk/ct2",
+      "tokenizer_path": "/opt/emergmesh-r02/models/mt/ru-uk/tokenizer",
+      "device": "cpu",
+      "compute_type": "int8",
+      "cpu_threads": 2
+    },
+    "uk:ru": {
+      "model_path": "/opt/emergmesh-r02/models/mt/uk-ru/ct2",
+      "tokenizer_path": "/opt/emergmesh-r02/models/mt/uk-ru/tokenizer",
+      "device": "cpu",
+      "compute_type": "int8",
+      "cpu_threads": 2
+    }
+  },
+  "tts": {
+    "ru": {
+      "backend": "remote",
+      "url": "http://127.0.0.1:18767",
+      "token_env": "EMERGMESH_TTS_TOKEN",
+      "require_runtime_profile": true
+    },
+    "en": {
+      "backend": "remote",
+      "url": "http://127.0.0.1:18767",
+      "token_env": "EMERGMESH_TTS_TOKEN",
+      "require_runtime_profile": true
+    }
+  },
+  "voice_identity": {
+    "permission_store": "/etc/emergmesh-r02/voice-policy-worker.json"
+  }
+}

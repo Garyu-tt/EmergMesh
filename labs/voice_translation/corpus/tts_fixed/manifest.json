@@ -1,0 +1,169 @@
+{
+  "schema": "emergmesh.tts-text-corpus.v1",
+  "name": "Fixed RU UK EN TTS comparison texts",
+  "voice_identity_allowed": false,
+  "texts": [
+    {
+      "id": "ru_neutral",
+      "language": "ru",
+      "text": "Здравствуйте. Встреча начнётся через пять минут. Мы готовы продолжать.",
+      "sha256": "b9a11d5ecaeacba98f0cac47d3405f1d0c81d82a038be459df41822c9863f1c9",
+      "scenario": "neutral",
+      "prosody": {
+        "boundary_type": "statement",
+        "speech_rate": {
+          "words_per_second": 2.5
+        }
+      },
+      "license": {
+        "id": "CC0-1.0",
+        "file": "LICENSE.txt",
+        "sha256": "1ca3ca97e5e52c069fcbafd82787c205ef0c8a9335eaf265bdf3690268b69a74"
+      }
+    },
+    {
+      "id": "ru_question",
+      "language": "ru",
+      "text": "Вы меня хорошо слышите? Повторите, пожалуйста, последнее предложение.",
+      "sha256": "5f438afdfd73efe8e60693b57f8a2193e3acee2ba1adfbb00d0bbdcf75a1bd8d",
+      "scenario": "question",
+      "prosody": {
+        "boundary_type": "question",
+        "speech_rate": {
+          "words_per_second": 2.5
+        }
+      },
+      "license": {
+        "id": "CC0-1.0",
+        "file": "LICENSE.txt",
+        "sha256": "1ca3ca97e5e52c069fcbafd82787c205ef0c8a9335eaf265bdf3690268b69a74"
+      }
+    },
+    {
+      "id": "ru_expressive",
+      "language": "ru",
+      "text": "Отлично, получилось! Спасибо за помощь!",
+      "sha256": "6db43d2c0a4abe788f0d503e82760495284d17639191bd85ca5c1052fa8f71b6",
+      "scenario": "expressive",
+      "prosody": {
+        "boundary_type": "exclamation",
+        "speech_rate": {
+          "words_per_second": 2.5
+        }
+      },
+      "license": {
+        "id": "CC0-1.0",
+        "file": "LICENSE.txt",
+        "sha256": "1ca3ca97e5e52c069fcbafd82787c205ef0c8a9335eaf265bdf3690268b69a74"
+      }
+    },
+    {
+      "id": "uk_neutral",
+      "language": "uk",
+      "text": "Вітаю. Зустріч почнеться за п’ять хвилин. Ми готові продовжувати.",
+      "sha256": "8c1b80ddc8b9b34814255f55bc95b4067e132a2355905b21b025ce6e07ab8eec",
+      "scenario": "neutral",
+      "prosody": {
+        "boundary_type": "statement",
+        "speech_rate": {
+          "words_per_second": 2.5
+        }
+      },
+      "license": {
+        "id": "CC0-1.0",
+        "file": "LICENSE.txt",
+        "sha256": "1ca3ca97e5e52c069fcbafd82787c205ef0c8a9335eaf265bdf3690268b69a74"
+      }
+    },
+    {
+      "id": "uk_question",
+      "language": "uk",
+      "text": "Ви мене добре чуєте? Повторіть, будь ласка, останнє речення.",
+      "sha256": "66a8b91c4f47f31cd630265d9e76ff51cc31c35113d0727c45e746fd398fc476",
+      "scenario": "question",
+      "prosody": {
+        "boundary_type": "question",
+        "speech_rate": {
+          "words_per_second": 2.5
+        }
+      },
+      "license": {
+        "id": "CC0-1.0",
+        "file": "LICENSE.txt",
+        "sha256": "1ca3ca97e5e52c069fcbafd82787c205ef0c8a9335eaf265bdf3690268b69a74"
+      }
+    },
+    {
+      "id": "uk_expressive",
+      "language": "uk",
+      "text": "Чудово, вдалося! Дякую за допомогу!",
+      "sha256": "db9492b592cf165706fdb5223e37be62229adc4742051752e9707df7dbdaa7e4",
+      "scenario": "expressive",
+      "prosody": {
+        "boundary_type": "exclamation",
+        "speech_rate": {
+          "words_per_second": 2.5
+        }
+      },
+      "license": {
+        "id": "CC0-1.0",
+        "file": "LICENSE.txt",
+        "sha256": "1ca3ca97e5e52c069fcbafd82787c205ef0c8a9335eaf265bdf3690268b69a74"
+      }
+    },
+    {
+      "id": "en_neutral",
+      "language": "en",
+      "text": "Hello. The meeting starts in five minutes. We are ready to continue.",
+      "sha256": "d6683ee4198d847397a890475415af727d84610e0696e145d73591a07ac09b5f",
+      "scenario": "neutral",
+      "prosody": {
+        "boundary_type": "statement",
+        "speech_rate": {
+          "words_per_second": 2.5
+        }
+      },
+      "license": {
+        "id": "CC0-1.0",
+        "file": "LICENSE.txt",
+        "sha256": "1ca3ca97e5e52c069fcbafd82787c205ef0c8a9335eaf265bdf3690268b69a74"
+      }
+    },
+    {
+      "id": "en_question",
+      "language": "en",
+      "text": "Can you hear me clearly? Please repeat the last sentence.",
+      "sha256": "e2e0cb2c23f57401b454629287447a4dffacc24a7e6869b75f597fcd717136b1",
+      "scenario": "question",
+      "prosody": {
+        "boundary_type": "question",
+        "speech_rate": {
+          "words_per_second": 2.5
+        }
+      },
+      "license": {
+        "id": "CC0-1.0",
+        "file": "LICENSE.txt",
+        "sha256": "1ca3ca97e5e52c069fcbafd82787c205ef0c8a9335eaf265bdf3690268b69a74"
+      }
+    },
+    {
+      "id": "en_expressive",
+      "language": "en",
+      "text": "Great, it worked! Thank you for your help!",
+      "sha256": "aa5b41091b569c4537cf462e48926a25c1f84b24e7416af356bfeb64ca19062a",
+      "scenario": "expressive",
+      "prosody": {
+        "boundary_type": "exclamation",
+        "speech_rate": {
+          "words_per_second": 2.5
+        }
+      },
+      "license": {
+        "id": "CC0-1.0",
+        "file": "LICENSE.txt",
+        "sha256": "1ca3ca97e5e52c069fcbafd82787c205ef0c8a9335eaf265bdf3690268b69a74"
+      }
+    }
+  ]
+}
