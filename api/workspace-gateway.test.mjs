@@ -467,3 +467,34 @@ test('verification rejected after close remains unavailable and never writes',as
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('grant limit validates the last entry before any authorization or replay',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const read={kind:G,workspaceId:'a'},write={kind:F,workspaceId:'a'};
+ const other={kind:G,workspaceId:'c'},list={version:1,kind:'workspace.list'};
+ const prefix=Array(255).fill(other);
+ let accesses=0;
+ const invalidLast={kind:F,get workspaceId(){accesses++;return 'a'}};
+ const valid={id:'operator',tenant:'red',grants:[...prefix,write]};
+ grants.set(ctxA,{...valid,grants:[...prefix,invalidLast]});
+ assert.deepEqual(await api.handle(ctxA,freeze()),denial);
+ assert.deepEqual(await api.handle(ctxA,list),denial);
+ assert.equal(accesses,0);
+ assert.deepEqual(counts(),[0,0]);
+ grants.set(ctxA,valid);
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ close(api);
+ const restored=reopen();
+ grants.set(ctxA,{...valid,grants:[...prefix,read]});
+ assert.deepEqual(await restored.handle(ctxA,freeze()),denial);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:frozen});
+ grants.set(ctxA,{...valid,grants:[...prefix,invalidLast]});
+ assert.deepEqual(await restored.handle(ctxA,freeze()),denial);
+ assert.equal(accesses,0);
+ grants.set(ctxA,valid);
+ assert.deepEqual(await restored.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
