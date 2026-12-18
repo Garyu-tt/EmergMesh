@@ -89,12 +89,26 @@ class PackageTests(unittest.TestCase):
                      "tests/r05_bridge_integration.mjs", "tests/r05_visual_integration.mjs",
                      "labs/r05-readonly-bridge.mjs", "labs/r05-upstream.lock.json"):
             self.write(self.root / name, "fixture runner: " + name)
-        for name in ("install.md", "build.md", "architecture.md", "topology.md", "live-r05.md"):
+        for name in ("install.md", "build.md", "architecture.md", "topology.md", "live-r05.md", "quality-gate.md"):
             self.write(self.root / "docs" / name, "fixture document: " + name)
+        self.write(self.root / "release-gates" / "companion-0.6.0-r5.json", "{}")
+        self.write(self.root / "release-gates" / "owner-visual-baseline.md", "fixture policy")
         for name in ("EmergMeshCompanion.exe", "EmergMeshSetup.exe", *package.APP_TEST_NAMES):
             self.write(self.build / name, "fixture binary: " + name)
         for name in (*package.EXOUI_TEST_NAMES, *package.BENCHMARK_NAMES):
             self.write(self.build / "exoui" / name, "fixture shared binary: " + name)
+
+    def quality_fixture(self):
+        from test_quality_gate import manifest_fixture
+        evidence = self.directory / "evidence"
+        _, files, provenance = package.dependency(self.build, require_lock=True)
+        sources = package.qualification_sources(package.source_bundle(files, provenance))
+        return manifest_fixture(evidence, self.build / "EmergMeshCompanion.exe", self.root / "EXOUI.lock.json", sources)
+
+    def verification_fixture(self):
+        return {"fixture": True, **{label: {"bytes": path.stat().st_size, "sha256": package.sha(path)}
+                for label, path in (("application", self.build / "EmergMeshCompanion.exe"),
+                                    ("setup", self.build / "EmergMeshSetup.exe"))}}
 
     def test_ninja_and_multi_config_outputs(self):
         name = "exoui_graph_tests.exe"
@@ -230,14 +244,19 @@ class PackageTests(unittest.TestCase):
         self.release_fixture()
         output = self.directory / "release"
         # This test checks packaging composition, not native executable validity.
-        with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value={"fixture": True}):
+        with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value=self.verification_fixture()):
             manifest = package.package(self.build, output)
         self.assertEqual({entry["file"] for entry in manifest["test_executables"]}, set(package.TEST_NAMES))
+        self.assertEqual(manifest["release_quality"]["release_mode"], "candidate")
+        self.assertEqual(manifest["release_quality"]["status"], "NOT_RUN")
+        self.assertFalse(manifest["release_quality"]["stable_eligible"])
+        self.assertEqual(package.sha(output / "release-quality.json"), manifest["release_quality_record"]["sha256"])
         self.assertTrue(manifest["isolated_r05_lab_requires_pinned_gateway_checkout"])
         portable_path = output / f"EmergMesh-Companion-{package.VERSION}-Windows-x64-Portable.zip"
         with zipfile.ZipFile(portable_path) as archive:
             self.assertTrue({"docs/install.md", "docs/build.md", "docs/architecture.md",
-                             "docs/topology.md", "docs/live-r05.md",
+                             "docs/topology.md", "docs/live-r05.md", "docs/quality-gate.md",
+                             "release-gates/companion-0.6.0-r5.json", "release-gates/owner-visual-baseline.md",
                              "tests/windows-test-bundle.md"}.issubset(archive.namelist()))
         archive_path = output / f"EmergMesh-Companion-{package.VERSION}-Windows-x64-Tests.zip"
         with zipfile.ZipFile(archive_path) as archive:
@@ -254,10 +273,99 @@ class PackageTests(unittest.TestCase):
         (self.root / "tests" / "r05_visual_integration.mjs").unlink()
         output = self.directory / "release"
         existing = self.write(output / "EmergMeshCompanion.exe", b"previous reviewed release")
-        with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value={}), self.assertRaises(OSError):
+        with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value=self.verification_fixture()), self.assertRaises(OSError):
             package.package(self.build, output)
         self.assertEqual(existing.read_bytes(), b"previous reviewed release")
         self.assertEqual([path.name for path in output.iterdir()], ["EmergMeshCompanion.exe"])
+
+    def test_explicit_stable_without_gate_preserves_previous_output(self):
+        self.release_fixture()
+        output = self.directory / "release"
+        existing = self.write(output / "EmergMeshCompanion.exe", b"previous reviewed release")
+        with self.assertRaisesRegex(ValueError, "Stable packaging requires"):
+            package.package(self.build, output, release_mode="stable")
+        self.assertEqual(existing.read_bytes(), b"previous reviewed release")
+        self.assertEqual([path.name for path in output.iterdir()], ["EmergMeshCompanion.exe"])
+
+    def test_quality_gate_enforced_by_existing_packager_and_bundled(self):
+        self.release_fixture()
+        evidence = self.directory / "evidence"
+        gate, document = self.quality_fixture()
+        output = self.directory / "release"
+        options = dict(quality_manifest=gate, evidence_root=evidence)
+        with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value=self.verification_fixture()):
+            result = package.package(self.build, output, release_mode="stable", **options)
+            self.assertEqual(result["release_quality"]["release_mode"], "stable")
+            with zipfile.ZipFile(output / f"EmergMesh-Companion-{package.VERSION}-Windows-x64-Portable.zip") as archive:
+                self.assertEqual(json.loads(archive.read("release-quality.json")), result["release_quality"])
+            original = {p.name: p.read_bytes() for p in output.iterdir()}
+            document["known_issues"] = [{"id": "open-bug", "url": "https://example.test/1", "assessment": {"status": "FAIL", "reason": "Fixture unresolved bug", "evidence": []}}]
+            gate.write_text(json.dumps(document), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Stable packaging blocked"):
+                package.package(self.build, output, release_mode="stable", **options)
+            self.assertEqual({p.name: p.read_bytes() for p in output.iterdir()}, original)
+            candidate = package.package(self.build, output, **options)
+            self.assertEqual(candidate["release_quality"]["status"], "FAIL")
+            self.assertEqual(candidate["release_quality"]["release_mode"], "candidate")
+            self.assertFalse(candidate["release_quality"]["stable_eligible"])
+
+    def test_binary_mutation_after_gate_is_not_published(self):
+        self.release_fixture()
+        evidence = self.directory / "evidence"
+        app = self.build / "EmergMeshCompanion.exe"
+        gate, _ = self.quality_fixture()
+        evaluate = package.quality_gate.evaluate
+        def mutate_after_verification(*args, **kwargs):
+            result = evaluate(*args, **kwargs)
+            app.write_bytes(b"substituted after gate")
+            return result
+        output = self.directory / "release"
+        with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value=self.verification_fixture()), patch.object(package.quality_gate, "evaluate", side_effect=mutate_after_verification):
+            with self.assertRaisesRegex(ValueError, "changed after UX gate"):
+                package.package(self.build, output, release_mode="stable", quality_manifest=gate, evidence_root=evidence)
+        self.assertFalse(output.exists())
+
+    def test_installer_mutation_after_payload_verification_is_not_published(self):
+        self.release_fixture()
+        gate, _ = self.quality_fixture()
+        setup = self.build / "EmergMeshSetup.exe"
+        evaluate = package.quality_gate.evaluate
+        def mutate_after_verification(*args, **kwargs):
+            result = evaluate(*args, **kwargs)
+            setup.write_bytes(b"substituted installer with an unrelated app")
+            return result
+        output = self.directory / "release"
+        with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value=self.verification_fixture()), patch.object(package.quality_gate, "evaluate", side_effect=mutate_after_verification):
+            with self.assertRaisesRegex(ValueError, "setup changed after installer payload verification"):
+                package.package(self.build, output, release_mode="stable", quality_manifest=gate, evidence_root=gate.parent)
+        self.assertFalse(output.exists())
+
+    def test_stale_application_source_cannot_accompany_old_binary(self):
+        self.release_fixture()
+        gate, _ = self.quality_fixture()
+        self.write(self.root / "src" / "app.cpp", b"// changed since compilation")
+        output = self.directory / "release"
+        with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value=self.verification_fixture()):
+            with self.assertRaisesRegex(ValueError, "Packaged source differs"):
+                package.package(self.build, output, release_mode="stable", quality_manifest=gate, evidence_root=gate.parent)
+        self.assertFalse(output.exists())
+
+    def test_source_archive_uses_exact_frozen_gate_bytes(self):
+        self.release_fixture()
+        gate, _ = self.quality_fixture()
+        source = self.root / "src" / "app.cpp"
+        original = source.read_bytes()
+        evaluate = package.quality_gate.evaluate
+        def mutate_after_verification(*args, **kwargs):
+            result = evaluate(*args, **kwargs)
+            source.write_bytes(b"// mutation after source snapshot")
+            return result
+        output = self.directory / "release"
+        with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value=self.verification_fixture()), patch.object(package.quality_gate, "evaluate", side_effect=mutate_after_verification):
+            result = package.package(self.build, output, release_mode="stable", quality_manifest=gate, evidence_root=gate.parent)
+        self.assertEqual(result["release_quality"]["source_binding"]["status"], "PASS")
+        with zipfile.ZipFile(output / f"EmergMesh-Companion-{package.VERSION}-Source.zip") as archive:
+            self.assertEqual(archive.read(f"EmergMesh-Companion-{package.VERSION}/companion/native/src/app.cpp"), original)
 
 
 if __name__ == "__main__":

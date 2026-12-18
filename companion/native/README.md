@@ -104,6 +104,13 @@ ctest --test-dir build/windows --output-on-failure
 python scripts/package.py build/windows dist
 ```
 
+Упаковка по умолчанию создаёт **кандидат**, а не объявляет stable. Результат
+приёмки записывается в `release-quality.json` рядом с EXE и внутри архивов.
+Явный `--release-mode stable` требует проверенный UX manifest, доказательства
+пяти категорий, независимое ревью и записанное действующее одобрение визуального эталона; известные
+незакрытые дефекты запрещают stable. Команды, формат и границы этой проверки
+описаны в [quality-gate.md](docs/quality-gate.md).
+
 Команды выполняются из `companion/native`. Для отдельного checkout добавьте
 `-DEXOUI_SOURCE_DIR=C:/absolute/exoui`. Упаковщик сверяет полный source tree с
 lock и отказывает при подмене или неполной зависимости. LLVM-MinGW **20261117
