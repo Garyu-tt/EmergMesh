@@ -32,6 +32,8 @@ function claimRow(db,id){
  return db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(id);
 }
 function write(db,fn){
+ // Recovery may only roll back a transaction started by this operation.
+ if(db.isTransaction===true)throw Error('delivery_transaction_active');
  try{db.exec('BEGIN IMMEDIATE');const result=fn();db.exec('COMMIT');return result}
  catch(e){
   // COMMIT can have completed before an exception reaches this boundary.

@@ -88,3 +88,17 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('nested direct delivery cannot roll back its caller transaction',t=>{
+ const db=fixture(t);
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  db.exec("UPDATE outbox SET delivered=1 WHERE id='second'");
+  assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/delivery_transaction_active/);
+  assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/delivery_transaction_active/);
+  assert.equal(db.isTransaction,true);
+  assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,1);
+ }finally{if(db.isTransaction)db.exec('ROLLBACK')}
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+});
