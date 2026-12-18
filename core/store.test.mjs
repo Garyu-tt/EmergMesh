@@ -2048,4 +2048,31 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.finishDelivery(event,ids[winner],receipt),{ok:true,replayed:false});
   assert.deepEqual(s.pending(),[]);
  });
+
+
+test('fresh schema cannot commit if initial state insert is ignored',t=>{
+ const path=fixture(t),originalPrepare=DatabaseSync.prototype.prepare;
+ let injected=0;
+ const hook=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+  if(sql==='INSERT INTO control_state VALUES(1,0,?)'){
+   injected++;
+   this.exec('CREATE TEMP TRIGGER ignore_initial BEFORE INSERT ON control_state BEGIN SELECT RAISE(IGNORE); END');
+  }
+  return originalPrepare.call(this,sql);
+ });
+ try{assert.throws(()=>{const unexpected=new ControlStore(path,handlers);unexpected.close()},/initial_state_insert_failed/)}
+ finally{hook.mock.restore()}
+ assert.equal(injected,1);
+ const db=new DatabaseSync(path,{readOnly:true});
+ try{
+  assert.deepEqual(meta(db),[0,0]);
+  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{db.close()}
+ const reopened=use(t,path);
+ assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+ assert.equal(reopened.execute(actor,req()).revision,1);
+ assert.equal(reopened.execute(actor,req()).replayed,true);
+});
+
 }
