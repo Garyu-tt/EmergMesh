@@ -21,6 +21,21 @@ void GatewayCredential::clear() noexcept {
     bytes.clear();
 }
 namespace {
+// The channel contract permits only fixed local diagnostic codes. Enforce
+// that boundary here too: a future adapter must not reflect remote text or
+// credential material into the published snapshot.
+std::string_view safeDiagnostic(std::string_view value) noexcept {
+    for (const std::string_view known : {
+            std::string_view("read_only_transport"), std::string_view("cancelled"),
+            std::string_view("credential_unavailable"), std::string_view("network_unavailable"),
+            std::string_view("tls_unavailable"), std::string_view("secure_options_unavailable"),
+            std::string_view("invalid_http_response"), std::string_view("redirect_refused"),
+            std::string_view("http_refused"), std::string_view("invalid_content_type"),
+            std::string_view("response_too_large"), std::string_view("request_timeout")}) {
+        if (value == known) return known;
+    }
+    return "unavailable";
+}
 class R05Transport final : public ITransport {
 public:
     R05Transport(LiveConfig config, std::shared_ptr<IGatewayChannel> channel, Clock clock)
@@ -76,7 +91,7 @@ private:
         const auto parsed = reply.status == 200 && reply.error.empty() ? decodeR05List(reply.body) : GatewayProjection{};
         std::lock_guard lock(mutex_); if (stopped_) return;
         if (reply.status != 200 || !reply.error.empty() || !parsed.ok) {
-            const auto reason = reply.status == 401 || reply.status == 403 ? "denied" : !reply.error.empty() ? reply.error : parsed.error.empty() ? "unavailable" : parsed.error;
+            const std::string_view reason = reply.status == 401 || reply.status == 403 ? "denied" : !reply.error.empty() ? safeDiagnostic(reply.error) : parsed.error.empty() ? "unavailable" : std::string_view(parsed.error);
             invalidate(reason, reason == "denied" ? "Сервис отказал в доступе. Ранее полученные строки скрыты." : "Нет подтверждённого ответа R05. Ранее полученные строки скрыты.");
             return;
         }

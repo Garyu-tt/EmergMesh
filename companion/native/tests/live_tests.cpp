@@ -150,6 +150,23 @@ int main(int argc, char** argv) {
             require(refused && core.mode() == Mode::Live && core.snapshot().devices.empty(), "demo cannot masquerade as Live");
             core.setMode(Mode::Demo); require(core.snapshot().devices.size() == 15, "explicit return to demo");
         });
+        test("unexpected channel diagnostics never expose arbitrary text", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            channel->send({200, projection(), {}});
+            auto snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            auto revision = snap.revision;
+            channel->send({0, {}, "synthetic-private-diagnostic"});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty() && snap.sourceObservedAt == 0, "unexpected diagnostic fails closed");
+            require(snap.sources.front().message == "unavailable", "arbitrary diagnostic not reflected");
+            revision = snap.revision;
+            channel->send({0, {}, "credential_unavailable"});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(snap.sources.front().message == "credential_unavailable", "known local diagnostic retained");
+            channel->send({200, projection(1), {}});
+            snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            require(snap.workspaces.size() == 1, "valid response recovers");
+        });
         test("credential moves and invalid configuration", [] {
             const std::uint8_t secret[] = {1,2,3}; GatewayCredential first(secret); GatewayCredential second(std::move(first));
             require(second.bytes.size() == 3 && first.bytes.empty(), "credential moved"); second.clear(); require(second.bytes.empty(), "credential clear");
