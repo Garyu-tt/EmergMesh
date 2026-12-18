@@ -137,3 +137,46 @@ test('ignored receipt digest update never attempts delivery flag update',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+
+// RAISE(FAIL), unlike ABORT, leaves earlier changes of the statement intact.
+// The enclosing transaction must undo the trigger's unrelated row update too.
+test('receipt FAIL rolls back earlier trigger effects before publishing delivery',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-fail-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,reader;
+ const snapshot=connection=>[
+  connection.prepare('SELECT * FROM outbox ORDER BY id').all(),
+  connection.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()
+ ];
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  const insert=db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)');
+  insert.run(event.id,event.tenant,event.kind,event.revision);
+  insert.run('unrelated','other','freeze',2);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=open(path);
+  const before=snapshot(db);
+  db.exec("CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE OF receipt_digest ON delivery_receipts BEGIN UPDATE outbox SET kind='changed' WHERE id='unrelated'; SELECT RAISE(FAIL,'injected_first_write_fail'); END");
+  db.exec("CREATE TEMP TRIGGER forbid_delivery BEFORE UPDATE OF delivered ON outbox BEGIN SELECT RAISE(ABORT,'unexpected_delivery_update'); END");
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/injected_first_write_fail/);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(db),before);
+  assert.deepEqual(snapshot(reader),before);
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(snapshot(db),before);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  const after=snapshot(reader);
+  assert.deepEqual(after[0],before[0].map(row=>row.id===event.id?Object.assign(Object.create(null),row,{delivered:1}):row));
+  assert.deepEqual(after[1],before[1].map(row=>Object.assign(Object.create(null),row,{receipt_digest:digest})));
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot(reader),after);
+ }finally{
+  try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
