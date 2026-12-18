@@ -120,18 +120,23 @@ test('ignored receipt digest update never attempts delivery flag update',()=>{
   db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
   reader=open(path);
-  db.exec("CREATE TEMP TRIGGER ignore_receipt BEFORE UPDATE OF receipt_digest ON delivery_receipts BEGIN SELECT RAISE(IGNORE); END");
+  // SQLite RAISE(IGNORE) does not undo writes performed earlier by the trigger.
+  // The transaction owner must roll back even these otherwise durable effects.
+  db.exec('CREATE TABLE receipt_audit (event_id TEXT NOT NULL)');
+  db.exec("CREATE TEMP TRIGGER ignore_receipt BEFORE UPDATE OF receipt_digest ON delivery_receipts BEGIN INSERT INTO receipt_audit VALUES(NEW.id); SELECT RAISE(IGNORE); END");
   db.exec("CREATE TEMP TRIGGER forbid_delivery BEFORE UPDATE OF delivered ON outbox BEGIN SELECT RAISE(ABORT,'unexpected_delivery_update'); END");
   assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/outbox_receipt_invariant/);
   assert.equal(db.isTransaction,false);
   assert.deepEqual(rows(db),[consumer,null,0]);
   assert.deepEqual(rows(reader),[consumer,null,0]);
+  for(const connection of [db,reader])assert.equal(connection.prepare('SELECT count(*) AS n FROM receipt_audit').get().n,0);
   assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   db.close();db=undefined;
   db=open(path);
   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
   assert.deepEqual(rows(reader),[consumer,digest,1]);
+  assert.equal(reader.prepare('SELECT count(*) AS n FROM receipt_audit').get().n,0);
   assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
  }finally{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
