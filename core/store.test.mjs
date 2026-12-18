@@ -189,6 +189,33 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.snapshot().revision,1);
   assert.equal(inspect(t,path).prepare('SELECT count(*) n FROM operations').get().n,1);
  });
+ test('cross-operation nested writers cannot fence their caller or change durable delivery',t=>{
+  const path=fixture(t);let store,attempts=0;
+  const opts={...handlers,authorize:(...args)=>{
+   assert.throws(()=>store.reserveDelivery(event,'worker'),/store_transaction_active/);
+   assert.throws(()=>store.finishDelivery(event,'worker',receipt),/store_transaction_active/);
+   attempts++;
+   return handlers.authorize(...args);
+  },verifyReceipt:e=>{
+   assert.throws(()=>store.execute(actor,req('nested',1)),/command_transaction_active/);
+   assert.throws(()=>store.reserveDelivery(event,'other'),/store_transaction_active/);
+   attempts++;
+   return handlers.verifyReceipt(e);
+  }};
+  store=new ControlStore(path,opts);cleanup.get(t).push(store);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(store.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.equal(attempts,2);
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(store.pending(),[]);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,1);
+  assert.deepEqual({...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get()},{consumer:'worker',receipt_digest:receipt});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('command rollback refusal fences uncertain transaction until close and reopen',t=>{
   const path=fixture(t),store=new ControlStore(path,handlers);
   const primary=Error('injected before commit'),secondary=Error('injected before rollback');
