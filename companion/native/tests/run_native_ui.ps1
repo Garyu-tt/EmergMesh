@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$ApplicationPath,
-    [string]$ReportPath
+    [string]$ReportPath,
+    [switch]$AllowSoftware
 )
 $ErrorActionPreference = 'Stop'
 $application = (Resolve-Path -LiteralPath $ApplicationPath).Path
@@ -12,6 +13,10 @@ if (Test-Path -LiteralPath $ReportPath) { throw 'Choose a new report path; exist
 [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($ReportPath)) | Out-Null
 $profile = Join-Path $testRoot 'profile'
 $arguments = @('--profile', ('"' + $profile + '"'), '--self-test', ('"' + $ReportPath + '"'))
+if ($AllowSoftware) {
+    # Functional CI may use WARP. Physical visual captures always require hardware.
+    $arguments += '--allow-software-qa'
+}
 $process = Start-Process -FilePath $application -ArgumentList $arguments -PassThru
 $process.Handle | Out-Null
 if (-not $process.WaitForExit(60000)) {

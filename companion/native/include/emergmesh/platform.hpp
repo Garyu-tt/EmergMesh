@@ -29,8 +29,10 @@ struct Settings {
     std::string theme{"dark"};
     std::string role{"admin"};                 // Demo selection; never an authenticated role.
     std::string mode{"demo"};
-    int contextWidth{280};                      // DIPs, independent from monitor DPI.
+    int contextWidth{266};                      // DIPs, independent from monitor DPI.
     bool contextCollapsed{false};
+    bool compact{false};
+    bool reducedMotion{false};
     bool notifications{true};
     bool sound{false};
     double volume{0.28};                        // Inclusive 0..1.

@@ -419,7 +419,7 @@ void register_application(const Receipt& receipt) {
         // failure remove precisely the key created by this call, so a partial
         // DisplayName cannot become a foreign-looking orphan on the next run.
         put(L"InstallLocation", receipt.directory); put(L"EmergMeshInstallId", receipt.installation_id);
-        put(L"DisplayName", display_name(receipt.instance)); put(L"DisplayVersion", L"0.4.0"); put(L"Publisher", L"EmergMesh");
+        put(L"DisplayName", display_name(receipt.instance)); put(L"DisplayVersion", L"0.5.0"); put(L"Publisher", L"EmergMesh");
         put(L"DisplayIcon", quote_argument(join(receipt.directory, application_file)) + L",0");
         put(L"UninstallString", command); put(L"QuietUninstallString", command + L" --silent");
         number(L"NoModify", 1); number(L"NoRepair", 1); number(L"SystemComponent", 0);

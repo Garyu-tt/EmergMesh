@@ -11,6 +11,7 @@ cmake_path="$EM_DEPS/cmake-3.31.12-linux-x86_64/bin/cmake"
   -DCMAKE_MAKE_PROGRAM="$EM_DEPS/ninja/ninja" \
   -DCMAKE_TOOLCHAIN_FILE="$project_dir/cmake/windows-x64.cmake" \
   -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_TESTING=ON -DEM_BUILD_INSTALLER=ON \
+  -DEXOUI_SOURCE_DIR="${EM_EXOUI_SOURCE:-$project_dir/dependencies/exoui}" \
   -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$project_dir=." \
   -DCMAKE_C_FLAGS="-ffile-prefix-map=$project_dir=."
 "$cmake_path" --build "$project_dir/build/windows-x64" --parallel 2
