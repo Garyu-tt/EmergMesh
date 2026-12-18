@@ -171,3 +171,42 @@ test('engine rollback during '+column+' update preserves durable claim',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// Real competing writer: BEGIN IMMEDIATE must fail before any delivery write,
+// leaving the other connection's transaction and the durable claim untouched.
+for(const phase of ['reserve','finish'])
+test('SQLite BUSY during '+phase+' preserves competing writer and permits retry',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-busy-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,writer;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.exec('CREATE TABLE writer_marker (value INTEGER NOT NULL)');
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  if(phase==='finish')assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  db.exec('PRAGMA busy_timeout=0');
+  writer=open(path);
+  writer.exec('BEGIN IMMEDIATE; INSERT INTO writer_marker VALUES(17)');
+  const operation=()=>phase==='reserve'?reserveDelivery(db,verify,event,consumer):finishDelivery(db,verify,event,consumer,digest);
+  assert.throws(operation,e=>!(e instanceof AggregateError)&&e.errcode===5);
+  assert.equal(db.isTransaction,false);
+  assert.equal(writer.isTransaction,true);
+  assert.equal(writer.prepare('SELECT value FROM writer_marker').get().value,17);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM writer_marker').get().n,0);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+  if(phase==='reserve')assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  else assert.deepEqual(rows(db),[consumer,null,0]);
+  writer.exec('COMMIT');
+  assert.equal(db.prepare('SELECT value FROM writer_marker').get().value,17);
+  assert.deepEqual(operation(),phase==='reserve'?{ok:true,state:'reserved'}:{ok:true,replayed:false});
+  if(phase==='reserve')assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(writer),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{
+  try{writer?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
