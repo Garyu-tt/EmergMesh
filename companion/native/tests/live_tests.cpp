@@ -175,6 +175,23 @@ int main(int argc, char** argv) {
             require(snap.workspaces.size() == 1 && snap.workspaces[0].epoch == 10 && !snap.workspaces[0].desiredActive,
                     "current authorized state recovers");
         });
+        test("mixed stale receipt cannot advance any workspace epoch", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"ws-a","epoch":4,"active":true},{"workspaceId":"ws-b","epoch":9,"active":true}]})", {}});
+            auto snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            auto revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"ws-a","epoch":5,"active":false},{"workspaceId":"ws-b","epoch":8,"active":true}]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty() && snap.sourceObservedAt == 0, "mixed stale receipt entirely hidden");
+            require(!snap.sources.front().available && snap.sources.front().message == "stale_epoch", "fixed stale reason");
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"ws-a","epoch":4,"active":true},{"workspaceId":"ws-b","epoch":9,"active":true}]})", {}});
+            snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            require(snap.workspaces.size() == 2 && snap.workspaces[0].epoch == 4 && snap.workspaces[0].desiredActive, "rejected receipt did not advance first row");
+            revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"ws-a","epoch":5,"active":false},{"workspaceId":"ws-b","epoch":10,"active":false}]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(snap.connected && snap.workspaces.size() == 2 && snap.workspaces[0].epoch == 5 && snap.workspaces[1].epoch == 10 && !snap.workspaces[0].desiredActive && !snap.workspaces[1].desiredActive, "fresh complete receipt commits");
+        });
         test("bounded epoch history rejects excess distinct IDs atomically", [] {
             auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
             static_assert(GatewayEpochHistoryLimit % GatewayWorkspaceLimit == 0);
