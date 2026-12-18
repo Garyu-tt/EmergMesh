@@ -110,6 +110,39 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ for(const [label,seed,subject,command,expected] of [
+  ['authorization',false,{...actor,allowed:false},req(),{ok:false,reason:'authorization'}],
+  ['replay',true,actor,req(),{ok:true,replayed:true,result:{ok:true,epoch:2},revision:1}],
+  ['id conflict',true,actor,{...req(),args:{...req().args,target:'n3'}},{ok:false,reason:'id_conflict'}],
+  ['revision conflict',true,actor,req('new'),{ok:false,reason:'revision_conflict'}],
+  ['transition rejection',false,actor,{...req(),args:{...req().args,fenced:false}},{ok:false,reason:'transition_rejected'}]
+ ])test('early command exit rollback completes before driver exception: '+label,t=>{
+  const path=fixture(t),store=use(t,path);
+  if(seed)assert.equal(store.execute(actor,req()).ok,true);
+  const before=store.snapshot(),pending=store.pending();
+  const primary=Error('driver exception after completed early rollback');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   const result=original.call(this,sql);
+   if(sql==='ROLLBACK'){rollbacks++;throw primary}
+   return result;
+  });
+  try{
+   assert.throws(()=>store.execute(subject,command),e=>e===primary);
+   assert.equal(rollbacks,1);
+  }finally{mock.mock.restore()}
+  assert.deepEqual(store.snapshot(),before);
+  assert.deepEqual(store.pending(),pending);
+  assert.deepEqual(store.execute(subject,command),expected);
+  assert.deepEqual(store.snapshot(),before);
+  const db=inspect(t,path);
+  for(const table of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,seed?1:0);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.execute(actor,req()).replayed,true);
+  assert.equal(store.snapshot().revision,1);
+ });
  test('command failure preserves rollback diagnostic and allows durable retry',t=>{
   const path=fixture(t),store=use(t,path);
   const primary=Error('injected before commit'),secondary=Error('injected rollback failure');
