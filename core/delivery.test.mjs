@@ -104,3 +104,44 @@ test('ignored claim insert cannot report reserved or authorize delivery',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+
+test('receipt verification snapshots caller identity and keeps conflicting replay immutable',t=>{
+ const db=fixture(t);
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const input={...event}, alternate='b'.repeat(64);
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),
+  db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ for(const e of [event,second])
+  assert.deepEqual(reserveDelivery(db,verify,e,'worker'),{ok:true,state:'reserved'});
+ let calls=0;
+ const mutate=e=>{
+  calls++;
+  assert.deepEqual(e,{...event,consumer:'worker',digest});
+  assert.ok(Object.isFrozen(e));
+  assert.equal(Reflect.set(e,'id',second.id),false);
+  assert.equal(Reflect.set(e,'digest',alternate),false);
+  Object.assign(input,second);
+  return true;
+ };
+ assert.deepEqual(finishDelivery(db,mutate,input,'worker',digest),{ok:true,replayed:false});
+ assert.equal(calls,1);
+ assert.deepEqual(input,second);
+ assert.deepEqual(db.prepare('SELECT id,receipt_digest FROM delivery_receipts ORDER BY id').all().map(r=>[r.id,r.receipt_digest]),
+  [[event.id,digest],[second.id,null]]);
+ assert.deepEqual(db.prepare('SELECT delivered FROM outbox ORDER BY id').all().map(r=>r.delivered),[1,0]);
+ const before=snapshot();
+ for(const accepted of [false,true]){
+  assert.deepEqual(finishDelivery(db,e=>{
+   calls++;
+   assert.deepEqual(e,{...event,consumer:'worker',digest:alternate});
+   return accepted;
+  },event,'worker',alternate),{ok:false,reason:accepted?'receipt_conflict':'unverified'});
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+ }
+ assert.deepEqual(finishDelivery(db,mutate,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(snapshot(),before);
+ assert.equal(calls,4);
+ assert.deepEqual(finishDelivery(db,verify,second,'worker',alternate),{ok:true,replayed:false});
+ assert.equal(db.isTransaction,false);
+});
