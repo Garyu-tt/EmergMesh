@@ -212,10 +212,12 @@ export class ControlStore {
  }
  // A failed rollback may leave uncommitted writes visible on this connection.
  #requireUsable(){if(this.#rollbackUncertain)throw Error('store_rollback_uncertain')}
+ // A nested writer does not own the active transaction and must not roll it back.
+ #requireWriteAvailable(){this.#requireUsable();if(this.#db.isTransaction)throw Error('store_transaction_active')}
  // Internal trusted operator view only. Never expose this raw snapshot to tenants.
  snapshot(){this.#requireUsable();const row=this.#db.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();return {revision:row.revision,state:JSON.parse(row.payload)}}
  execute(subject,req,{faultHook}={}){
-  this.#requireUsable();
+  this.#requireWriteAvailable();
   const deny=reason=>({ok:false,reason});
   // Capture the trusted host's JSON principal once. Policy and transition get
   // independent copies; durable attribution must never reread caller fields.
@@ -280,7 +282,7 @@ export class ControlStore {
  pending(){this.#requireUsable();return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision').all()}
  // Reserved for a trusted control-plane consumer; never expose to tenants.
  #deliveryWrite(fn){
-  this.#requireUsable();
+  this.#requireWriteAvailable();
   try{return fn()}catch(e){
    // A failed delivery write can leave the same connection in a transaction.
    // Do not expose its uncommitted receipts or outbox state.
