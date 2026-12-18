@@ -138,6 +138,31 @@ int main() {
             const auto next = core.execute(command(core, "session.request", "ws-anna", {}, "new-session")); require(next.ok && next.sessionId != pending.sessionId, "new request created");
             require(byId(next.snapshot.sessions, next.sessionId).status == "pending" && byId(next.snapshot.sessions, next.sessionId).generation == 1, "fresh generation requires consent");
         });
+        test("old stop receipt cannot acknowledge a newly authorized session", [] {
+            Core core(Mode::Demo, Role::Employee);
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "first"));
+            require(first.ok, "first request");
+            auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "old-stop");
+            require(core.execute(stop).ok, "initial stop");
+            const auto replay = core.execute(stop);
+            require(replay.ok && replay.replayed, "exact replay while endpoint remains stopped");
+            const auto second = core.execute(command(core, "session.request", "ws-anna", {}, "second"));
+            require(second.ok && second.sessionId != first.sessionId, "new generation");
+            const auto pendingRevision = core.snapshot().revision;
+            const auto stalePending = core.execute(stop);
+            require(!stalePending.ok && stalePending.error == "conflict", "old stop cannot acknowledge pending session");
+            require(stalePending.snapshot.revision == pendingRevision, "old stop does not mutate new generation");
+            auto consent = command(core, "session.consent", second.sessionId, {{"approved", "true"}, {"demoOwnerConsent", "true"}});
+            require(core.execute(consent).ok, "new explicit consent");
+            const auto activeRevision = core.snapshot().revision;
+            const auto staleActive = core.execute(stop);
+            require(!staleActive.ok && staleActive.error == "conflict", "old stop cannot acknowledge active session");
+            require(staleActive.snapshot.revision == activeRevision &&
+                    byId(staleActive.snapshot.sessions, second.sessionId).status == "active", "old receipt does not mutate active session");
+            const auto fresh = core.execute(command(core, "session.stop", "ws-anna", {{"local", "true"}}, "fresh-stop"));
+            require(fresh.ok && !fresh.replayed &&
+                    byId(fresh.snapshot.sessions, second.sessionId).status == "stopped", "fresh stop revokes new generation");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
