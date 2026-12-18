@@ -498,3 +498,26 @@ test('closing one gateway fences all pending request kinds without fencing its r
  assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('the final bounded grant authorizes a write but an invalid trailing grant denies replay',async t=>{
+ const {api,grants,counts,close,reopen,outboxKinds}=setup(t);
+ const principal=who('red','a');
+ const [read,write]=principal.grants;
+ const valid={...principal,grants:[...Array(255).fill(read),write]};
+ const request=freeze('a','last-grant');
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ grants.set(ctxA,valid);
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ close(api);
+ const next=reopen();
+ // An otherwise sufficient prefix cannot make a malformed final grant acceptable.
+ grants.set(ctxA,{...principal,grants:[write,...Array(254).fill(read),{kind:'unknown',workspaceId:'a'}]});
+ assert.deepEqual(await next.handle(ctxA,request),denial);
+ assert.deepEqual(await next.handle(ctxA,get()),denial);
+ assert.deepEqual(counts(),[1,1]);
+ grants.set(ctxA,valid);
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
