@@ -166,6 +166,40 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).ok,true);
   assert.equal(reopened.execute(actor,req()).replayed,true);
  });
+ for(const phase of ['reserve','finish'])test('delivery '+phase+' rollback refusal fences uncertain transaction',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  const primary=Error('delivery commit refused'),secondary=Error('delivery rollback refused');
+  const original=DatabaseSync.prototype.exec;
+  try{
+   assert.equal(store.execute(actor,req()).ok,true);
+   if(phase==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+   let rollbacks=0;
+   const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    if(sql==='COMMIT')throw primary;
+    if(sql==='ROLLBACK'){rollbacks++;throw secondary}
+    return original.call(this,sql);
+   });
+   try{
+    const action=phase==='reserve'?()=>store.reserveDelivery(event,'worker'):()=>store.finishDelivery(event,'worker',receipt);
+    assert.throws(action,e=>{assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);assert.deepEqual(e.errors,[primary,secondary]);return true});
+    assert.equal(rollbacks,1);
+   }finally{mock.mock.restore()}
+   for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+    assert.throws(action,/store_rollback_uncertain/);
+   const reader=inspect(t,path);
+   assert.equal(reader.prepare('SELECT delivered FROM outbox').get().delivered,0);
+   const rows=reader.prepare('SELECT receipt_digest FROM delivery_receipts').all();
+   assert.equal(rows.length,phase==='reserve'?0:1);
+   if(rows.length)assert.equal(rows[0].receipt_digest,null);
+  }finally{store.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.pending().length,1);
+  assert.equal(reopened.reserveDelivery(event,'worker').state,phase==='reserve'?'reserved':'reconcile');
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};

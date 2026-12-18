@@ -212,6 +212,10 @@ export class ControlStore {
  }
  // A failed rollback may leave uncommitted writes visible on this connection.
  #requireUsable(){if(this.#rollbackUncertain)throw Error('store_rollback_uncertain')}
+ #fenceAfterRollbackFailure(){
+  this.#rollbackUncertain=true;
+  try{this.#rollbackUncertain=this.#db.isTransaction!==false}catch{}
+ }
  // Internal trusted operator view only. Never expose this raw snapshot to tenants.
  snapshot(){this.#requireUsable();const row=this.#db.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();return {revision:row.revision,state:JSON.parse(row.payload)}}
  execute(subject,req,{faultHook}={}){
@@ -264,8 +268,7 @@ export class ControlStore {
   }catch(e){
    if(!committed){try{this.#db.exec('ROLLBACK')}catch(rollbackError){
     // Only a confirmed end of the transaction permits reuse. Close remains available.
-    this.#rollbackUncertain=true;
-    try{this.#rollbackUncertain=this.#db.isTransaction!==false}catch{}
+    this.#fenceAfterRollbackFailure();
     throw new AggregateError([e,rollbackError],'command and rollback failed',{cause:e});
    }}
    throw e;
@@ -273,7 +276,7 @@ export class ControlStore {
  }
  pending(){this.#requireUsable();return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision').all()}
  // Reserved for a trusted control-plane consumer; never expose to tenants.
- reserveDelivery(event,consumer){this.#requireUsable();return reserveDelivery(this.#db,this.#verifyReceipt,event,consumer)}
- finishDelivery(event,consumer,digest){this.#requireUsable();return finishDelivery(this.#db,this.#verifyReceipt,event,consumer,digest)}
+ reserveDelivery(event,consumer){this.#requireUsable();return reserveDelivery(this.#db,this.#verifyReceipt,event,consumer,()=>this.#fenceAfterRollbackFailure())}
+ finishDelivery(event,consumer,digest){this.#requireUsable();return finishDelivery(this.#db,this.#verifyReceipt,event,consumer,digest,()=>this.#fenceAfterRollbackFailure())}
  close(){this.#db.close()}
 }
