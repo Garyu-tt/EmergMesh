@@ -1,0 +1,20 @@
+{
+  "schema": "emergmesh.voice_permissions.v1",
+  "test_id": "replace-with-current-authorized-test",
+  "identity_required": true,
+  "reference_root": "/run/emergmesh-r02-worker-voice",
+  "revocations_path": "/var/lib/emergmesh-r02-voice/revocations.json",
+  "grant_seconds": 600,
+  "target_seconds": 6,
+  "min_voiced_seconds": 3,
+  "speakers": {
+    "participant": {
+      "directions": ["incoming"],
+      "single_speaker_route": true,
+      "scope": "current_test_only",
+      "evidence_path": "/var/lib/emergmesh-r02-voice/replace-with-real-permission.json",
+      "evidence_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "permission_ref": "replace-with-real-permission-reference"
+    }
+  }
+}

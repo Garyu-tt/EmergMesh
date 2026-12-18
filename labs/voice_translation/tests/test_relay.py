@@ -8,6 +8,10 @@ from labs.voice_translation.tests.test_worker import FixturePipeline, TOKEN
 
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
+    def test_constructor_rejects_reusing_the_upstream_token_for_clients(self):
+        with self.assertRaisesRegex(ValueError, 'tokens must differ'):
+            create_app('ws://127.0.0.1:18766/v2/stream', TOKEN, TOKEN)
+
     async def test_real_private_forwarding_and_upstream_loss(self):
         worker = TestServer(worker_app(FixturePipeline(), TOKEN))
         await worker.start_server()

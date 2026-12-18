@@ -1,0 +1,7 @@
+# Use instead of relay-upstream-tls.conf when the endpoint reaches the relay by LAN TLS.
+# Fill address; provision the relay key mode 0640, root:emergmesh-relay.
+# Set EMERGMESH_GPU_URL to the worker's wss:// certificate hostname privately.
+[Service]
+ExecStart=
+ExecStart=/opt/emergmesh-r02/venv-relay/bin/python -m labs.voice_translation.relay --upstream ${EMERGMESH_GPU_URL} --ca-file /etc/emergmesh-r02/tls/gpu-ca.crt --host REPLACE_WITH_CONTROL_VM_LAN_ADDRESS --port 18765 --cert /etc/emergmesh-r02/tls/relay.crt --key /etc/emergmesh-r02/tls/relay.key
+

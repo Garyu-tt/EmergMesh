@@ -354,6 +354,20 @@ class WireCodec:
                         else self._opus_metadata(data)[0])
             return metadata.direction, metadata.epoch, metadata.rendered
 
+    def duration(self, data: bytes) -> float:
+        """Return useful playback seconds after validating the wire envelope.
+
+        Opus padding and codec pre-skip are excluded, including the final
+        drain packet. Like identity(), this is stateless and never loads a
+        native decoder. It does not validate the compressed bitstream itself.
+        """
+        with self._lock:
+            self._open()
+            if self.codec == "pcm_s16le":
+                return decode_packet(data).frame.duration_s
+            _, valid, _ = self._opus_metadata(data)
+            return valid / SAMPLE_RATE
+
     def decode(self, data: bytes) -> AudioPacket:
         with self._lock:
             self._open()

@@ -5,11 +5,15 @@ design of EmergMeshAudio-R01. It uses actual Windows WASAPI through SoundCard,
 an actual WebSocket connection, and a Tk control window. It does not contain a
 production mock inference or audio device. Test doubles live in the test suite.
 
-Status: implementation and synthetic transport tests are available. These
-tests do not establish Windows driver compatibility, audible quality, acoustic
-echo suppression, GPU performance, or microphone-to-speaker latency. Keep the
-R01 client available for comparison and rollback. Staging R02 does not change
-Windows defaults or start capture.
+Status: the endpoint has been exercised on the actual Windows virtual audio
+buses. Muted and Original passed their scoped checks; the translated baseline
+produced loopback audio only with a separate six-second diagnostic deadline.
+The three-second acceptance run, duplex integrity and server-recovery scenario
+have not passed. See [WASAPI_ACCEPTANCE_20261218.md](WASAPI_ACCEPTANCE_20261218.md)
+for the exact observations. Live identity controls below also have local
+transport/lifecycle tests, but their real voice path still needs acceptance.
+Keep the R01 client available for comparison and rollback. Staging R02 does
+not change Windows defaults or start capture.
 
 ## Runtime and discovery
 
@@ -51,6 +55,7 @@ route; add the second only after verifying the separate virtual buses.
   "url": "ws://127.0.0.1:8766/v2/stream",
   "token_env": "EMERGMESH_VOICE_TOKEN",
   "codec": "pcm_s16le",
+  "ca_file": null,
   "max_start_age_s": 3.0,
   "reconnect_attempts": 8,
   "routes": [
@@ -60,7 +65,9 @@ route; add the second only after verifying the separate virtual buses.
       "sink_id": "EXACT_HEADPHONES_PLAYBACK_ID",
       "source_lang": "auto",
       "target_lang": "ru",
-      "mode": "Muted"
+      "mode": "Muted",
+      "identity_required": true,
+      "speaker_id": null
     },
     {
       "direction": "outgoing",
@@ -68,7 +75,9 @@ route; add the second only after verifying the separate virtual buses.
       "sink_id": "EXACT_VIRTUAL_MICROPHONE_PLAYBACK_BUS_ID",
       "source_lang": "auto",
       "target_lang": "en",
-      "mode": "Muted"
+      "mode": "Muted",
+      "identity_required": true,
+      "speaker_id": null
     }
   ]
 }
@@ -98,6 +107,47 @@ or `en`. These values are routing requests. They do not prove that the loaded
 models support each direction, Surzhyk or language switching. The worker must
 report actual capability and reject an unsupported route visibly.
 
+## Consenting speaker and live enrollment
+
+The GUI starts new routes with **Сохранять голос участника** enabled.
+The private JSON equivalent is `identity_required: true`. This setting blocks
+translated audio until the server has a matching permitted profile; it does
+not turn a fixed Piper voice into an identity-preserving backend. A server
+policy that requires identity transfer cannot be disabled by the endpoint.
+Legacy configurations without this field retain their explicit baseline
+behavior for repeatable comparison; label those runs as fixed-voice controls.
+
+After the authenticated connection is ready, select a participant from the
+server's permitted list for that route. Confirm that the selected input
+contains only this speaker and that their permission covers the test, then
+press the voice-transfer button. This explicit action starts a new capture
+epoch, sends its configuration and grant before its first PCM frame, and
+collects the live reference. The configured default requires six seconds of
+PCM including at least three seconds of attributed speech. This enrollment
+time is part of first-use latency. It is not proof of voice similarity.
+
+The server validates its private permission evidence and returns progress.
+The endpoint sends only participant/direction/epoch identifiers and the
+capture format; it cannot send evidence paths, file hashes or a claimed
+permission lifetime. Single-speaker attribution is an operator assertion,
+not automatic diarization or biometric identity verification. Do not select
+one person for a mixed-speaker application bus.
+
+**Отозвать разрешение** mutes the route and flushes its local output
+immediately, then sends a durable withdrawal before another configuration.
+Pending withdrawals survive network loss and are retained until the server
+acknowledges the requested epoch. A profile expiry or temporary permission
+store failure also stops translated output, but does not claim that a person
+withdrew consent. An interrupted backend can report that it needs a process
+restart; this revision does not automatically recycle CosyVoice processes.
+
+**Тишина / Esc**, Original, device reset and disconnection invalidate the
+current live profile without withdrawing the underlying human permission.
+A new explicit enrollment can reuse an existing permission only while its
+scope remains valid. An unsupported target language stays unavailable; there
+is no automatic switch to a different person's voice. The full server-side
+contract is in [VOICE_PROFILES.md](VOICE_PROFILES.md).
+
 Unencrypted `ws://` is allowed only on loopback. Use the already authorized
 local tunnel/relay, or a `wss://` service with a certificate trusted by the
 environment. TLS verification stays enabled, WebSocket redirects are refused,
@@ -105,6 +155,16 @@ and proxy environment settings are not inherited. HTTP Upgrade has a five
 second deadline, followed by a five second readiness deadline. The only
 optional URL query is `codec=pcm_s16le` or `codec=opus`; if both URL and JSON
 select a codec, they must agree.
+
+For a private TLS CA, set `ca_file` to an absolute existing PEM certificate
+file, or pass `--ca-file C:\Private\emergmesh-ca.pem`. The endpoint adds this
+CA to its default trust context; certificate validation and server-name/IP
+verification remain enabled. The server certificate must identify the actual
+hostname or IP used in the URL. This supports a private WireGuard route with
+its own trust anchor. A missing path is rejected during config validation;
+malformed certificate data produces `invalid_tls_configuration` before
+connection. Never use a private key as the CA file. The endpoint does not
+change Windows' system certificate store.
 
 ## Virtual routing
 
@@ -243,13 +303,15 @@ python -m unittest labs.voice_translation.tests.test_endpoint -v
 python -m unittest labs.voice_translation.tests.test_audio labs.voice_translation.tests.test_session labs.voice_translation.tests.test_prosody -v
 ```
 
-On 2026-12-18, the combined command passed **50 tests** in the isolated Linux
+On 2026-12-18, the endpoint plus kernel tests passed **53 tests** in the isolated Linux
 test environment: Python 3.12.16, NumPy 2.3.5, SciPy 1.17.0, aiohttp 3.14.5,
-soxr 1.2.0 and native libopus 1.5.2. Of these, 21 endpoint tests cover exact
+soxr 1.2.0 and native libopus 1.5.2. Of these, 24 endpoint tests cover exact
 device selection, raw history/ticket separation, late source expiration,
 same-thread device lifecycle, blocked device mute, bounded network faults,
 PCM local WebSocket transport, native-rate Opus tails over two segments, and
-old Opus packets arriving after a mute/new epoch. The rest cover the shared
+old Opus packets arriving after a mute/new epoch, and a real localhost WSS
+handshake that requires both the selected private CA and a matching server
+identity. The rest cover the shared
 audio/session/prosody kernel. Test names and assertions are in
 [tests/test_endpoint.py](tests/test_endpoint.py),
 [tests/test_audio.py](tests/test_audio.py),

@@ -3,6 +3,11 @@ import asyncio
 from contextlib import contextmanager
 import json
 import os
+from pathlib import Path
+import shutil
+import ssl
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -32,6 +37,7 @@ class FakeDevices:
         self.played = threading.Event()
         self.closed = threading.Event()
         self.block_play = None
+        self.realtime_play = False
 
     def inventory(self):
         return {"inputs": [
@@ -56,6 +62,8 @@ class FakeDevices:
                 parent.played.set()
                 if parent.block_play is not None:
                     parent.block_play.wait(2)
+                if parent.realtime_play:
+                    time.sleep(len(samples) / rate)
         try:
             yield Player()
         finally:
@@ -68,8 +76,8 @@ class FakeDevices:
         yield  # pragma: no cover
 
 
-def config(mode="Translated", *, url="ws://127.0.0.1:8766/v2/stream", attempts=2, codec="pcm_s16le"):
-    return EndpointConfig.from_dict({"url": url, "reconnect_attempts": attempts, "codec": codec,
+def config(mode="Translated", *, url="ws://127.0.0.1:8766/v2/stream", attempts=2, codec="pcm_s16le", ca_file=None):
+    return EndpointConfig.from_dict({"url": url, "reconnect_attempts": attempts, "codec": codec, "ca_file": ca_file,
                                     "routes": [{"direction": "incoming", "source_id": "source-a",
                                                 "sink_id": "sink-a", "source_lang": "ru",
                                                 "target_lang": "en", "mode": mode}]})
@@ -325,6 +333,18 @@ class HistoryAndConfigTests(unittest.TestCase):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):
                 validate_url("ws://localhost?" + suffix)
 
+    def test_ca_path_must_be_explicit_absolute_existing_file(self):
+        self.assertIsNone(config().ca_file)
+        for path in ("", "private-ca.pem", "/not/an/existing/r02-test-ca.pem", 17):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                config(ca_file=path)
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                config(ca_file=directory)
+            ca = Path(directory) / "test-ca.pem"
+            ca.write_text("invalid PEM is checked by the TLS loader", encoding="ascii")
+            self.assertEqual(config(ca_file=str(ca)).ca_file, str(ca.resolve()))
+
 
 class SyntheticPipeline:
     def capabilities(self):
@@ -343,7 +363,133 @@ class SyntheticNativeRatePipeline(SyntheticPipeline):
         yield AudioPart(encode_pcm(.12 * np.sin(2 * np.pi * 1000 * t)), 24000)
 
 
+class SyntheticLongPipeline(SyntheticPipeline):
+    def __init__(self):
+        self.pcm = encode_pcm(.12 * np.sin(2 * np.pi * 1000 * np.arange(24000) / 24000))
+
+    def synthesize(self, prepared):
+        yield AudioPart(self.pcm, 24000)
+
+
 class EndpointNetworkTests(unittest.IsolatedAsyncioTestCase):
+    async def test_paced_burst_tts_plays_complete_beyond_client_queue_capacity(self):
+        pipeline = SyntheticLongPipeline()
+        server = TestServer(create_app(pipeline, TOKEN))
+        await server.start_server()
+        url = str(server.make_url("/v2/stream")).replace("http:", "ws:")
+        devices = FakeDevices()
+        devices.realtime_play = True
+        endpoint = Endpoint(config(url=url), backend=devices, clock=lambda: 100.9)
+        player = threading.Thread(target=endpoint._play, args=("incoming",), daemon=True)
+        endpoint.threads.append(player)
+        player.start()
+        task = None
+        try:
+            with patch.dict(os.environ, {"EMERGMESH_VOICE_TOKEN": TOKEN}):
+                task = asyncio.create_task(endpoint.network.run())
+                deadline = asyncio.get_running_loop().time() + 2
+                while endpoint.network.state != "connected" and asyncio.get_running_loop().time() < deadline:
+                    await asyncio.sleep(.01)
+                self.assertEqual(endpoint.network.state, "connected")
+                route = endpoint.routes["incoming"]
+                epoch = route.session.epoch
+                for i in range(60):
+                    endpoint.captured("incoming", raw_samples(), 100 + i * .02, epoch)
+                    await asyncio.sleep(.003)
+                deadline = asyncio.get_running_loop().time() + 3
+                while sum(len(chunk) for chunk in devices.audio) < 24000 and asyncio.get_running_loop().time() < deadline:
+                    await asyncio.sleep(.01)
+                self.assertEqual(sum(len(chunk) for chunk in devices.audio), 24000, endpoint.snapshot())
+                self.assertEqual(encode_pcm(np.concatenate(devices.audio)[:, 0]), pipeline.pcm)
+                self.assertEqual(route.session.snapshot()["playback_drops"], 0)
+                self.assertEqual(route.session.epoch, epoch)
+                self.assertEqual(len(devices.opens), 1)
+                endpoint.stop()
+                await asyncio.wait_for(task, 2)
+        finally:
+            endpoint.stop()
+            endpoint.join()
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await server.close()
+
+    async def test_invalid_ca_data_fails_closed_before_connecting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ca = Path(directory) / "invalid.pem"
+            ca.write_text("not a CA certificate", encoding="ascii")
+            endpoint = Endpoint(config(ca_file=str(ca)), backend=FakeDevices())
+            try:
+                with patch.dict(os.environ, {"EMERGMESH_VOICE_TOKEN": TOKEN}):
+                    await endpoint.network.run()
+                self.assertEqual(endpoint.network.state, "invalid_tls_configuration")
+                self.assertFalse(endpoint.routes["incoming"].session.connected)
+                self.assertEqual(endpoint.backend.opens, [])
+            finally:
+                endpoint.stop()
+
+    async def test_private_ca_wss_requires_trust_and_matching_server_identity(self):
+        openssl = shutil.which("openssl")
+        if openssl is None:
+            self.skipTest("openssl is required only to generate an ephemeral test certificate")
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        def expected_tls_reset(loop, context):
+            # The two deliberately rejected certificates close the server's
+            # handshake. Suppress only that expected test-fixture noise.
+            if (context.get("message") == "Error on transport creation for incoming connection"
+                    and isinstance(context.get("exception"), ConnectionResetError)):
+                return
+            if previous_handler is not None:
+                previous_handler(loop, context)
+            else:
+                loop.default_exception_handler(context)
+        loop.set_exception_handler(expected_tls_reset)
+        self.addCleanup(loop.set_exception_handler, previous_handler)
+        with tempfile.TemporaryDirectory() as directory:
+            ca, key = Path(directory) / "test-ca.pem", Path(directory) / "test-key.pem"
+            subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-keyout", str(key), "-out", str(ca), "-subj", "/CN=EmergMesh synthetic WSS test",
+                "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=critical,CA:TRUE"],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(ca, key)
+            server = TestServer(create_app(SyntheticPipeline(), TOKEN))
+            await server.start_server(ssl=context)
+            url = str(server.make_url("/v2/stream")).replace("https:", "wss:")
+            try:
+                with patch.dict(os.environ, {"EMERGMESH_VOICE_TOKEN": TOKEN}):
+                    # The self-signed private CA is neither in default trust nor
+                    # valid for the DNS name localhost. Neither case may pass.
+                    for target, selected_ca in ((url, None), (url.replace("127.0.0.1", "localhost"), str(ca))):
+                        endpoint = Endpoint(config("Muted", url=target, ca_file=selected_ca, attempts=1), backend=FakeDevices())
+                        try:
+                            await asyncio.wait_for(endpoint.network.run(), 3)
+                            self.assertEqual(endpoint.network.state, "retry_exhausted")
+                            self.assertFalse(endpoint.routes["incoming"].session.connected)
+                            self.assertTrue(any(e.get("error_type") == "ClientConnectorCertificateError"
+                                                for e in endpoint.events), endpoint.snapshot())
+                        finally:
+                            endpoint.stop()
+                    endpoint = Endpoint(config("Muted", url=url, ca_file=str(ca)), backend=FakeDevices())
+                    task = asyncio.create_task(endpoint.network.run())
+                    try:
+                        deadline = asyncio.get_running_loop().time() + 2
+                        while endpoint.network.state != "connected" and asyncio.get_running_loop().time() < deadline:
+                            await asyncio.sleep(.01)
+                        self.assertEqual(endpoint.network.state, "connected", endpoint.snapshot())
+                        self.assertEqual(endpoint.routes["incoming"].session.mode, "Muted")
+                        self.assertEqual(endpoint.backend.opens, [])
+                        endpoint.stop()
+                        await asyncio.wait_for(task, 2)
+                    finally:
+                        endpoint.stop()
+                        if not task.done():
+                            task.cancel()
+                            await asyncio.gather(task, return_exceptions=True)
+            finally:
+                await server.close()
+
     def require_opus(self, native_rate=False):
         try:
             if native_rate:
@@ -440,7 +586,9 @@ class EndpointNetworkTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_opus_ws_repacketizes_capture_and_drains_native_rate_tts(self):
         # Optional codec integration test; no substitute codec and no models.
         self.require_opus(native_rate=True)
-        server = TestServer(create_app(SyntheticNativeRatePipeline(), TOKEN))
+        # Pin the source-clock fixture to two 1.2 s windows. Production may
+        # change its default segmentation without changing this invariant.
+        server = TestServer(create_app(SyntheticNativeRatePipeline(), TOKEN, segment_ms=1200))
         await server.start_server()
         url = str(server.make_url("/v2/stream")).replace("http:", "ws:")
         endpoint = Endpoint(config(url=url, codec="opus"), backend=FakeDevices(), clock=lambda: 103.0)

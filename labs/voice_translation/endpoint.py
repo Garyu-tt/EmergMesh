@@ -25,6 +25,7 @@ import re
 import ssl
 import threading
 import time
+import uuid
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import numpy as np
@@ -79,6 +80,8 @@ class RouteConfig:
     source_lang: str = "auto"
     target_lang: str = "en"
     mode: str = "Muted"
+    identity_required: bool = False
+    speaker_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,16 +92,25 @@ class EndpointConfig:
     max_start_age_s: float = 3.0
     reconnect_attempts: int = 8
     codec: str = "pcm_s16le"
+    ca_file: str | None = None
 
     @classmethod
     def from_dict(cls, value: dict):
-        if type(value) is not dict or set(value) - {"url", "routes", "token_env", "max_start_age_s", "reconnect_attempts", "codec"}:
+        if type(value) is not dict or set(value) - {"url", "routes", "token_env", "max_start_age_s", "reconnect_attempts", "codec", "ca_file"}:
             raise ValueError("invalid endpoint configuration fields; tokens belong only in the environment")
         url = validate_url(value.get("url", ""))
         url_codec = dict(parse_qsl(urlsplit(url).query)).get("codec")
         codec = value.get("codec", url_codec or "pcm_s16le")
         if codec not in ("pcm_s16le", "opus") or (url_codec is not None and url_codec != codec):
             raise ValueError("unsupported or conflicting codec selection")
+        ca_file = value.get("ca_file")
+        if ca_file is not None:
+            if not isinstance(ca_file, str) or not ca_file or len(ca_file) > 2048:
+                raise ValueError("ca_file must be an absolute existing CA certificate file")
+            ca_path = Path(ca_file)
+            if not ca_path.is_absolute() or not ca_path.is_file():
+                raise ValueError("ca_file must be an absolute existing CA certificate file")
+            ca_file = str(ca_path.resolve(strict=True))
         token_env = value.get("token_env", "EMERGMESH_VOICE_TOKEN")
         if not isinstance(token_env, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", token_env):
             raise ValueError("invalid token environment variable name")
@@ -112,7 +124,7 @@ class EndpointConfig:
             raise ValueError("select one or two explicit routes")
         routes, names = [], set()
         for row in raw_routes:
-            if type(row) is not dict or set(row) - {"direction", "source_id", "sink_id", "source_lang", "target_lang", "mode"}:
+            if type(row) is not dict or set(row) - {"direction", "source_id", "sink_id", "source_lang", "target_lang", "mode", "identity_required", "speaker_id"}:
                 raise ValueError("invalid route fields")
             try:
                 route = RouteConfig(**row)
@@ -124,12 +136,17 @@ class EndpointConfig:
                 raise ValueError("unsupported route language")
             if route.mode not in MODES:
                 raise ValueError("unsupported endpoint mode; Mixed requires a separate validated mixer")
+            if type(route.identity_required) is not bool:
+                raise ValueError("identity_required must be boolean")
+            if route.speaker_id is not None and (not isinstance(route.speaker_id, str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", route.speaker_id)):
+                raise ValueError("invalid configured participant identifier")
             for identifier in (route.source_id, route.sink_id):
                 if not isinstance(identifier, str) or not identifier or len(identifier) > 1024:
                     raise ValueError("select exact device IDs")
             names.add(route.direction)
             routes.append(route)
-        return cls(url, tuple(routes), token_env, float(age), attempts, codec)
+        return cls(url, tuple(routes), token_env, float(age), attempts, codec, ca_file)
 
 
 def validate_routes(routes, inventory):
@@ -257,6 +274,11 @@ class EndpointDirection:
         self.history = CaptureHistory()
         self.requests = {}
         self.flush_generation = 0
+        self.voice_required = config.identity_required
+        self.permission_revoked = False
+        self.voice_binding = None
+        self.voice_pending = None
+        self.voice_status = {}
         self.reset_capture()
 
     def reset_capture(self):
@@ -265,6 +287,10 @@ class EndpointDirection:
         self.capture_anchor = None
         self.last_segment_start = -1
         self.requests.clear()
+        self.voice_binding = self.voice_pending = None
+        self.voice_status = dict(state="revoked" if self.permission_revoked else
+                                 ("awaiting_consent" if self.voice_required else "baseline"),
+                                 buffered_seconds=0.0, voiced_seconds=0.0)
         self.wake.set()
 
 
@@ -281,6 +307,9 @@ class Endpoint:
         self.events = deque(maxlen=200)
         self.metrics = deque(maxlen=1000)
         self._log_lock = threading.Lock()
+        self._voice_lock = threading.RLock()
+        self.voice_capabilities = None
+        self._voice_revocations = {}
         self.threads = []
         self.started = False
         self.network = NetworkClient(self)
@@ -292,7 +321,9 @@ class Endpoint:
     def snapshot(self):
         with self._log_lock:
             events, metrics = list(self.events)[-10:], list(self.metrics)[-10:]
-        return dict(routes={n: r.session.snapshot() for n, r in self.routes.items()},
+        return dict(routes={n: dict(r.session.snapshot(), voice=dict(r.voice_status),
+                                   identity_required=r.voice_required)
+                            for n, r in self.routes.items()},
                     network=self.network.state, events=events, metrics=metrics,
                     capture_clock="first_record_return_minus_20ms_plus_48k_sample_counter_estimate",
                     onset_to_playback_ms=None, actual_dac_observed=False)
@@ -309,9 +340,31 @@ class Endpoint:
                 route.reset_capture()
         self.report("mode", direction=direction, mode=mode)
 
-    def network_ready(self):
+    def network_ready(self, *, capabilities=None):
+        voice = (capabilities or {}).get("voice_identity")
+        if voice is not None:
+            if (not isinstance(voice, dict) or voice.get("version") != 1
+                    or type(voice.get("enabled")) is not bool
+                    or type(voice.get("identity_required")) is not bool
+                    or voice.get("attribution") != "operator_configured_single_speaker"
+                    or type(voice.get("languages")) is not list
+                    or any(x not in LANGUAGES for x in voice["languages"])
+                    or type(voice.get("speakers")) is not list or len(voice["speakers"]) > 16):
+                raise ValueError("invalid voice identity capability")
+            names = set()
+            for speaker in voice["speakers"]:
+                if (not isinstance(speaker, dict) or not isinstance(speaker.get("id"), str)
+                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", speaker["id"])
+                        or speaker["id"] in names or type(speaker.get("directions")) is not list
+                        or not 1 <= len(speaker["directions"]) <= 2
+                        or any(d not in DIRECTIONS for d in speaker["directions"])):
+                    raise ValueError("invalid permitted participant capability")
+                names.add(speaker["id"])
+        self.voice_capabilities = voice
         for route in self.routes.values():
             with route.lock:
+                route.voice_required = (route.config.identity_required or route.voice_required
+                                        or bool(voice and voice["identity_required"]))
                 route.session.reconnect()
                 route.reset_capture()
         self.report("network_ready")
@@ -327,6 +380,82 @@ class Endpoint:
             except queue.Empty:
                 break
         self.report("network_lost", reason=reason)
+
+    def permitted_speakers(self, direction):
+        voice = self.voice_capabilities or {}
+        return tuple(row["id"] for row in voice.get("speakers", ()) if direction in row["directions"])
+
+    def grant_voice(self, direction, speaker_id, *, single_speaker_confirmed=False):
+        """Explicit operator action against a server-preauthorized permission.
+
+        No permission file, proof, URL or unbounded lifetime comes from this
+        endpoint. The worker must independently authorize the participant.
+        Reset before enrollment so queued pre-action PCM cannot be reused.
+        """
+        route = self.routes[direction]
+        caps = self.voice_capabilities or {}
+        if (single_speaker_confirmed is not True or speaker_id not in self.permitted_speakers(direction)):
+            raise ValueError("select a permitted participant and confirm a single-speaker route")
+        if not caps.get("enabled") or route.config.target_lang not in caps.get("languages", ()):
+            raise ValueError("target backend cannot transfer an authorized participant's voice")
+        with route.lock:
+            if not route.session.connected or route.session.closed:
+                raise RuntimeError("connect before starting voice enrollment")
+            if route.permission_revoked:
+                raise RuntimeError("permission was withdrawn; a new server-approved permission is required")
+            route.session.set_mode("Muted")
+            route.session.set_mode("Translated")
+            route.flush_generation += 1
+            route.voice_required = True
+            route.reset_capture()
+            control = dict(type="voice_grant", version=1, direction=direction,
+                           epoch=route.session.epoch, speaker_id=speaker_id,
+                           grant_id=uuid.uuid4().hex, source_start_frame=0,
+                           sample_rate=RATE, channels=2)
+            route.voice_binding = dict(control)
+            route.voice_pending = dict(control)
+            route.voice_status = dict(state="enrolling", buffered_seconds=0.0,
+                                      voiced_seconds=0.0, speaker_id=speaker_id)
+        self.report("voice_enrollment_requested", direction=direction)
+
+    def revoke_voice(self, direction, speaker_id=None):
+        """Flush locally first; retain withdrawal until an authenticated ACK.
+
+        Mode changes only reset an ephemeral profile. This distinct control
+        withdraws the underlying permission and survives reconnect attempts.
+        """
+        route = self.routes[direction]
+        with route.lock:
+            binding = route.voice_binding
+            speaker = speaker_id or (binding or {}).get("speaker_id") or route.config.speaker_id
+            if speaker not in self.permitted_speakers(direction):
+                raise ValueError("select the permitted participant whose permission is withdrawn")
+            epoch = (binding or {}).get("epoch", route.session.epoch)
+            route.permission_revoked = True
+            route.voice_required = True
+            route.session.set_mode("Muted")
+            route.flush_generation += 1
+            route.reset_capture()
+            control = dict(type="voice_revoke", version=1, direction=direction,
+                           epoch=epoch, speaker_id=speaker)
+        with self._voice_lock:
+            # At most 16 advertised participants times the two directions.
+            self._voice_revocations[(direction, speaker)] = control
+        self.report("voice_permission_withdrawn_locally", direction=direction)
+
+    def pending_voice_revocations(self):
+        with self._voice_lock:
+            return tuple(dict(x) for x in self._voice_revocations.values())
+
+    def pending_voice_grant(self, direction, configured_epoch):
+        route = self.routes[direction]
+        with route.lock:
+            value = route.voice_pending
+            if (value is not None and value["epoch"] == configured_epoch == route.session.epoch
+                    and route.session.mode == "Translated" and route.session.connected
+                    and not route.permission_revoked):
+                return dict(value)
+        return None
 
     def configuration(self, name):
         route = self.routes[name]
@@ -378,9 +507,40 @@ class Endpoint:
                 self.report("worker_error", code=str(value.get("code", "unknown"))[:80])
             return
         route = self.routes[name]
+        if kind == "voice_status" and value.get("state") == "revoked":
+            with self._voice_lock:
+                key = (name, value.get("speaker_id"))
+                pending = self._voice_revocations.get(key)
+                if pending is not None and value.get("epoch") == pending["epoch"]:
+                    self._voice_revocations.pop(key)
+                    self.report("voice_permission_withdrawal_acknowledged", direction=name)
         with route.lock:
             if value.get("epoch") != route.session.epoch or route.session.mode != "Translated":
                 return
+            if kind == "voice_status":
+                state = value.get("state")
+                if state not in ("awaiting_consent", "enrolling", "ready", "revoked", "expired",
+                                  "recycle_required", "backend_unavailable", "denied"):
+                    raise ValueError("invalid voice profile state")
+                binding = route.voice_binding
+                if binding is None or value.get("speaker_id") != binding["speaker_id"]:
+                    return
+                buffered, voiced = value.get("buffered_seconds", 0.0), value.get("voiced_seconds", 0.0)
+                if (any(type(x) not in (int, float) or not math.isfinite(x) or not 0 <= x <= 15
+                        for x in (buffered, voiced)) or voiced > buffered + .001):
+                    raise ValueError("invalid enrollment durations")
+                if state in ("revoked", "expired", "recycle_required", "backend_unavailable", "denied"):
+                    if state == "revoked":
+                        route.permission_revoked = True
+                    self.set_mode(name, "Muted")
+                route.voice_status = dict(state=state, buffered_seconds=buffered,
+                                          voiced_seconds=voiced, speaker_id=binding["speaker_id"])
+                if value.get("reason") == "permission_authority_unavailable":
+                    route.voice_status["reason"] = "permission_authority_unavailable"
+                self.report("voice_status", direction=name, state=state)
+                return
+            if route.voice_required and route.voice_status.get("state") != "ready":
+                return  # Never admit a packaged/default voice while enrolling.
             if kind == "segment":
                 # Locally expired/cancelled tickets need no server end event.
                 # Keep the source->ticket index as bounded as its authority.
@@ -428,6 +588,8 @@ class Endpoint:
         route = self.routes[packet.direction]
         with route.lock:
             if packet.epoch != route.session.epoch:
+                return False
+            if route.voice_required and route.voice_status.get("state") != "ready":
                 return False
             request = route.requests.get(packet.frame.source_start_frame)
             if request is None:
@@ -580,18 +742,41 @@ class NetworkClient:
 
     async def _sender(self, ws, codec):
         configured = {}
+        grants, revocations = {}, set()
+        deferred = None
         while not ws.closed and not self.endpoint.stop_event.is_set() and not self.force_reconnect.is_set():
+            # Withdrawals precede the next configure and are retried on a new
+            # WebSocket until the worker ACKs its persistent permission ledger.
+            for control in self.endpoint.pending_voice_revocations():
+                key = (control["direction"], control["speaker_id"], control["epoch"])
+                if key not in revocations:
+                    await ws.send_json(control)
+                    revocations.add(key)
             for name in self.endpoint.routes:
                 control = self.endpoint.configuration(name)
                 if configured.get(name) != control["epoch"]:
                     codec.reset(name, control["epoch"])
                     await ws.send_json(control)
                     configured[name] = control["epoch"]
-            try:
-                packet = await asyncio.to_thread(self.endpoint.outbound.get, True, 0.05)
-            except queue.Empty:
-                continue
+                grant = self.endpoint.pending_voice_grant(name, configured[name])
+                if grant is not None and grants.get(name) != grant["grant_id"]:
+                    await ws.send_json(grant)
+                    grants[name] = grant["grant_id"]
+            if deferred is not None:
+                packet, deferred = deferred, None
+            else:
+                try:
+                    packet = await asyncio.to_thread(self.endpoint.outbound.get, True, 0.05)
+                except queue.Empty:
+                    continue
             route = self.endpoint.routes[packet.direction]
+            if (packet.epoch == route.session.epoch and route.session.mode == "Translated"
+                    and route.session.connected and configured.get(packet.direction) != packet.epoch):
+                # A UI grant/reset can advance the epoch while send_json above
+                # yields. Keep exactly this one current packet until its
+                # configure and grant have been sent; do not lose source 0.
+                deferred = packet
+                continue
             if (packet.epoch == route.session.epoch and configured.get(packet.direction) == packet.epoch
                     and route.session.mode == "Translated" and route.session.connected):
                 for data in codec.encode(packet):
@@ -607,6 +792,14 @@ class NetworkClient:
         if not 32 <= len(token) <= 4096 or any(not 33 <= ord(ch) <= 126 for ch in token):
             self.state = "missing_token"
             self.endpoint.report("network_unavailable", reason="token environment variable is missing or invalid")
+            return
+        try:
+            tls_context = ssl.create_default_context()
+            if self.endpoint.config.ca_file is not None:
+                tls_context.load_verify_locations(cafile=self.endpoint.config.ca_file)
+        except (OSError, ssl.SSLError):
+            self.state = "invalid_tls_configuration"
+            self.endpoint.report("network_unavailable", reason="configured CA certificate cannot be loaded")
             return
         trace = aiohttp.TraceConfig()
         async def reject_redirect(*args):
@@ -627,7 +820,7 @@ class NetworkClient:
                     connected = await asyncio.wait_for(client.ws_connect(
                         url,
                         headers={"Authorization": "Bearer " + token},
-                        ssl=ssl.create_default_context(), heartbeat=15,
+                        ssl=tls_context, heartbeat=15,
                         max_msg_size=MAX_PACKET, compress=0,
                         timeout=aiohttp.ClientWSTimeout(ws_close=1)), timeout=HANDSHAKE_TIMEOUT)
                     async with connected as ws:
@@ -640,7 +833,7 @@ class NetworkClient:
                                 or value.get("codec") != self.endpoint.config.codec):
                             raise ValueError("unsupported worker protocol")
                         codec = WireCodec(self.endpoint.config.codec)
-                        self.endpoint.network_ready()
+                        self.endpoint.network_ready(capabilities=value.get("capabilities", {}))
                         self.state = "connected"
                         connected_at = self.loop.time()
                         sender = asyncio.create_task(self._sender(ws, codec))
@@ -705,12 +898,13 @@ def run_gui(initial=None):
     inventory = backend.inventory()
     root = tk.Tk()
     root.title("EmergMesh — голосовой перевод R02")
-    root.geometry("1040x670")
+    root.geometry("1080x850")
     runtime = [None]
     initial = initial or {}
     url = tk.StringVar(value=initial.get("url", "ws://127.0.0.1:8766/v2/stream"))
     token_env = tk.StringVar(value=initial.get("token_env", "EMERGMESH_VOICE_TOKEN"))
     codec = tk.StringVar(value=initial.get("codec", dict(parse_qsl(urlsplit(url.get()).query)).get("codec", "pcm_s16le")))
+    ca_file = tk.StringVar(value=initial.get("ca_file") or "")
     header = ttk.Frame(root, padding=12)
     header.pack(fill="x")
     ttk.Label(header, text="Сервер / локальный туннель").grid(row=0, column=0, sticky="w")
@@ -720,10 +914,13 @@ def run_gui(initial=None):
     ttk.Label(header, text="Транспорт").grid(row=2, column=0, sticky="w")
     codec_choice = ttk.Combobox(header, textvariable=codec, values=("pcm_s16le", "opus"), state="readonly", width=20)
     codec_choice.grid(row=2, column=1, sticky="w", padx=8)
-    ttk.Label(header, text="Запись начинается только после «Запустить» и выбора Original / Translated.").grid(row=3, column=0, columnspan=2, sticky="w", pady=8)
+    ttk.Label(header, text="CA-файл (необязательно)").grid(row=3, column=0, sticky="w")
+    ca_entry = ttk.Entry(header, textvariable=ca_file, width=65)
+    ca_entry.grid(row=3, column=1, sticky="w", padx=8)
+    ttk.Label(header, text="Запись начинается только после «Запустить» и выбора Original / Translated.").grid(row=4, column=0, columnspan=2, sticky="w", pady=8)
     inputs = {f"{d['name']}  [{d['id']}]": d["id"] for d in inventory["inputs"]}
     outputs = {f"{d['name']}  [{d['id']}]": d["id"] for d in inventory["outputs"]}
-    controls, selectors = {}, [codec_choice]
+    controls, voice_controls, selectors = {}, {}, [codec_choice, ca_entry]
     selected = {r["direction"]: r for r in initial.get("routes", [])}
     for index, name in enumerate(DIRECTIONS):
         row = selected.get(name, {})
@@ -756,6 +953,39 @@ def run_gui(initial=None):
             ttk.Button(group, text=choice, command=lambda c=choice, f=choose: f(c)).grid(row=4, column=column, padx=4, pady=9)
         ttk.Label(group, textvariable=mode).grid(row=4, column=3, sticky="w")
         controls[name] = (enabled, source, sink, source_lang, target_lang, mode)
+        identity = tk.BooleanVar(value=row.get("identity_required", True))
+        participant = tk.StringVar(value=row.get("speaker_id") or "")
+        confirmed = tk.BooleanVar(value=False)
+        voice_status = tk.StringVar(value="Разрешение и голосовой образец ещё не получены.")
+        identity_choice = ttk.Checkbutton(group, text="Сохранять голос участника", variable=identity)
+        identity_choice.grid(row=5, column=0, sticky="w")
+        selectors.append(identity_choice)
+        participant_choice = ttk.Combobox(group, textvariable=participant, values=(), state="readonly", width=18)
+        participant_choice.grid(row=5, column=1, sticky="w")
+        ttk.Checkbutton(group, text="Разрешение есть; в канале только этот участник",
+                        variable=confirmed).grid(row=5, column=2, columnspan=3, sticky="w")
+        def enroll(direction=name, selected_participant=participant, single=confirmed, selected_mode=mode):
+            try:
+                if runtime[0] is None or direction not in runtime[0].routes:
+                    raise RuntimeError("Сначала запустите направление и подключитесь к серверу.")
+                runtime[0].grant_voice(direction, selected_participant.get(),
+                                       single_speaker_confirmed=single.get())
+                selected_mode.set("Translated")
+            except Exception as error:
+                messagebox.showerror("Перенос голоса", str(error))
+        def withdraw(direction=name, selected_participant=participant, single=confirmed, selected_mode=mode):
+            try:
+                if runtime[0] is None or direction not in runtime[0].routes:
+                    raise RuntimeError("Направление ещё не запущено.")
+                runtime[0].revoke_voice(direction, selected_participant.get())
+                selected_mode.set("Muted")
+                single.set(False)
+            except Exception as error:
+                messagebox.showerror("Отзыв разрешения", str(error))
+        ttk.Button(group, text="Начать перенос голоса", command=enroll).grid(row=6, column=0, padx=4, pady=4)
+        ttk.Button(group, text="Отозвать разрешение", command=withdraw).grid(row=6, column=1, padx=4, pady=4)
+        ttk.Label(group, textvariable=voice_status, wraplength=600).grid(row=6, column=2, columnspan=3, sticky="w")
+        voice_controls[name] = (identity, participant, confirmed, participant_choice, voice_status)
     status = tk.StringVar(value="Не запущено. Выберите точные входные и выходные устройства.")
     ttk.Label(root, textvariable=status, wraplength=990).pack(fill="x", padx=15, pady=8)
     bar = ttk.Frame(root, padding=12)
@@ -767,10 +997,15 @@ def run_gui(initial=None):
             routes = []
             for name, (enabled, source, sink, sl, tl, mode) in controls.items():
                 if enabled.get():
+                    identity, participant = voice_controls[name][:2]
                     routes.append(dict(direction=name, source_id=inputs.get(source.get(), ""),
                                        sink_id=outputs.get(sink.get(), ""), source_lang=sl.get(),
-                                       target_lang=tl.get(), mode=mode.get()))
-            config = EndpointConfig.from_dict(dict(url=url.get(), token_env=token_env.get(), codec=codec.get(), routes=routes))
+                                       target_lang=tl.get(), mode=mode.get(),
+                                       identity_required=identity.get(), speaker_id=participant.get() or None))
+            config = EndpointConfig.from_dict(dict(url=url.get(), token_env=token_env.get(), codec=codec.get(),
+                                                  ca_file=ca_file.get() or None, routes=routes,
+                                                  max_start_age_s=initial.get("max_start_age_s", 3.0),
+                                                  reconnect_attempts=initial.get("reconnect_attempts", 8)))
             runtime[0] = Endpoint(config, backend=backend)
             runtime[0].start()
             for widget in selectors:
@@ -798,6 +1033,29 @@ def run_gui(initial=None):
     def refresh():
         if runtime[0] is not None:
             snapshot = runtime[0].snapshot()
+            labels = {"baseline": "Контрольный голос: тембр участника не сохраняется.",
+                      "awaiting_consent": "Выберите разрешённого участника и начните перенос.",
+                      "ready": "Образец готов. Качество переноса голоса ещё требует оценки.",
+                      "revoked": "Разрешение отозвано локально; ожидайте подтверждения сервера.",
+                      "expired": "Срок разрешения истёк; перевод остановлен.",
+                      "recycle_required": "Требуется перезапуск голосового обработчика; перевод остановлен.",
+                      "backend_unavailable": "Для этого языка перенос голоса недоступен.",
+                      "denied": "Сервер отклонил разрешение; перевод остановлен."}
+            for name, row in snapshot["routes"].items():
+                participant_choice, voice_status = voice_controls[name][3:]
+                participant_choice.configure(values=runtime[0].permitted_speakers(name))
+                voice = row["voice"]
+                state = voice.get("state", "awaiting_consent")
+                if state == "enrolling":
+                    voice_status.set(f"Сбор образца: {voice.get('buffered_seconds', 0):.1f} с; "
+                                     f"речь {voice.get('voiced_seconds', 0):.1f} с. До готовности — тишина.")
+                elif voice.get("reason") == "permission_authority_unavailable":
+                    voice_status.set("Проверка разрешения временно недоступна; перевод остановлен.")
+                elif state == "revoked" and not runtime[0].pending_voice_revocations():
+                    voice_status.set("Сервер подтвердил отзыв разрешения.")
+                else:
+                    voice_status.set(labels.get(state, state))
+                controls[name][-1].set(row["mode"])
             summary = " | ".join(f"{name}: {row['mode']}, очередь {row['playback_chunks']}" for name, row in snapshot["routes"].items())
             last = snapshot["events"][-1]["event"] if snapshot["events"] else ""
             status.set(f"Связь: {snapshot['network']} | {summary}\nПоследнее событие: {last}. Реальная DAC-задержка не измерена.")
@@ -814,6 +1072,7 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, help="private JSON with selected route IDs; never a token")
     parser.add_argument("--url", help="ws loopback or verified wss worker URL")
     parser.add_argument("--token-env", help="environment variable containing the existing worker token")
+    parser.add_argument("--ca-file", type=Path, help="absolute private CA PEM file; TLS identity verification stays enabled")
     parser.add_argument("--gui", action="store_true", help="open the control window; starts muted")
     args = parser.parse_args(argv)
     if args.list_devices:
@@ -824,6 +1083,8 @@ def main(argv=None):
         value["url"] = args.url
     if args.token_env:
         value["token_env"] = args.token_env
+    if args.ca_file:
+        value["ca_file"] = str(args.ca_file)
     if args.gui:
         run_gui(value)
         return 0

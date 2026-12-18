@@ -1,0 +1,12 @@
+EmergMesh fixed TTS text fixtures
+
+These short test sentences were written specifically for this project and are
+dedicated to the public domain under CC0 1.0:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The license applies to the TEXT fixtures only. There are no voice recordings,
+speaker embeddings or voice-identity permissions in this package. This text
+license must not be used as approval for a voice-cloning prompt.
+
+The prosody entries are fixed test hints. They were not measured from an input
+speaker and do not demonstrate emotion or prosody transfer from source audio.

@@ -1,0 +1,9 @@
+[Service]
+User=emergmesh-worker
+Group=emergmesh-worker
+RuntimeDirectory=emergmesh-r02-tts-voice
+RuntimeDirectoryMode=0700
+StateDirectory=emergmesh-r02-voice
+ReadWritePaths=/var/lib/emergmesh-r02-voice
+MemoryHigh=4G
+MemoryMax=5G

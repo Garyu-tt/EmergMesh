@@ -32,6 +32,8 @@ class Relay:
         self.upstream = validate_upstream(upstream)
         if any(not isinstance(x, str) or not 32 <= len(x) <= 4096 for x in (token, upstream_token)):
             raise ValueError('separate local and upstream tokens are required')
+        if hmac.compare_digest(token.encode(), upstream_token.encode()):
+            raise ValueError('local and upstream tokens must differ')
         self.token, self.upstream_token = token, upstream_token
         self.ssl = ssl.create_default_context(cafile=ca_file)
         self.sessions, self.max_sessions = 0, max_sessions

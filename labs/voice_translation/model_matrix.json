@@ -1,13 +1,23 @@
 {
   "schema": "emergmesh.voice-model-matrix.v1",
   "research_date": "2026-12-18",
-  "evidence_kind": "primary_source_research_not_hardware_measurement",
-  "target_hardware_verified": false,
-  "latency_target_seconds": {"typical": [1, 2], "p95": 3},
+  "evidence_kind": "primary_source_research_and_scoped_target_measurements",
+  "target_hardware_verified": true,
+  "latency_target_seconds": {
+    "typical": [
+      1,
+      2
+    ],
+    "p95": 3
+  },
   "latency_measured_seconds": null,
   "memory_pooling_assumed": false,
   "language_policy": {
-    "priority": ["ru", "uk", "en"],
+    "priority": [
+      "ru",
+      "uk",
+      "en"
+    ],
     "surzhyk": "separate corpus condition; no claim of dedicated supported language",
     "code_switch": "must test intra-sentence switches; multilingual language lists are insufficient"
   },
@@ -37,111 +47,630 @@
     {
       "id": "faster-whisper-base-small",
       "role": "asr",
-      "upstream_ids": ["Systran/faster-whisper-base", "Systran/faster-whisper-small"],
-      "languages": {"asr": ["ru", "uk", "en"], "translation_target": ["en"], "tts": []},
-      "streaming": {"native_audio_input": false, "native_audio_output": false, "notes": "Sliding windows and stable-prefix commitment are an external scheduler, not native stateful Whisper streaming."},
-      "license": {"code": "MIT", "weights": "MIT", "code_url": "https://github.com/SYSTRAN/faster-whisper/blob/master/LICENSE", "weights_url": "https://huggingface.co/Systran/faster-whisper-small"},
-      "runtime_candidate": {"python": "3.11", "faster_whisper": "1.1.1", "ctranslate2": "4.4.0", "nvidia_cublas_cu12": "12.1.3.1", "nvidia_cudnn_cu12": "8.9.7.29", "compute_type": "int8_float32", "torch_required": false},
-      "pascal": {"status": "source_compatible_candidate_unqualified", "vram_measured_bytes": null, "restriction": "Actual model inference must succeed on each card; available compute types alone are not acceptance."},
-      "prosody": {"extracts_source_prosody": false, "controls": ["word_timestamps", "punctuation_hypotheses"]},
-      "test_status": "not_run_on_target",
-      "sources": ["https://github.com/SYSTRAN/faster-whisper", "https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/transcribe.py", "https://github.com/ufal/whisper_streaming"]
+      "upstream_ids": [
+        "Systran/faster-whisper-base",
+        "Systran/faster-whisper-small"
+      ],
+      "languages": {
+        "asr": [
+          "ru",
+          "uk",
+          "en"
+        ],
+        "translation_target": [
+          "en"
+        ],
+        "tts": []
+      },
+      "streaming": {
+        "native_audio_input": false,
+        "native_audio_output": false,
+        "notes": "Sliding windows and stable-prefix commitment are an external scheduler, not native stateful Whisper streaming."
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "MIT",
+        "code_url": "https://github.com/SYSTRAN/faster-whisper/blob/master/LICENSE",
+        "weights_url": "https://huggingface.co/Systran/faster-whisper-small"
+      },
+      "runtime_candidate": {
+        "python": "3.12.3",
+        "faster_whisper": "1.1.1",
+        "ctranslate2": "4.4.0",
+        "nvidia_cublas_cu12": "12.1.3.1",
+        "nvidia_cudnn_cu12": "8.9.7.29",
+        "compute_type": "int8_float32",
+        "torch_required": false
+      },
+      "pascal": {
+        "status": "actual_base_and_small_int8_float32_inference_succeeded",
+        "vram_measured_bytes": null,
+        "restriction": "Actual model inference must succeed on each card; available compute types alone are not acceptance."
+      },
+      "prosody": {
+        "extracts_source_prosody": false,
+        "controls": [
+          "word_timestamps",
+          "punctuation_hypotheses"
+        ]
+      },
+      "test_status": "offline_full_clip_and_external_streaming_profiles_complete_not_E2E_acceptance",
+      "sources": [
+        "https://github.com/SYSTRAN/faster-whisper",
+        "https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/transcribe.py",
+        "https://github.com/ufal/whisper_streaming"
+      ],
+      "target_measurement": {
+        "date": "2026-12-18",
+        "model": "small",
+        "unique_clips": 9,
+        "warm_calls": 27,
+        "asr_only_ms_p50": 854.047832,
+        "asr_only_ms_p95": 1012.409861,
+        "rtf_input_p50": 0.0896742858,
+        "rtf_input_p95": 0.1234897733,
+        "end_to_end_latency_ms": null,
+        "source": "ASR measurements.jsonl archived with private baseline evidence",
+        "base_small_profile_cases_each": 12,
+        "base_selected": false,
+        "profile_findings": "Base faster but inspected Ukrainian text degraded; Small 600ms current compromise, not latency qualification"
+      }
     },
     {
       "id": "seamless-streaming",
       "role": "speech_to_speech",
-      "upstream_ids": ["facebook/seamless-streaming"],
+      "upstream_ids": [
+        "facebook/seamless-streaming"
+      ],
       "parameters": 2500000000,
-      "languages": {"asr": ["ru", "uk", "en"], "translation_target": ["ru", "uk", "en"], "tts": ["ru", "uk", "en"]},
-      "streaming": {"native_audio_input": true, "native_audio_output": true},
-      "license": {"code": "MIT", "weights": "CC-BY-NC-4.0", "code_url": "https://github.com/facebookresearch/seamless_communication/blob/main/MIT_LICENSE", "weights_url": "https://huggingface.co/facebook/seamless-streaming"},
-      "runtime_candidate": {"note": "Upstream demo uses PyTorch 2.1.1/cu118 plus a matching fairseq2 wheel; isolate and pin a tested revision."},
-      "pascal": {"status": "capacity_risk_not_qualified", "vram_measured_bytes": null, "calculated_weights_only_bytes": {"fp16": 5000000000, "fp32": 10000000000}, "restriction": "Arithmetic lower bound excludes activations/vocoder/workspace. No automatic multi-GPU memory pooling. No qualified Pascal quantization path established."},
-      "prosody": {"source_expressive_transfer": false, "note": "SeamlessStreaming alone does not include the Expressive PRETSSEL vocoder."},
+      "languages": {
+        "asr": [
+          "ru",
+          "uk",
+          "en"
+        ],
+        "translation_target": [
+          "ru",
+          "uk",
+          "en"
+        ],
+        "tts": [
+          "ru",
+          "uk",
+          "en"
+        ]
+      },
+      "streaming": {
+        "native_audio_input": true,
+        "native_audio_output": true
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "CC-BY-NC-4.0",
+        "code_url": "https://github.com/facebookresearch/seamless_communication/blob/main/MIT_LICENSE",
+        "weights_url": "https://huggingface.co/facebook/seamless-streaming"
+      },
+      "runtime_candidate": {
+        "note": "Upstream demo uses PyTorch 2.1.1/cu118 plus a matching fairseq2 wheel; isolate and pin a tested revision."
+      },
+      "pascal": {
+        "status": "capacity_risk_not_qualified",
+        "vram_measured_bytes": null,
+        "calculated_weights_only_bytes": {
+          "fp16": 5000000000,
+          "fp32": 10000000000
+        },
+        "restriction": "Arithmetic lower bound excludes activations/vocoder/workspace. No automatic multi-GPU memory pooling. No qualified Pascal quantization path established."
+      },
+      "prosody": {
+        "source_expressive_transfer": false,
+        "note": "SeamlessStreaming alone does not include the Expressive PRETSSEL vocoder."
+      },
       "test_status": "not_run_on_target",
-      "sources": ["https://github.com/facebookresearch/seamless_communication/blob/main/docs/streaming/README.md", "https://github.com/facebookresearch/seamless_communication/blob/main/docs/m4t/README.md"]
+      "sources": [
+        "https://github.com/facebookresearch/seamless_communication/blob/main/docs/streaming/README.md",
+        "https://github.com/facebookresearch/seamless_communication/blob/main/docs/m4t/README.md"
+      ]
     },
     {
       "id": "seamless-expressive",
       "role": "speech_to_speech",
-      "upstream_ids": ["facebook/seamless-expressive"],
-      "languages": {"tts": ["en", "fr", "de", "es"], "tts_experimental": ["zh", "it"], "unsupported_priority_tts": ["ru", "uk"]},
-      "streaming": {"native_audio_input": false, "native_audio_output": false, "notes": "Expressive alone is not the combined Seamless streaming model."},
-      "license": {"code": "MIT for repository non-generative code", "weights": "Seamless Licensing Agreement: noncommercial research", "gated": true, "code_url": "https://github.com/facebookresearch/seamless_communication/blob/main/MIT_LICENSE", "weights_url": "https://github.com/facebookresearch/seamless_communication/blob/main/SEAMLESS_LICENSE"},
-      "pascal": {"status": "not_qualified", "vram_measured_bytes": null},
-      "prosody": {"source_expressive_transfer": true, "controls": ["phrase_rate", "pauses", "utterance_style"], "identity_transfer_requires_consent": true},
+      "upstream_ids": [
+        "facebook/seamless-expressive"
+      ],
+      "languages": {
+        "tts": [
+          "en",
+          "fr",
+          "de",
+          "es"
+        ],
+        "tts_experimental": [
+          "zh",
+          "it"
+        ],
+        "unsupported_priority_tts": [
+          "ru",
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_audio_input": false,
+        "native_audio_output": false,
+        "notes": "Expressive alone is not the combined Seamless streaming model."
+      },
+      "license": {
+        "code": "MIT for repository non-generative code",
+        "weights": "Seamless Licensing Agreement: noncommercial research",
+        "gated": true,
+        "code_url": "https://github.com/facebookresearch/seamless_communication/blob/main/MIT_LICENSE",
+        "weights_url": "https://github.com/facebookresearch/seamless_communication/blob/main/SEAMLESS_LICENSE"
+      },
+      "pascal": {
+        "status": "not_qualified",
+        "vram_measured_bytes": null
+      },
+      "prosody": {
+        "source_expressive_transfer": true,
+        "controls": [
+          "phrase_rate",
+          "pauses",
+          "utterance_style"
+        ],
+        "identity_transfer_requires_consent": true
+      },
       "test_status": "not_run_on_target",
-      "sources": ["https://huggingface.co/facebook/seamless-expressive", "https://github.com/facebookresearch/seamless_communication/blob/main/docs/expressive/README.md"]
+      "sources": [
+        "https://huggingface.co/facebook/seamless-expressive",
+        "https://github.com/facebookresearch/seamless_communication/blob/main/docs/expressive/README.md"
+      ]
     },
     {
       "id": "cosyvoice3",
       "role": "tts",
-      "upstream_ids": ["FunAudioLLM/Fun-CosyVoice3-0.5B-2512"],
-      "languages": {"tts": ["zh", "en", "ja", "ko", "de", "es", "fr", "it", "ru"], "unsupported_priority_tts": ["uk"]},
-      "streaming": {"native_text_input": true, "native_audio_output": true},
-      "license": {"code": "Apache-2.0", "weights": "Apache-2.0", "code_url": "https://github.com/QwenAudio/CosyVoice/blob/main/LICENSE", "weights_url": "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512"},
-      "runtime_candidate": {"torch": "2.3.1", "torchaudio": "2.3.1", "cuda_build": "cu121", "precision": "test plain FP32 first; qualify any FP16 path separately", "disabled_accelerators_on_pascal": ["vllm", "tensorrt", "flash_attention"]},
-      "pascal": {"status": "plain_pytorch_candidate_unqualified", "vram_measured_bytes": null, "restriction": "Full upstream requirements include TensorRT; do not install/use its acceleration stack on Pascal by default."},
-      "prosody": {"controls": ["emotion_instruction", "speed_instruction", "volume_instruction"], "source_transfer_automatic": false, "identity_transfer_requires_consent": true},
-      "test_status": "not_run_on_target",
-      "sources": ["https://github.com/QwenAudio/CosyVoice", "https://github.com/QwenAudio/CosyVoice/blob/main/requirements.txt", "https://docs.vllm.ai/en/stable/getting_started/installation/gpu/"]
+      "upstream_ids": [
+        "FunAudioLLM/Fun-CosyVoice3-0.5B-2512"
+      ],
+      "languages": {
+        "tts": [
+          "zh",
+          "en",
+          "ja",
+          "ko",
+          "de",
+          "es",
+          "fr",
+          "it",
+          "ru"
+        ],
+        "unsupported_priority_tts": [
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_text_input": true,
+        "native_audio_output": true
+      },
+      "license": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0",
+        "code_url": "https://github.com/QwenAudio/CosyVoice/blob/main/LICENSE",
+        "weights_url": "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512"
+      },
+      "runtime_candidate": {
+        "torch": "2.3.1",
+        "torchaudio": "2.3.1",
+        "cuda_build": "cu121",
+        "precision": "test plain FP32 first; qualify any FP16 path separately",
+        "disabled_accelerators_on_pascal": [
+          "vllm",
+          "tensorrt",
+          "flash_attention"
+        ],
+        "lock": "deploy/cosyvoice3-lock.json",
+        "model_revision": "29e01c4e8d000f4bcd70751be16fa94bf3d85a18",
+        "source_revision": "06becc8476ae40d1cb9afe8143e7311e650a301c"
+      },
+      "pascal": {
+        "status": "plain_pytorch_candidate_unqualified",
+        "vram_measured_bytes": null,
+        "restriction": "Full upstream requirements include TensorRT; do not install/use its acceleration stack on Pascal by default."
+      },
+      "prosody": {
+        "controls": [
+          "emotion_instruction",
+          "speed_instruction",
+          "volume_instruction"
+        ],
+        "source_transfer_automatic": false,
+        "identity_transfer_requires_consent": true
+      },
+      "test_status": "FP32_attempt01_cgroup_RAM_OOM_before_model_loaded_event_retry_pending",
+      "sources": [
+        "https://github.com/QwenAudio/CosyVoice",
+        "https://github.com/QwenAudio/CosyVoice/blob/main/requirements.txt",
+        "https://docs.vllm.ai/en/stable/getting_started/installation/gpu/"
+      ],
+      "target_attempt01": {
+        "model_loaded": false,
+        "audio_generated": false,
+        "systemd_result": "oom-kill",
+        "process_exit_status": 9,
+        "memory_limit_gib": 5,
+        "memory_peak_gib": 5,
+        "wall_seconds": 51.55,
+        "gpu_oom_established": false
+      }
     },
     {
       "id": "chatterbox-multilingual",
       "role": "tts",
-      "upstream_ids": ["ResembleAI/chatterbox"],
-      "languages": {"tts": ["ar", "da", "de", "el", "en", "es", "fi", "fr", "he", "hi", "it", "ja", "ko", "ms", "nl", "no", "pl", "pt", "ru", "sv", "sw", "tr", "zh"], "unsupported_priority_tts": ["uk"]},
-      "streaming": {"native_text_input": false, "native_audio_output": false, "notes": "Inspected public mtl_tts.generate returns a complete waveform; chunking that result is transport streaming only."},
-      "license": {"code": "MIT", "weights": "MIT", "code_url": "https://github.com/resemble-ai/chatterbox/blob/master/LICENSE", "weights_url": "https://huggingface.co/ResembleAI/chatterbox"},
-      "runtime_candidate": {"python": "3.11", "torch": "2.6.0", "torchaudio": "2.6.0", "cuda_build": "select a Pascal-capable wheel; perform convolution smoke and synthesis"},
-      "pascal": {"status": "unqualified", "vram_measured_bytes": null},
-      "prosody": {"controls": ["exaggeration", "cfg_weight"], "source_transfer_automatic": false, "identity_transfer_requires_consent": true},
-      "test_status": "not_run_on_target",
-      "sources": ["https://github.com/resemble-ai/chatterbox", "https://github.com/resemble-ai/chatterbox/blob/master/src/chatterbox/mtl_tts.py", "https://raw.githubusercontent.com/resemble-ai/chatterbox/master/pyproject.toml"]
+      "upstream_ids": [
+        "ResembleAI/chatterbox"
+      ],
+      "languages": {
+        "tts": [
+          "ar",
+          "da",
+          "de",
+          "el",
+          "en",
+          "es",
+          "fi",
+          "fr",
+          "he",
+          "hi",
+          "it",
+          "ja",
+          "ko",
+          "ms",
+          "nl",
+          "no",
+          "pl",
+          "pt",
+          "ru",
+          "sv",
+          "sw",
+          "tr",
+          "zh"
+        ],
+        "unsupported_priority_tts": [
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_text_input": false,
+        "native_audio_output": false,
+        "notes": "Inspected public mtl_tts.generate returns a complete waveform; chunking that result is transport streaming only."
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "MIT",
+        "code_url": "https://github.com/resemble-ai/chatterbox/blob/master/LICENSE",
+        "weights_url": "https://huggingface.co/ResembleAI/chatterbox"
+      },
+      "runtime_candidate": {
+        "python": "3.12",
+        "torch": "2.6.0+cu118",
+        "torchaudio": "2.6.0+cu118",
+        "chatterbox_tts": "0.1.7",
+        "lock": "deploy/chatterbox-v2-lock.json",
+        "variant": "chatterbox-v2-r02-ru-en-lazy-chinese"
+      },
+      "pascal": {
+        "status": "actual_ru_en_synthesis_succeeded_on_one_4096_MiB_1050Ti",
+        "vram_measured_bytes": null,
+        "observed_whole_device_peak_mib": 3717,
+        "gpu_index": 1,
+        "sampling_is_not_exact_process_peak": true
+      },
+      "prosody": {
+        "controls": [
+          "exaggeration",
+          "cfg_weight"
+        ],
+        "source_transfer_automatic": false,
+        "identity_transfer_requires_consent": true
+      },
+      "test_status": "actual_fixed_text_stage_complete_latency_goal_not_met_for_tested_utterances",
+      "target_measurement": {
+        "date": "2026-12-18",
+        "warm_count": 6,
+        "first_native_chunk_ms_p50": 4990.149326,
+        "first_native_chunk_ms_p95": 7315.003888,
+        "rtf_output_p50": 1.306269096904762,
+        "rtf_output_p95": 1.448302790140845,
+        "model_load_ms": 39589.733643,
+        "cold_first_native_chunk_ms": 17181.579843,
+        "small_sample_warning": true,
+        "native_audio_streaming": false,
+        "end_to_end_latency_ms": null,
+        "source": "VM105 results/tts_candidates_20261218/chatterbox-v2/measurements.jsonl",
+        "reviewed_compact_export_sha256": "163ae6093bc62ab1a773fc0df3ed79cc528c0069ed0e05218834ae81b2343d06"
+      },
+      "sources": [
+        "https://github.com/resemble-ai/chatterbox",
+        "https://github.com/resemble-ai/chatterbox/blob/master/src/chatterbox/mtl_tts.py",
+        "https://raw.githubusercontent.com/resemble-ai/chatterbox/master/pyproject.toml"
+      ],
+      "permitted_reference_measurement": {
+        "date": "2026-12-18",
+        "warm_count": 6,
+        "first_native_chunk_ms_p50": 6165.75,
+        "first_native_chunk_ms_p95": 7105.12,
+        "rtf_output_p50": 1.26349,
+        "rtf_output_p95": 1.43079,
+        "observed_whole_device_peak_mib": 3865,
+        "native_audio_streaming": false,
+        "end_to_end_latency_ms": null,
+        "identity_similarity_validated": false,
+        "small_sample_warning": true,
+        "evidence": "private Chatterbox user-reference run chatterbox-v2-01"
+      }
     },
     {
       "id": "mova-tts-uk-experimental",
       "role": "tts",
-      "upstream_ids": ["Mikhailo/mova-tts"],
-      "languages": {"tts": ["uk"], "unsupported_priority_tts": ["ru", "en"]},
-      "streaming": {"native_text_input": false, "native_audio_output": true, "notes": "stream() emits 24kHz chunks; Ukrainian frontend transliterates Latin words."},
-      "license": {"code": "Apache-2.0", "weights": "Apache-2.0", "gated_dependency": "neuphonic/neucodec and neucodec-onnx-decoder", "code_url": "https://github.com/MykhailoMS/mova-tts", "weights_url": "https://huggingface.co/Mikhailo/mova-tts"},
-      "pascal": {"status": "experimental_unqualified", "vram_measured_bytes": null, "published_gguf_disk_size_gb": {"Q8_0": 0.8, "Q4_K_M": 0.6}, "restriction": "Disk size is not peak VRAM; codec/front-end and KV memory are additional. Use an authorized codec and preset voice first."},
-      "prosody": {"source_transfer_automatic": false, "identity_transfer_requires_consent": true},
+      "upstream_ids": [
+        "Mikhailo/mova-tts"
+      ],
+      "languages": {
+        "tts": [
+          "uk"
+        ],
+        "unsupported_priority_tts": [
+          "ru",
+          "en"
+        ]
+      },
+      "streaming": {
+        "native_text_input": false,
+        "native_audio_output": true,
+        "notes": "stream() emits 24kHz chunks; Ukrainian frontend transliterates Latin words."
+      },
+      "license": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0",
+        "gated_dependency": "neuphonic/neucodec and neucodec-onnx-decoder",
+        "code_url": "https://github.com/MykhailoMS/mova-tts",
+        "weights_url": "https://huggingface.co/Mikhailo/mova-tts"
+      },
+      "pascal": {
+        "status": "experimental_unqualified",
+        "vram_measured_bytes": null,
+        "published_gguf_disk_size_gb": {
+          "Q8_0": 0.8,
+          "Q4_K_M": 0.6
+        },
+        "restriction": "Disk size is not peak VRAM; codec/front-end and KV memory are additional. Use authorized codec access and the permitted current-test reference. Do not silently substitute a packaged voice."
+      },
+      "prosody": {
+        "source_transfer_automatic": false,
+        "identity_transfer_requires_consent": true
+      },
       "test_status": "not_run_on_target",
-      "sources": ["https://huggingface.co/Mikhailo/mova-tts", "https://github.com/MykhailoMS/mova-tts"]
+      "sources": [
+        "https://huggingface.co/Mikhailo/mova-tts",
+        "https://github.com/MykhailoMS/mova-tts"
+      ],
+      "access_probe": {
+        "anonymous_pinned_codec_files_http_status": 401,
+        "error_code": "GatedRepo",
+        "model_gate_bypassed": false,
+        "terms_accepted_by_automation": false,
+        "target_authorization_audit": "pending"
+      }
     },
     {
       "id": "piper-uk-control",
       "role": "tts_control_baseline",
-      "upstream_ids": ["rhasspy/piper-voices/uk/uk_UA/ukrainian_tts/medium"],
-      "languages": {"tts": ["uk"]},
-      "streaming": {"native_audio_output": false, "notes": "Sentence/chunk transport does not establish intra-utterance model streaming."},
-      "license": {"code": "GPL-3.0 (current piper1-gpl)", "weights": "Repository declares MIT; per-voice card records dataset CC0", "code_url": "https://github.com/OHF-Voice/piper1-gpl", "weights_url": "https://huggingface.co/rhasspy/piper-voices/blob/main/uk/uk_UA/ukrainian_tts/medium/MODEL_CARD"},
+      "upstream_ids": [
+        "rhasspy/piper-voices/uk/uk_UA/ukrainian_tts/medium"
+      ],
+      "languages": {
+        "tts": [
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_audio_output": false,
+        "notes": "Sentence/chunk transport does not establish intra-utterance model streaming."
+      },
+      "license": {
+        "code": "GPL-3.0 (current piper1-gpl)",
+        "weights": "Repository declares MIT; per-voice card records dataset CC0",
+        "code_url": "https://github.com/OHF-Voice/piper1-gpl",
+        "weights_url": "https://huggingface.co/rhasspy/piper-voices/blob/main/uk/uk_UA/ukrainian_tts/medium/MODEL_CARD"
+      },
       "output_sample_rate": 22050,
-      "pascal": {"status": "CPU_control_candidate", "vram_measured_bytes": null},
-      "prosody": {"source_transfer_automatic": false, "note": "This control does not satisfy expressive-transfer acceptance."},
-      "test_status": "not_run_on_target"
+      "pascal": {
+        "status": "CPU_native_inference_succeeded",
+        "vram_measured_bytes": null
+      },
+      "prosody": {
+        "source_transfer_automatic": false,
+        "note": "This control does not satisfy expressive-transfer acceptance."
+      },
+      "test_status": "actual_native_WAV_generation_and_TEXT_normalization_rerun_complete",
+      "source_voice_identity_preserved": false,
+      "target_measurement": {
+        "date": "2026-12-18",
+        "warm_count": 3,
+        "first_native_ms_p50": 199.886,
+        "first_native_ms_p95": 243.808,
+        "rtf_output_p50": 0.05095,
+        "rtf_output_p95": 0.05499,
+        "normalization": "NFD with model-supported lowercase/apostrophe mapping; unknown codepoints fail before synthesis",
+        "subjective_voice_quality_accepted": false,
+        "end_to_end_latency_ms": null
+      }
     },
     {
       "id": "qwen3-asr-0.6b",
       "role": "asr_alternative",
-      "upstream_ids": ["Qwen/Qwen3-ASR-0.6B"],
-      "languages": {"priority_asr_supported": ["ru", "en"], "unsupported_priority_asr": ["uk"]},
-      "streaming": {"native_audio_input": true, "notes": "Official streaming implementation requires vLLM; that route is unavailable on Pascal."},
-      "license": {"code": "Apache-2.0", "weights": "Apache-2.0", "code_url": "https://github.com/QwenLM/Qwen3-ASR", "weights_url": "https://huggingface.co/Qwen/Qwen3-ASR-0.6B"},
-      "pascal": {"status": "official_streaming_path_ineligible", "vram_measured_bytes": null},
+      "upstream_ids": [
+        "Qwen/Qwen3-ASR-0.6B"
+      ],
+      "languages": {
+        "priority_asr_supported": [
+          "ru",
+          "en"
+        ],
+        "unsupported_priority_asr": [
+          "uk"
+        ]
+      },
+      "streaming": {
+        "native_audio_input": true,
+        "notes": "Official streaming implementation requires vLLM; that route is unavailable on Pascal."
+      },
+      "license": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0",
+        "code_url": "https://github.com/QwenLM/Qwen3-ASR",
+        "weights_url": "https://huggingface.co/Qwen/Qwen3-ASR-0.6B"
+      },
+      "pascal": {
+        "status": "official_streaming_path_ineligible",
+        "vram_measured_bytes": null
+      },
       "test_status": "not_run_on_target",
-      "sources": ["https://github.com/QwenLM/Qwen3-ASR/blob/main/examples/example_qwen3_asr_vllm_streaming.py", "https://docs.vllm.ai/en/stable/getting_started/installation/gpu/"]
+      "sources": [
+        "https://github.com/QwenLM/Qwen3-ASR/blob/main/examples/example_qwen3_asr_vllm_streaming.py",
+        "https://docs.vllm.ai/en/stable/getting_started/installation/gpu/"
+      ]
+    },
+    {
+      "id": "faster-whisper-large-v3-turbo",
+      "role": "asr_alternative",
+      "upstream_ids": [
+        "openai/whisper-large-v3-turbo",
+        "dropbox-dash/faster-whisper-large-v3-turbo"
+      ],
+      "languages": {
+        "asr": [
+          "ru",
+          "uk",
+          "en"
+        ]
+      },
+      "license": {
+        "code": "MIT",
+        "weights": "MIT"
+      },
+      "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+      "lock": "deploy/asr-turbo-lock.json",
+      "model_bytes": 1617884929,
+      "streaming": {
+        "native_audio_input": false,
+        "notes": "Same external bounded LocalAgreement policy must be measured independently."
+      },
+      "pascal": {
+        "status": "download_complete_actual_model_load_pending",
+        "vram_measured_bytes": null
+      },
+      "test_status": "not_run_on_target",
+      "source_alias": "mobiuslabsgmbh/faster-whisper-large-v3-turbo resolves to the recorded canonical HF repository",
+      "sources": [
+        "https://github.com/SYSTRAN/faster-whisper/blob/v1.1.1/faster_whisper/utils.py",
+        "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo",
+        "https://huggingface.co/openai/whisper-large-v3-turbo"
+      ]
     }
   ],
   "mt_candidates": [
-    {"id": "Helsinki-NLP/opus-mt-en-uk", "source": "en", "target": "uk", "weights_license": "Apache-2.0", "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk"},
-    {"id": "Helsinki-NLP/opus-mt-uk-en", "source": "uk", "target": "en", "weights_license": "Apache-2.0", "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en"},
-    {"id": "Helsinki-NLP/opus-mt-ru-uk", "source": "ru", "target": "uk", "weights_license": "Apache-2.0", "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk"},
-    {"id": "Helsinki-NLP/opus-mt-uk-ru", "source": "uk", "target": "ru", "weights_license": "Apache-2.0", "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru"},
-    {"id": "Helsinki-NLP/opus-mt-ru-en", "source": "ru", "target": "en", "weights_license": "CC-BY-4.0", "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en"},
-    {"id": "Helsinki-NLP/opus-mt-en-ru", "source": "en", "target": "ru", "weights_license": null, "verification_status": "card_unavailable_during_research; verify before use", "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru"},
-    {"id": "facebook/nllb-200-distilled-600M", "priority_languages": ["ru", "uk", "en"], "weights_license": "CC-BY-NC-4.0", "url": "https://huggingface.co/facebook/nllb-200-distilled-600M"}
-  ]
+    {
+      "id": "Helsinki-NLP/opus-mt-en-uk",
+      "source": "en",
+      "target": "uk",
+      "weights_license": "Apache-2.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-uk-en",
+      "source": "uk",
+      "target": "en",
+      "weights_license": "Apache-2.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-ru-uk",
+      "source": "ru",
+      "target": "uk",
+      "weights_license": "Apache-2.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-uk-ru",
+      "source": "uk",
+      "target": "ru",
+      "weights_license": "Apache-2.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-ru-en",
+      "source": "ru",
+      "target": "en",
+      "weights_license": "CC-BY-4.0",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en"
+    },
+    {
+      "id": "Helsinki-NLP/opus-mt-en-ru",
+      "source": "en",
+      "target": "ru",
+      "weights_license": "Apache-2.0",
+      "verification_status": "pinned_model_card_checked_for_deployment",
+      "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru",
+      "revision": "bb09c99d180016eac6819df3dae68edb1690fdee"
+    },
+    {
+      "id": "facebook/nllb-200-distilled-600M",
+      "priority_languages": [
+        "ru",
+        "uk",
+        "en"
+      ],
+      "weights_license": "CC-BY-NC-4.0",
+      "url": "https://huggingface.co/facebook/nllb-200-distilled-600M"
+    },
+    {
+      "id": "facebook/m2m100_418M",
+      "priority_languages": [
+        "ru",
+        "uk",
+        "en"
+      ],
+      "weights_license": "MIT",
+      "revision": "55c2e61bbf05dfb8d7abccdc3fae6fc8512fd636",
+      "conversion_status": "actual_CT2_INT8_conversion_succeeded_with_recorded_scoped_embed_scale_compatibility",
+      "quality_tested": false,
+      "url": "https://huggingface.co/facebook/m2m100_418M"
+    }
+  ],
+  "target_hardware": {
+    "gpu_count": 2,
+    "gpu_model": "NVIDIA GeForce GTX 1050 Ti",
+    "vram_per_gpu_mib": 4096,
+    "compute_capability": "6.1",
+    "driver": "580.196.07",
+    "gpu_vm_memory_gib_approx": 10,
+    "gpu_vm_vcpus": 4,
+    "device_memory_pooled": false
+  },
+  "acceptance_status": "not_passed",
+  "voice_identity_requirement": {
+    "mandatory_for_consented_speakers": true,
+    "stock_voice_is_transport_baseline_only": true,
+    "speaker_permission_required": true,
+    "full_expression_preservation_validated": false
+  },
+  "real_audio_observations": {
+    "source": "WASAPI_ACCEPTANCE_20261218.md",
+    "default_3s_translated_gate": "failed_late_output_rejected",
+    "diagnostic_6s_translated_loopback_ms_approx": 4670,
+    "p95_ms": null,
+    "actual_dac_observed": false,
+    "duplex": "failed",
+    "reconnection": "failed_not_exercised_within_observation"
+  }
 }

@@ -78,6 +78,23 @@ class OptionalTransportTests(unittest.TestCase):
                 transport.encode(source)
             self.assertEqual(transport.flush("incoming", 1), [])
 
+    def test_wire_duration_excludes_padding_and_does_not_allocate_or_mutate_state(self):
+        source = packet(tone(441, 22050), rate=22050, rendered=True, source_frames=48000)
+        with tc.WireCodec() as pcm:
+            self.assertAlmostEqual(pcm.duration(encode_packet(source)), .02)
+            self.assertEqual(pcm._directions, {})
+        header = encode_packet(packet(tone(960), epoch=1, rendered=True))[:HEADER.size]
+        with mock.patch.object(tc, "OpusDecoder") as decoder, tc.WireCodec("opus") as transport:
+            transport.reset("incoming", 5)
+            for valid, pre_skip in ((100, 312), (648, 312), (312, 0), (960, 0)):
+                wire = tc.MAGIC + header + tc.TRIM.pack(valid, pre_skip) + b"\0"
+                self.assertEqual(transport.duration(wire), valid / 48000)
+            self.assertEqual(transport._directions["incoming"].epoch, 5)
+            self.assertIsNone(transport._directions["incoming"].decoder)
+            with self.assertRaisesRegex(ValueError, "bounds"):
+                transport.duration(tc.MAGIC + header + tc.TRIM.pack(960, 312) + b"\0")
+        decoder.assert_not_called()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
@@ -102,6 +119,8 @@ class NativeTransportTests(unittest.TestCase):
                     with tc.WireCodec("opus") as sender, tc.WireCodec("opus") as receiver:
                         wire = sender.encode(packet(tone(count, channels=channels), channels=channels))
                         wire += sender.flush("incoming", 1)
+                        self.assertAlmostEqual(sum(receiver.duration(p) for p in wire), count / 48000)
+                        self.assertEqual(receiver._directions, {})
                         packets, pcm = decoded_stream(receiver, wire)
                         self.assertEqual(len(pcm), count * channels * 2)
                         self.assertEqual(sender.flush("incoming", 1), [])

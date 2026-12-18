@@ -1,0 +1,7 @@
+# Fill the private LAN address before installing as worker.service.d/10-tls.conf.
+# Certificate must cover the hostname used by the relay. The key is mode 0640,
+# root:emergmesh-worker. Keep the existing listener/old services unchanged.
+[Service]
+ExecStart=
+ExecStart=/opt/emergmesh-r02/venv-worker/bin/python -m labs.voice_translation.worker --config /etc/emergmesh-r02/model-config.json --host REPLACE_WITH_GPU_VM_LAN_ADDRESS --port 18766 --cert /etc/emergmesh-r02/tls/worker.crt --key /etc/emergmesh-r02/tls/worker.key
+

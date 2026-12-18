@@ -1,0 +1,6 @@
+# Use when the relay itself remains on loopback behind an authorized tunnel.
+# Set EMERGMESH_GPU_URL=wss://WORKER_CERTIFICATE_HOSTNAME:18766/v2/stream privately.
+[Service]
+ExecStart=
+ExecStart=/opt/emergmesh-r02/venv-relay/bin/python -m labs.voice_translation.relay --upstream ${EMERGMESH_GPU_URL} --ca-file /etc/emergmesh-r02/tls/gpu-ca.crt --host 127.0.0.1 --port 18765
+

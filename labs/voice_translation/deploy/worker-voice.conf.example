@@ -1,0 +1,5 @@
+[Service]
+RuntimeDirectory=emergmesh-r02-worker-voice
+RuntimeDirectoryMode=0700
+StateDirectory=emergmesh-r02-voice
+ReadWritePaths=/var/lib/emergmesh-r02-voice

@@ -1,0 +1,20 @@
+{
+  "schema": "emergmesh.voice.tts.v2",
+  "voice_identity": {
+    "permission_store": "/etc/emergmesh-r02/voice-policy-tts.json"
+  },
+  "voices": {
+    "ru": {
+      "backend": "chatterbox",
+      "model_path": "/opt/emergmesh-r02/models/chatterbox-v2",
+      "device": "cuda",
+      "require_runtime_profile": true
+    },
+    "en": {
+      "backend": "chatterbox",
+      "model_path": "/opt/emergmesh-r02/models/chatterbox-v2",
+      "device": "cuda",
+      "require_runtime_profile": true
+    }
+  }
+}

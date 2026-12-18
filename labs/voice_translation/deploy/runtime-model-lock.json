@@ -1,0 +1,693 @@
+{
+  "schema": "emergmesh.voice.runtime-model-lock.v1",
+  "reviewed_at_utc": "2026-12-18T15:54:06.531173+00:00",
+  "target_root": "/opt/emergmesh-speech/r02/models",
+  "stages": {
+    "initial": {
+      "mt": [
+        "en:ru",
+        "ru:en"
+      ],
+      "piper": [
+        "ru",
+        "en"
+      ]
+    },
+    "all": {
+      "mt": [
+        "en:ru",
+        "ru:en",
+        "en:uk",
+        "uk:en",
+        "ru:uk",
+        "uk:ru"
+      ],
+      "piper": [
+        "ru",
+        "en",
+        "uk"
+      ]
+    }
+  },
+  "converter": {
+    "ctranslate2_version": "4.4.0",
+    "torch_version": "2.7.1+cu118",
+    "transformers_version": "4.53.3",
+    "device": "cpu",
+    "quantization": "int8",
+    "source": "https://github.com/OpenNMT/CTranslate2/blob/v4.4.0/python/ctranslate2/converters/transformers.py",
+    "note": "Conversion is a separate offline process; existing Torch environment is read-only. Byte hashes of converted outputs are recorded after actual conversion, not invented here."
+  },
+  "piper_runtime": {
+    "package": "piper-tts",
+    "reviewed_version": "1.5.0",
+    "minimum_version": "1.5.0",
+    "engine_license": "GPL-3.0-or-later",
+    "wheel_sha256": "c3c88342559ab0c859163649f0ab77e31c123e4265516e72973ac9a265887de6",
+    "source": "https://pypi.org/project/piper-tts/1.5.0/",
+    "note": "Wheel/API checked; native inference and language/voice quality remain to be tested."
+  },
+  "mt": {
+    "en:ru": {
+      "repo": "Helsinki-NLP/opus-mt-en-ru",
+      "revision": "bb09c99d180016eac6819df3dae68edb1690fdee",
+      "license": "apache-2.0",
+      "author": "Language Technology Research Group at the University of Helsinki",
+      "card_url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru/blob/bb09c99d180016eac6819df3dae68edb1690fdee/README.md",
+      "metadata_url": "https://huggingface.co/api/models/Helsinki-NLP/opus-mt-en-ru/revision/bb09c99d180016eac6819df3dae68edb1690fdee?blobs=true",
+      "source_dir": "mt/en-ru/source",
+      "converted_dir": "mt/en-ru/ct2",
+      "files": [
+        {
+          "path": "README.md",
+          "destination": "mt/en-ru/source/README.md",
+          "size": 1123,
+          "sha256": "020bfd697b7d0da0338611cf445eb44ae45dda27ff49f2bf64e21ee46882b48b",
+          "git_blob_sha1": "899642eeebb0bf0009f5ca1e2fe1aeabc9347d7c",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru/resolve/bb09c99d180016eac6819df3dae68edb1690fdee/README.md"
+        },
+        {
+          "path": "config.json",
+          "destination": "mt/en-ru/source/config.json",
+          "size": 1381,
+          "sha256": "d3c2614fd099bc228fc257f047e46f1c6f94cfa12dee2b1fa6c0d780e6b7de06",
+          "git_blob_sha1": "5330276e8482c2f613b35b7c0f9caaa54f11a988",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru/resolve/bb09c99d180016eac6819df3dae68edb1690fdee/config.json"
+        },
+        {
+          "path": "generation_config.json",
+          "destination": "mt/en-ru/source/generation_config.json",
+          "size": 293,
+          "sha256": "152452cb7a96bff6c20b54f91fae2a655b72a8a9ce978ca3e9384f87253d5281",
+          "git_blob_sha1": "fc835e82b535774cc1fb51717cbcc317da317cc7",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru/resolve/bb09c99d180016eac6819df3dae68edb1690fdee/generation_config.json"
+        },
+        {
+          "path": "pytorch_model.bin",
+          "destination": "mt/en-ru/source/pytorch_model.bin",
+          "size": 306991893,
+          "sha256": "d15fa58c6bc3efd3629c1b6b86d9aa6d15d2751a4620aa4cdd7eed7b5cbe583b",
+          "git_blob_sha1": "f4666309b13797a197eb2942a10bee5c43652fb0",
+          "checksum_source": "git-lfs-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru/resolve/bb09c99d180016eac6819df3dae68edb1690fdee/pytorch_model.bin"
+        },
+        {
+          "path": "source.spm",
+          "destination": "mt/en-ru/source/source.spm",
+          "size": 802781,
+          "sha256": "16bebef1389a0b8ab452772c4e35b9e605e5713f8ac7baa71ca701394eaa086d",
+          "git_blob_sha1": "ee65931d442b9dbb755f640edb9f31b78c7c27ef",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru/resolve/bb09c99d180016eac6819df3dae68edb1690fdee/source.spm"
+        },
+        {
+          "path": "target.spm",
+          "destination": "mt/en-ru/source/target.spm",
+          "size": 1080169,
+          "sha256": "745998e51ba5b058e38b7ac7765c25c43ed5c1c39cc92b27163b9b2e323c9d7c",
+          "git_blob_sha1": "5781b8215934ee03646a5935000a19f1233210f0",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru/resolve/bb09c99d180016eac6819df3dae68edb1690fdee/target.spm"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "destination": "mt/en-ru/source/tokenizer_config.json",
+          "size": 42,
+          "sha256": "eca697b0e7109b94a9f2a1de82173fdbd4ddee97d1fd46a15b3162f191e6eed2",
+          "git_blob_sha1": "462aca4d61e8761db1243aeec9703e325f6fab6f",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru/resolve/bb09c99d180016eac6819df3dae68edb1690fdee/tokenizer_config.json"
+        },
+        {
+          "path": "vocab.json",
+          "destination": "mt/en-ru/source/vocab.json",
+          "size": 2601758,
+          "sha256": "33e95da3be3fa3b50169c4c46693ba2f29fbf4cb29d99044bd07d72d181fa1e9",
+          "git_blob_sha1": "39833c62b978f23b3429c9109dc4ee88e339c2d5",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-ru/resolve/bb09c99d180016eac6819df3dae68edb1690fdee/vocab.json"
+        }
+      ]
+    },
+    "ru:en": {
+      "repo": "Helsinki-NLP/opus-mt-ru-en",
+      "revision": "fbd6dc73284f95536648512cc21d57f19191961a",
+      "license": "cc-by-4.0",
+      "author": "Language Technology Research Group at the University of Helsinki",
+      "card_url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en/blob/fbd6dc73284f95536648512cc21d57f19191961a/README.md",
+      "metadata_url": "https://huggingface.co/api/models/Helsinki-NLP/opus-mt-ru-en/revision/fbd6dc73284f95536648512cc21d57f19191961a?blobs=true",
+      "source_dir": "mt/ru-en/source",
+      "converted_dir": "mt/ru-en/ct2",
+      "files": [
+        {
+          "path": "README.md",
+          "destination": "mt/ru-en/source/README.md",
+          "size": 3159,
+          "sha256": "58decd5dfb14dfd59bd63a80286869798f94b7d432d249dd289de467ba9a1417",
+          "git_blob_sha1": "86bf639a37e88b6bbc32917fffb1b24c2ea609f9",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en/resolve/fbd6dc73284f95536648512cc21d57f19191961a/README.md"
+        },
+        {
+          "path": "config.json",
+          "destination": "mt/ru-en/source/config.json",
+          "size": 1381,
+          "sha256": "5ea76c78596bce8fe005ef89e00de0924bf83e5f532ce08784ff1fcefb699f5f",
+          "git_blob_sha1": "d898c2531e824fa65c1b4c29fa77f1bc05a5d2e0",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en/resolve/fbd6dc73284f95536648512cc21d57f19191961a/config.json"
+        },
+        {
+          "path": "generation_config.json",
+          "destination": "mt/ru-en/source/generation_config.json",
+          "size": 293,
+          "sha256": "31cff5e74efc263ff53efac09e3e350cd462d5c8198b1136b455d63a02d8cad5",
+          "git_blob_sha1": "73c009f373594622ab49464e9c3b4e950bc3ac2d",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en/resolve/fbd6dc73284f95536648512cc21d57f19191961a/generation_config.json"
+        },
+        {
+          "path": "pytorch_model.bin",
+          "destination": "mt/ru-en/source/pytorch_model.bin",
+          "size": 306991893,
+          "sha256": "535450eb5613f3cc912f9ca3e54cfef6c14d201b319c24a88faf776a65538b5d",
+          "git_blob_sha1": "c73448fdb9813dc61d7591fe4822602eb7e9aa60",
+          "checksum_source": "git-lfs-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en/resolve/fbd6dc73284f95536648512cc21d57f19191961a/pytorch_model.bin"
+        },
+        {
+          "path": "source.spm",
+          "destination": "mt/ru-en/source/source.spm",
+          "size": 1080169,
+          "sha256": "745998e51ba5b058e38b7ac7765c25c43ed5c1c39cc92b27163b9b2e323c9d7c",
+          "git_blob_sha1": "5781b8215934ee03646a5935000a19f1233210f0",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en/resolve/fbd6dc73284f95536648512cc21d57f19191961a/source.spm"
+        },
+        {
+          "path": "target.spm",
+          "destination": "mt/ru-en/source/target.spm",
+          "size": 802781,
+          "sha256": "16bebef1389a0b8ab452772c4e35b9e605e5713f8ac7baa71ca701394eaa086d",
+          "git_blob_sha1": "ee65931d442b9dbb755f640edb9f31b78c7c27ef",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en/resolve/fbd6dc73284f95536648512cc21d57f19191961a/target.spm"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "destination": "mt/ru-en/source/tokenizer_config.json",
+          "size": 42,
+          "sha256": "8d826099b8c67179c83ab4ff94aff7ca7bf24ca14319cb0287b9a0b4c40b2a96",
+          "git_blob_sha1": "fba9222db75e67725c66f0aad3b3c08e3e0fa091",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en/resolve/fbd6dc73284f95536648512cc21d57f19191961a/tokenizer_config.json"
+        },
+        {
+          "path": "vocab.json",
+          "destination": "mt/ru-en/source/vocab.json",
+          "size": 2601758,
+          "sha256": "33e95da3be3fa3b50169c4c46693ba2f29fbf4cb29d99044bd07d72d181fa1e9",
+          "git_blob_sha1": "39833c62b978f23b3429c9109dc4ee88e339c2d5",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-en/resolve/fbd6dc73284f95536648512cc21d57f19191961a/vocab.json"
+        }
+      ]
+    },
+    "en:uk": {
+      "repo": "Helsinki-NLP/opus-mt-en-uk",
+      "revision": "634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e",
+      "license": "apache-2.0",
+      "author": "Language Technology Research Group at the University of Helsinki",
+      "card_url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk/blob/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e/README.md",
+      "metadata_url": "https://huggingface.co/api/models/Helsinki-NLP/opus-mt-en-uk/revision/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e?blobs=true",
+      "source_dir": "mt/en-uk/source",
+      "converted_dir": "mt/en-uk/ct2",
+      "files": [
+        {
+          "path": "README.md",
+          "destination": "mt/en-uk/source/README.md",
+          "size": 818,
+          "sha256": "96ae8e43de3b038af7ba9afe95490e288a84f5191db67c858c2ca44595316c22",
+          "git_blob_sha1": "e53719ce6910c65d44459e1736bf102a4068f03a",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk/resolve/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e/README.md"
+        },
+        {
+          "path": "config.json",
+          "destination": "mt/en-uk/source/config.json",
+          "size": 1381,
+          "sha256": "01e85031802ed6c76c43269c1dc8b641d20687b79cc700cce8cd6e0440af8854",
+          "git_blob_sha1": "5c38959ab3a98b161c61b6d2f5426900b0e1caa2",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk/resolve/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e/config.json"
+        },
+        {
+          "path": "generation_config.json",
+          "destination": "mt/en-uk/source/generation_config.json",
+          "size": 293,
+          "sha256": "81d549041e2654bdeb608a40522386799e92c670c849c9570620d2d09a59f973",
+          "git_blob_sha1": "fba6d267da4cad1fafd326d47bc92e2e3fdaf36f",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk/resolve/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e/generation_config.json"
+        },
+        {
+          "path": "pytorch_model.bin",
+          "destination": "mt/en-uk/source/pytorch_model.bin",
+          "size": 305081481,
+          "sha256": "1fc8dc07ff5880253c0a51946f28ee4977efb84fa4e4586258994845b7384780",
+          "git_blob_sha1": "48b16ccf3924a0d4fd62b5fbeef2f956987873c6",
+          "checksum_source": "git-lfs-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk/resolve/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e/pytorch_model.bin"
+        },
+        {
+          "path": "source.spm",
+          "destination": "mt/en-uk/source/source.spm",
+          "size": 808645,
+          "sha256": "4dc9157e60a15b157c2f3d5f892379b03aed111c9fe8ac7cecba5f2aa56379ef",
+          "git_blob_sha1": "073388b80b066615b274384782a89293ce0373b5",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk/resolve/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e/source.spm"
+        },
+        {
+          "path": "target.spm",
+          "destination": "mt/en-uk/source/target.spm",
+          "size": 1007605,
+          "sha256": "7abd810b2df512e6fe177f8732f6a0b3107614c84cc52aba20d805b4cb0d7b6b",
+          "git_blob_sha1": "86b0151795b43da31801a75f90c57d4e5df51f1a",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk/resolve/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e/target.spm"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "destination": "mt/en-uk/source/tokenizer_config.json",
+          "size": 42,
+          "sha256": "33e70590c12ca4b2de861bec63a06eb2a884a1d835ecc6301122d77eb66b959f",
+          "git_blob_sha1": "f1ae7e9f83b6a7dcb013041a54c08146b08e57d8",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk/resolve/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e/tokenizer_config.json"
+        },
+        {
+          "path": "vocab.json",
+          "destination": "mt/en-uk/source/vocab.json",
+          "size": 2367710,
+          "sha256": "992107700c8d5f9c1f41fefa5f72ac99050852b39d75f979c4e59344e6d14770",
+          "git_blob_sha1": "9080f439a03be6bead1ab46f4fe5bd5e23f5b35f",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk/resolve/634fdc4b28bf0c8a1d4359cbbcfb29190a09dc0e/vocab.json"
+        }
+      ]
+    },
+    "uk:en": {
+      "repo": "Helsinki-NLP/opus-mt-uk-en",
+      "revision": "1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0",
+      "license": "apache-2.0",
+      "author": "Language Technology Research Group at the University of Helsinki",
+      "card_url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en/blob/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0/README.md",
+      "metadata_url": "https://huggingface.co/api/models/Helsinki-NLP/opus-mt-uk-en/revision/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0?blobs=true",
+      "source_dir": "mt/uk-en/source",
+      "converted_dir": "mt/uk-en/ct2",
+      "files": [
+        {
+          "path": "README.md",
+          "destination": "mt/uk-en/source/README.md",
+          "size": 818,
+          "sha256": "161fd83fe3a548928daab6a6238970f4245e395528f7be37186b0a4b1e370e55",
+          "git_blob_sha1": "b82642a36e3c4814c61cb38c3b057af26fecd15d",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en/resolve/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0/README.md"
+        },
+        {
+          "path": "config.json",
+          "destination": "mt/uk-en/source/config.json",
+          "size": 1381,
+          "sha256": "767e0b7efd335e781b1856016407265b27893d213730e16b855a45ee85e17eda",
+          "git_blob_sha1": "120e5aeabe323b07a1966d01d1b2dccdbba9b609",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en/resolve/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0/config.json"
+        },
+        {
+          "path": "generation_config.json",
+          "destination": "mt/uk-en/source/generation_config.json",
+          "size": 293,
+          "sha256": "88f6843fde44ee696384494096ed93d245c93dc8dc14a03b9f95fd95ae5968b0",
+          "git_blob_sha1": "ab3ffb5c806c86ba3c13775e29a59dcc8ef5e68b",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en/resolve/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0/generation_config.json"
+        },
+        {
+          "path": "pytorch_model.bin",
+          "destination": "mt/uk-en/source/pytorch_model.bin",
+          "size": 305081481,
+          "sha256": "db67251736c28c6c703ce2ad11fbf2134f0d95b7ef053352d9e9df0f1b7ec633",
+          "git_blob_sha1": "1da95e80286d1b77385958327e63e3cf3a283f2c",
+          "checksum_source": "git-lfs-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en/resolve/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0/pytorch_model.bin"
+        },
+        {
+          "path": "source.spm",
+          "destination": "mt/uk-en/source/source.spm",
+          "size": 1007605,
+          "sha256": "7abd810b2df512e6fe177f8732f6a0b3107614c84cc52aba20d805b4cb0d7b6b",
+          "git_blob_sha1": "86b0151795b43da31801a75f90c57d4e5df51f1a",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en/resolve/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0/source.spm"
+        },
+        {
+          "path": "target.spm",
+          "destination": "mt/uk-en/source/target.spm",
+          "size": 808645,
+          "sha256": "4dc9157e60a15b157c2f3d5f892379b03aed111c9fe8ac7cecba5f2aa56379ef",
+          "git_blob_sha1": "073388b80b066615b274384782a89293ce0373b5",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en/resolve/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0/target.spm"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "destination": "mt/uk-en/source/tokenizer_config.json",
+          "size": 42,
+          "sha256": "5c27503ec1b2e2fd472a1c6f91369b8615bd50f858185916281971fb2de58311",
+          "git_blob_sha1": "baf181fdb61e84f0d3b9e1d19fdceffe83bce9be",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en/resolve/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0/tokenizer_config.json"
+        },
+        {
+          "path": "vocab.json",
+          "destination": "mt/uk-en/source/vocab.json",
+          "size": 2367710,
+          "sha256": "992107700c8d5f9c1f41fefa5f72ac99050852b39d75f979c4e59344e6d14770",
+          "git_blob_sha1": "9080f439a03be6bead1ab46f4fe5bd5e23f5b35f",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-en/resolve/1b9a2a0d1aa2a329d8476d2be5c7b0b27d5397b0/vocab.json"
+        }
+      ]
+    },
+    "ru:uk": {
+      "repo": "Helsinki-NLP/opus-mt-ru-uk",
+      "revision": "e1ed571755f7fd90287b6d02e5bac0adcabea484",
+      "license": "apache-2.0",
+      "author": "Language Technology Research Group at the University of Helsinki",
+      "card_url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk/blob/e1ed571755f7fd90287b6d02e5bac0adcabea484/README.md",
+      "metadata_url": "https://huggingface.co/api/models/Helsinki-NLP/opus-mt-ru-uk/revision/e1ed571755f7fd90287b6d02e5bac0adcabea484?blobs=true",
+      "source_dir": "mt/ru-uk/source",
+      "converted_dir": "mt/ru-uk/ct2",
+      "files": [
+        {
+          "path": "README.md",
+          "destination": "mt/ru-uk/source/README.md",
+          "size": 2073,
+          "sha256": "8edd0b387ed29cbdd873e911068f3c599946dc85e3534725827fb73975f055ae",
+          "git_blob_sha1": "8d658bb95ea2692b59151118b727aa3983b48f4b",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk/resolve/e1ed571755f7fd90287b6d02e5bac0adcabea484/README.md"
+        },
+        {
+          "path": "config.json",
+          "destination": "mt/ru-uk/source/config.json",
+          "size": 1394,
+          "sha256": "cc76ac58f1cd2f45bc3e73586ae9eef3f301f27871f7586d320d154ada36b3bd",
+          "git_blob_sha1": "b2e58f8270259fc4ea6758a71bd6f413b1027591",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk/resolve/e1ed571755f7fd90287b6d02e5bac0adcabea484/config.json"
+        },
+        {
+          "path": "generation_config.json",
+          "destination": "mt/ru-uk/source/generation_config.json",
+          "size": 293,
+          "sha256": "b7c81ee1ac9fbcff53d30115a29f9a5c96e2ae2b539dc577aba3134f24739fab",
+          "git_blob_sha1": "34dd5d23427e33de6c6fc35905e7fda2ca258df3",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk/resolve/e1ed571755f7fd90287b6d02e5bac0adcabea484/generation_config.json"
+        },
+        {
+          "path": "pytorch_model.bin",
+          "destination": "mt/ru-uk/source/pytorch_model.bin",
+          "size": 297263361,
+          "sha256": "17be9cacd6e9df1d9be09ad3ae50bebeac76a6cf982d1330c587279113595fc9",
+          "git_blob_sha1": "220643d04586c43c8fd633c01f99ec4f1e688782",
+          "checksum_source": "git-lfs-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk/resolve/e1ed571755f7fd90287b6d02e5bac0adcabea484/pytorch_model.bin"
+        },
+        {
+          "path": "source.spm",
+          "destination": "mt/ru-uk/source/source.spm",
+          "size": 1049819,
+          "sha256": "d989ee1653a22aa05280110ca2abaccb8a77b397a64f14576984f0a9f9a8d2ec",
+          "git_blob_sha1": "ac1986253ed6d455751bfe6daf2db37111bc4008",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk/resolve/e1ed571755f7fd90287b6d02e5bac0adcabea484/source.spm"
+        },
+        {
+          "path": "target.spm",
+          "destination": "mt/ru-uk/source/target.spm",
+          "size": 1031670,
+          "sha256": "1d8d0a245c07efca75da76f0c68e9d61bc9667af1ee81d230faf14869653b234",
+          "git_blob_sha1": "3c77d63e47ac02400498479fe6689a3587c97028",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk/resolve/e1ed571755f7fd90287b6d02e5bac0adcabea484/target.spm"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "destination": "mt/ru-uk/source/tokenizer_config.json",
+          "size": 44,
+          "sha256": "fc8c0f42692bd5f2ffae3a4d706ab5fbe78493a710bf20a2abafb4a83c61562a",
+          "git_blob_sha1": "1282738fc0eda208b5572a85d7dda016569c80c7",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk/resolve/e1ed571755f7fd90287b6d02e5bac0adcabea484/tokenizer_config.json"
+        },
+        {
+          "path": "vocab.json",
+          "destination": "mt/ru-uk/source/vocab.json",
+          "size": 3359419,
+          "sha256": "5ae1261f33c982e584d39e060ab471befbb1a7327881edf55bcd27a93f6454d0",
+          "git_blob_sha1": "a5a19c5003467e02f88208b6d0d186afb7b995d4",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-ru-uk/resolve/e1ed571755f7fd90287b6d02e5bac0adcabea484/vocab.json"
+        }
+      ]
+    },
+    "uk:ru": {
+      "repo": "Helsinki-NLP/opus-mt-uk-ru",
+      "revision": "d3571bdeda1b75badcc1c63def5d27a10e56f6a2",
+      "license": "apache-2.0",
+      "author": "Language Technology Research Group at the University of Helsinki",
+      "card_url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru/blob/d3571bdeda1b75badcc1c63def5d27a10e56f6a2/README.md",
+      "metadata_url": "https://huggingface.co/api/models/Helsinki-NLP/opus-mt-uk-ru/revision/d3571bdeda1b75badcc1c63def5d27a10e56f6a2?blobs=true",
+      "source_dir": "mt/uk-ru/source",
+      "converted_dir": "mt/uk-ru/ct2",
+      "files": [
+        {
+          "path": "README.md",
+          "destination": "mt/uk-ru/source/README.md",
+          "size": 2061,
+          "sha256": "90f8629aff41c55f5e535b8b6f2bb668a415adfc48ee63779e24c990af689f57",
+          "git_blob_sha1": "4084d05c6792547d3b1bb0b66c064dc523e95158",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru/resolve/d3571bdeda1b75badcc1c63def5d27a10e56f6a2/README.md"
+        },
+        {
+          "path": "config.json",
+          "destination": "mt/uk-ru/source/config.json",
+          "size": 1394,
+          "sha256": "2f1d08ab5cafc560b26dd983dfb1fe20e02c4e7e6c2030090efac812a1be58b1",
+          "git_blob_sha1": "f7981a7fda7153f8531a041c209be7f2f799cd4d",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru/resolve/d3571bdeda1b75badcc1c63def5d27a10e56f6a2/config.json"
+        },
+        {
+          "path": "generation_config.json",
+          "destination": "mt/uk-ru/source/generation_config.json",
+          "size": 293,
+          "sha256": "b7c81ee1ac9fbcff53d30115a29f9a5c96e2ae2b539dc577aba3134f24739fab",
+          "git_blob_sha1": "34dd5d23427e33de6c6fc35905e7fda2ca258df3",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru/resolve/d3571bdeda1b75badcc1c63def5d27a10e56f6a2/generation_config.json"
+        },
+        {
+          "path": "pytorch_model.bin",
+          "destination": "mt/uk-ru/source/pytorch_model.bin",
+          "size": 297263361,
+          "sha256": "d37f1b9677cdd6c2d9d1c4082974b5ae33d8c467f06354a669ba71d17437f2ba",
+          "git_blob_sha1": "36b0529fe80cad15941479b012120f4dadc7bd46",
+          "checksum_source": "git-lfs-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru/resolve/d3571bdeda1b75badcc1c63def5d27a10e56f6a2/pytorch_model.bin"
+        },
+        {
+          "path": "source.spm",
+          "destination": "mt/uk-ru/source/source.spm",
+          "size": 1031670,
+          "sha256": "1d8d0a245c07efca75da76f0c68e9d61bc9667af1ee81d230faf14869653b234",
+          "git_blob_sha1": "3c77d63e47ac02400498479fe6689a3587c97028",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru/resolve/d3571bdeda1b75badcc1c63def5d27a10e56f6a2/source.spm"
+        },
+        {
+          "path": "target.spm",
+          "destination": "mt/uk-ru/source/target.spm",
+          "size": 1049819,
+          "sha256": "d989ee1653a22aa05280110ca2abaccb8a77b397a64f14576984f0a9f9a8d2ec",
+          "git_blob_sha1": "ac1986253ed6d455751bfe6daf2db37111bc4008",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru/resolve/d3571bdeda1b75badcc1c63def5d27a10e56f6a2/target.spm"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "destination": "mt/uk-ru/source/tokenizer_config.json",
+          "size": 44,
+          "sha256": "5c3b943b26ceb441b628390c67f944606f6fff120172373bf8cafa194c645d30",
+          "git_blob_sha1": "02c14dc349b1856c347cb296b6e3ec5ffb0b914e",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru/resolve/d3571bdeda1b75badcc1c63def5d27a10e56f6a2/tokenizer_config.json"
+        },
+        {
+          "path": "vocab.json",
+          "destination": "mt/uk-ru/source/vocab.json",
+          "size": 3359419,
+          "sha256": "5ae1261f33c982e584d39e060ab471befbb1a7327881edf55bcd27a93f6454d0",
+          "git_blob_sha1": "a5a19c5003467e02f88208b6d0d186afb7b995d4",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/Helsinki-NLP/opus-mt-uk-ru/resolve/d3571bdeda1b75badcc1c63def5d27a10e56f6a2/vocab.json"
+        }
+      ]
+    }
+  },
+  "piper": {
+    "ru": {
+      "repo": "rhasspy/piper-voices",
+      "revision": "890beba2eedb4aa016bdea94cd4f8b0b47dfd359",
+      "voice_id": "ru_RU-denis-medium",
+      "repository_license": "mit",
+      "dataset_license": "CC0-1.0",
+      "license_scope": "Repository declares MIT; selected MODEL_CARD gives dataset terms, not an independent separate weight-license declaration. Preserve both records.",
+      "card_url": "https://huggingface.co/rhasspy/piper-voices/blob/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/ru/ru_RU/denis/medium/MODEL_CARD",
+      "dataset_url": "https://github.com/OHF-Voice/voice-datasets",
+      "sample_rate": 22050,
+      "num_speakers": 1,
+      "speaker_id": 0,
+      "note": "Finetuned from rdh base model; base dataset is also declared CC0. Requires Piper >=1.5.",
+      "files": [
+        {
+          "path": "ru/ru_RU/denis/medium/MODEL_CARD",
+          "destination": "piper/ru/MODEL_CARD",
+          "size": 418,
+          "sha256": "917110d5056810771fd3daea2644bbadf1341816b7631f2043b33be245903432",
+          "git_blob_sha1": "a97e89d1da2fcbced2e4a42ac49a670a1c19c8a8",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/ru/ru_RU/denis/medium/MODEL_CARD"
+        },
+        {
+          "path": "ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx",
+          "destination": "piper/ru/voice.onnx",
+          "size": 63221984,
+          "sha256": "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841",
+          "git_blob_sha1": "e8ab2c702a0bddc7e583fa1c95104de2b2a9dc2f",
+          "checksum_source": "git-lfs-sha256",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx"
+        },
+        {
+          "path": "ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx.json",
+          "destination": "piper/ru/voice.onnx.json",
+          "size": 6196,
+          "sha256": "5891b94580ae739a8cdc5d17591db6800333f85164d13599aca893883d99b9eb",
+          "git_blob_sha1": "59da8d82e1416c9b53095278419c410ad2ed324b",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx.json"
+        }
+      ]
+    },
+    "uk": {
+      "repo": "rhasspy/piper-voices",
+      "revision": "890beba2eedb4aa016bdea94cd4f8b0b47dfd359",
+      "voice_id": "uk_UA-ukrainian_tts-medium",
+      "repository_license": "mit",
+      "dataset_license": "CC0-1.0",
+      "license_scope": "Repository declares MIT; selected MODEL_CARD gives dataset terms, not an independent separate weight-license declaration. Preserve both records.",
+      "card_url": "https://huggingface.co/rhasspy/piper-voices/blob/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/uk/uk_UA/ukrainian_tts/medium/MODEL_CARD",
+      "dataset_url": "https://github.com/OHF-Voice/voice-datasets",
+      "sample_rate": 22050,
+      "num_speakers": 3,
+      "speaker_id": 0,
+      "note": "Trained from scratch; text phonemes; speaker_id 0 selected explicitly.",
+      "files": [
+        {
+          "path": "uk/uk_UA/ukrainian_tts/medium/MODEL_CARD",
+          "destination": "piper/uk/MODEL_CARD",
+          "size": 267,
+          "sha256": "ce09d0c9d1d90cdc98d1ea8a4ecbdeb5e937d44593876e4194302c5eabbaad9d",
+          "git_blob_sha1": "8b100653abffbc8cf2a99b8e60ef110046f3147a",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/uk/uk_UA/ukrainian_tts/medium/MODEL_CARD"
+        },
+        {
+          "path": "uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx",
+          "destination": "piper/uk/voice.onnx",
+          "size": 76735663,
+          "sha256": "7920419ac5f6fd8b6450520f24b52ed5a319cb53dd018fbcd71c9e079cbac84f",
+          "git_blob_sha1": "355c89e8df1efc9df0fe0ce63e240196d6fd711e",
+          "checksum_source": "git-lfs-sha256",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx"
+        },
+        {
+          "path": "uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx.json",
+          "destination": "piper/uk/voice.onnx.json",
+          "size": 2002,
+          "sha256": "4e96e72917ca9b94edc77d6ccfee03a73f450ba2fc1ca93c2e562bc014e5aa55",
+          "git_blob_sha1": "c13f1ec4dff625299bc5607f8d4b1a35f8bcb9d0",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx.json"
+        }
+      ]
+    },
+    "en": {
+      "repo": "rhasspy/piper-voices",
+      "revision": "890beba2eedb4aa016bdea94cd4f8b0b47dfd359",
+      "voice_id": "en_US-ljspeech-high",
+      "repository_license": "mit",
+      "dataset_license": "public-domain",
+      "license_scope": "Repository declares MIT; selected MODEL_CARD gives dataset terms, not an independent separate weight-license declaration. Preserve both records.",
+      "card_url": "https://huggingface.co/rhasspy/piper-voices/blob/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/en/en_US/ljspeech/high/MODEL_CARD",
+      "dataset_url": "https://keithito.com/LJ-Speech-Dataset/",
+      "sample_rate": 22050,
+      "num_speakers": 1,
+      "speaker_id": 0,
+      "note": "LJ Speech public-domain dataset; trained from scratch. MODEL_CARD prose has a rate typo; actual ONNX config declares 22050 Hz.",
+      "files": [
+        {
+          "path": "en/en_US/ljspeech/high/MODEL_CARD",
+          "destination": "piper/en/MODEL_CARD",
+          "size": 513,
+          "sha256": "289f7421072d689a3d91f6c632f486af46f9b8b04417536104a4ea667b8a394b",
+          "git_blob_sha1": "ddd2c7524cadf38f78a9b268ad957079e9815383",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/en/en_US/ljspeech/high/MODEL_CARD"
+        },
+        {
+          "path": "en/en_US/ljspeech/high/en_US-ljspeech-high.onnx",
+          "destination": "piper/en/voice.onnx",
+          "size": 114199011,
+          "sha256": "5d4f08ba6a2a48c44592eed3ce56bf85e9de3dd4e20df90541ae68a8310c029a",
+          "git_blob_sha1": "ddf9a9d0840772ff0777b2ac5eb72f195ab163a4",
+          "checksum_source": "git-lfs-sha256",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/en/en_US/ljspeech/high/en_US-ljspeech-high.onnx"
+        },
+        {
+          "path": "en/en_US/ljspeech/high/en_US-ljspeech-high.onnx.json",
+          "destination": "piper/en/voice.onnx.json",
+          "size": 4970,
+          "sha256": "7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14",
+          "git_blob_sha1": "e4c9cbdf41a9c5fadd5eb7633513435342184918",
+          "checksum_source": "downloaded-and-git-blob-verified-sha256",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/890beba2eedb4aa016bdea94cd4f8b0b47dfd359/en/en_US/ljspeech/high/en_US-ljspeech-high.onnx.json"
+        }
+      ]
+    }
+  },
+  "evidence": {
+    "source_metadata": "Hugging Face model API with blobs=true; immutable repository revision recorded per asset",
+    "large_file_checksums": "SHA-256 published as Git LFS object identifiers; model weights were not downloaded during lock preparation",
+    "small_files": "All selected non-LFS metadata/tokenizer/card files were downloaded transiently, checked against upstream Git blob SHA-1, and hashed with SHA-256; no local model weight copies",
+    "actual_model_loading": "not performed by bootstrap preparation"
+  }
+}
