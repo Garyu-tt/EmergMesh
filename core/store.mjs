@@ -236,9 +236,9 @@ export class ControlStore {
    argsJson=canonical(req.args);
    fingerprint=createHash('sha256').update(canonical({actor:identity.id,tenant:identity.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
   }catch{return deny('invalid_payload')}
-  this.#db.exec('BEGIN IMMEDIATE');
   let committed=false;
   try{
+   this.#db.exec('BEGIN IMMEDIATE');
    const snap=this.snapshot();
    // This function is a trusted internal policy hook, not client-supplied evidence.
    const authorized=this.#authorize(JSON.parse(subjectJson),{...command,args:JSON.parse(argsJson)},structuredClone(snap.state));
@@ -262,7 +262,13 @@ export class ControlStore {
    faultHook?.('after_commit');
    return {ok:true,result:durableResult,revision};
   }catch(e){
-   if(!committed){try{this.#db.exec('ROLLBACK')}catch(rollbackError){
+   if(!committed){
+    // BEGIN or COMMIT may report failure after SQLite changed transaction state.
+    // Avoid a spurious rollback when the transaction is already known to be ended.
+    let ended=false;
+    try{ended=this.#db.isTransaction===false}catch{}
+    if(ended)throw e;
+    try{this.#db.exec('ROLLBACK')}catch(rollbackError){
     // Only a confirmed end of the transaction permits reuse. Close remains available.
     this.#rollbackUncertain=true;
     try{this.#rollbackUncertain=this.#db.isTransaction!==false}catch{}
