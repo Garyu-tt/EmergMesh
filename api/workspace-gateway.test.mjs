@@ -467,3 +467,34 @@ test('verification rejected after close remains unavailable and never writes',as
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('closing one gateway fences all pending request kinds without fencing its replacement',async t=>{
+ const {api,close,reopen,counts,grants,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const thaw={version:1,kind:'workspace.thaw',workspaceId:'a',requestId:'late-thaw',expectedEpoch:8};
+ const requests=[get(),list,freeze('a','late-freeze'),thaw];
+ const principal=who('red','a',[G,F,'workspace.thaw']);
+ const releases=[],pending=[];
+ for(const request of requests){
+  grants.set(ctxA,new Promise(resolve=>releases.push(resolve)));
+  pending.push(api.handle(ctxA,request));
+ }
+ close(api);
+ const replacement=reopen();
+ grants.set(ctxA,principal);
+ const winner=freeze('a','replacement-freeze');
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await replacement.handle(ctxA,winner),{ok:true,replayed:false,workspace:frozen});
+ // The stale thaw would be authorized at epoch 8 if it reached the new store.
+ for(const release of releases.reverse())release(principal);
+ assert.deepEqual(await Promise.all(pending),requests.map(()=>({ok:false,reason:'unavailable'})));
+ assert.deepEqual(await replacement.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(await replacement.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+ assert.deepEqual(await replacement.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(replacement);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+});
