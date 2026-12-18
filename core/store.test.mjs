@@ -2090,4 +2090,35 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+test('native close refusal and lost acknowledgement preserve direct store cleanup contract',async t=>{
+ for(const afterRelease of [false,true])await t.test(afterRelease?'after release':'before release',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  cleanup.get(t).push(store);
+  assert.equal(store.execute(actor,req()).revision,1);
+  const nativeClose=DatabaseSync.prototype.close;
+  const failure=Error('fixture: native close failure');
+  let calls=0,handle;
+  const hook=t.mock.method(DatabaseSync.prototype,'close',function(){
+   calls++;handle=this;
+   if(afterRelease)nativeClose.call(this);
+   throw failure;
+  });
+  try{assert.throws(()=>store.close(),error=>error===failure)}
+  finally{hook.mock.restore()}
+  assert.equal(calls,1);
+  assert.equal(handle.isOpen,!afterRelease);
+  const replacement=new ControlStore(path,handlers);cleanup.get(t).push(replacement);
+  const retry=t.mock.method(DatabaseSync.prototype,'close',function(){
+   assert.equal(this,handle);calls++;return nativeClose.call(this);
+  });
+  try{store.close();store.close()}
+  finally{retry.mock.restore()}
+  assert.equal(calls,afterRelease?1:2);
+  assert.equal(handle.isOpen,false);
+  assert.equal(replacement.snapshot().revision,1);
+  assert.equal(replacement.execute(actor,req()).replayed,true);
+  assert.equal(replacement.pending().length,1);
+ });
+});
+
 }
