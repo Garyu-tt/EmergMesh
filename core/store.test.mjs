@@ -787,6 +787,40 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
   assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
  });
+ for(const ended of [false,true])test('migration BEGIN then rollback exception (ended='+ended+')',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('migration BEGIN completed then failed'),secondary=Error('migration rollback failed');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let rollbacks=0,closes=0,activeAtClose;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){originalExec.call(this,sql);throw primary}
+   if(sql==='ROLLBACK'){rollbacks++;if(ended)originalExec.call(this,sql);throw secondary}
+   return originalExec.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   closes++;activeAtClose=this.isTransaction;return originalClose.call(this);
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>{
+    assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);
+    assert.deepEqual(e.errors,[primary,secondary]);return true;
+   });
+   assert.equal(rollbacks,1);assert.equal(closes,1);assert.equal(activeAtClose,!ended);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=inspect(t,path);
+  assert.deepEqual(meta(before),[0,0]);
+  assert.equal(before.prepare("SELECT name FROM sqlite_schema WHERE name='delivery_receipts'").get(),undefined);
+  assert.deepEqual(JSON.parse(before.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+  assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
+  assert.equal(reopened.execute(actor,req()).ok,true);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+ });
  test('driver exception after durable migration COMMIT preserves primary error',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);
