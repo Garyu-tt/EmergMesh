@@ -202,6 +202,12 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "symlink"):
             self.evaluate(self.document)
 
+    def test_json_nonfinite_numbers_refused_including_exponent_overflow(self):
+        for token in ("NaN", "Infinity", "-Infinity", "1e999", "-1e999"):
+            with self.subTest(token=token), self.assertRaisesRegex(gate.GateError, "Invalid JSON number"):
+                gate.parse_json(("{\"value\":" + token + "}").encode())
+        self.assertEqual(gate.parse_json(b'{"value":1.25e2}'), {"value": 125.0})
+
     def test_duplicate_json_keys_and_unknown_fields_refused(self):
         self.manifest.write_text('{"schema":1,"schema":1}', encoding="utf-8")
         with self.assertRaisesRegex(gate.GateError, "Duplicate JSON"):
