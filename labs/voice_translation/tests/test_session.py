@@ -140,6 +140,41 @@ class SessionTests(unittest.TestCase):
         self.now[0] = 103.01
         self.assertFalse(session.accept_output(request, frame()))
 
+    def test_expired_unstarted_requests_release_capacity_without_server_end(self):
+        session = self.translated(capacity=2)
+        old = [session.submit(frame(i)) for i in range(2)]
+        self.assertTrue(all(old))
+        self.now[0] = 103.01
+        fresh = session.submit(frame(2, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertEqual(session.snapshot()["pending_requests"], 1)
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 2)
+        for request in old:
+            self.assertFalse(session.is_current(request))
+            self.assertFalse(session.accept_output(request, frame()))
+            session.finish(request)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
+    def test_reaping_preserves_active_stream_and_exact_deadline(self):
+        session = self.translated(capacity=2)
+        active = session.submit(frame())
+        idle = session.submit(frame(1))
+        self.now[0] = 102.0
+        self.assertTrue(session.accept_output(active, frame()))
+        self.assertIsNotNone(session.pop_playback())
+        self.now[0] = 103.0
+        self.assertIsNone(session.submit(frame(2, capture=103.0)))
+        self.assertTrue(session.is_current(idle))
+        self.now[0] = 103.01
+        fresh = session.submit(frame(3, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertTrue(session.is_current(active))
+        self.assertFalse(session.is_current(idle))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        self.assertTrue(session.accept_output(active, frame(1), final=True))
+        self.assertEqual(session.pop_playback().request_id, active.request_id)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
