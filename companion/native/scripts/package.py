@@ -16,16 +16,29 @@ import zipfile
 
 from verify_pe import PEVerificationError, verify_native_pe, verify_release
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent.parent
-TEST_NAMES = ("EmergMeshCoreTests.exe", "EmergMeshLayoutTests.exe", "EmergMeshPlatformTests.exe")
+APP_TEST_NAMES = (
+    "EmergMeshCoreTests.exe", "EmergMeshLayoutTests.exe", "EmergMeshPlatformTests.exe",
+    "EmergMeshLiveTests.exe", "EmergMeshLiveHttpTests.exe", "EmergMeshTopologyTests.exe",
+)
+EXOUI_TEST_NAMES = (
+    "exoui_widget_tests.exe", "exoui_layout_tests.exe", "exoui_polish_tests.exe",
+    "exoui_graph_tests.exe", "exoui_win32_input_tests.exe", "exoui_win32_dialog_tests.exe",
+    "exoui_consumer_example.exe",
+)
+TEST_NAMES = APP_TEST_NAMES + EXOUI_TEST_NAMES
+BENCHMARK_NAMES = ("exoui_graph_benchmark.exe",)
 SKIP_DIRECTORIES = {"build", "dist", "qa", "data", ".git", "__pycache__", "node_modules", ".venv", ".vs", "CMakeFiles"}
 EXOUI_REQUIRED = (
     "CMakeLists.txt", "LICENSE", "THIRD_PARTY.md", "LICENSES/Lucide-1.31.0.txt",
     "include/exoui/widgets.hpp", "include/exoui/win32_host.hpp", "include/exoui/shell.hpp",
     "include/exoui/dialog.hpp", "include/exoui/ecosystem.hpp", "src/widgets.cpp",
     "src/icons.cpp", "src/shell.cpp", "src/win32_host.cpp", "src/dialog_win32.cpp",
+    "include/exoui/motion.hpp", "include/exoui/feedback.hpp", "include/exoui/graph.hpp",
+    "src/motion.cpp", "src/feedback.cpp", "src/graph.cpp", "tests/polish_tests.cpp",
+    "tests/graph_tests.cpp", "tests/win32_input_tests.cpp", "examples/graph_benchmark.cpp",
     "assets/lucide-1.31.0/manifest.json", "tools/generate_icons.py", "cmake/ExoUIConfig.cmake.in",
 )
 
@@ -72,19 +85,44 @@ def tree_manifest(files: dict[str, bytes]) -> tuple[str, dict]:
 
 
 def cache_dependency(build: Path) -> Path | None:
-    cache = build / "CMakeCache.txt"
-    if cache.is_file():
+    # MSVC places executables in build/Release while its cache stays in build.
+    for cache in (build / "CMakeCache.txt", build.parent / "CMakeCache.txt"):
+        if not cache.is_file():
+            continue
         for line in cache.read_text(encoding="utf-8").splitlines():
             if line.startswith("EXOUI_SOURCE_DIR:") and "=" in line:
                 value = line.split("=", 1)[1]
                 if value:
                     result = Path(value)
-                    return (result if result.is_absolute() else build / result).resolve()
+                    return (result if result.is_absolute() else cache.parent / result).resolve()
     return None
+
+
+def built_binary(build: Path, name: str, shared: bool = False) -> Path:
+    """Resolve only known CMake output locations, never an arbitrary recursive hit."""
+    candidates = [build / name]
+    if shared:
+        candidates.append(build / "exoui" / name)
+        if build.name in {"Debug", "Release", "RelWithDebInfo", "MinSizeRel"}:
+            candidates.append(build.parent / "exoui" / build.name / name)
+    found = []
+    for path in candidates:
+        if path.is_symlink():
+            raise ValueError(f"Build output is a symbolic link: {path}")
+        if path.is_file():
+            found.append(path)
+    if not found:
+        hint = " Configure EXOUI_BUILD_TESTS=ON and EXOUI_BUILD_EXAMPLES=ON." if shared else ""
+        raise ValueError(f"Required build output is missing: {name}.{hint}")
+    if len(found) > 1 and len({sha(path) for path in found}) != 1:
+        raise ValueError(f"Conflicting build outputs for {name}; remove the stale duplicate or use a clean build directory.")
+    return found[0]
 
 
 def dependency(build: Path, require_lock: bool = False) -> tuple[Path, dict[str, bytes], dict]:
     cached = cache_dependency(build)
+    if require_lock and (cached is None or not cached.is_dir()):
+        raise ValueError("Release packaging requires an existing EXOUI_SOURCE_DIR from CMakeCache.txt; rebuild with the intended source.")
     override = os.environ.get("EM_EXOUI_SOURCE")
     selected = Path(override).resolve() if override else (cached or ROOT / "dependencies" / "exoui")
     selected = selected.resolve()
@@ -177,13 +215,22 @@ def source_bundle(exoui_files: dict[str, bytes], provenance: dict,
     for name, content in exoui_files.items():
         source[str(prefix / "companion" / "native" / "dependencies" / "exoui" / name)] = content
     source[str(prefix / "companion" / "native" / "dependencies" / "ExoUI-SOURCE.json")] = (json.dumps(provenance, indent=2) + "\n").encode("utf-8")
-    for name in ("README.md", ".github/workflows/companion-native.yml"):
+    required_repository_files = ("README.md", ".github/workflows/companion-native.yml", ".github/workflows/companion-r05.yml")
+    for name in required_repository_files:
         path = REPOSITORY / name
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             raise ValueError(f"Required repository source is missing: {name}")
         source[str(prefix / name)] = path.read_bytes()
-    if (REPOSITORY / ".gitmodules").is_file():
-        source[str(prefix / ".gitmodules")] = (REPOSITORY / ".gitmodules").read_bytes()
+    # Keep any additional Companion-specific workflows with their source tools.
+    for path in sorted((REPOSITORY / ".github" / "workflows").glob("companion-*.yml")):
+        if path.is_symlink():
+            raise ValueError(f"Source packaging refuses a symbolic link: {path}")
+        source[str(prefix / path.relative_to(REPOSITORY).as_posix())] = path.read_bytes()
+    gitmodules = REPOSITORY / ".gitmodules"
+    if gitmodules.is_symlink():
+        raise ValueError(f"Source packaging refuses a symbolic link: {gitmodules}")
+    if gitmodules.is_file():
+        source[str(prefix / ".gitmodules")] = gitmodules.read_bytes()
     return source
 
 
@@ -197,7 +244,9 @@ def package(build: Path, out: Path) -> dict:
         f"EmergMesh-Companion-{VERSION}-Source.zip",
     )
     metadata_names = ("SHA256SUMS.txt", "build-artifacts.json")
-    for path in (application, setup, *(build / name for name in TEST_NAMES)):
+    test_outputs = {name: built_binary(build, name, name in EXOUI_TEST_NAMES) for name in TEST_NAMES}
+    benchmark_outputs = {name: built_binary(build, name, True) for name in BENCHMARK_NAMES}
+    for path in (application, setup, *test_outputs.values(), *benchmark_outputs.values()):
         if not path.is_file():
             raise ValueError(f"Required build output is missing: {path.name}")
         verify_native_pe(path)
@@ -222,12 +271,22 @@ def package(build: Path, out: Path) -> dict:
             "portable.mode": b"EmergMesh Companion portable profile\n",
             "README.md": (ROOT / "README.md").read_bytes(),
         }
-        install_doc = ROOT / "docs" / "install.md"
-        if install_doc.is_file():
-            portable["docs/install.md"] = install_doc.read_bytes()
+        # Preserve the README's local links in the offline Portable artifact.
+        for name in ("docs/install.md", "docs/build.md", "docs/architecture.md",
+                     "docs/topology.md", "docs/live-r05.md", "tests/windows-test-bundle.md"):
+            portable[name] = (ROOT / name).read_bytes()
         archive(stage / names[1], portable)
         shutil.copyfile(setup, stage / names[2])
-        tests = {**legal, **{name: (build / name).read_bytes() for name in TEST_NAMES}}
+        tests = {
+            **legal, **{name: path.read_bytes() for name, path in test_outputs.items()},
+            **{name: path.read_bytes() for name, path in benchmark_outputs.items()},
+            "README.md": (ROOT / "tests" / "windows-test-bundle.md").read_bytes(),
+        }
+        for name in ("run_native_ui.ps1", "installer_smoke.ps1", "run_live_gateway.ps1", "measure_windows.ps1"):
+            tests["tests/" + name] = (ROOT / "tests" / name).read_bytes()
+        for name in ("tests/r05_bridge_integration.mjs", "tests/r05_visual_integration.mjs",
+                     "labs/r05-readonly-bridge.mjs", "labs/r05-upstream.lock.json"):
+            tests[name] = (ROOT / name).read_bytes()
         archive(stage / names[3], tests)
         archive(stage / names[4], source_bundle(exoui_files, provenance, (stage, out)))
         records = [{"file": name, "bytes": (stage / name).stat().st_size, "sha256": sha(stage / name)}
@@ -236,6 +295,12 @@ def package(build: Path, out: Path) -> dict:
             "version": VERSION, "format": "native Windows PE32+ x86_64", "artifacts": records,
             "embedded_resources": verification, "exoui": provenance,
             "source_complete_without_private_clone": True,
+            "isolated_r05_lab_requires_pinned_gateway_checkout": True,
+            "test_executables": [{"file": name, "bytes": path.stat().st_size, "sha256": sha(path)}
+                                 for name, path in sorted(test_outputs.items())],
+            "benchmark_executables": [{"file": name, "bytes": path.stat().st_size, "sha256": sha(path)}
+                                      for name, path in sorted(benchmark_outputs.items())],
+            "test_bundle_note": "Executable inclusion is not a test result. LiveHttp requires the isolated pinned R05 gateway harness; graph benchmark measures CPU scene construction, not GPU Present.",
         }
         (stage / "SHA256SUMS.txt").write_text("".join(f"{record['sha256']}  {record['file']}\n" for record in records), encoding="utf-8")
         (stage / "build-artifacts.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

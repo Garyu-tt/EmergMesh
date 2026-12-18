@@ -64,6 +64,10 @@ struct Session : Resource {
     Mode mode = Mode::Demo;
     std::vector<std::string> allowedActions;
 };
+// R05 exposes control-plane intent only. A workspace is deliberately not a
+// Device: `active` is desired state, not measured VM/agent reachability.
+struct Workspace { std::string id; std::uint64_t epoch = 0; bool desiredActive = false; };
+struct SourceAvailability { std::string id; bool available = false; std::string message; };
 struct Snapshot {
     Mode mode = Mode::Demo;
     bool connected = false;
@@ -83,6 +87,11 @@ struct Snapshot {
     std::vector<Session> sessions;
     std::vector<Policy> policies;
     std::vector<Integration> integrations;
+    std::vector<Workspace> workspaces;
+    std::string sourceContract;
+    bool sourceIsolatedLab = false;
+    std::int64_t sourceObservedAt = 0; // Client receipt time, not a server measurement.
+    std::vector<SourceAvailability> sources;
 };
 struct Command {
     std::string action, target;
@@ -111,6 +120,8 @@ public:
     virtual Snapshot snapshot(Role role) = 0;
     virtual Result execute(Role role, const Command& command) = 0;
     virtual bool can(Role role, std::string_view action, std::string_view target) const = 0;
+    // Cancel I/O and close the publication gate before awaiting worker cleanup.
+    virtual void stop() noexcept {}
 };
 using Clock = std::function<std::int64_t()>;
 std::unique_ptr<ITransport> makeDemoTransport(Clock clock = {});
@@ -129,6 +140,10 @@ public:
     bool can(std::string_view action, std::string_view target = {}) const;
     void setRole(Role role);
     void setMode(Mode mode);
+    // The composition layer supplies an independently authenticated adapter.
+    // UI demo roles never enter the gateway's identity or permission checks.
+    void installLiveTransport(std::unique_ptr<ITransport> transport);
+    void disconnectLive();
     Role role() const noexcept;
     Mode mode() const noexcept;
 private:

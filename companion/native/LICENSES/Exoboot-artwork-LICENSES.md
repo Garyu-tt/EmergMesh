@@ -1,8 +1,8 @@
-# EmergMesh Companion 0.5.0 — complete third-party notice bundle
+# EmergMesh Companion 0.6.0 — complete third-party notice bundle
 
 This file retains the historical installer resource 104 and installed filename
 `Exoboot-artwork-LICENSES.md` so upgrades preserve their owned-file contract.
-Its current contents include every ExoUI and Lucide notice used by 0.5.0.
+Its current contents include every ExoUI and Lucide notice used by 0.6.0.
 The filename does not mean that the removed Exoboot renderer is still linked.
 
 ExoUI is original MIT-licensed C++ code. Its selected vector geometry is from

@@ -1,0 +1,10 @@
+{
+  "repository": "Garyu-tt/EmergMesh",
+  "commit": "5f9598e788a25cc24ee69f9c431159de57c936ad",
+  "files": {
+    "api/workspace-gateway.mjs": "3367513ac2ac1dd2e03526fdbc9749477072defe7f87215d6873bc55548e0896",
+    "core/store.mjs": "e9486ab517349ef2bd6da3ffc5b177ca6a5666bf637744027fb6d7f6ac506c09",
+    "core/sqlite-wal.mjs": "41749b896d882c7680e3ea0489a39938103ade8dbdf5e70a849f7afbb9552036",
+    "core/delivery.mjs": "56af7d07a35fc7101afd2da42fd65762cf45b87161446ee734805b71dd800e99"
+  }
+}

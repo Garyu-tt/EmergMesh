@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['companion/native/**', '.gitmodules', '.github/workflows/companion-native.yml']
   push:
-    branches: ['companion/native-win32-20261218', 'companion/exoui-visual-20261218', main]
+    branches: ['companion/native-win32-20261218', 'companion/exoui-visual-20261218', 'companion/native-060-live-topology', main]
     paths: ['companion/native/**', '.gitmodules', '.github/workflows/companion-native.yml']
   workflow_dispatch:
 permissions:

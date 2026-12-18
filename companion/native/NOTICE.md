@@ -1,4 +1,4 @@
-# EmergMesh Companion 0.5.0 — source and license notices
+# EmergMesh Companion 0.6.0 — source and license notices
 
 ## Native application
 
