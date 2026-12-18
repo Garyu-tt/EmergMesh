@@ -22,11 +22,14 @@ Git. Only synthetic tests and the implementation belong in this repository.
 | Faster-Whisper multilingual base/small | ASR: RU, UK, EN | External incremental-window scheduler required | Compare `int8_float32` base/small on GPU 0 |
 | SeamlessStreaming | Speech/text RU, UK, EN | Native streaming input and speech/text output | Capacity and license gate before attempting a run |
 | SeamlessExpressive | Target EN; RU/UK not listed | Expressive alone is not combined streaming Seamless | Research comparison; cannot cover all required languages |
-| Fun-CosyVoice 3.0 | TTS: RU/EN; no official UK | Text-in/audio-out streaming | Plain PyTorch TTS comparison on GPU 1 |
+| Fun-CosyVoice 3.0 | TTS: RU/EN; no official UK | Native streaming; observed behavior depends on retained hop state | Private Flow-FP32 attempt07 improved two matched texts, but still missed the latency goal |
 | Chatterbox Multilingual | TTS: RU/EN; no official UK | Public `mtl_tts.generate()` returns complete audio | Compare phrase synthesis and quality; report non-streaming model |
 | Mova TTS | UK | Audio chunk generator | Codec access gate; use the permitted test reference after authorized access |
-| HolosTTS | UK | Whole-fragment text/prosody preparation, incremental audio decoder | Permitted-reference fixed-text GPU test passed; full frontend and live path qualified separately |
+| HolosTTS | UK | Whole-fragment text/prosody preparation, incremental audio decoder | TTS generated WAVs; operator rejected original three samples as robotic; later style A/B listening pending |
 | Piper Ukrainian | UK | Sentence-level output | Light control route; does not satisfy expressive transfer |
+| OmniVoice | Publisher lists RU/UK/EN; prepared comparator is UK only | Inspected API returns the complete waveform | Reviewed source-only FP32-main/CPU-codec plan; not installed or run on target |
+| Qwen3-TTS Ukrainian styles | UK fine-tune; Russian training language ID | Documented in-context layout and API are non-streaming | Stronger explicit style controls are a hypothesis; FP32 memory headroom is tight |
+| OmniVoice Ukrainian LoRA | UK adaptation of OmniVoice | Inherits base full-waveform API | Source-only follow-up; adapter license is unspecified |
 
 Primary sources and exact code/weight licenses are in the machine-readable
 matrix. The claims above come from [Faster-Whisper](https://github.com/SYSTRAN/faster-whisper),
@@ -39,6 +42,10 @@ matrix. The claims above come from [Faster-Whisper](https://github.com/SYSTRAN/f
 [Mova](https://huggingface.co/Mikhailo/mova-tts),
 [HolosTTS](https://huggingface.co/patriotyk/HolosTTS), and
 [Piper Ukrainian voice](https://huggingface.co/rhasspy/piper-voices/blob/main/uk/uk_UA/ukrainian_tts/medium/MODEL_CARD).
+The newer Ukrainian comparators are documented by their publishers:
+[OmniVoice](https://huggingface.co/k2-fsa/OmniVoice),
+[Qwen Ukrainian styles](https://huggingface.co/aloudreader/qwen3-tts-0.6b-uk-styles), and
+[OmniVoice Ukrainian LoRA](https://huggingface.co/dkaraush/omnivoice-lora-uk).
 
 Surzhyk and intra-sentence code switching are separate evaluation strata. A
 multilingual label does not establish either. Faster-Whisper's
@@ -176,6 +183,175 @@ whole-device samples must not be presented as isolated process peaks.
   Faster-Whisper 1.1.1 alias resolves to `dropbox-dash/faster-whisper-large-v3-turbo`
   at revision `0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf`. Provisioning alone
   establishes neither CT2 compatibility nor better recognition.
+
+### CosyVoice06: hop reset restores chunks, with a higher total cost
+
+Two isolated processes used the same pinned weights, permitted static reference,
+fixed RU/EN text corpus and half-resident LLM/flow configuration from attempt05.
+The control retained the native hop state between requests; the candidate reset
+it to 25 at each native call. The control completed cold, warmup and all six
+warm requests. Reset completed cold, warmup and **four of six warm requests**,
+then reached the unchanged **300 s** native-unit limit during the English
+question. The final English expressive request never started. The timeout is
+retained as a failed partial run; no missing result is converted into zero or
+included in completed statistics.
+
+| Common completed warm text | First PCM, control → reset | Total synthesis, control → reset | Native blocks, control → reset |
+| --- | ---: | ---: | ---: |
+| RU neutral | 16.464 → 9.220 s | 16.469 → 34.775 s | 1 → 3 |
+| RU question | 15.944 → 9.116 s | 15.948 → 33.371 s | 1 → 3 |
+| RU expressive | 12.752 → 9.097 s | 12.754 → 19.235 s | 1 → 2 |
+| EN neutral | 16.042 → 9.133 s | 16.049 → 33.982 s | 1 → 3 |
+
+The trace observed hop 100 carried into later control requests. Their initial
+nonfinal threshold was 153 generated tokens, above the 73–112 tokens in the
+six warm phrases, so each returned one final whole-phrase block. Reset began
+with hop 25 and threshold 28, making incremental blocks possible. The first
+reset block still arrived after 9.097–9.220 s and contained 0.840 s of audio.
+Repeated flow/vocoder processing increased total time; these four reset output
+RTFs were 6.587–9.480. This is measured TTS behavior, not a successful streaming
+translation route or a production P95 estimate.
+
+All four matched output durations agree, but PCM differs between the two
+policies; equal durations do not prove equal quality or token sequences.
+Frontend/prompt preparation and wrapper overhead were about 0.72–1.10 s before
+the first native call in the completed warm observations. LLM-producer wall
+time overlaps flow/vocoder work and must not be added to it as exclusive
+compute time. Control GPU sampling covered inference and observed 1991 MiB;
+the reset GPU sampler failed during loading. Its early 3 MiB reading is **not**
+an inference peak, and reset warm VRAM is unknown. The independent cgroup
+sampler reached the 8 GiB cap with no observed OOM event. Both supervisors
+recorded owned-unit termination and restoration of all three prior services.
+
+These aggregate fields and the reviewed analysis hash are in
+`cosyvoice3.target_attempt06` in [model_matrix.json](model_matrix.json).
+The raw traces, failed receipt and audio remain private; neither policy was
+promoted to the working service.
+
+### CosyVoice07: matched Flow-FP32 diagnostic
+
+A fresh control and a fresh candidate each completed one warmup followed by
+the same **two** warm texts. Both reset hop per call, kept the LLM half-resident,
+left native HiFT/F0 behavior unchanged, and used CPU-only ONNX frontend models.
+The candidate loaded the **original FP32 flow checkpoint into FP32 destinations**
+and disabled autocast only inside `flow.inference`; it did not widen a rounded
+FP16 copy or globally disable the LLM autocast policy. The native budget stayed
+8 GiB RAM, swap zero, CPU 200% and 300 s. All six requests completed, and both
+supervisors recorded restoration of the three prior services.
+
+| Matched warm text | First PCM, FP16-flow control → FP32 flow | Total synthesis, control → FP32 flow | Output duration | Output RTF, control → FP32 flow |
+| --- | ---: | ---: | ---: | ---: |
+| RU expressive | 8.685 → 4.320 s | 32.922 → 12.030 s | 3.32 s | 9.916 → 3.623 |
+| EN neutral | 8.914 → 4.462 s | 33.816 → 12.997 s | 3.96 s | 8.539 → 3.282 |
+
+Each warm request emitted three native blocks. The first contained 0.840 s of
+audio. Model loading was 37.194/38.643 s, separately excluded from these warm
+times. Equal input settings, seeds, token counts and output durations do not
+guarantee bitwise-equivalent generated content; all matched PCM pairs differ.
+No perceptual quality or identity improvement is established. With only two
+warm observations per policy, no P95 or generalized speedup is claimed. Even
+the faster **TTS-only first output exceeds the complete three-second target**.
+
+Scoped component traces point to Flow as the remaining major measured interval.
+For the first FP32-flow block, Flow's CUDA-stream marker interval was
+2.619/2.700 s, versus HiFT's 0.150/0.144 s and its nested F0's 0.015/0.015 s.
+Those markers include queued stream work and gaps; host wall timers can include
+waiting for earlier CUDA work. F0 is inside HiFT and cannot be added again.
+Its observed float64 execution is not, by itself, evidence that changing F0
+precision would fix the latency. This experiment supplies no basis for a
+silent HiFT/F0 precision change or fewer flow steps.
+
+Warm whole-device GPU-1 samples observed maxima of **2003 → 2623 MiB**, with
+32/33 samples in the control's two warm intervals and 12/12 in the candidate's.
+The largest warm sampling gap was about 1.04 s, so transient peaks remain
+unobserved. Independent Torch allocator counters, reset after warmup, reported
+warm maximum allocated bytes **1,878,187,008 → 2,544,316,928** and reserved bytes
+**1,979,711,488 → 2,631,925,760**. These process counters are not total VRAM and
+are not added across GPUs. Sampled cumulative cgroup memory reached 8 GiB in
+both runs, without observed OOM/kill events. `cpu.stat` was not collected:
+CPU throttling and its contribution remain unknown, not zero. Limits were not
+raised. The earlier reset06 sampling gap is not repaired retroactively by07.
+
+The exact two-text observations, component scopes, allocator phases and
+coverage are retained in `cosyvoice3.target_attempt07` in
+[model_matrix.json](model_matrix.json). Raw WAVs are native 24 kHz mono PCM16;
+comparison copies have no post-export gain, resampling or filtering. Physical
+playback, source expression, same-speaker quality and E2E latency remain
+unaccepted, and the diagnostic adapter is not the deployed default.
+
+### Holos quality rejection and the later controlled A/B
+
+The operator listened to the **original three fixed-text Holos UK samples**
+and described them as robotic. This is an explicit subjective naturalness
+failure for that set. It is not a numeric identity score and does not apply to
+unheard samples from other models. Fast first chunks and the absence of PCM
+extrema do not overturn that judgment.
+
+A later bounded six-render experiment compared full versus streaming generation
+of one fixed question under the same seed/reference/FP32/speed settings, then
+held the 128-dimensional acoustic half of the reference representation fixed
+while substituting the style half from another permitted fragment of the same
+speaker. For the one full/stream question, native float output differed by at
+most 1.49e-8 and exported PCM16 WAVs were byte-identical. This rules out a PCM
+concatenation difference in that controlled case, not every possible artifact
+or the cause of the earlier robotic impression. The style substitution changed
+the output, but **listening acceptance for the new A/B is still pending**.
+No emotion, rhythm, whisper/laughter transfer or live identity result is
+inferred from a changed vector or waveform. The original rejection remains
+in force. The corresponding scoped observations are under `holos-uk` in
+[model_matrix.json](model_matrix.json).
+
+### Ukrainian quality comparators prepared from primary sources only
+
+**OmniVoice has a reviewed source candidate, not a target result.** The pinned
+[official model revision](https://huggingface.co/k2-fsa/OmniVoice/tree/3fc979d1cd72492cd679c5ac2611e0d7ac047ba1)
+declares RU/UK/EN coverage. The proposed comparison covers only three UK texts,
+using the existing permitted reference and an explicit reference transcript.
+No automatic ASR, packaged speaker preset, saved embedding or new permission is
+created. A separately labelled exploratory mode may use only the already
+hash-bound ASR text proposal while retaining `audio_text_match_verified=false`;
+it cannot establish strict comparative quality. No package or model was
+installed for this source preparation.
+
+The [0.2.1 code](https://github.com/k2-fsa/OmniVoice/tree/5ba967c4d5b0f08244ae856b033eea583d1e4517)
+is Apache-2.0. The main weights say **CC-BY-NC without a specified version**;
+the [author's noncommercial clarification](https://huggingface.co/k2-fsa/OmniVoice/discussions/37)
+does not resolve that version. The bundled
+[Higgs codec has its own Boson Community License](https://huggingface.co/k2-fsa/OmniVoice/blob/3fc979d1cd72492cd679c5ac2611e0d7ac047ba1/audio_tokenizer/LICENSE),
+including attribution, use restrictions and an expanded-license user threshold.
+Public access is not unrestricted commercial permission.
+
+The source plan keeps the main model FP32 on one GPU and the codec FP32 on CPU,
+with math attention, local-only loading, Torch/Torchaudio 2.7.1+cu118 and a new
+Transformers 5.3.0 overlay. Main FP32 parameter arithmetic is about **2.282 GiB**;
+selected assets total **3,267,462,731 bytes**. A bounded-context working-memory
+estimate of 3.0–3.8 GiB GPU and 6–8 GiB cgroup RAM is **not a fit measurement**.
+Merged CPU imports, codec/device behavior, bounded native load and actual
+listening remain gates. The inspected API returns a full waveform, so it has
+no native first-audio streaming claim. The preparation does not implement
+transfer of the current source fragment's prosody.
+
+[Qwen Ukrainian styles](https://huggingface.co/aloudreader/qwen3-tts-0.6b-uk-styles/tree/117473bc495a17cde8d3198804d28dfa8a57d4a7)
+offers publisher-described reference conditioning and 40 instruction styles,
+including whisper and laughter. That is a useful expression-control hypothesis,
+not evidence of source-expression or voice-identity preservation. Its card uses
+`language="russian"` as the Ukrainian fine-tune's training label and
+`non_streaming_mode=True`. Despite the “0.6B” family name, the API reports
+914,643,008 BF16 main parameters: widening that set alone requires about
+**3.407 GiB**, before activations, CUDA state or the separate codec. Apache-2.0
+metadata does not waive the card's explicit training-participant impersonation
+restriction. An isolated Transformers 4.57.3 placement plan and native fit test
+are still needed; none ran. See the existing
+[candidate triage](UK_VOICE_CANDIDATE_TRIAGE.md) for the inspected full-wave API.
+
+The [Ukrainian OmniVoice LoRA](https://huggingface.co/dkaraush/omnivoice-lora-uk/tree/d0087b8fe4100d9a16cdabdc8f29f8b19ef22efe)
+is a 107,596,368-byte rank-16 adapter whose author reports approximately
+350 hours of Ukrainian stress training. This is a pronunciation/stress
+hypothesis. Its repository supplies no adapter license; record **NOASSERTION**,
+while retaining the base model and codec restrictions. A separate PEFT/merge
+plan would be required. It has not been installed or run and is not included
+in the base OmniVoice comparator. None of these source studies changes the
+existing quality rejection or the unpassed real-audio acceptance.
 
 ### Same-corpus Small/Turbo and CPU translation comparison
 
