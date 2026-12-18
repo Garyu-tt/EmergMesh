@@ -1,0 +1,6 @@
+/build/
+/dist/
+/data/
+/qa/
+*.user
+*.pdb
