@@ -33,7 +33,11 @@ function setup(t,initialEpoch=7){
  const outboxKinds=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
   return db.prepare('SELECT kind FROM outbox ORDER BY revision').all().map(row=>row.kind);
  }finally{db.close()}};
- return {api:reopen(),reopen,close,counts,grants,outboxKinds};
+ const durableRows=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
+  return ['control_state','operations','outbox'].map(name=>db.prepare(
+   'SELECT * FROM '+name+' ORDER BY '+(name==='control_state'?'id':'revision')).all());
+ }finally{db.close()}};
+ return {api:reopen(),reopen,close,counts,grants,outboxKinds,durableRows};
 }
 test('requires a verifier; does not infer identity from public fields',async t=>{
  assert.throws(()=>openWorkspaceGateway(':memory:'),/trusted_principal_verifier_required/);
@@ -529,4 +533,112 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(await restored.handle(ctxA,freeze('a','different-id')),conflict);
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
+});
+
+test('lost commit response does not poison same request ID in a different tenant',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds,durableRows}=setup(t);
+ const red=freeze('a','shared-lost-response'),blue=freeze('b','shared-lost-response');
+ const a={workspaceId:'a',epoch:8,active:false},b={workspaceId:'b',epoch:8,active:false};
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost commit response')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,red)}finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(ctxB,blue),{ok:true,replayed:false,workspace:b});
+ assert.deepEqual(await api.handle(ctxB,red),denial);
+ assert.deepEqual(counts(),[2,2]);
+ const persisted=durableRows();
+ close(api);const restored=reopen();
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await restored.handle(ctxA,red),denial);
+ assert.deepEqual(await restored.handle(ctxB,blue),{ok:true,replayed:true,workspace:b});
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,red),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await restored.handle(ctxA,blue),denial);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+ assert.deepEqual(durableRows(),persisted);
+});
+
+test('a lost commit response replays historical state after another authorized actor advances the epoch',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const thawKind='workspace.thaw';
+ const request=freeze('a','lost-before-thaw');
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ const active={workspaceId:'a',epoch:9,active:true};
+ const other=Object.freeze({});
+ grants.set(other,{...who('red','a',[G,thawKind]),id:'second-operator'});
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost commit before thaw')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ const second=reopen();
+ const thaw={...freeze('a','advance-epoch',8),kind:thawKind};
+ assert.deepEqual(await second.handle(other,thaw),{ok:true,replayed:false,workspace:active});
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:active});
+ close(api);close(second);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await restored.handle(ctxA,request),denial);
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,freeze('a','new-stale-id')),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,thawKind]);
+});
+
+test('lost thaw response replays its historical result after a refreeze without reactivating the workspace',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const T='workspace.thaw';
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ assert.deepEqual(await api.handle(ctxA,freeze('a','initial-freeze')),
+  {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ const request={...freeze('a','lost-thaw',8),kind:T};
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost thaw commit response')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[2,2]);
+ close(api);
+ const next=reopen();
+ const thawed={workspaceId:'a',epoch:9,active:true};
+ const refrozen={workspaceId:'a',epoch:10,active:false};
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:thawed});
+ assert.deepEqual(await next.handle(ctxA,freeze('a','refreeze',9)),{ok:true,replayed:false,workspace:refrozen});
+ grants.set(ctxA,who('red','a',[G,F]));
+ assert.deepEqual(await next.handle(ctxA,request),denial);
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:thawed});
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:refrozen});
+ assert.deepEqual(await next.handle(ctxA,{...request,expectedEpoch:10}),conflict);
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+ close(next);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:thawed});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:refrozen});
+ assert.deepEqual(counts(),[3,3]);
 });
