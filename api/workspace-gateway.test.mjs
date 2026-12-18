@@ -33,7 +33,7 @@ function setup(t,initialEpoch=7){
  const outboxKinds=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
   return db.prepare('SELECT kind FROM outbox ORDER BY revision').all().map(row=>row.kind);
  }finally{db.close()}};
- return {api:reopen(),reopen,close,counts,grants,outboxKinds};
+ return {api:reopen(),reopen,close,counts,grants,outboxKinds,path};
 }
 test('requires a verifier; does not infer identity from public fields',async t=>{
  assert.throws(()=>openWorkspaceGateway(':memory:'),/trusted_principal_verifier_required/);
@@ -529,4 +529,35 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(await restored.handle(ctxA,freeze('a','different-id')),conflict);
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
+});
+
+
+test('outbox insert failure rolls back gateway state and operation before an authorized retry',async t=>{
+ const {api,reopen,close,counts,outboxKinds,path}=setup(t);
+ const peer=reopen();
+ const request=freeze('a','outbox-abort');
+ const active={workspaceId:'a',epoch:7,active:true};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ const blue={workspaceId:'b',epoch:8,active:false};
+ assert.deepEqual(await peer.handle(ctxB,freeze('b')),{ok:true,replayed:false,workspace:blue});
+ const db=new DatabaseSync(path);
+ try{
+  db.exec("CREATE TRIGGER fixture_abort_outbox BEFORE INSERT ON outbox WHEN NEW.tenant='red' BEGIN SELECT RAISE(ABORT,'fixture: outbox failed'); END");
+  for(let i=0;i<2;i++){
+   assert.deepEqual(await api.handle(ctxA,request),{ok:false,reason:'unavailable'});
+   assert.deepEqual(await peer.handle(ctxA,get()),{ok:true,workspace:active});
+   assert.deepEqual(await peer.handle(ctxB,get('b')),{ok:true,workspace:blue});
+   assert.deepEqual(counts(),[1,1]);
+   assert.deepEqual(outboxKinds(),[F]);
+  }
+  db.exec('DROP TRIGGER fixture_abort_outbox');
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{db.close()}
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ close(api);close(peer);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxB,freeze('b')),{ok:true,replayed:true,workspace:blue});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
 });
