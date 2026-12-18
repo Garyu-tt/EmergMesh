@@ -171,3 +171,53 @@ test('engine rollback during '+column+' update preserves durable claim',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// A competing WAL writer owns the lock; neither a failed reservation nor
+// a failed receipt finalization may roll back its work or invoke verification.
+test('delivery retries after independent writer contention without losing ownership',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-busy-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,writer;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('PRAGMA busy_timeout=0');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.exec('CREATE TABLE unrelated (value INTEGER NOT NULL); INSERT INTO unrelated VALUES(0)');
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  writer=open(path);
+  const busy=e=>e.code==='ERR_SQLITE_ERROR'&&e.errcode===5;
+  writer.exec('BEGIN IMMEDIATE; UPDATE unrelated SET value=1');
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),busy);
+  assert.equal(db.isTransaction,false);
+  assert.equal(writer.isTransaction,true);
+  assert.equal(writer.prepare('SELECT value FROM unrelated').get().value,1);
+  assert.equal(db.prepare('SELECT value FROM unrelated').get().value,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  writer.exec('COMMIT');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  writer.exec('BEGIN IMMEDIATE; UPDATE unrelated SET value=2');
+  let calls=0;
+  const checked=e=>{calls++;return verify(e)};
+  assert.throws(()=>finishDelivery(db,checked,event,consumer,digest),busy);
+  assert.equal(calls,0);
+  assert.equal(db.isTransaction,false);
+  assert.equal(writer.isTransaction,true);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(rows(writer),[consumer,null,0]);
+  assert.equal(writer.prepare('SELECT value FROM unrelated').get().value,2);
+  assert.equal(db.prepare('SELECT value FROM unrelated').get().value,1);
+  writer.exec('COMMIT');
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,checked,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,checked,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(calls,2);
+  assert.deepEqual(rows(writer),[consumer,digest,1]);
+  assert.equal(writer.prepare('SELECT value FROM unrelated').get().value,2);
+  assert.equal(writer.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{
+  try{writer?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
