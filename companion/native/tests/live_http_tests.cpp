@@ -1,4 +1,5 @@
 #include "emergmesh/live.hpp"
+#include "emergmesh/personal_workspace.hpp"
 #include <windows.h>
 #include <chrono>
 #include <fstream>
@@ -50,13 +51,24 @@ int main(int argc, char** argv) {
         require(snapshot.workspaces[0].id=="lab-workspace-a"&&snapshot.workspaces[0].epoch==7&&snapshot.workspaces[0].desiredActive,"Exact R05 desired state");++checks;
         phase("connected");
         if(!once) {
+            snapshot=waitFor(*transport,[](const auto& x){return x.connected&&x.workspaces.empty();});
+            auto personal=personalWorkspaceView(snapshot,true,true);
+            require(personal.authorized&&personal.status==PersonalWorkspaceStatus::Empty,"Actual WinHTTP empty assignment is authorized");++checks;phase("empty");
+            snapshot=waitFor(*transport,[](const auto& x){return x.connected&&x.workspaces.size()==1;});
+            personal=personalWorkspaceView(snapshot,true,true);
+            require(personal.status==PersonalWorkspaceStatus::Single&&personal.workspaces.front().id=="lab-workspace-b"&&!personal.workspaces.front().desiredActive,"Actual WinHTTP single assignment preserves desired state");++checks;
+            require(!transport->can(Role::Admin,"workspace.power.start","lab-workspace-b")&&!transport->can(Role::Admin,"session.request","lab-workspace-b"),"Personal view cannot invent power or desktop capabilities");++checks;phase("single");
+            snapshot=waitFor(*transport,[](const auto& x){return x.connected&&x.workspaces.size()==2;});
+            require(personalWorkspaceView(snapshot,true,true).status==PersonalWorkspaceStatus::Multiple,"Actual WinHTTP multiple assignments");++checks;phase("multiple");
             snapshot=waitFor(*transport,[](const auto& x){return !x.connected&&x.sources.front().message=="denied";});
             require(snapshot.workspaces.empty()&&snapshot.sourceObservedAt==0,"Actual revocation clears list");++checks;phase("revoked");
+            require(personalWorkspaceView(snapshot,true,true).status==PersonalWorkspaceStatus::Denied,"Denial is distinct from empty assignment");++checks;
             snapshot=waitFor(*transport,[](const auto& x){return x.connected;});
             require(snapshot.workspaces.size()==2,"Fresh authority recovers over actual network");++checks;phase("recovered");
         }
         const auto stopStart=std::chrono::steady_clock::now();transport->stop();
         require(!transport->snapshot(Role::Admin).connected&&transport->snapshot(Role::Admin).workspaces.empty(),"Local stop fences projection");++checks;
+        require(personalWorkspaceView(transport->snapshot(Role::Admin),true,false).status==PersonalWorkspaceStatus::SignedOut,"Personal entry remains stopped");++checks;
         transport.reset();channel.reset();credential.clear();
         const auto stopMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-stopStart).count();
         const std::string result="{\"ok\":true,\"checks\":"+std::to_string(checks)+",\"realWinHTTP\":true,\"isolatedLab\":true,\"revocationTested\":"+(once?"false":"true")+",\"stopMs\":"+std::to_string(stopMs)+"}";

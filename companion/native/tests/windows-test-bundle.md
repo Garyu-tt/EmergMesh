@@ -93,7 +93,7 @@ revocation, recovery, cancellation and absence of effectful writes. It is an
 isolated real implementation test with explicitly synthetic lab resources, not
 evidence of a production service or observed device inventory.
 
-For nine actual Live application frames, the separate visual harness uses the
+For 55 actual Live application frames, the separate visual harness uses the
 same pinned gateway and a new temporary profile. Both evidence destinations must
 be absolute and nonexistent:
 
@@ -103,8 +103,44 @@ be absolute and nonexistent:
 
 This explicitly isolated QA path supplies `--live-lab-endpoint` together with
 `--visual-capture`, a new absolute `--profile`, and a disposable credential in the
-child's private environment. It is not a production connection method or a
-replacement for the normal Live connection consent dialog.
+child's private environment. Its companion `r05_visual_phases.mjs` file must be
+present. The server-owned verifier changes grants through authenticated zero,
+one (a real 96-character ID in the disposable store), several, reduced scope,
+denied and recovered states. The three cardinality states are captured wide and
+narrow at 100%, 125%, 150%, 175% and 200% explicit renderer DPI. Long cards also
+receive a scrolled capture. This does not change Windows monitor scaling; each
+frame records both OS and renderer DPI and the actual physical dimensions.
+
+Every PNG must come from a newly presented hardware frame. Metadata records the
+actual source revision, exact synthetic IDs, presentation state and available
+source actions. The final stop activates the actual personal Disconnect action
+through the shared Surface Enter path; it is not a physical keyboard test.
+
+After the visual process stops its own worker, the harness starts one additional
+ordinary instance with only the same `--profile` and a `--benchmark` path. That
+instance receives no token, endpoint or visual/self-test arguments. At least two
+new authenticated gateway reads prove that normal startup reused the profile's
+existing Windows credential. Its first hardware frame, process ID and graceful
+`CloseMainWindow` cleanup are recorded in `normal-startup.json` and
+`normal-startup-auth.json`. This proof does not capture the second instance's
+post-authorization UI. Both owned processes must exit normally, the exact
+disposable Windows credential must be erased, and the listener must close.
+
+The handshake is confined to this fresh loopback lab. Each phase has a 15-second
+deadline, the normal-startup handoff has 30 seconds, and the harness has a
+120-second overall limit. Forced termination fails acceptance and retains the
+private profile location if credential cleanup could not be verified. No
+ordinary profile, Windows DPI setting or production infrastructure is changed.
+
+The authority-side handshake can also be qualified without Windows:
+
+```powershell
+& C:/tools/node-v22.16.0/node.exe ./tests/r05_visual_phases_tests.mjs C:/qa/r05-upstream
+```
+
+That portable check exercises the actual pinned gateway, grant changes, the
+long ID, rejection of out-of-order/malformed phase files and unchanged SQL
+state. It is not a Windows UI or credential test.
 
 The optional GPL Exoboot external-consumer fixture is not redistributed in this
 bundle; reproduce it with the separately pinned Exoboot checkout and ExoUI's

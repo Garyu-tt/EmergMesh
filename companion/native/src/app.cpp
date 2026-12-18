@@ -18,6 +18,7 @@
 #include <fstream>
 #include <functional>
 #include <iomanip>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -33,6 +34,7 @@
 #include <exoui/motion.hpp>
 #include <exoui/feedback.hpp>
 #include "emergmesh/live.hpp"
+#include "emergmesh/personal_workspace.hpp"
 #include "emergmesh/topology_view.hpp"
 #include <tuple>
 #include "emergmesh/core.hpp"
@@ -102,7 +104,6 @@ std::optional<double> volumeFromText(std::string_view value) {
     if(value.empty()||error!=std::errc{}||end!=value.data()+value.size()||percent>100)return {};
     return static_cast<double>(percent)/100.;
 }
-struct SensitiveText {std::string value;~SensitiveText(){if(!value.empty())SecureZeroMemory(value.data(),value.size());}};
 std::string endpointCredentialScope(std::string_view endpoint){
     if(endpoint.empty())throw std::invalid_argument("Сначала укажите адрес доверенного сервиса.");
     BCRYPT_ALG_HANDLE algorithm{};BCRYPT_HASH_HANDLE hash{};std::vector<std::uint8_t> object;std::array<std::uint8_t,32> digest{};
@@ -195,7 +196,7 @@ public:
         const auto placement=settings.windowplacement.valid?settings.windowplacement:os::captureWindowPlacement(window);os::restoreWindowPlacement(window,placement);
         initialized=true;applyTheme();ShowWindow(window,visual?SW_SHOWNOACTIVATE:placement.maximized?SW_SHOWMAXIMIZED:show);UpdateWindow(window);SetTimer(window,RefreshTimer,1000,nullptr);SetTimer(window,InputTimer,50,nullptr);
         hotkeyRegistered=RegisterHotKey(window,EmergencyHotkey,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'Q')!=FALSE;
-        if(qa||visual)PostMessageW(window,QaMessage,0,0);return true;
+        if(qa||visual)PostMessageW(window,QaMessage,0,0);else resumeLiveSource();return true;
     }
     void applyTheme(){theme=xu::theme(settings.theme=="light"?xu::Appearance::Daylight:xu::Appearance::Obsidian);theme.compact=compact;theme.reducedMotion=settings.reducedMotion;Prompt::appearance=theme;Prompt::feedbackOptions={settings.sound&&!settings.dnd&&!quiet,static_cast<float>(settings.volume)};BOOL dark=settings.theme!="light";DwmSetWindowAttribute(window,20,&dark,sizeof(dark));agent.setPreferences(settings);rebuild();}
     void selectSection(size_t index){if(index>=5)return;if(topologyFullscreen)toggleTopologyFullscreen();focus.select(index);narrowContextOpen=false;modal.clear();rebuild();}
@@ -357,27 +358,39 @@ public:
         if(announce)banner="Live отключён локально. Полученные строки скрыты, запросы прекращены.";
         rebuild();
     }
-    void connectLive(bool confirm=true){
-        if(settings.endpoint.empty()){focus.select(4);views[4].context="integrations";say("Укажите адрес R05 и сохраните токен в системном хранилище.");return;}
+    void resumeLiveSource(){
+        const auto savedMode=settings.mode=="live"?em::Mode::Live:em::Mode::Demo;
+        if(savedMode!=em::Mode::Live||settings.endpoint.empty()||qa||visual)return;
+        try{
+            std::string error;auto credential=agent.readCredential(endpointCredentialScope(settings.endpoint),&error);
+            const bool present=credential&&!credential->secret.empty();credential.reset();
+            if(em::shouldResumePersonalSource(savedMode,!settings.endpoint.empty(),present,qa||visual))connectLive(false);
+            else {banner="Для входа нужен токен текущего источника. Нажмите «Войти».";rebuild();}
+        }catch(...){banner="Не удалось прочитать авторизацию текущего источника. Нажмите «Войти», чтобы проверить настройки.";rebuild();}
+    }
+    void connectLive(bool interactive=true){
+        // Repeated clicks must not create another worker or replace its scope.
+        if(liveRequested)return;
+        if(settings.endpoint.empty()){if(interactive){focus.select(4);views[4].context="integrations";say("Укажите адрес доверенного сервиса, затем войдите со своим токеном.");}return;}
         const auto endpoint=settings.endpoint;const bool lab=endpoint.starts_with("http://");
-        if(confirm){
-            xu::DialogOptions options;options.title=lab?"Подключить изолированный стенд R05":"Подключить R05 только для чтения";options.appearance=theme;options.feedback=Prompt::feedbackOptions;
-            options.acceptLabel="Подключить только чтение";options.cancelLabel="Отмена";
-            options.fields.push_back({"Источник",endpoint,{},false,false,true});
-            options.fields.push_back({"Разрешённое действие","Получение workspace.list. Управление устройствами и сеансами отключено. active означает желаемое состояние; оно не подтверждает доступность устройства. Подключение можно остановить в любой момент.",{},false,true,true});
-            if(lab)options.fields.push_back({"Изолированный стенд","HTTP разрешён только для loopback. Это испытание реального R05 gateway в отдельном окружении, без подключения производственной инфраструктуры.",{},false,true,true});
-            if(!xu::showDialog(window,std::move(options)).accepted)return;
-        }
         try{
             const auto scope=endpointCredentialScope(endpoint);std::string error;auto credential=agent.readCredential(scope,&error);
-            if(!credential||credential->secret.empty()){say(error.empty()?"В системном хранилище нет токена для этого адреса. Откройте «Система → Безопасность»." : error);return;}
+            if(!credential||credential->secret.empty()){
+                credential.reset();
+                if(interactive)credentialDialog(true);
+                else {banner="Для входа нужен токен текущего источника. Нажмите «Войти».";rebuild();}
+                return;
+            }
             credential.reset();
             auto channel=em::makeWinHttpGateway(endpoint,[this,scope]{std::string error;auto value=agent.readCredential(scope,&error);if(!value)return em::GatewayCredential{};return em::GatewayCredential(std::span<const std::uint8_t>(value->secret));},lab);
-            if(isDemo()&&!stopAll(false)){say("Подключение ожидает завершения демонстрационных сеансов.");return;}
+            if(isDemo()&&!stopAll(false)){if(interactive)say("Подключение ожидает завершения демонстрационных сеансов.");return;}
             core.installLiveTransport(em::makeR05Transport({endpoint,lab,2000,10000},std::move(channel)));
             liveRequested=true;applySnapshot(core.snapshot(),true);settings.mode="live";organizationFilter.clear();for(auto& v:views){v.selected.clear();v.query.clear();}
-            focus.select(0);modal.clear();narrowContextOpen=false;banner="Ожидание подтверждённого ответа R05…";save();rebuild();
-        }catch(const std::exception&){say("Подключение не создано. Проверьте адрес, системное хранилище и выбранный режим стенда.");}
+            focus.select(0);modal.clear();narrowContextOpen=false;banner="Проверяем доступ к вашим рабочим пространствам…";save();rebuild();
+        }catch(const std::exception&){
+            banner="Не удалось войти. Проверьте адрес доверенного сервиса и токен текущего источника.";
+            if(interactive)say(banner);else rebuild();
+        }
     }
     void unavailableLive(const std::string& title,const std::string& explanation){
         heading(title,"Live · доступные данные определяет контракт подключённого сервиса");auto r=body();
@@ -386,24 +399,51 @@ public:
         primary("live-registry","Открыть доступный реестр",{r.x+54,r.y+185,std::min(280.f,r.w-72),36},[this]{selectSection(1);},Icon::Layers);
     }
     void liveOverview(bool workspacePage=false){
-        heading(workspacePage?"Реестр рабочих пространств":"Рабочее пространство Live",snapshot.sourceIsolatedLab?"Изолированный стенд R05 · только чтение":"R05 · подтверждённые ответы сервиса без демонстрационных подстановок");
-        auto r=surface.beginScroll("live-overview",body(),1120.f);ScrollFinish finish{surface};
-        const int columns=r.w<700?2:4;const float cell=r.w/columns;
-        const std::array<std::string,4> names={"Рабочие пространства","Подключение","Состояние устройств","Профиль пользователя"};
-        const std::array<std::string,4> values={snapshot.connected?std::to_string(snapshot.workspaces.size()):"—",snapshot.connected?"R05":"Ожидание","Нет источника","Не предоставлен"};
-        for(int i=0;i<4;i++){const float x=r.x+(i%columns)*cell,y=r.y+(i/columns)*101;label(names[i],{x+8,y+7,cell-20,23},11,false,theme.muted);label(values[i],{x+8,y+38,cell-20,34},i==0?27.f:15.f,i!=0,i==1&&snapshot.connected?theme.mint:theme.text);if(i%columns)line(x,y+5,x,y+78,theme.border);}
-        float y=r.y+((4+columns-1)/columns)*101+10;
-        label(snapshot.message.empty()?"Подключение пока не настроено.":snapshot.message,{r.x,y,r.w,44},12,false,theme.muted);y+=58;
-        if(liveRequested)primary("live-disconnect","Отключить Live",{r.x,y,175,35},[this]{disconnectLive();},Icon::Stop);
-        else primary("live-connect","Подключить R05",{r.x,y,175,35},[this]{connectLive();},Icon::Plug);
-        subtle("live-settings","Настроить источник",{r.x+187,y,std::min(200.f,r.w-187),35},[this]{selectSection(4);views[4].context="integrations";rebuild();},Icon::Settings);y+=61;
-        label("Рабочие пространства R05",{r.x,y,r.w,28},15,true);y+=35;
-        label("Желаемое состояние не является наблюдаемым состоянием узла.",{r.x,y,r.w,30},11,false,theme.muted);y+=39;
-        std::vector<TableRow> rows;for(const auto& item:snapshot.workspaces)if(matches(item.id,view().query))rows.push_back({item.id,{item.id,item.desiredActive?"Активное":"Приостановленное",std::to_string(item.epoch),"Нет измерений"}});
-        table({"РАБОЧЕЕ ПРОСТРАНСТВО","ЖЕЛАЕМОЕ СОСТОЯНИЕ","ЭПОХА","НАБЛЮДАЕМОЕ"},std::move(rows),{r.x,y,r.w,250});y+=274;
-        label("Доступность источников",{r.x,y,r.w,28},14,true);y+=39;
-        for(const auto& source:snapshot.sources){glyph(source.available?Icon::Check:Icon::Circle,{r.x,y+3,16,16},source.available?theme.mint:theme.muted);label(source.id=="workspaces"&&!source.available?snapshot.message:source.message,{r.x+27,y,r.w-27,39},11,false,theme.muted);y+=44;}
-        if(snapshot.sources.empty())label("Для чтения реестра укажите адрес и учётные данные. Организации, роли, уведомления и измерения не входят в опубликованный контракт R05.",{r.x,y,r.w,85},12,false,theme.muted);
+        const auto personal=em::personalWorkspaceView(snapshot,!settings.endpoint.empty(),liveRequested);
+        heading(personal.title,snapshot.sourceIsolatedLab?"Изолированный стенд · только чтение":workspacePage?"Доступные вам рабочие пространства":"Персональный доступ");
+        const auto viewport=body();
+        const float singleIdHeight=personal.status==em::PersonalWorkspaceStatus::Single?std::max(64.f,std::ceil(personal.workspaces.front().id.size()*16.f/std::max(64.f,viewport.w-96))*24.f):64.f;
+        auto r=surface.beginScroll("live-overview",viewport,personal.status==em::PersonalWorkspaceStatus::Multiple?940.f:670.f+singleIdHeight-64.f);ScrollFinish finish{surface};
+        float y=r.y+6;
+        label(personal.message,{r.x,y,r.w,90},13,false,theme.muted);y+=106;
+        if(personal.status==em::PersonalWorkspaceStatus::NeedsSource){
+            primary("live-settings","Настроить источник",{r.x,y,std::min(230.f,r.w),36},[this]{selectSection(4);views[4].context="integrations";rebuild();},Icon::Settings);
+        }else{
+            const bool tokenRequired=personal.status==em::PersonalWorkspaceStatus::Denied||personal.status==em::PersonalWorkspaceStatus::CredentialRequired;
+            if(tokenRequired){
+                primary("live-credential","Обновить токен",{r.x,y,std::min(210.f,r.w),36},[this]{credentialDialog(true);},Icon::Key);
+                y+=48;
+            }
+            if(personal.canStop)primary("live-disconnect",personal.status==em::PersonalWorkspaceStatus::Checking?"Отменить":"Отключить",{r.x,y,std::min(175.f,r.w),36},[this]{disconnectLive();},Icon::Stop);
+            else primary("live-connect","Войти",{r.x,y,std::min(175.f,r.w),36},[this]{connectLive();},Icon::Plug);
+            if(r.w<415)y+=48;
+            const float settingsX=r.w<415?r.x:r.x+187;
+            subtle("live-settings","Настройки источника",{settingsX,y,std::min(210.f,r.w<415?r.w:r.w-187),36},[this]{selectSection(4);views[4].context="integrations";rebuild();},Icon::Settings);
+        }
+        y+=64;
+        if(personal.status!=em::PersonalWorkspaceStatus::Multiple){
+            // A previous multi-row selection is no longer an authorized target.
+            tableRows.clear();tableSelected.clear();activateRow={};
+            if(!tableKey.empty())tableSelections.erase(tableKey);
+        }
+        if(personal.status==em::PersonalWorkspaceStatus::Single){
+            const auto& item=personal.workspaces.front();
+            const float cardHeight=singleIdHeight+114;
+            shape({r.x,y,r.w,cardHeight},theme.surface,false,8);shape({r.x,y,r.w,cardHeight},theme.border,true,8);
+            glyph(Icon::Layers,{r.x+18,y+21,28,28},theme.mint);
+            label(item.id,{r.x+62,y+16,std::max(1.f,r.w-80),singleIdHeight},16,true);
+            label(item.desiredActive?"Желаемое состояние: активное":"Желаемое состояние: приостановленное",{r.x+18,y+singleIdHeight+30,r.w-36,40},12,false,theme.muted);
+            mono("Версия записи: "+std::to_string(item.epoch),{r.x+18,y+singleIdHeight+81,r.w-36,22},10);y+=cardHeight+24;
+        }else if(personal.status==em::PersonalWorkspaceStatus::Multiple){
+            label("Доступные рабочие пространства · "+std::to_string(personal.workspaces.size()),{r.x,y,r.w,30},15,true);y+=42;
+            std::vector<TableRow> rows;for(const auto& item:personal.workspaces)rows.push_back({item.id,{item.id,item.desiredActive?"Активное":"Приостановленное",std::to_string(item.epoch)}});
+            table({"РАБОЧЕЕ ПРОСТРАНСТВО","ЖЕЛАЕМОЕ СОСТОЯНИЕ","ЭПОХА"},std::move(rows),{r.x,y,r.w,320});y+=344;
+        }
+        if(personal.authorized&&!personal.workspaces.empty()){
+            label("Подключение к рабочему столу пока не предоставлено этим источником. Состояние питания и готовность ОС не получены.",{r.x,y,r.w,85},13,false,theme.muted);y+=104;
+        }
+        line(r.x,y,r.right(),y,theme.border);y+=18;
+        label("Источнику разрешено только чтение назначенных рабочих пространств. Действия управления и сведения о других устройствах здесь не предоставляются.",{r.x,y,r.w,76},11,false,theme.muted);
     }
 
     void devices(){
@@ -665,14 +705,14 @@ public:
         }
         if(context=="integrations"){
             r=surface.beginScroll("live-settings",r,650);ScrollFinish finish{surface};
-            setting(r,0,"Адрес R05 gateway",settings.endpoint.empty()?"Не настроен":settings.endpoint,"Изменить",[this]{Prompt p;p.a=w(settings.endpoint);if(p.run(window,L"Адрес R05",L"HTTPS URL; HTTP только для изолированного loopback-стенда")){auto candidate=settings;candidate.endpoint=s(p.a);if(commitSettings(std::move(candidate))){if(!isDemo())disconnectLive(false);say("Адрес сохранён. Для нового подключения требуется явное согласие и токен текущего адреса.");}}});
+            setting(r,0,"Адрес R05 gateway",settings.endpoint.empty()?"Не настроен":settings.endpoint,"Изменить",[this]{Prompt p;p.a=w(settings.endpoint);if(p.run(window,L"Адрес R05",L"HTTPS URL; HTTP только для изолированного loopback-стенда")){auto candidate=settings;candidate.endpoint=s(p.a);if(commitSettings(std::move(candidate))){if(!isDemo())disconnectLive(false);say("Адрес сохранён. Для нового адреса сохраните свой токен и войдите.");}}});
             setting(r,1,"Токен текущего источника","Windows Credential Manager · не сохраняется в файлах","Сохранить токен",[this]{credentialDialog();},!settings.endpoint.empty());
-            setting(r,2,"R05 workspace.list",snapshot.connected?"Подтверждённый ответ сервиса · только чтение":liveRequested?"Ожидание ответа":"Отключён",liveRequested?"Отключить":"Подключить",[this]{if(liveRequested)disconnectLive();else connectLive();},!settings.endpoint.empty());
+            setting(r,2,"R05 workspace.list",snapshot.connected?"Подтверждённый ответ сервиса · только чтение":liveRequested?"Ожидание ответа":"Отключён",liveRequested?"Отключить":"Войти",[this]{if(liveRequested)disconnectLive();else connectLive();},!settings.endpoint.empty());
             label("Опубликованный R05 предоставляет реестр рабочих пространств и желаемое состояние. Реестр устройств, наблюдаемая телеметрия, организации и профили пользователей пока не предоставлены.",{r.x,r.y+294,r.w,105},13,false,theme.muted);
             label("Новый HTTP-адаптер испытывается на изолированном стенде с существующим gateway. TLS-проверка обязательна для HTTPS; перенаправления, фоновые учётные данные и команды изменения запрещены.",{r.x,r.y+421,r.w,105},12,false,theme.muted);return;
         }
         if(context=="plugins"){
-            table({"Компонент","Версия","Состояние"},{{"1",{"Companion UI","0.6.0","Встроен"}},{"2",{"ExoUI","0.2.0","Встроен"}},{"3",{"Zephyr","0.6.0","Встроен"}},{"4",{"Demo transport","0.6.0","Изолированный деморежим"}},{"5",{"R05 Live transport","workspace.list v1","Только чтение; отдельное согласие"}}},r);return;
+            table({"Компонент","Версия","Состояние"},{{"1",{"Companion UI","0.6.0","Встроен"}},{"2",{"ExoUI","0.2.0","Встроен"}},{"3",{"Zephyr","0.6.0","Встроен"}},{"4",{"Demo transport","0.6.0","Изолированный деморежим"}},{"5",{"R05 Live transport","workspace.list v1","Только чтение; сохранённая авторизация"}}},r);return;
         }
         if(context=="updates"){
             setting(r,0,"Установленная версия","0.6.0 · Windows x64 native","Проверить",[this]{say("Автоматический канал обновлений пока не настроен. Текущая версия: 0.6.0.");});label("Сборки выпускаются в репозитории EmergMesh. Приложение не загружает и не исполняет обновления без настроенного доверенного канала.",{r.x,r.y+118,r.w,90},15,false,theme.muted);return;
@@ -688,7 +728,26 @@ public:
 
     void changeMode(){stopAll();auto next=isDemo()?em::Mode::Live:em::Mode::Demo;liveRequested=false;core.setMode(next);applySnapshot(core.snapshot(),true);settings.mode=next==em::Mode::Demo?"demo":"live";organizationFilter.clear();for(auto& v:views){v.selected.clear();v.query.clear();}focus.select(0);narrowContextOpen=false;save();say(next==em::Mode::Live?"Live: настройте R05 в разделе «Система → Интеграции»":"Открыта изолированная демонстрационная модель");}
 
-    void credentialDialog(){if(settings.endpoint.empty()){say("Сначала укажите адрес доверенного сервиса");return;}const auto scope=endpointCredentialScope(settings.endpoint);Prompt p;if(!p.run(window,L"Учётные данные текущего сервиса",L"Название записи (не подтверждает личность)",L"Bearer-токен · системное хранилище Windows",true))return;SensitiveText secret{s(p.b)};std::string error;bool ok=agent.writeCredential(scope,s(p.a),std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(secret.value.data()),secret.value.size()),&error);say(ok?"Учётные данные текущего сервиса сохранены в Windows Credential Manager":error);}
+    void credentialDialog(bool connectAfterSave=false){
+        if(settings.endpoint.empty()){say("Сначала укажите адрес доверенного сервиса");return;}
+        const auto scope=endpointCredentialScope(settings.endpoint);
+        xu::DialogOptions options;options.title="Вход в рабочее пространство";options.appearance=theme;options.feedback=Prompt::feedbackOptions;
+        options.acceptLabel=connectAfterSave?"Сохранить и войти":"Сохранить токен";options.cancelLabel="Отмена";
+        options.fields.push_back({"Доверенный источник",settings.endpoint,{},false,false,true});
+        options.fields.push_back({"Токен доступа",{},"Сохраняется в защищённом хранилище Windows",true,false,false});
+        auto result=xu::showDialog(window,std::move(options));
+        struct WipeValues{std::vector<std::string>& values;~WipeValues(){for(auto& value:values)if(!value.empty())SecureZeroMemory(value.data(),value.size());}}wipe{result.values};
+        if(!result.accepted||result.values.size()!=2)return;
+        const auto& token=result.values[1];std::string error;
+        const bool ok=agent.writeCredential(scope,"",std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(token.data()),token.size()),&error);
+        if(!ok){say(error);return;}
+        // A replacement token may identify another principal. Hide the old
+        // scope immediately, including when this dialog was opened in Settings.
+        if(liveRequested)disconnectLive(false);
+        if(connectAfterSave)connectLive(false);
+        else say("Токен текущего источника сохранён в Windows Credential Manager");
+    }
+
 
     void exportReport(){
         const auto rows=tableRows;const auto columns=tableColumns;
@@ -891,8 +950,8 @@ public:
     }
     void captureLiveLab(){
         // Explicit QA only: a fresh isolated profile, literal loopback R05 and a
-        // disposable secret passed by the test harness. Normal Live always asks
-        // for consent and uses the user's credential via the ordinary UI.
+        // disposable secret passed by the test harness. Normal startup uses
+        // only an explicitly saved Live profile and its own stored credential.
         const std::string prefix="http://127.0.0.1:";const auto suffix=liveLabEndpoint.find("/r05",prefix.size());
         const auto port=suffix==std::string::npos?std::string{}:liveLabEndpoint.substr(prefix.size(),suffix-prefix.size());unsigned portNumber{};const auto parsed=std::from_chars(port.data(),port.data()+port.size(),portNumber);
         if(!liveLabEndpoint.starts_with(prefix)||!liveLabEndpoint.ends_with("/r05")||port.empty()||parsed.ec!=std::errc{}||parsed.ptr!=port.data()+port.size()||!portNumber||portNumber>65535)throw std::runtime_error("Live visual QA accepts only the literal loopback R05 lab endpoint");
@@ -900,20 +959,109 @@ public:
         struct ClearSecret{std::array<char,4096>& value;~ClearSecret(){SecureZeroMemory(value.data(),value.size());}}clearSecret{secret};
         if(length!=64||!std::all_of(secret.begin(),secret.begin()+64,[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}))throw std::runtime_error("Missing disposable lab credential");
         const auto directory=std::filesystem::path(w(visualPath));if(!directory.is_absolute()||std::filesystem::exists(directory))throw std::runtime_error("Use a new absolute Live capture directory");std::filesystem::create_directories(directory);
+        const auto phases=agent.profilePath().parent_path()/L"r05-visual-phases";
+        const auto phaseAttributes=GetFileAttributesW(phases.c_str());
+        if(phaseAttributes==INVALID_FILE_ATTRIBUTES||!(phaseAttributes&FILE_ATTRIBUTE_DIRECTORY)||(phaseAttributes&FILE_ATTRIBUTE_REPARSE_POINT))throw std::runtime_error("Missing private visual-QA phase directory");
         const auto scope=endpointCredentialScope(liveLabEndpoint);std::string error;if(agent.readCredential(scope,&error)||!error.empty())throw std::runtime_error("Refusing to overwrite an existing credential");
         if(!agent.writeCredential(scope,"isolated-r05-qa",std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(secret.data()),length),&error))throw std::runtime_error("Cannot create disposable Windows credential");SecureZeroMemory(secret.data(),secret.size());
         struct Cleanup{Application& app;std::string scope;~Cleanup(){try{app.core.disconnectLive();app.agent.eraseCredential(scope);}catch(...){}}}cleanup{*this,scope};
-        settings.endpoint=liveLabEndpoint;settings.sound=settings.notifications=false;settings.theme="dark";settings.contextCollapsed=false;settings.contextWidth=266;agent.setPreferences(settings);sizeClient(1280,720);connectLive(false);
-        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
-        while(std::chrono::steady_clock::now()<deadline){applySnapshot(core.snapshot(),true);if(snapshot.connected)break;MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){if(message.message==WM_QUIT){PostQuitMessage(static_cast<int>(message.wParam));throw std::runtime_error("Live QA interrupted");}if(!key(message)){TranslateMessage(&message);DispatchMessageW(&message);}}MsgWaitForMultipleObjectsEx(0,nullptr,20,QS_ALLINPUT,MWMO_INPUTAVAILABLE);}
+        settings.endpoint=liveLabEndpoint;settings.sound=settings.notifications=false;settings.minimizeToTray=false;settings.theme="dark";settings.contextCollapsed=false;settings.contextWidth=266;agent.setPreferences(settings);sizeClient(1280,720);connectLive(false);
+        auto waitFor=[&](auto condition,const char* failure,int timeoutSeconds=15){
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(timeoutSeconds);
+            while(std::chrono::steady_clock::now()<deadline){
+                applySnapshot(core.snapshot(),true);if(condition())return;
+                MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
+                    if(message.message==WM_QUIT){PostQuitMessage(static_cast<int>(message.wParam));throw std::runtime_error("Live QA interrupted");}
+                    if(!key(message)){TranslateMessage(&message);DispatchMessageW(&message);}
+                }
+                if(!IsWindow(window))throw std::runtime_error("Live QA window closed");
+                MsgWaitForMultipleObjectsEx(0,nullptr,20,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+            }
+            throw std::runtime_error(failure);
+        };
+        waitFor([&]{return snapshot.connected;},"Actual R05 source did not arrive");
         if(!snapshot.connected||!snapshot.sourceIsolatedLab||snapshot.workspaces.size()!=2||!snapshot.devices.empty()||!snapshot.organizations.empty()||!snapshot.people.empty())throw std::runtime_error("Actual scoped R05 source did not arrive or Demo/Live separation failed");banner.clear();
-        std::vector<std::string> records;
-        auto capture=[&](const std::string& name){rebuild();const auto before=graphics.diagnostics().presentedFrames;if(!paintFrame(&error))throw std::runtime_error("Live render failed: "+error);const auto d=graphics.diagnostics();if(!d.hardware||!d.lastFramePresented||d.presentedFrames<=before||!graphics.capture(directory/w(name+".png"),&error))throw std::runtime_error("Live QA requires a freshly presented hardware frame");const auto frame=graphics.lastCapture();if(!frame.presented||frame.frameNumber!=d.frameNumber)throw std::runtime_error("Live capture provenance mismatch");records.push_back("{\"file\":\""+name+".png\",\"frame\":"+std::to_string(frame.frameNumber)+",\"width\":"+std::to_string(frame.pixelWidth)+",\"height\":"+std::to_string(frame.pixelHeight)+",\"dpi\":"+std::to_string(frame.dpi)+",\"connected\":"+(snapshot.connected?"true":"false")+",\"rows\":"+std::to_string(snapshot.workspaces.size())+"}");};
+        std::vector<std::string> records,phaseRecords;std::string phaseName="baseline",viewportName="baseline",scrollName="top";int renderScale=0;
+        auto capture=[&](const std::string& name){
+            applySnapshot(core.snapshot(),true);rebuild();
+            const auto personal=em::personalWorkspaceView(snapshot,!settings.endpoint.empty(),liveRequested);
+            if(snapshot.mode!=em::Mode::Live||!snapshot.devices.empty()||!snapshot.organizations.empty()||!snapshot.people.empty()||
+                (phaseName!="stopped"&&(!snapshot.sourceIsolatedLab||snapshot.sourceContract!="R05 workspace.list v1")))throw std::runtime_error("Live QA source separation failed");
+            const auto before=graphics.diagnostics().presentedFrames;if(!paintFrame(&error))throw std::runtime_error("Live render failed: "+error);
+            const auto d=graphics.diagnostics();if(!d.hardware||!d.lastFramePresented||d.presentedFrames<=before||!graphics.capture(directory/w(name+".png"),&error))throw std::runtime_error("Live QA requires a freshly presented hardware frame");
+            const auto frame=graphics.lastCapture();if(!frame.presented||!frame.hardware||frame.frameNumber!=d.frameNumber)throw std::runtime_error("Live capture provenance mismatch");
+            std::string ids="[",actions="[";for(const auto& item:personal.workspaces){if(ids.size()>1)ids+=',';ids+='\"'+escaped(item.id)+'\"';}ids+=']';
+            for(const auto& item:surface.accessibility())if(item.id.starts_with("live-")){
+                if(actions.size()>1)actions+=',';actions+="{\"id\":\""+escaped(item.id)+"\",\"name\":\""+escaped(item.name)+"\",\"enabled\":"+(item.enabled?"true":"false")+"}";
+            }actions+=']';
+            records.push_back("{\"file\":\""+name+".png\",\"phase\":\""+phaseName+"\",\"status\":\""+std::string(em::personalWorkspaceStatusName(personal.status))+"\",\"frame\":"+std::to_string(frame.frameNumber)+
+                ",\"width\":"+std::to_string(frame.pixelWidth)+",\"height\":"+std::to_string(frame.pixelHeight)+",\"dpi\":"+std::to_string(frame.dpi)+",\"os_dpi\":"+std::to_string(os::dpiForWindow(window))+
+                ",\"scale_method\":\""+(controlledRenderDpi?"explicit_renderer_dpi_on_real_hwnd":"per_monitor_v2_os_dpi")+"\",\"scale\":"+(renderScale?std::to_string(renderScale):"null")+
+                ",\"viewport\":\""+viewportName+"\",\"client_width_dip\":"+std::to_string(layout.width)+",\"scroll\":\""+scrollName+"\",\"scroll_offset_dip\":"+std::to_string(surface.scrollOffset("live-overview"))+
+                ",\"hardware\":true,\"presented\":true,\"connected\":"+(snapshot.connected?"true":"false")+",\"authorized\":"+(personal.authorized?"true":"false")+
+                ",\"revision\":"+std::to_string(snapshot.revision)+",\"rows\":"+std::to_string(snapshot.workspaces.size())+",\"ids\":"+ids+",\"actions\":"+actions+"}");
+        };
         for(const auto& appearance:std::array<std::string,2>{"dark","light"}){settings.theme=appearance;applyTheme();focus.select(0);capture("Live-R05-"+appearance+"-home");focus.select(1);capture("Live-R05-"+appearance+"-workspaces");}
         settings.theme="dark";applyTheme();focus.select(4);views[4].context="integrations";capture("Live-R05-dark-source");focus.select(2);capture("Live-R05-dark-network-unavailable");focus.select(3);capture("Live-R05-dark-organization-unavailable");zephyr=true;capture("Live-R05-dark-zephyr");zephyr=false;
-        const auto stopBegin=std::chrono::steady_clock::now();stopAll(false);const auto stopMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-stopBegin).count();if(snapshot.connected||!snapshot.workspaces.empty())throw std::runtime_error("Emergency Live stop retained source rows");focus.select(1);capture("Live-R05-dark-stopped");
+        struct Phase{const char* name;em::PersonalWorkspaceStatus status;std::vector<std::string> ids;};
+        const std::string longId=std::string("lab-long-workspace-")+std::string(78,'w');
+        const std::array<Phase,6> plan={{{"empty",em::PersonalWorkspaceStatus::Empty,{}},{"single-long",em::PersonalWorkspaceStatus::Single,{longId}},
+            {"multiple",em::PersonalWorkspaceStatus::Multiple,{"lab-workspace-a","lab-workspace-b"}},{"scope-reduced",em::PersonalWorkspaceStatus::Single,{"lab-workspace-b"}},
+            {"denied",em::PersonalWorkspaceStatus::Denied,{}},{"recovered",em::PersonalWorkspaceStatus::Single,{"lab-workspace-a"}}}};
+        const float monitorDpi=static_cast<float>(os::dpiForWindow(window));
+        struct RestoreDpi{Application& app;float value;~RestoreDpi(){app.controlledRenderDpi=false;app.dpi=value;}}restoreDpi{*this,monitorDpi};
+        for(std::size_t index=0;index<plan.size();++index){
+            const auto& phase=plan[index];phaseName=phase.name;const auto revision=snapshot.revision;
+            const std::string stem="0"+std::to_string(index+1)+"-"+phase.name;
+            const auto request=phases/w(stem+".request"),pending=phases/w(stem+".request.pending"),ack=phases/w(stem+".ack");
+            if(std::filesystem::exists(request)||std::filesystem::exists(pending)||std::filesystem::exists(ack))throw std::runtime_error("Visual-QA phase files must be fresh");
+            {std::ofstream out(pending,std::ios::binary);out<<phase.name<<'\n';out.close();if(!out)throw std::runtime_error("Cannot write visual-QA phase request");}std::filesystem::rename(pending,request);
+            bool acknowledged=false;
+            waitFor([&]{
+                if(!acknowledged){
+                    if(!std::filesystem::is_regular_file(ack))return false;
+                    if(std::filesystem::file_size(ack)>64)throw std::runtime_error("Invalid visual-QA acknowledgement");
+                    std::ifstream in(ack,std::ios::binary);std::string content((std::istreambuf_iterator<char>(in)),{});
+                    if(content!=phaseName+"\n")throw std::runtime_error("Visual-QA acknowledgement mismatch");acknowledged=true;
+                }
+                if(snapshot.revision<=revision)return false;
+                const auto personal=em::personalWorkspaceView(snapshot,true,liveRequested);
+                std::vector<std::string> ids;for(const auto& item:personal.workspaces)ids.push_back(item.id);
+                return personal.status==phase.status&&ids==phase.ids;
+            },"Actual R05 authority phase did not arrive");
+            phaseRecords.push_back("{\"phase\":\""+phaseName+"\",\"revision\":"+std::to_string(snapshot.revision)+",\"previous_revision\":"+std::to_string(revision)+"}");
+            banner.clear();focus.select(0);modal.clear();narrowContextOpen=false;controlledRenderDpi=true;
+            for(const int scale:std::array<int,5>{100,125,150,175,200}){
+                if(index>=3&&scale!=100)continue;renderScale=scale;dpi=96.f*static_cast<float>(scale)/100.f;
+                for(const bool narrow:std::array<bool,2>{false,true}){
+                    viewportName=narrow?"narrow":"wide";sizeClient(narrow?820.f:1280.f,820.f);surface.setScrollOffset("live-overview",0);scrollName="top";
+                    const auto name="Personal-"+phaseName+"-"+std::to_string(scale)+"-"+viewportName;capture(name);
+                    if(phaseName=="single-long"){surface.setScrollOffset("live-overview",224);scrollName="card";capture(name+"-card");}
+                }
+            }
+        }
+        controlledRenderDpi=false;dpi=monitorDpi;renderScale=0;viewportName="baseline";scrollName="top";surface.setScrollOffset("live-overview",0);sizeClient(1280,720);focus.select(0);rebuild();
+        if(!surface.setFocus("live-disconnect"))throw std::runtime_error("Personal stop action is not focusable");
+        const auto stopBegin=std::chrono::steady_clock::now();if(!surface.key(xu::Key::Enter))throw std::runtime_error("Personal stop action did not activate");
+        const auto stopMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-stopBegin).count();
+        if(liveRequested||snapshot.connected||!snapshot.workspaces.empty())throw std::runtime_error("Personal stop action retained source rows");phaseName="stopped";focus.select(1);capture("Live-R05-dark-stopped");
+        // The ordinary second process receives neither a token nor QA/endpoint
+        // arguments. Keep this exact disposable credential alive only while
+        // the owner harness proves startup reads and closes that owned process.
+        settings.windowplacement=os::captureWindowPlacement(window);
+        if(settings.mode!="live"||settings.endpoint!=liveLabEndpoint||!agent.saveSettings(settings,&error))throw std::runtime_error("Cannot preserve the disposable saved Live profile");
+        const auto resumeRequest=phases/L"07-normal-startup.request",resumePending=phases/L"07-normal-startup.request.pending",resumeAck=phases/L"07-normal-startup.ack";
+        if(std::filesystem::exists(resumeRequest)||std::filesystem::exists(resumePending)||std::filesystem::exists(resumeAck))throw std::runtime_error("Startup-QA handshake must be fresh");
+        {std::ofstream out(resumePending,std::ios::binary);out<<"normal-startup\n";out.close();if(!out)throw std::runtime_error("Cannot write startup-QA request");}std::filesystem::rename(resumePending,resumeRequest);
+        waitFor([&]{
+            if(!std::filesystem::is_regular_file(resumeAck))return false;
+            if(std::filesystem::file_size(resumeAck)>64)throw std::runtime_error("Invalid startup-QA acknowledgement");
+            std::ifstream in(resumeAck,std::ios::binary);std::string content((std::istreambuf_iterator<char>(in)),{});
+            if(content!="normal-startup\n")throw std::runtime_error("Startup-QA acknowledgement mismatch");return true;
+        },"Owned normal-startup acceptance did not finish",30);
         if(!agent.eraseCredential(scope,&error)||agent.readCredential(scope,&error)||!error.empty())throw std::runtime_error("Disposable credential cleanup failed");
-        const auto d=graphics.diagnostics();std::ofstream out(directory/L"live-captures.json",std::ios::binary);out<<"{\"application\":\"EmergMesh Companion 0.6.0\",\"mode\":\"isolated actual R05 HTTP + WinHTTP + Windows Credential Manager\",\"contract\":\"workspace.list\",\"hardware\":"<<(d.hardware?"true":"false")<<",\"adapter\":\""<<escaped(d.adapter)<<"\",\"os_dpi\":"<<os::dpiForWindow(window)<<",\"stop_ms\":"<<stopMs<<",\"credential_removed\":true,\"captures\":[";for(size_t i=0;i<records.size();++i){if(i)out<<',';out<<records[i];}out<<"]}\n";out.flush();if(!out)throw std::runtime_error("Live capture metadata write failed");PostMessageW(window,QaMessage+1,0,0);
+        const auto d=graphics.diagnostics();std::ofstream out(directory/L"live-captures.json",std::ios::binary);out<<"{\"schema\":2,\"application\":\"EmergMesh Companion 0.6.0\",\"pid\":"<<GetCurrentProcessId()<<",\"mode\":\"isolated actual R05 HTTP + WinHTTP + Windows Credential Manager\",\"contract\":\"workspace.list\",\"hardware\":"<<(d.hardware?"true":"false")<<",\"adapter\":\""<<escaped(d.adapter)<<"\",\"os_dpi\":"<<os::dpiForWindow(window)<<",\"stop_ms\":"<<stopMs<<",\"stop_action\":\"shared_surface_enter_on_live_disconnect\",\"credential_removed\":true,\"startup_resume_harness_acknowledged\":true,\"phases\":[";
+        for(size_t i=0;i<phaseRecords.size();++i){if(i)out<<',';out<<phaseRecords[i];}out<<"],\"captures\":[";for(size_t i=0;i<records.size();++i){if(i)out<<',';out<<records[i];}out<<"]}\n";out.flush();if(!out)throw std::runtime_error("Live capture metadata write failed");PostMessageW(window,QaMessage+1,0,0);
     }
     void captureVisualMatrix(){
         quiet=true;settings.sound=false;settings.notifications=false;agent.setPreferences(settings);const auto directory=std::filesystem::path(w(visualPath));if(!directory.is_absolute())throw std::runtime_error("Visual capture directory must be absolute");std::filesystem::create_directories(directory);

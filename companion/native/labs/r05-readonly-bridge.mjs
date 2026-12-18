@@ -12,6 +12,10 @@ const tokenEqual = (a,b) => typeof a === 'string' && typeof b === 'string' &&
   a.length >= 32 && a.length <= 2048 && a.length === b.length &&
   timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+// Explicit visual-QA fixture. It is an actual row in the disposable upstream
+// store, and is never granted by the default lab identity.
+export const longVisualWorkspaceId = 'lab-long-workspace-'.padEnd(96, 'w');
+
 export async function verifyUpstream(root) {
   for (const [path, expected] of Object.entries(lock.files)) {
     const bytes = await readFile(join(root, path));
@@ -21,7 +25,7 @@ export async function verifyUpstream(root) {
   return lock.commit;
 }
 
-export async function createR05Lab({upstreamRoot, runtimeParent, credentialPath, port = 0}) {
+export async function createR05Lab({upstreamRoot, runtimeParent, credentialPath, port = 0, includeLongVisualWorkspace = false}) {
   await verifyUpstream(upstreamRoot);
   const {openWorkspaceGateway} = await import(pathToFileURL(join(resolve(upstreamRoot), 'api/workspace-gateway.mjs')));
   await mkdir(runtimeParent, {recursive:true, mode:0o700});
@@ -34,7 +38,8 @@ export async function createR05Lab({upstreamRoot, runtimeParent, credentialPath,
     initial: {workspaces: {
       'lab-workspace-a': {tenant:'lab-tenant-a',epoch:7,active:true},
       'lab-workspace-b': {tenant:'lab-tenant-a',epoch:3,active:false},
-      'lab-foreign': {tenant:'lab-tenant-b',epoch:1,active:true}
+      'lab-foreign': {tenant:'lab-tenant-b',epoch:1,active:true},
+      ...(includeLongVisualWorkspace ? {[longVisualWorkspaceId]: {tenant:'lab-tenant-a',epoch:11,active:false}} : {})
     }},
     // A real server-owned verifier is called by the existing gateway for every
     // request. These are disposable lab identities, not user-supplied roles.
