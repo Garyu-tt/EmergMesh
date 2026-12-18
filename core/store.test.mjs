@@ -1748,6 +1748,44 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
+ // SQLite RAISE(ROLLBACK) ends the transaction itself, unlike ABORT.
+ for(const table of ['operations','outbox'])test('command SQL engine rollback at '+table+' preserves primary error and reuse',t=>{
+  const path=fixture(t),store=use(t,path),writer=new DatabaseSync(path);
+  try{
+   writer.exec(`CREATE TRIGGER engine_abort BEFORE INSERT ON ${table} BEGIN
+    SELECT CASE WHEN (SELECT revision FROM control_state WHERE id=1)<>1
+     OR (SELECT count(*) FROM operations)<>${table==='operations'?0:1}
+     THEN RAISE(ABORT,'unexpected command engine rollback boundary') END;
+    SELECT RAISE(ROLLBACK,'injected_engine_rollback');
+   END;`);
+   const original=DatabaseSync.prototype.exec;
+   let rollbacks=0;
+   const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    if(sql==='ROLLBACK')rollbacks++;
+    return original.call(this,sql);
+   });
+   try{
+    assert.throws(()=>store.execute(actor,req()),e=>{
+     assert.equal(e.code,'ERR_SQLITE_ERROR');
+     assert.match(e.message,/injected_engine_rollback/);
+     assert.ok(!(e instanceof AggregateError));return true;
+    });
+    assert.equal(rollbacks,0);
+   }finally{mock.mock.restore()}
+   assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+   assert.deepEqual(store.pending(),[]);
+   for(const name of ['operations','outbox'])assert.equal(writer.prepare('SELECT count(*) n FROM '+name).get().n,0);
+  }finally{
+   try{writer.exec('DROP TRIGGER IF EXISTS engine_abort')}finally{writer.close()}
+  }
+  assert.equal(store.execute(actor,req()).revision,1);
+  assert.equal(store.execute(actor,req()).replayed,true);
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.snapshot().revision,1);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
