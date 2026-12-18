@@ -615,3 +615,33 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('lost commit reply replays across open gateways after an unrelated tenant commits',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ const peer=reopen();
+ const request=freeze('a','cross-gateway-lost-commit');
+ const a={workspaceId:'a',epoch:8,active:false};
+ const b={workspaceId:'b',epoch:8,active:false};
+ const exec=DatabaseSync.prototype.exec;
+ let failures=0,result;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const value=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&!failures++){throw Error('fixture: acknowledgement lost')}
+  return value;
+ };
+ try{result=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(failures,1);
+ assert.deepEqual(result,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await peer.handle(ctxB,freeze('b','cross-gateway-lost-commit')),{ok:true,replayed:false,workspace:b});
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await peer.handle(ctxA,request),denial);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:a});
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await peer.handle(ctxA,request),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await reopen().handle(ctxB,get('b')),{ok:true,workspace:b});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+});
