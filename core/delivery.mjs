@@ -58,6 +58,10 @@ export function reserveDelivery(db,verify,event,consumer){
   if(claimRow(db,e.id))return {ok:true,state:'reconcile'};
   if(db.prepare('INSERT INTO delivery_receipts (id,consumer) VALUES (?,?)').run(e.id,consumer).changes!==1)
    throw Error('outbox_receipt_invariant');
+  // A successful INSERT count alone does not prove the pending claim survived.
+  const claim=claimRow(db,e.id);
+  if(!claim||claim.consumer!==consumer||claim.receipt_digest!==null)
+   throw Error('outbox_receipt_invariant');
   return {ok:true,state:'reserved'};
  });
 }
@@ -80,6 +84,9 @@ export function finishDelivery(db,verify,event,consumer,digest){
   if(db.prepare('UPDATE delivery_receipts SET receipt_digest=? WHERE id=? AND receipt_digest IS NULL').run(digest,e.id).changes!==1)
    throw Error('outbox_receipt_invariant');
   if(db.prepare('UPDATE outbox SET delivered=1 WHERE id=? AND delivered=0').run(e.id).changes!==1)
+   throw Error('outbox_receipt_invariant');
+  const completed=eventRow(db,snapshot),receipt=claimRow(db,e.id);
+  if(!completed||completed.delivered!==1||!receipt||receipt.consumer!==consumer||receipt.receipt_digest!==digest)
    throw Error('outbox_receipt_invariant');
   return {ok:true,replayed:false};
  });
