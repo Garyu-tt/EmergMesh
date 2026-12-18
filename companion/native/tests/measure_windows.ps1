@@ -28,7 +28,8 @@ param(
     [string]$ApplicationRevision = '',
     [string]$ExoUIRevision = '',
     [string]$SourceTreeSha256 = '',
-    [string]$ExpectedApplicationSha256 = ''
+    [string]$ExpectedApplicationSha256 = '',
+    [switch]$UiDiagnostics
 )
 
 Set-StrictMode -Version 2.0
@@ -220,6 +221,7 @@ for ($runNumber = 1; $allPassed -and $runNumber -le $Runs; $runNumber++) {
         native = $null; samples = @(); cleanup = $null; error = $null
         measurement_valid = $false; evidence_error = $null
         post_measurement_capture_ready = $null
+        ui_diagnostics_path = $null; ui_diagnostics_sha256 = $null
     }
     $child = New-Object Diagnostics.Process
     $childStarted = $false
@@ -232,6 +234,10 @@ for ($runNumber = 1; $allPassed -and $runNumber -le $Runs; $runNumber++) {
         $startInfo.FileName = $applicationFullPath
         $startInfo.WorkingDirectory = [IO.Path]::GetDirectoryName($applicationFullPath)
         $startInfo.Arguments = '--profile ' + (Quote-NativePath $profilePath) + ' --benchmark ' + (Quote-NativePath $readyPath)
+        if ($UiDiagnostics) {
+            $record.ui_diagnostics_path = Join-Path $runRoot 'ui-diagnostics.json'
+            $startInfo.Arguments += ' --ui-diagnostics ' + (Quote-NativePath $record.ui_diagnostics_path)
+        }
         $startInfo.UseShellExecute = $false
         $child.StartInfo = $startInfo
         $launchClock = [Diagnostics.Stopwatch]::StartNew()
@@ -348,6 +354,20 @@ for ($runNumber = 1; $allPassed -and $runNumber -le $Runs; $runNumber++) {
         }
         $child.Dispose()
     }
+    if ($UiDiagnostics -and $childStarted) {
+        try {
+            $diagnosticBytes = [IO.File]::ReadAllBytes($record.ui_diagnostics_path)
+            if ($diagnosticBytes.Length -eq 0 -or $diagnosticBytes.Length -ge 2MB) { throw 'Diagnostic output is empty or outside its bound.' }
+            $diagnostic = [Text.Encoding]::UTF8.GetString($diagnosticBytes) | ConvertFrom-Json
+            if ($diagnostic.schema -ne 1 -or $diagnostic.pid -ne $record.pid -or $diagnostic.completed -ne $true -or $diagnostic.hardware -ne $true -or $diagnostic.measurement.enabled -ne $true) { throw 'Diagnostic receipt is incomplete or does not identify this hardware process.' }
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $record.ui_diagnostics_sha256 = ([BitConverter]::ToString($sha.ComputeHash($diagnosticBytes))).Replace('-', '').ToLowerInvariant() }
+            finally { $sha.Dispose() }
+        } catch {
+            $record.status = 'failed'; $record.evidence_error = $_.Exception.Message; $allPassed = $false
+            $errors.Add(('Run {0}: diagnostic receipt invalid: {1}' -f $runNumber, $_.Exception.Message))
+        }
+    }
     try { Write-NewJson (Join-Path $runRoot 'measurement.json') ([pscustomobject]$record) }
     catch {
         $record.status = 'failed'; $record.evidence_error = $_.Exception.Message; $allPassed = $false
@@ -384,6 +404,7 @@ $report = [ordered]@{
         runs_requested = $Runs; runs_completed = $runRecords.Count
         duration_seconds_requested = $DurationSeconds; sample_interval_ms = $SampleIntervalMilliseconds
         settling_seconds = $WarmupSeconds; normal_process = $true; retained_capture_textures = $false
+        ui_diagnostics = [bool]$UiDiagnostics; ui_diagnostics_scope = 'Own-window fixed categories; first 300 seconds plus complete-run totals. Written only after window loop exits.'
         optional_capture_hold_after_final_sample_seconds = $FinalCaptureHoldSeconds
         ready_poll_interval_ms = $readyPollMilliseconds; adr_60_second_idle_interval = ($DurationSeconds -ge 60)
         startup = 'Native application UI initialization to first successful Present; excludes OS loader time.'
