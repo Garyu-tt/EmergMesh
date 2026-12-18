@@ -158,6 +158,38 @@ if(process.argv[2]==='race-child'){
   const recovered=new ControlStore(path,{...handlers,initial:undefined});
   try{assert.deepEqual(recovered.snapshot(),{revision:0,state:handlers.initial})}finally{recovered.close()}
  });
+ test('command rollback refusal fences uncertain transaction until close and reopen',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  const primary=Error('injected before commit'),secondary=Error('injected before rollback');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK'){rollbacks++;throw secondary}
+   return original.call(this,sql);
+  });
+  try{
+   try{
+    assert.throws(()=>store.execute(actor,req(),{faultHook:phase=>{if(phase==='before_commit')throw primary}}),e=>{
+     assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);assert.deepEqual(e.errors,[primary,secondary]);return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{mock.mock.restore()}
+   for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+    assert.throws(action,/store_rollback_uncertain/);
+   const reader=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+    assert.equal(reader.prepare('SELECT count(*) n FROM operations').get().n,0);
+    assert.equal(reader.prepare('SELECT count(*) n FROM outbox').get().n,0);
+   }finally{reader.close()}
+  }finally{store.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(reopened.execute(actor,req()).ok,true);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
