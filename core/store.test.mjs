@@ -242,6 +242,51 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.execute(actor,next).ok,true);
   assert.equal(store.snapshot().revision,2);
  });
+ // Explicit refusal must not return success if rollback fails before execution.
+ for(const mode of ['denied','replay','stale','transition'])for(const persistent of [false,true])test('explicit rollback before execution '+mode+' persistent='+persistent,t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  assert.equal(store.execute(actor,req()).ok,true);
+  const next={...req('next',1),args:{...req().args,epoch:2,target:'n3'}};
+  const action=mode==='denied'?()=>store.execute({...actor,allowed:false},next):
+   mode==='replay'?()=>store.execute(actor,req()):
+   mode==='stale'?()=>store.execute(actor,{...next,expectedRevision:0}):
+   ()=>store.execute(actor,{...next,kind:'unknown'});
+  const before=store.snapshot(),primary=Error('explicit rollback failed before execution'),secondary=Error('recovery rollback failed');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK'){
+    if(++rollbacks===1)throw primary;
+    if(persistent)throw secondary;
+   }
+   return original.call(this,sql);
+  });
+  try{
+   try{
+    assert.throws(action,e=>persistent?e instanceof AggregateError&&e.cause===primary&&e.errors[0]===primary&&e.errors[1]===secondary&&e.errors.length===2:e===primary);
+    assert.equal(rollbacks,2);
+   }finally{mock.mock.restore()}
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT revision FROM control_state').get().revision,1);
+   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,1);
+   if(persistent){
+    for(const op of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,next),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+     assert.throws(op,/store_rollback_uncertain/);
+   }else{
+    assert.deepEqual(store.snapshot(),before);
+    assert.equal(store.execute(actor,req()).replayed,true);
+   }
+  }finally{store.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),before);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.execute(actor,next).ok,true);
+  assert.equal(reopened.execute(actor,next).replayed,true);
+  assert.equal(reopened.snapshot().revision,2);
+  const db=inspect(t,path);
+  for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,2);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('nested command cannot roll back the outer command transaction',t=>{
   const path=fixture(t);
   let store;
