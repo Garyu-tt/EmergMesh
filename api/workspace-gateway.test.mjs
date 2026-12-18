@@ -467,3 +467,39 @@ test('verification rejected after close remains unavailable and never writes',as
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('closing one gateway fences mixed pending requests without affecting a live peer',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const peer=reopen();
+ let resolveRed,rejectBlue;
+ grants.set(ctxA,new Promise(resolve=>{resolveRed=resolve}));
+ grants.set(ctxB,new Promise((resolve,reject)=>{rejectBlue=reject}));
+ const pending=[
+  api.handle(ctxA,get()),api.handle(ctxA,{version:1,kind:'workspace.list'}),
+  api.handle(ctxA,freeze('a','closed-red')),api.handle(ctxB,freeze('b','closed-blue'))
+ ];
+ const settled=Promise.all(pending);
+ close(api);
+ try{
+  grants.set(ctxA,who('red','a'));
+  grants.set(ctxB,who('blue','b'));
+  assert.deepEqual(await peer.handle(ctxA,freeze('a','peer-red')),
+   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+  assert.deepEqual(counts(),[1,1]);
+ }finally{
+  resolveRed(who('red','a'));
+  rejectBlue(Error('late identity failure'));
+ }
+ assert.deepEqual(await settled,Array(4).fill({ok:false,reason:'unavailable'}));
+ assert.deepEqual(await peer.handle(ctxB,get('b')),
+  {ok:true,workspace:{workspaceId:'b',epoch:7,active:true}});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(peer);
+ const fresh=reopen();
+ assert.deepEqual(await fresh.handle(ctxB,freeze('b','closed-blue')),
+  {ok:true,replayed:false,workspace:{workspaceId:'b',epoch:8,active:false}});
+ assert.deepEqual(await fresh.handle(ctxB,freeze('b','closed-blue')),
+  {ok:true,replayed:true,workspace:{workspaceId:'b',epoch:8,active:false}});
+ assert.deepEqual(counts(),[2,2]);
+});
