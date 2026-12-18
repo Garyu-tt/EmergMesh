@@ -530,3 +530,39 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('uncertain commit does not reserve an ID for another actor in the same tenant',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const other=Object.freeze({});
+ const request=freeze('a','actor-uncertain');
+ const separate=freeze('c','actor-uncertain');
+ const a={workspaceId:'a',epoch:8,active:false};
+ const c={workspaceId:'c',epoch:8,active:false};
+ grants.set(other,{...who('red','c'),id:'other-operator'});
+ // Same actor may read and freeze c, but must not retarget its persisted ID.
+ grants.set(ctxA,{...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]});
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: uncertain actor commit')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(ctxA,separate),conflict);
+ assert.deepEqual(await api.handle(other,request),denial);
+ assert.deepEqual(await api.handle(other,separate),{ok:true,replayed:false,workspace:c});
+ assert.deepEqual(counts(),[2,2]);
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await restored.handle(other,separate),{ok:true,replayed:true,workspace:c});
+ assert.deepEqual(await restored.handle(ctxA,separate),conflict);
+ assert.deepEqual(await restored.handle(other,request),denial);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+});
