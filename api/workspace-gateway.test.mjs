@@ -498,3 +498,25 @@ test('closing one gateway fences all pending request kinds without fencing its r
  assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('dotted actor and request identifiers cannot alias durable replay namespaces',async t=>{
+ const {api,counts,grants,close,reopen,outboxKinds}=setup(t);
+ // A delimiter-joined key would alias ["actor.a","b"] and ["actor","a.b"].
+ const left=freeze('a','b'),right=freeze('c','a.b');
+ grants.set(ctxA,{...who('red','a'),id:'actor.a'});
+ grants.set(viewer,{...who('red','c'),id:'actor'});
+ const a={workspaceId:'a',epoch:8,active:false};
+ const c={workspaceId:'c',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,left),{ok:true,replayed:false,workspace:a});
+ assert.deepEqual(await api.handle(viewer,right),{ok:true,replayed:false,workspace:c});
+ assert.deepEqual(await api.handle(ctxA,right),denial);
+ assert.deepEqual(await api.handle(viewer,left),denial);
+ assert.deepEqual(counts(),[2,2]);
+ close(api);
+ const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,left),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await next.handle(viewer,right),{ok:true,replayed:true,workspace:c});
+ assert.deepEqual(await next.handle(ctxB,get('b')),{ok:true,workspace:{workspaceId:'b',epoch:7,active:true}});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+});
