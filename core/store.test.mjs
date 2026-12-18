@@ -175,6 +175,73 @@ if(process.argv[2]==='race-child'){
   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,1);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ for(const ended of [false,true])test('command BEGIN then rollback exception (ended='+ended+')',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  const primary=Error('BEGIN executed then failed'),secondary=Error('rollback exception');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){original.call(this,sql);throw primary}
+   if(sql==='ROLLBACK'){rollbacks++;if(ended)original.call(this,sql);throw secondary}
+   return original.call(this,sql);
+  });
+  try{
+   try{
+    assert.throws(()=>store.execute(actor,req()),e=>{
+     assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);
+     assert.deepEqual(e.errors,[primary,secondary]);return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{mock.mock.restore()}
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT revision FROM control_state').get().revision,0);
+   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0);
+   if(ended){
+    assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+    assert.equal(store.execute(actor,req()).ok,true);
+   }else{
+    for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+     assert.throws(action,/store_rollback_uncertain/);
+   }
+  }finally{store.close()}
+  const reopened=use(t,path);
+  const result=reopened.execute(actor,req());
+  assert.equal(result.ok,true);assert.equal(result.replayed??false,ended);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.snapshot().revision,1);
+  const db=inspect(t,path);
+  for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,1);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ // A refusal is not a completed operation if its explicit rollback fails.
+ for(const mode of ['denied','replay','stale','transition'])test('explicit command rollback failure after '+mode,t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  const next={...req('next',1),args:{...req().args,epoch:2,target:'n3'}};
+  const action=mode==='denied'?()=>store.execute({...actor,allowed:false},next):
+   mode==='replay'?()=>store.execute(actor,req()):
+   mode==='stale'?()=>store.execute(actor,{...next,expectedRevision:0}):
+   ()=>store.execute(actor,{...next,kind:'unknown'});
+  const before=store.snapshot(),primary=Error('driver failed after explicit rollback');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   const result=original.call(this,sql);
+   if(sql==='ROLLBACK'){rollbacks++;throw primary}
+   return result;
+  });
+  try{
+   assert.throws(action,e=>e===primary);
+   assert.equal(rollbacks,1);
+  }finally{mock.mock.restore()}
+  assert.deepEqual(store.snapshot(),before);
+  const reader=inspect(t,path);
+  for(const name of ['operations','outbox'])assert.equal(reader.prepare('SELECT count(*) n FROM '+name).get().n,1);
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(store.execute(actor,req()).replayed,true);
+  assert.equal(store.execute(actor,next).ok,true);
+  assert.equal(store.snapshot().revision,2);
+ });
  test('nested command cannot roll back the outer command transaction',t=>{
   const path=fixture(t);
   let store;
