@@ -175,6 +175,21 @@ int main(int argc, char** argv) {
             require(snap.workspaces.size() == 1 && snap.workspaces[0].epoch == 10 && !snap.workspaces[0].desiredActive,
                     "current authorized state recovers");
         });
+        test("mixed stale list does not advance history for earlier valid rows", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"ws-a","epoch":4,"active":true},{"workspaceId":"ws-z","epoch":9,"active":true}]})", {}});
+            auto snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            auto revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"ws-a","epoch":5,"active":false},{"workspaceId":"ws-new","epoch":3,"active":true},{"workspaceId":"ws-z","epoch":8,"active":true}]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty() && snap.sourceObservedAt == 0 &&
+                    !snap.sources.front().available && snap.sources.front().message == "stale_epoch", "entire mixed response hidden");
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"ws-a","epoch":4,"active":true},{"workspaceId":"ws-new","epoch":0,"active":false},{"workspaceId":"ws-z","epoch":9,"active":true}]})", {}});
+            snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            require(snap.workspaces.size() == 3 && snap.workspaces[0].epoch == 4 &&
+                    snap.workspaces[1].id == "ws-new" && snap.workspaces[1].epoch == 0 &&
+                    !snap.workspaces[1].desiredActive, "failed batch advanced neither existing nor new ID");
+        });
         test("bounded epoch history rejects excess distinct IDs atomically", [] {
             auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
             static_assert(GatewayEpochHistoryLimit % GatewayWorkspaceLimit == 0);
