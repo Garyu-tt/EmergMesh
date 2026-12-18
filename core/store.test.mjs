@@ -244,6 +244,44 @@ if(process.argv[2]==='race-child'){
   assert.equal(operation().ok,true);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ for(const stage of ['reserve','finish'])for(const ended of [false,true])test('delivery '+stage+' BEGIN then rollback exception (ended='+ended+')',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  const primary=Error('BEGIN executed then failed'),secondary=Error('rollback exception');
+  const operation=s=>stage==='reserve'?s.reserveDelivery(event,'worker'):s.finishDelivery(event,'worker',receipt);
+  try{
+   assert.equal(store.execute(actor,req()).ok,true);
+   if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+   const original=DatabaseSync.prototype.exec;
+   let rollbacks=0;
+   const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    if(sql==='BEGIN IMMEDIATE'){original.call(this,sql);throw primary}
+    if(sql==='ROLLBACK'){rollbacks++;if(ended)original.call(this,sql);throw secondary}
+    return original.call(this,sql);
+   });
+   try{
+    assert.throws(()=>operation(store),e=>{
+     assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);
+     assert.deepEqual(e.errors,[primary,secondary]);return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{mock.mock.restore()}
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+   const claim=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get();
+   if(stage==='reserve')assert.equal(claim,undefined);
+   else assert.deepEqual({...claim},{consumer:'worker',receipt_digest:null});
+   if(ended){
+    assert.equal(store.snapshot().revision,1);
+    assert.equal(operation(store).ok,true);
+   }else{
+    for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>operation(store)])
+     assert.throws(action,/store_rollback_uncertain/);
+   }
+  }finally{store.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(operation(reopened),stage==='reserve'?{ok:true,state:ended?'reconcile':'reserved'}:{ok:true,replayed:ended});
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('nested delivery refusal does not fence the outer command',t=>{
   const path=fixture(t);
   let store;
