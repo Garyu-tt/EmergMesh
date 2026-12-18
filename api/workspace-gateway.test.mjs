@@ -565,3 +565,41 @@ test('uncertain rollback fences gateway reads and writes until connection recove
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('preopened peer reads committed state during uncertain rollback and recovers after writer close',async t=>{
+ const {api,reopen,close,counts,outboxKinds}=setup(t);
+ const peer=reopen();
+ const red=freeze('a','poisoned-peer');
+ const blue=freeze('b','poisoned-peer');
+ const unavailable={ok:false,reason:'unavailable'};
+ const aBefore={workspaceId:'a',epoch:7,active:true};
+ const aAfter={workspaceId:'a',epoch:8,active:false};
+ const bAfter={workspaceId:'b',epoch:8,active:false};
+ const exec=DatabaseSync.prototype.exec;
+ let commits=0,rollbacks=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){assert.equal(this.isTransaction,true);commits++;throw Error('fixture: commit refused')}
+  if(sql==='ROLLBACK'){assert.equal(this.isTransaction,true);rollbacks++;throw Error('fixture: rollback refused')}
+  return exec.call(this,sql,...args);
+ };
+ try{response=await api.handle(ctxA,red)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ assert.deepEqual(response,unavailable);
+ assert.deepEqual(await api.handle(ctxA,get()),unavailable);
+ assert.deepEqual(await peer.handle(ctxA,get()),{ok:true,workspace:aBefore});
+ assert.deepEqual(await peer.handle(ctxB,get('a')),denial);
+ assert.deepEqual(await peer.handle(ctxB,get('b')),{ok:true,workspace:{workspaceId:'b',epoch:7,active:true}});
+ assert.deepEqual(counts(),[0,0]);
+ close(api);
+ assert.deepEqual(await peer.handle(ctxB,blue),{ok:true,replayed:false,workspace:bAfter});
+ assert.deepEqual(await peer.handle(ctxA,get()),{ok:true,workspace:aBefore});
+ assert.deepEqual(await peer.handle(ctxA,red),{ok:true,replayed:false,workspace:aAfter});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+ close(peer);
+ const recovered=reopen();
+ assert.deepEqual(await recovered.handle(ctxB,blue),{ok:true,replayed:true,workspace:bAfter});
+ assert.deepEqual(await recovered.handle(ctxA,red),{ok:true,replayed:true,workspace:aAfter});
+ assert.deepEqual(counts(),[2,2]);
+});
