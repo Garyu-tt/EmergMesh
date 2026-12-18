@@ -1,0 +1,245 @@
+"""Synthetic native transport tests; not user-device audio-path acceptance."""
+import importlib.util
+import struct
+import sys
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from labs.voice_translation.audio import PCMFrame, encode_pcm
+from labs.voice_translation.protocol import AudioPacket, HEADER, encode_packet, decode_packet
+from labs.voice_translation import opus
+from labs.voice_translation import transport_codec as tc
+
+
+def tone(frames, rate=48000, channels=1):
+    t = np.arange(frames, dtype=np.float64) / rate
+    one = .40 * np.sin(2 * np.pi * 430 * t) + .05 * np.sin(2 * np.pi * 2900 * t)
+    if channels == 1:
+        return encode_pcm(one)
+    two = .35 * np.sin(2 * np.pi * 1090 * t)
+    return encode_pcm(np.stack((one, two), axis=1))
+
+
+def packet(pcm, *, rate=48000, channels=1, seq=0, start=0, epoch=1,
+           rendered=False, source_frames=0, direction="incoming"):
+    frame = PCMFrame(pcm, rate, channels, seq, 100., start,
+                     100.01 if rendered else None)
+    return AudioPacket(direction, epoch, frame, rendered, source_frames)
+
+
+def decoded_stream(receiver, wire):
+    packets = [receiver.decode(p) for p in wire]
+    return packets, b"".join(p.frame.pcm for p in packets)
+
+
+class OptionalTransportTests(unittest.TestCase):
+    def test_pcm_is_existing_protocol_byte_for_byte_and_has_no_codec_dependency(self):
+        source = packet(tone(441, 22050), rate=22050, rendered=True, source_frames=1234)
+        with mock.patch.object(tc, "OpusEncoder") as encoder, mock.patch.object(tc, "_resampler") as resampler:
+            with tc.WireCodec() as transport:
+                self.assertEqual(transport.encode(source), [encode_packet(source)])
+                self.assertEqual(transport.decode(encode_packet(source)), decode_packet(encode_packet(source)))
+                self.assertEqual(transport.flush("incoming", 1), [])
+                transport.reset("incoming", 2)
+        encoder.assert_not_called()
+        resampler.assert_not_called()
+
+    def test_opus_constructor_does_not_load_optional_libraries(self):
+        with mock.patch.object(tc, "OpusEncoder") as encoder, mock.patch.object(tc, "_resampler") as resampler:
+            transport = tc.WireCodec("opus")
+            transport.reset("incoming", 1)
+            transport.close()
+        encoder.assert_not_called()
+        resampler.assert_not_called()
+
+    def test_identity_inspects_stale_envelope_without_native_allocation_or_state_change(self):
+        source = packet(tone(960), epoch=1, rendered=True, source_frames=4800)
+        raw_header = encode_packet(source)[:HEADER.size]
+        envelope = tc.MAGIC + raw_header + tc.TRIM.pack(648, 312) + b"\0"
+        with mock.patch.object(tc, "OpusDecoder") as decoder, tc.WireCodec("opus") as transport:
+            transport.reset("incoming", 5)
+            self.assertEqual(transport.identity(envelope), ("incoming", 1, True))
+            self.assertEqual(transport._directions["incoming"].epoch, 5)
+            self.assertIsNone(transport._directions["incoming"].decoder)
+            malformed = bytearray(envelope)
+            tc.TRIM.pack_into(malformed, len(tc.MAGIC) + HEADER.size, 960, 312)
+            with self.assertRaises(ValueError):
+                transport.identity(bytes(malformed))
+        decoder.assert_not_called()
+        with tc.WireCodec() as pcm:
+            self.assertEqual(pcm.identity(encode_packet(source)), ("incoming", 1, True))
+
+    def test_missing_soxr_is_explicit_for_native_tts(self):
+        with mock.patch.dict(sys.modules, {"soxr": None}), tc.WireCodec("opus") as transport:
+            source = packet(tone(480, 24000), rate=24000, rendered=True, source_frames=1000)
+            with self.assertRaisesRegex(tc.CodecUnavailable, "soxr"):
+                transport.encode(source)
+            self.assertEqual(transport.flush("incoming", 1), [])
+
+    def test_invalid_codec_and_closed_state(self):
+        with self.assertRaises(ValueError):
+            tc.WireCodec("mp3")
+        codec = tc.WireCodec()
+        codec.close()
+        codec.close()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            codec.encode(packet(tone(960)))
+
+
+class NativeTransportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        capability = opus.probe()
+        if not capability["available"]:
+            raise unittest.SkipTest(capability["error"])
+
+    def test_native_roundtrip_has_exact_duration_including_very_short_and_full_tails(self):
+        for channels in (1, 2):
+            for count in (1, 100, 648, 959, 960, 961, 1919, 1920, 4801):
+                with self.subTest(channels=channels, count=count):
+                    with tc.WireCodec("opus") as sender, tc.WireCodec("opus") as receiver:
+                        wire = sender.encode(packet(tone(count, channels=channels), channels=channels))
+                        wire += sender.flush("incoming", 1)
+                        packets, pcm = decoded_stream(receiver, wire)
+                        self.assertEqual(len(pcm), count * channels * 2)
+                        self.assertEqual(sender.flush("incoming", 1), [])
+                        position = 0
+                        for seq, result in enumerate(packets):
+                            self.assertEqual(result.frame.sequence, seq)
+                            self.assertEqual(result.frame.source_start_frame, position)
+                            self.assertEqual(result.frame.source_frame_count, result.frame.frames)
+                            self.assertAlmostEqual(result.frame.capture_monotonic, 100 + position / 48000)
+                            position += result.frame.frames
+                        self.assertEqual(position, count)
+
+    def test_preskip_and_final_drain_cover_actual_signal_tail_without_alignment_guess(self):
+        source = tone(5000)
+        with tc.WireCodec("opus") as sender, tc.WireCodec("opus") as receiver:
+            wire = sender.encode(packet(source)) + sender.flush("incoming", 1)
+            self.assertTrue(all(w.startswith(b"EMO3") for w in wire))
+            valid, pre_skip = tc.TRIM.unpack_from(wire[0], len(tc.MAGIC) + HEADER.size)
+            self.assertGreater(pre_skip, 0)
+            self.assertLessEqual(valid + pre_skip, 960)
+            _, pcm = decoded_stream(receiver, wire)
+        original = np.frombuffer(source, dtype="<i2").astype(np.float64)
+        decoded = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+        self.assertEqual(len(decoded), len(original))
+        # No manual alignment here: wire pre_skip removes queried codec delay.
+        # Check the final 10 ms too; a missing 312-sample drain would fail it.
+        for region in (slice(960, None), slice(-480, None)):
+            x, y = original[region], decoded[region]
+            self.assertLess(float(np.sum((x-y)**2) / np.sum(x*x)), .03)
+
+    def test_new_rendered_segment_automatically_flushes_previous_and_keeps_source_span(self):
+        with tc.WireCodec("opus") as sender, tc.WireCodec("opus") as receiver:
+            self.assertEqual(sender.encode(packet(tone(100), start=4800, rendered=True, source_frames=1200)), [])
+            wire = sender.encode(packet(tone(200), seq=1, start=9600, rendered=True, source_frames=2400))
+            wire += sender.flush("incoming", 1)
+            packets, _ = decoded_stream(receiver, wire)
+            self.assertEqual([p.frame.frames for p in packets], [100, 200])
+            self.assertEqual([p.frame.source_start_frame for p in packets], [4800, 9600])
+            self.assertEqual([p.source_frames for p in packets], [1200, 2400])
+            self.assertEqual([p.frame.source_frame_count for p in packets], [1200, 2400])
+            self.assertTrue(all(p.rendered for p in packets))
+            with self.assertRaisesRegex(ValueError, "replayed"):
+                sender.encode(packet(tone(100), seq=2, start=9600, rendered=True, source_frames=2400))
+
+    def test_epoch_reset_discards_old_pending_and_rejects_stale_wire(self):
+        with tc.WireCodec("opus") as sender, tc.WireCodec("opus") as receiver:
+            self.assertEqual(sender.encode(packet(tone(100))), [])
+            sender.reset("incoming", 2)
+            receiver.reset("incoming", 2)
+            self.assertEqual(sender.flush("incoming", 1), [])
+            fresh = packet(tone(200), epoch=2, start=5000)
+            wire = sender.encode(fresh) + sender.flush("incoming", 2)
+            decoded, pcm = decoded_stream(receiver, wire)
+            self.assertEqual(len(pcm), 400)
+            self.assertEqual(decoded[0].frame.source_start_frame, 5000)
+            with tc.WireCodec("opus") as old_sender:
+                old = old_sender.encode(packet(tone(960)))
+            with self.assertRaisesRegex(ValueError, "stale"):
+                receiver.decode(old[0])
+            with self.assertRaisesRegex(ValueError, "advance epoch"):
+                receiver.reset("incoming", 2)
+
+    def test_two_directions_and_tx_rx_states_are_independent(self):
+        with tc.WireCodec("opus") as a, tc.WireCodec("opus") as b:
+            wire = {}
+            for direction, count in (("incoming", 750), ("outgoing", 1050)):
+                wire[direction] = a.encode(packet(tone(count), direction=direction))
+                wire[direction] += a.flush(direction, 1)
+            for direction, count in (("outgoing", 1050), ("incoming", 750)):
+                decoded, pcm = decoded_stream(b, wire[direction])
+                self.assertEqual(len(pcm), count * 2)
+                self.assertTrue(all(p.direction == direction for p in decoded))
+            # b may synthesize the same direction while a is its capture sender.
+            returned = b.encode(packet(tone(100), rendered=True, source_frames=750))
+            returned += b.flush("incoming", 1)
+            self.assertEqual(len(decoded_stream(a, returned)[1]), 200)
+
+    def test_replays_gaps_and_invalid_trims_are_rejected_before_native_decode(self):
+        with tc.WireCodec("opus") as sender, tc.WireCodec("opus") as receiver:
+            source = packet(tone(960))
+            wire = sender.encode(source) + sender.flush("incoming", 1)
+            with self.assertRaisesRegex(ValueError, "input sequence"):
+                sender.encode(source)
+            with self.assertRaisesRegex(ValueError, "wire sequence"):
+                receiver.decode(wire[1])
+            bad = bytearray(wire[0])
+            tc.TRIM.pack_into(bad, len(tc.MAGIC) + HEADER.size, 960, 1)
+            with self.assertRaisesRegex(ValueError, "bounds"):
+                receiver.decode(bytes(bad))
+            receiver.decode(wire[0])
+            with self.assertRaisesRegex(ValueError, "wire sequence"):
+                receiver.decode(wire[0])
+            receiver.decode(wire[1])
+            with self.assertRaisesRegex(ValueError, "wire size"):
+                receiver.decode(b"x" * (tc.MAX_WIRE_BYTES + 1))
+
+    def test_capture_requires_canonical_48k_and_no_hidden_stateless_resample(self):
+        with tc.WireCodec("opus") as transport:
+            with self.assertRaisesRegex(ValueError, "canonical"):
+                transport.encode(packet(tone(480, 24000), rate=24000))
+
+
+class NativeSoxrTransportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        capability = opus.probe()
+        if not capability["available"]:
+            raise unittest.SkipTest(capability["error"])
+        if importlib.util.find_spec("soxr") is None:
+            raise unittest.SkipTest("optional soxr is not installed in this test environment")
+
+    def test_stateful_native_rates_are_independent_of_ingress_chunk_boundaries(self):
+        for rate in (22050, 24000, 44100):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    total = int(rate * .117)
+                    source = tone(total, rate, channels)
+
+                    def run(chunk_frames):
+                        with tc.WireCodec("opus") as sender, tc.WireCodec("opus") as receiver:
+                            wire = []
+                            step = chunk_frames * channels * 2
+                            for seq, pos in enumerate(range(0, len(source), step)):
+                                wire.extend(sender.encode(packet(source[pos:pos+step], rate=rate,
+                                            channels=channels, seq=seq, start=123456,
+                                            rendered=True, source_frames=5678)))
+                            wire.extend(sender.flush("incoming", 1))
+                            decoded, pcm = decoded_stream(receiver, wire)
+                            self.assertTrue(all(p.frame.sample_rate == 48000 for p in decoded))
+                            self.assertTrue(all(p.source_frames == 5678 for p in decoded))
+                            self.assertEqual(sum(p.frame.frames for p in decoded), round(total * 48000 / rate))
+                            return np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+
+                    whole, chunks = run(total), run(137)
+                    self.assertEqual(len(whole), len(chunks))
+                    self.assertLess(float(np.mean((whole-chunks)**2)), 1.,
+                                    "chunk boundaries changed the stateful resampling result")
+
+
+if __name__ == "__main__":
+    unittest.main()
