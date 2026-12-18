@@ -4,14 +4,15 @@
 namespace emergmesh {
 namespace {
 // No socket, credential, process or filesystem API is used by this transport.
-// A future authenticated adapter must implement ITransport independently.
+// The R05 read adapter is selected explicitly by the composition layer. Merely
+// changing the UI mode never starts a connection or grants server authority.
 class DisconnectedTransport final : public ITransport {
 public:
     DisconnectedTransport() : instance_("disconnected-" + detail::newInstanceId()) {}
-    Snapshot snapshot(Role role) override {
+    Snapshot snapshot(Role) override {
         Snapshot result; result.mode = Mode::Live; result.connected = false; result.instanceId = instance_;
-        result.persona.role = role; result.persona.name = "Учётная запись не подключена"; result.persona.scopeLabel = "Нет подтверждённых полномочий";
-        result.message = "Рабочий транспорт не подключён. Введите параметры проверенного сервиса в интеграциях после подключения адаптера.";
+        result.persona.role = Role::Employee; result.persona.name = "Учётная запись не подключена"; result.persona.scopeLabel = "Нет подтверждённых полномочий";
+        result.message = "Live отключён. Укажите адрес R05 и токен в интеграциях, затем явно подключите источник только для чтения.";
         return result;
     }
     Result execute(Role role, const Command&) override {

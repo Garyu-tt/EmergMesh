@@ -8,7 +8,7 @@ administrator service.
 
 ## Interactive installation
 
-Run `EmergMesh-Companion-0.5.0-Setup-x64.exe`. The native setup window shows the destination,
+Run `EmergMesh-Companion-0.6.0-Setup-x64.exe`. The native setup window shows the destination,
 offers Start menu and desktop shortcut checkboxes, and displays the included GPL
 license. **Install** is the explicit confirmation. Cancel exits with code 1602
 before application files or registration are written.
@@ -31,7 +31,7 @@ installation directory by the application.
 
 ```powershell
 $qa = Join-Path $env:LOCALAPPDATA 'EmergMesh-QA\native-installer-20261218'
-$setup = 'C:\absolute\path\EmergMesh-Companion-0.5.0-Setup-x64.exe'
+$setup = 'C:\absolute\path\EmergMesh-Companion-0.6.0-Setup-x64.exe'
 $p = Start-Process $setup -Wait -PassThru -ArgumentList @(
   '--silent', '--install-dir', ('"' + $qa + '"'),
   '--instance', 'qa-20261218', '--no-start-menu'
@@ -184,3 +184,21 @@ license alone contains LLVM licensing. The installer does
 not install compilers, SDKs or a runtime silently. Build success, source review
 and actual Windows install/uninstall execution are separate validation facts;
 this document describes the implementation and does not by itself claim QA.
+
+## Version 0.6 upgrade and data boundaries
+
+The approved 0.5 visual language is retained. An upgrade replaces owned program
+files and keeps the existing user profile and Credential Manager entries.
+Topology layouts now live under the profile's `topology` directory, scoped by
+mode and source context; they are user data, not installer-owned files.
+
+Installation does not enable autostart, connect Live, or authorize infrastructure
+actions. Normal Live connection requires explicit consent and currently exposes
+only the documented read-only R05 workspace projection. The R05 loopback bridge
+and `--live-lab-endpoint` visual harness are isolated QA facilities, not a
+production service or installer feature. Sound can be disabled in application
+settings. See `live-r05.md` and `build.md` for the precise scope and test commands.
+
+Candidate packages do not imply Authenticode signing. Published checksum and
+actual Windows acceptance reports identify the tested candidate; this document
+is an installation contract, not evidence that a specific build has passed.

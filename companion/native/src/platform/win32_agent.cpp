@@ -302,16 +302,6 @@ bool restoreWindowPlacement(HWND window,const WindowPlacement& saved) noexcept {
     return SetWindowPlacement(window,&place)!=FALSE;
 }
 
-std::vector<std::uint8_t> makeTone(Tone tone,double volume) {
-    constexpr unsigned rate=22050;const double duration=tone==Tone::Complete?.09:.075;
-    const unsigned samples=static_cast<unsigned>(rate*duration),bytes=samples*2;std::vector<std::uint8_t> wav(44+bytes,0);
-    const auto u16=[&](std::size_t p,std::uint16_t v){wav[p]=v&255;wav[p+1]=(v>>8)&255;};const auto u32=[&](std::size_t p,std::uint32_t v){for(int i=0;i<4;i++)wav[p+i]=static_cast<std::uint8_t>((v>>(8*i))&255);};
-    std::memcpy(wav.data(),"RIFF",4);u32(4,36+bytes);std::memcpy(wav.data()+8,"WAVEfmt ",8);u32(16,16);u16(20,1);u16(22,1);u32(24,rate);u32(28,rate*2);u16(32,2);u16(34,16);std::memcpy(wav.data()+36,"data",4);u32(40,bytes);
-    volume=std::isfinite(volume)?std::clamp(volume,0.,1.):0.;const double start=tone==Tone::Complete?720:tone==Tone::Notify?540:440;
-    constexpr double pi=3.14159265358979323846;double phase=0;
-    for(unsigned i=0;i<samples;++i){const double t=static_cast<double>(i)/samples;const double envelope=std::sin(pi*t)*std::sin(pi*t)*std::exp(-2.0*t);phase+=2*pi*(start+220*t)/rate;const auto sample=static_cast<std::int16_t>(std::sin(phase)*envelope*volume*5500);u16(44+2*i,static_cast<std::uint16_t>(sample));}return wav;
-}
-
 struct Agent::Impl {
     std::filesystem::path profile;
     bool customProfile{};
@@ -319,14 +309,13 @@ struct Agent::Impl {
     HWND window{};HINSTANCE instance{};HICON icon{};Callbacks callbacks;
     UINT taskbarCreated{};bool tray{};bool initialized{};
     Settings preferences;
-    std::mutex audioMutex;std::condition_variable audioCondition;std::optional<std::pair<Tone,double>> queued;bool stopping{};std::thread audioThread;
+    std::mutex preferencesMutex;
     explicit Impl(std::filesystem::path path,bool custom):profile(path.empty()?defaultProfile():std::move(path)),customProfile(custom) {
         if(!profile.is_absolute())throw std::invalid_argument("Profile path must be absolute.");profile=profile.lexically_normal();tag=profileTag(profile);
     }
     std::wstring runName() const{return customProfile?L"EmergMeshCompanion.Profile."+tag:L"EmergMeshCompanion";}
     std::wstring startupCommand() const {std::wstring command=quoteArgument(executablePath())+L" --autostart";if(customProfile)command+=L" --profile "+quoteArgument(profile.wstring());return command;}
-    void startAudio(){if(audioThread.joinable())return;stopping=false;audioThread=std::thread([this]{for(;;){std::optional<std::pair<Tone,double>> job;{std::unique_lock lock(audioMutex);audioCondition.wait(lock,[&]{return stopping||queued.has_value();});if(stopping)return;job=queued;queued.reset();}try{const auto wav=makeTone(job->first,job->second);PlaySoundW(reinterpret_cast<LPCWSTR>(wav.data()),nullptr,SND_MEMORY|SND_SYNC|SND_NODEFAULT);}catch(...){}}});}
-    void stopAudio() noexcept {try{{std::lock_guard lock(audioMutex);stopping=true;queued.reset();}audioCondition.notify_all();if(audioThread.joinable()){PlaySoundW(nullptr,nullptr,0);audioThread.join();}}catch(...){}}
+
 };
 
 Agent::Agent(std::filesystem::path path){const bool custom=!path.empty();impl_=std::make_unique<Impl>(std::move(path),custom);}
@@ -338,7 +327,7 @@ bool Agent::initialize(HWND window,HINSTANCE instance,HICON icon,Callbacks callb
     impl_->window=window;impl_->instance=instance;impl_->icon=icon?icon:LoadIconW(nullptr,IDI_APPLICATION);impl_->callbacks=std::move(callbacks);impl_->taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");impl_->initialized=true;
     return showTray(error);
 }
-void Agent::shutdown() noexcept {if(!impl_)return;hideTray();impl_->stopAudio();impl_->callbacks={};impl_->window=nullptr;impl_->initialized=false;}
+void Agent::shutdown() noexcept {if(!impl_)return;hideTray();impl_->callbacks={};impl_->window=nullptr;impl_->initialized=false;}
 Settings Agent::loadSettings(std::string* warning) const {
     resetError(warning);Settings result;
     try {validateDirectory(impl_->profile,false);bool missing{};auto text=readSettingsFile(impl_->profile/L"settings.ini",missing);if(!missing)result=parse(std::move(text));}
@@ -348,7 +337,7 @@ Settings Agent::loadSettings(std::string* warning) const {
 bool Agent::saveSettings(const Settings& settings,std::string* error) const {
     resetError(error);try{const auto text=serialize(settings);validateDirectory(impl_->profile,true);return writeAtomic(impl_->profile/L"settings.ini",text,error);}catch(const std::exception& e){report(error,e.what());return false;}
 }
-void Agent::setPreferences(const Settings& settings){validateSettings(settings);std::lock_guard lock(impl_->audioMutex);impl_->preferences=settings;}
+void Agent::setPreferences(const Settings& settings){validateSettings(settings);std::lock_guard lock(impl_->preferencesMutex);impl_->preferences=settings;}
 bool Agent::showTray(std::string* error) {
     resetError(error);if(impl_->tray)return true;if(!impl_->window){report(error,"The native window is unavailable.");return false;}
     NOTIFYICONDATAW data{};data.cbSize=sizeof(data);data.hWnd=impl_->window;data.uID=TrayId;data.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP|NIF_SHOWTIP;data.uCallbackMessage=TrayMessage;data.hIcon=impl_->icon;copyWide(data.szTip,L"EmergMesh Companion");
@@ -359,12 +348,9 @@ bool Agent::trayVisible() const noexcept{return impl_->tray;}
 bool Agent::hideToTray(){if(!showTray())return false;ShowWindow(impl_->window,SW_HIDE);return true;}
 void Agent::showWindow(){if(!impl_->window)return;ShowWindow(impl_->window,IsIconic(impl_->window)?SW_RESTORE:IsZoomed(impl_->window)?SW_SHOWMAXIMIZED:SW_SHOWNORMAL);SetForegroundWindow(impl_->window);}
 bool Agent::notify(std::string_view title,std::string_view message,NotificationKind kind) {
-    try{Settings settings;{std::lock_guard lock(impl_->audioMutex);settings=impl_->preferences;}if(!settings.notifications||settings.dnd||!showTray())return false;
-        NOTIFYICONDATAW data{};data.cbSize=sizeof(data);data.hWnd=impl_->window;data.uID=TrayId;data.uFlags=NIF_INFO;copyWide(data.szInfoTitle,utf8ToWide(title));copyWide(data.szInfo,utf8ToWide(message));data.dwInfoFlags=(kind==NotificationKind::Error?NIIF_ERROR:kind==NotificationKind::Warning?NIIF_WARNING:NIIF_INFO)|NIIF_NOSOUND;const bool sent=Shell_NotifyIconW(NIM_MODIFY,&data)!=FALSE;if(sent&&settings.sound)playTone(Tone::Notify);return sent;
+    try{Settings settings;{std::lock_guard lock(impl_->preferencesMutex);settings=impl_->preferences;}if(!settings.notifications||settings.dnd||!showTray())return false;
+        NOTIFYICONDATAW data{};data.cbSize=sizeof(data);data.hWnd=impl_->window;data.uID=TrayId;data.uFlags=NIF_INFO;copyWide(data.szInfoTitle,utf8ToWide(title));copyWide(data.szInfo,utf8ToWide(message));data.dwInfoFlags=(kind==NotificationKind::Error?NIIF_ERROR:kind==NotificationKind::Warning?NIIF_WARNING:NIIF_INFO)|NIIF_NOSOUND;const bool sent=Shell_NotifyIconW(NIM_MODIFY,&data)!=FALSE;return sent;
     }catch(...){return false;}
-}
-void Agent::playTone(Tone tone) noexcept {
-    try{std::lock_guard lock(impl_->audioMutex);if(!impl_->initialized||!impl_->preferences.sound||impl_->preferences.dnd||impl_->preferences.volume<=0)return;impl_->startAudio();impl_->queued=std::pair{tone,impl_->preferences.volume};impl_->audioCondition.notify_one();}catch(...){}
 }
 bool Agent::handleMessage(UINT message,WPARAM,LPARAM lParam,LRESULT& result) {
     if(impl_->taskbarCreated&&message==impl_->taskbarCreated){impl_->tray=false;showTray();result=0;return true;}

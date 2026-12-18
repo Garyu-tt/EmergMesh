@@ -43,7 +43,6 @@ struct Settings {
     std::string endpoint;                       // Endpoint only: no userinfo/query/fragment/secrets.
 };
 
-enum class Tone { Navigate, Notify, Complete };
 enum class NotificationKind { Info, Warning, Error };
 struct Callbacks {
     std::function<void()> open;
@@ -73,9 +72,6 @@ WindowPlacement captureWindowPlacement(HWND window) noexcept;
 WindowPlacement clampWindowPlacement(WindowPlacement saved, const RECT& workArea,
                                     unsigned targetDpi = 96) noexcept;
 bool restoreWindowPlacement(HWND window, const WindowPlacement& saved) noexcept;
-// Pure bounded WAV generator; no audio is played by this function.
-std::vector<std::uint8_t> makeTone(Tone tone, double volume);
-
 class Agent final {
 public:
     static constexpr UINT TrayMessage = WM_APP + 0x34;
@@ -103,7 +99,6 @@ public:
     void showWindow();
     bool notify(std::string_view title, std::string_view message,
                 NotificationKind kind = NotificationKind::Info);
-    void playTone(Tone tone = Tone::Navigate) noexcept;
 
     bool autostartEnabled() const noexcept;
     // Explicit user-toggle only. saveSettings/loadSettings never mutate Run.

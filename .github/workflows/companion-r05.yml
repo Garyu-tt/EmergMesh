@@ -1,0 +1,46 @@
+name: Companion R05 read-only integration
+on:
+  pull_request:
+    paths: ['companion/native/**', '.github/workflows/companion-r05.yml']
+  push:
+    branches: ['companion/native-060-live-topology']
+    paths: ['companion/native/**', '.github/workflows/companion-r05.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: companion-r05-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  exact-gateway:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read tested gateway source from the same repository
+        uses: actions/checkout@v4
+        with:
+          repository: Garyu-tt/EmergMesh
+          ref: 5f9598e788a25cc24ee69f9c431159de57c936ad
+          path: r05-upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Configure independent R05 contract tests
+        run: cmake -S companion/native/tests/live_standalone -B build/r05 -DCMAKE_BUILD_TYPE=Release
+      - name: Build native read adapter
+        run: cmake --build build/r05 --config Release --parallel 2
+      - name: Run bounded decoder and lifecycle regressions
+        run: ctest --test-dir build/r05 -C Release --output-on-failure
+      - name: Exercise actual gateway and native projection on Linux
+        if: runner.os == 'Linux'
+        run: node companion/native/tests/r05_bridge_integration.mjs r05-upstream build/r05/EmergMeshLiveTests
+      - name: Exercise actual gateway, WinHTTP, revocation and cleanup on Windows
+        if: runner.os == 'Windows'
+        run: node companion/native/tests/r05_bridge_integration.mjs r05-upstream build/r05/Release/EmergMeshLiveTests.exe build/r05/Release/EmergMeshLiveHttpTests.exe
