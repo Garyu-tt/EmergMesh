@@ -35,6 +35,11 @@ function write(db,fn){
  db.exec('BEGIN IMMEDIATE');
  try{const result=fn();db.exec('COMMIT');return result}
  catch(e){
+  // SQLite may already have ended the transaction (including a committed write).
+  // Only a confirmed end permits skipping rollback; an unavailable probe does not.
+  let ended=false;
+  try{ended=db.isTransaction===false}catch{}
+  if(ended)throw e;
   try{db.exec('ROLLBACK')}catch(rollbackError){
    throw new AggregateError([e,rollbackError],'delivery and rollback failed',{cause:e});
   }

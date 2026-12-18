@@ -208,6 +208,36 @@ if(process.argv[2]==='race-child'){
   }
   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ for(const stage of ['reserve','finish'])test('delivery '+stage+' preserves committed result after reported COMMIT failure',t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  const operation=()=>stage==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt);
+  const primary=Error('injected after actual delivery COMMIT');
+  const original=DatabaseSync.prototype.exec;
+  let commits=0,rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   const result=original.call(this,sql);
+   if(sql==='COMMIT'){commits++;throw primary}
+   return result;
+  });
+  try{
+   assert.throws(operation,e=>e===primary);
+   assert.equal(commits,1);
+   assert.equal(rollbacks,0);
+  }finally{mock.mock.restore()}
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,stage==='finish'?1:0);
+  assert.deepEqual({...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get()},{consumer:'worker',receipt_digest:stage==='finish'?receipt:null});
+  assert.equal(store.snapshot().revision,1);
+  const replay=stage==='reserve'?{ok:true,state:'reconcile'}:{ok:true,replayed:true};
+  assert.deepEqual(operation(),replay);
+  const reopened=use(t,path);
+  assert.deepEqual(stage==='reserve'?reopened.reserveDelivery(event,'worker'):reopened.finishDelivery(event,'worker',receipt),replay);
+  assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,1);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
