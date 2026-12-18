@@ -467,3 +467,32 @@ test('verification rejected after close remains unavailable and never writes',as
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('closing retires every pending verifier outcome without affecting a replacement gateway',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ let allow,deny,fail;
+ grants.set(ctxA,new Promise(resolve=>{allow=resolve}));
+ grants.set(ctxB,new Promise(resolve=>{deny=resolve}));
+ grants.set(viewer,new Promise((resolve,reject)=>{fail=reject}));
+ const pending=[
+  api.handle(ctxA,freeze()),
+  api.handle(ctxB,{version:1,kind:'workspace.list'}),
+  api.handle(viewer,get())
+ ];
+ close(api);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a'));
+ const changed={workspaceId:'a',epoch:8,active:false};
+ try{
+  assert.deepEqual(await restored.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:changed});
+ }finally{
+  // Settle in an order different from invocation, including malformed identity.
+  fail(Error('verification interrupted'));
+  deny(null);
+  allow(who('red','a'));
+ }
+ assert.deepEqual(await Promise.all(pending),Array(3).fill({ok:false,reason:'unavailable'}));
+ assert.deepEqual(await restored.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
