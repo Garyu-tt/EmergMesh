@@ -85,6 +85,8 @@ def cache_dependency(build: Path) -> Path | None:
 
 def dependency(build: Path, require_lock: bool = False) -> tuple[Path, dict[str, bytes], dict]:
     cached = cache_dependency(build)
+    if require_lock and (cached is None or not cached.is_dir()):
+        raise ValueError("Release packaging requires an existing EXOUI_SOURCE_DIR from CMakeCache.txt; rebuild with the intended source.")
     override = os.environ.get("EM_EXOUI_SOURCE")
     selected = Path(override).resolve() if override else (cached or ROOT / "dependencies" / "exoui")
     selected = selected.resolve()
