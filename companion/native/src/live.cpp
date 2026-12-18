@@ -21,6 +21,21 @@ void GatewayCredential::clear() noexcept {
     bytes.clear();
 }
 namespace {
+// The channel contract permits only fixed local diagnostic codes. Enforce
+// that boundary here too: a future adapter must not reflect remote text or
+// credential material into the published snapshot.
+std::string_view safeDiagnostic(std::string_view value) noexcept {
+    for (const std::string_view known : {
+            std::string_view("read_only_transport"), std::string_view("cancelled"),
+            std::string_view("credential_unavailable"), std::string_view("network_unavailable"),
+            std::string_view("tls_unavailable"), std::string_view("secure_options_unavailable"),
+            std::string_view("invalid_http_response"), std::string_view("redirect_refused"),
+            std::string_view("http_refused"), std::string_view("invalid_content_type"),
+            std::string_view("response_too_large"), std::string_view("request_timeout")}) {
+        if (value == known) return known;
+    }
+    return "unavailable";
+}
 class R05Transport final : public ITransport {
 public:
     R05Transport(LiveConfig config, std::shared_ptr<IGatewayChannel> channel, Clock clock)
@@ -76,20 +91,30 @@ private:
         const auto parsed = reply.status == 200 && reply.error.empty() ? decodeR05List(reply.body) : GatewayProjection{};
         std::lock_guard lock(mutex_); if (stopped_) return;
         if (reply.status != 200 || !reply.error.empty() || !parsed.ok) {
-            const auto reason = reply.status == 401 || reply.status == 403 ? "denied" : !reply.error.empty() ? reply.error : parsed.error.empty() ? "unavailable" : parsed.error;
+            const std::string_view reason = reply.status == 401 || reply.status == 403 ? "denied" : !reply.error.empty() ? safeDiagnostic(reply.error) : parsed.error.empty() ? "unavailable" : std::string_view(parsed.error);
             invalidate(reason, reason == "denied" ? "Сервис отказал в доступе. Ранее полученные строки скрыты." : "Нет подтверждённого ответа R05. Ранее полученные строки скрыты.");
             return;
         }
+        std::size_t newIds = 0;
         for (const auto& item : parsed.workspaces) {
             const auto it = epochs_.find(item.id);
+            if (it == epochs_.end()) ++newIds;
             if (it != epochs_.end() && (item.epoch < it->second.first || (item.epoch == it->second.first && item.desiredActive != it->second.second))) {
                 invalidate("stale_epoch", "Сервис прислал несовместимую версию. Требуется новое подключение."); return;
             }
         }
-        std::map<std::string, std::pair<std::uint64_t, bool>> next;
-        for (const auto& item : parsed.workspaces) next.emplace(item.id, std::pair{item.epoch, item.desiredActive});
-        epochs_ = std::move(next); state_.workspaces = parsed.workspaces;
-        state_.connected = true; state_.sourceObservedAt = wallClock_(); received_ = std::chrono::steady_clock::now();
+        if (newIds > GatewayEpochHistoryLimit - epochs_.size()) {
+            invalidate("epoch_history_limit", "Превышен предел истории версий. Для новых идентификаторов требуется новое подключение."); return;
+        }
+        // Keep history for the whole connection, even when an authorized list
+        // temporarily omits an ID. Only the current list is visible/authorized.
+        // Build a candidate before committing so a failed receipt is atomic.
+        auto next = epochs_;
+        for (const auto& item : parsed.workspaces) next.insert_or_assign(item.id, std::pair{item.epoch, item.desiredActive});
+        const auto observedAt = wallClock_();
+        state_.workspaces = parsed.workspaces;
+        epochs_ = std::move(next);
+        state_.connected = true; state_.sourceObservedAt = observedAt; received_ = std::chrono::steady_clock::now();
         state_.sources[0] = {"workspaces", true, "Разрешённая R05 проекция; active — желаемое состояние"};
         state_.message = config_.isolatedLab ? "Изолированный стенд R05 · только чтение · реальные устройства не подключены" :
             "R05 · только чтение · наблюдаемое состояние устройств не предоставлено";

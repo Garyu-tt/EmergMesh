@@ -131,6 +131,74 @@ int main(int argc, char** argv) {
             snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; }); require(!snap.connected, "same epoch changed active refused");
             channel->send({200, projection(10, false), {}}); snap = waitFor(*transport, [](const auto& s) { return s.connected; }); require(snap.workspaces.front().epoch == 10, "new epoch recovers");
         });
+        test("authenticated empty projection and HTTP status gate replace cached rows", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            channel->send({200, projection(11), {}});
+            auto snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            for (unsigned status : {201u, 204u, 302u, 401u, 403u, 500u}) {
+                const auto revision = snap.revision;
+                channel->send({status, projection(12), {}});
+                snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+                require(!snap.connected && snap.workspaces.empty() && snap.sourceObservedAt == 0, "non-200 never publishes valid-looking body");
+                require(!snap.sources.front().available, "source unavailable after non-200");
+                require(snap.sources.front().message == ((status == 401 || status == 403) ? "denied" : "unavailable"), "fixed status classification");
+                channel->send({200, projection(11), {}});
+                snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+                require(snap.workspaces.size() == 1, "valid reply restores scope");
+            }
+            auto revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(snap.connected && snap.workspaces.empty() && snap.sources.front().available, "authenticated empty scope replaces old rows");
+            revision = snap.revision;
+            channel->send({200, R"({"ok":false,"reason":"denied"})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty() && !snap.sources.front().available, "application denial clears source");
+            require(snap.sources.front().message == "denied", "application denial classified");
+        });
+        test("scope removal does not erase known epoch within a connection", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            channel->send({200, projection(9), {}});
+            auto snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            auto revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(snap.connected && snap.workspaces.empty(), "scope reduction clears visible rows");
+            revision = snap.revision; channel->send({200, projection(8), {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty(), "known older epoch rejected after absence");
+            revision = snap.revision; channel->send({200, projection(9, false), {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty(), "same epoch changed state rejected after absence");
+            channel->send({200, projection(10, false), {}});
+            snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            require(snap.workspaces.size() == 1 && snap.workspaces[0].epoch == 10 && !snap.workspaces[0].desiredActive,
+                    "current authorized state recovers");
+        });
+        test("bounded epoch history rejects excess distinct IDs atomically", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            static_assert(GatewayEpochHistoryLimit % GatewayWorkspaceLimit == 0);
+            auto snap = transport->snapshot(Role::Admin);
+            for (std::size_t start = 0; start < GatewayEpochHistoryLimit; start += GatewayWorkspaceLimit) {
+                std::string list = R"({"ok":true,"workspaces":[)";
+                for (std::size_t i = start; i < start + GatewayWorkspaceLimit; ++i) {
+                    if (i != start) list += ',';
+                    list += R"({"workspaceId":"w)" + std::to_string(10000 + i) + R"(","epoch":1,"active":true})";
+                }
+                list += "]}";
+                const auto revision = snap.revision; channel->send({200, std::move(list), {}});
+                snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+                require(snap.connected && snap.workspaces.size() == GatewayWorkspaceLimit, "history accepts full bounded batches");
+            }
+            auto revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"w10000","epoch":2,"active":false},{"workspaceId":"z-new","epoch":0,"active":true}]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty() && snap.sources.front().message == "epoch_history_limit", "over-budget list hidden");
+            revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"w10000","epoch":1,"active":true}]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(snap.connected && snap.workspaces.size() == 1 && snap.workspaces[0].epoch == 1, "over-budget response did not advance known epoch");
+        });
         test("monotonic freshness expires without socket completion", [] {
             auto channel = std::make_shared<TestChannel>(); auto options = config(); options.freshnessMs = 100;
             auto transport = makeR05Transport(options, channel); channel->send({200, projection(), {}});
@@ -149,6 +217,23 @@ int main(int argc, char** argv) {
             bool refused = false; try { core.installLiveTransport(makeDemoTransport()); } catch (const std::invalid_argument&) { refused = true; }
             require(refused && core.mode() == Mode::Live && core.snapshot().devices.empty(), "demo cannot masquerade as Live");
             core.setMode(Mode::Demo); require(core.snapshot().devices.size() == 15, "explicit return to demo");
+        });
+        test("unexpected channel diagnostics never expose arbitrary text", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            channel->send({200, projection(), {}});
+            auto snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            auto revision = snap.revision;
+            channel->send({0, {}, "synthetic-private-diagnostic"});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty() && snap.sourceObservedAt == 0, "unexpected diagnostic fails closed");
+            require(snap.sources.front().message == "unavailable", "arbitrary diagnostic not reflected");
+            revision = snap.revision;
+            channel->send({0, {}, "credential_unavailable"});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(snap.sources.front().message == "credential_unavailable", "known local diagnostic retained");
+            channel->send({200, projection(1), {}});
+            snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            require(snap.workspaces.size() == 1, "valid response recovers");
         });
         test("credential moves and invalid configuration", [] {
             const std::uint8_t secret[] = {1,2,3}; GatewayCredential first(secret); GatewayCredential second(std::move(first));

@@ -245,6 +245,13 @@ Result dispatch(Model& model, Role role, const Command& supplied, std::int64_t n
                 const auto* session = find(model.state.sessions, receipt->second.result.sessionId);
                 if (!session || !active(*session) || session->generation != model.generations[session->deviceId] || session->expiresAt <= now) return finish(conflict());
             }
+            // A historical stop is not proof that a newer consent generation is
+            // stopped. Refuse the stale receipt without revoking the new session;
+            // an intentional new stop must use a fresh request ID.
+            if (command.action == "session.stop" &&
+                std::any_of(model.state.sessions.begin(), model.state.sessions.end(), [&](const Session& item) {
+                    return item.deviceId == receipt->second.result.resourceId && active(item);
+                })) return finish(conflict());
             auto result = receipt->second.result; result.replayed = true; return finish(std::move(result));
         }
     }
