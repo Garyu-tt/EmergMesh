@@ -530,3 +530,38 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('uncertain rollback fences gateway reads and writes until connection recovery',async t=>{
+ const {api,reopen,close,counts,outboxKinds}=setup(t);
+ const request=freeze('a','uncertain-rollback');
+ const list={version:1,kind:'workspace.list'};
+ const before={workspaceId:'a',epoch:7,active:true};
+ const after={workspaceId:'a',epoch:8,active:false};
+ const unavailable={ok:false,reason:'unavailable'};
+ const exec=DatabaseSync.prototype.exec;
+ let commits=0,rollbacks=0,response;
+ // Both writes really reach SQLite, but neither COMMIT nor ROLLBACK runs.
+ // Independent readers must not observe the transaction on the poisoned handle.
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){assert.equal(this.isTransaction,true);commits++;throw Error('fixture: commit refused')}
+  if(sql==='ROLLBACK'){assert.equal(this.isTransaction,true);rollbacks++;throw Error('fixture: rollback refused')}
+  return exec.call(this,sql,...args);
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ assert.deepEqual(response,unavailable);
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(outboxKinds(),[]);
+ for(const command of [get(),list,request,freeze('a','other-id')])
+  assert.deepEqual(await api.handle(ctxA,command),unavailable);
+ assert.deepEqual(counts(),[0,0]);
+ close(api);
+ const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:before});
+ assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[before]});
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:false,workspace:after});
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:after});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
