@@ -88,3 +88,19 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('ignored claim insert cannot report reserved or authorize delivery',t=>{
+ const db=fixture(t);
+ db.exec('CREATE TRIGGER ignore_claim BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(IGNORE); END');
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/);
+ assert.equal(db.isTransaction,false);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+ assert.equal(db.prepare('SELECT sum(delivered) AS n FROM outbox').get().n,0);
+ assert.deepEqual(finishDelivery(db,()=>{throw Error('unexpected verifier')},event,'worker',digest),rejected);
+ db.exec('DROP TRIGGER ignore_claim');
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,event,'other'),{ok:true,state:'reconcile'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+});
