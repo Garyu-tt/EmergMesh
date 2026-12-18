@@ -154,7 +154,8 @@ function openSchema(db,initial){
    if(initial===undefined)throw Error('initial_state_required');
    const payload=canonical(initial);
    for(const ddl of TABLES.values())db.exec(ddl);
-   if(db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(payload).changes!==1)
+   if(db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(payload).changes!==1||
+    !db.prepare("SELECT 1 FROM control_state WHERE id=1 AND revision=0 AND typeof(payload)='text' AND payload=? COLLATE BINARY").get(payload))
     throw Error('initial_state_insert_failed');
   }else{
    if(!exactSchema(rows,version===SCHEMA_VERSION?CURRENT_TABLES:TABLES))throw Error('unexpected_schema');

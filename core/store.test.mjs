@@ -2075,4 +2075,26 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+test('fresh schema rejects altered initial state despite successful insert',t=>{
+ for(const change of ["UPDATE control_state SET revision=1","UPDATE control_state SET payload='{}'","DELETE FROM control_state"]){
+  const path=fixture(t),originalPrepare=DatabaseSync.prototype.prepare;
+  const hook=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+   if(sql==='INSERT INTO control_state VALUES(1,0,?)')
+    this.exec('CREATE TEMP TRIGGER alter_initial AFTER INSERT ON control_state BEGIN '+change+'; END');
+   return originalPrepare.call(this,sql);
+  });
+  try{assert.throws(()=>{const unexpected=new ControlStore(path,handlers);unexpected.close()},/initial_state_insert_failed/)}
+  finally{hook.mock.restore()}
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+ }
+});
+
 }
