@@ -101,9 +101,16 @@ class StreamingBenchmarkTests(unittest.TestCase):
         vad = lambda audio: [{'start': 0, 'end': len(audio)}]
         context.process(frame, 'ru', decode, vad, final=True)
         self.assertEqual(len(context.observations), 2)
+        self.assertEqual(context.last_diagnostics['total_asr_decode_count'], 1)
+        self.assertIn('asr_model_ms', context.last_diagnostics)
+        self.assertIn('vad_ms', context.last_diagnostics)
         self.assertIsNone(context.process(None, 'ru', decode, vad, final=True))
         self.assertEqual(context.observations, [])
-        self.assertEqual(context.last_diagnostics, {})
+        self.assertEqual(context.last_diagnostics, {
+            'total_asr_decode_count': 0, 'total_asr_model_ms': 0., 'total_vad_ms': 0.})
+        # A fresh zero-work summary must not repeat any previous pass timings.
+        self.assertNotIn('asr_model_ms', context.last_diagnostics)
+        self.assertNotIn('vad_ms', context.last_diagnostics)
 
 
 if __name__ == '__main__':

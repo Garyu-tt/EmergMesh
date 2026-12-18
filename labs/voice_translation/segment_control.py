@@ -23,6 +23,7 @@ ASR_FIELDS = frozenset((
     "context_start_frame", "context_end_frame", "dropped_unconfirmed_source_frames",
     "committed_words", "source_start_frame", "source_frames", "missing_source_frames",
     "vad_ms", "asr_model_ms", "code_switch_quality_verified", "end_to_end_latency_ms",
+    "total_asr_decode_count", "total_asr_model_ms", "total_vad_ms", "input_batch_jobs",
     "waiting_for_audio", "no_speech", "trailing_silence_seconds",
     "language_hypothesis_changed", "pending_words", "deferred_new_audio",
 ))

@@ -14,7 +14,7 @@ Consumers must use Result.frame for the source span of committed words.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import re
 import threading
@@ -244,7 +244,7 @@ class LocalAgreementContext:
         relative = tuple((w.text, (w.start-first)/self.rate, (w.end-first)/self.rate) for w in words)
         return Result(joined_words(words), language, relative, frame, diagnostics)
 
-    def _recognize(self, language, decode, vad, *, final=False, reason=None):
+    def _recognize(self, language, decode, vad, *, final=False, reason=None, totals=None):
         if not self._pcm or (final and self.end == self._finalized_end):
             return None
         # A source-clock gap is not newly received audio. Keep this denominator
@@ -263,8 +263,12 @@ class LocalAgreementContext:
             return None
         analysis = resample_frame(self._window_frame(), 16000, mono=True).samples()
         begin = time.perf_counter()
-        intervals16 = vad(analysis)
-        stats['vad_ms'] = (time.perf_counter()-begin)*1000
+        try:
+            intervals16 = vad(analysis)
+        finally:
+            stats['vad_ms'] = (time.perf_counter()-begin)*1000
+            if totals is not None:
+                totals['total_vad_ms'] += stats['vad_ms']
         intervals = []
         for interval in intervals16:
             a, b = interval['start'], interval['end']
@@ -283,8 +287,14 @@ class LocalAgreementContext:
         endpoint = final or trailing >= self.endpoint_silence_seconds
         stats['trailing_silence_seconds'] = trailing
         begin = time.perf_counter()
-        hypothesis = decode(analysis, language)
-        stats['asr_model_ms'] = (time.perf_counter()-begin)*1000
+        if totals is not None:
+            totals['total_asr_decode_count'] += 1
+        try:
+            hypothesis = decode(analysis, language)
+        finally:
+            stats['asr_model_ms'] = (time.perf_counter()-begin)*1000
+            if totals is not None:
+                totals['total_asr_model_ms'] += stats['asr_model_ms']
         self._decode_end = self.end
         self._new_audio_frames = 0
         words = self._position_words(hypothesis, intervals)
@@ -326,6 +336,19 @@ class LocalAgreementContext:
         if frame is None and not final:
             raise ValueError('empty ASR update must be a final flush')
         with self._lock:
+            # A gap can finalize the old window and then decode the new
+            # window in this same call when the old final had no output.
+            # The legacy asr_model_ms is only the last recognition pass; these
+            # counters cover every decoder/VAD invocation in this process().
+            totals = {'total_asr_decode_count': 0, 'total_asr_model_ms': 0.,
+                      'total_vad_ms': 0.}
+
+            def finish(result):
+                self.last_diagnostics = dict(self.last_diagnostics, **totals)
+                if result is None:
+                    return None
+                return replace(result, diagnostics=dict(result.diagnostics, **totals))
+
             if self._active_source_language is not None and language != self._active_source_language:
                 raise ValueError('source language changed; use a new epoch context')
             self._active_source_language = language
@@ -333,13 +356,14 @@ class LocalAgreementContext:
             if frame is not None:
                 gap = 0 if self.end is None else frame.source_start_frame-self.end
                 if gap > round(self.endpoint_silence_seconds*(self.rate or frame.sample_rate)):
-                    old_result = self._recognize(language, decode, vad, final=True, reason='source_gap_final')
+                    old_result = self._recognize(language, decode, vad, final=True,
+                                                 reason='source_gap_final', totals=totals)
                 added = self._append(frame)
                 if old_result is not None:
                     self.last_diagnostics = dict(old_result.diagnostics, deferred_new_audio=True)
-                    return old_result
+                    return finish(old_result)
                 if added == 0 and not final:
                     self.last_diagnostics = {'policy': 'local_agreement_2', 'confirmation': 'replay_ignored',
                                              'committed_words': 0, 'end_to_end_latency_ms': None}
-                    return None
-            return self._recognize(language, decode, vad, final=final)
+                    return finish(None)
+            return finish(self._recognize(language, decode, vad, final=final, totals=totals))

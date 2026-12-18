@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hmac
 import json
 import math
@@ -74,6 +74,59 @@ class InputJob:
     voice_binding: object = None
 
 
+class InputQueue(asyncio.Queue):
+    """The same two pending jobs, with an atomic non-waiting dequeue batch.
+
+    Only the owning event loop calls this method.  Peeking is encapsulated in
+    this Queue subclass so an incompatible head is never removed or carried
+    outside the queue, where it could accidentally add another buffer slot.
+    ``get_nowait`` retains asyncio's normal unfinished-task accounting.
+    """
+    @staticmethod
+    def _merge(first, following, maximum_seconds):
+        if (not isinstance(following, InputJob) or first.final or first.frame is None
+                or first.asr_context is None or first.cancelled.is_set()
+                or first.frame.duration_s > maximum_seconds + 1e-12
+                or following.cancelled.is_set() or first.epoch != following.epoch
+                or first.cancelled is not following.cancelled
+                or first.asr_context is not following.asr_context
+                or first.source_lang != following.source_lang
+                or first.target_lang != following.target_lang
+                or first.voice_binding != following.voice_binding):
+            return None
+        queued_at = min(first.queued_at, following.queued_at)
+        if following.frame is None:
+            # A final marker can follow this exact batch; it cannot move past
+            # a different epoch, binding, context or a preceding final marker.
+            return replace(first, final=True, queued_at=queued_at) if following.final else None
+        a, b = first.frame, following.frame
+        if ((a.sample_rate, a.channels) != (b.sample_rate, b.channels)
+                or a.source_sample_rate != a.sample_rate or b.source_sample_rate != b.sample_rate
+                or a.source_frame_count != a.frames or b.source_frame_count != b.frames
+                or b.source_start_frame != a.source_start_frame + a.frames
+                or b.sequence <= a.sequence
+                or abs(b.capture_monotonic - (a.capture_monotonic + a.duration_s)) > 1 / a.sample_rate
+                or (a.frames + b.frames) / a.sample_rate > maximum_seconds + 1e-12):
+            return None
+        onset = a.onset_monotonic if a.onset_monotonic is not None else b.onset_monotonic
+        frame = PCMFrame(a.pcm + b.pcm, a.sample_rate, a.channels, b.sequence,
+                         a.capture_monotonic, a.source_start_frame, onset)
+        return replace(first, frame=frame, final=following.final, queued_at=queued_at)
+
+    def coalesce_available(self, first, maximum_seconds):
+        """Take only compatible already-pending heads; never await new audio."""
+        count = 1
+        while count < 2 and self._queue:
+            merged = self._merge(first, self._queue[0], maximum_seconds)
+            if merged is None:
+                break
+            self.get_nowait()
+            first, count = merged, count + 1
+            if first.final:
+                break
+        return first, count
+
+
 @dataclass
 class PreparedJob:
     input: InputJob
@@ -88,7 +141,7 @@ class Direction:
     source_lang: str = 'auto'
     target_lang: str = 'en'
     segmenter: StreamingSegmenter = field(default_factory=StreamingSegmenter)
-    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(2))
+    queue: asyncio.Queue = field(default_factory=lambda: InputQueue(2))
     prepared_queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(2))
     asr_context: object = None
     cancelled: threading.Event = field(default_factory=threading.Event)
@@ -167,6 +220,9 @@ class Worker:
         self.pipeline, self.token = pipeline, token
         self.max_sessions, self.queue_deadline = max_sessions, queue_deadline
         self.prepared_deadline, self.segment_ms = prepared_deadline, segment_ms
+        # The default 600 ms hop permits at most two pending hops (1.2 s).
+        # Neither the queue's two slots nor any age/history budget is raised.
+        self.coalesced_seconds = min(1.2, 2 * segment_ms / 1000)
         self.limits = {'segment_target_ms': 400, 'segment_max_ms': segment_ms,
                        'asr_queue_age_budget_s': queue_deadline,
                        'prepared_queue_age_budget_s': prepared_deadline,
@@ -526,6 +582,7 @@ class Worker:
         """
         while True:
             job = await state.queue.get()
+            input_jobs = 1
             epoch, cancelled, frame = job.epoch, job.cancelled, job.frame
             try:
                 if cancelled.is_set() or epoch != state.epoch or ws.closed:
@@ -533,6 +590,9 @@ class Worker:
                 if time.monotonic()-job.queued_at > self.queue_deadline:
                     await self.drop(ws, name, epoch, frame, 'expired_before_inference')
                     continue
+                if isinstance(state.queue, InputQueue):
+                    job, input_jobs = state.queue.coalesce_available(job, self.coalesced_seconds)
+                    epoch, cancelled, frame = job.epoch, job.cancelled, job.frame
                 calls = [(frame, False)] if frame is not None else []
                 if job.asr_context is not None and job.final:
                     # Attach the drain to the same input job: a separate
@@ -563,6 +623,8 @@ class Worker:
                             break
                         continue  # Incremental ASR has no stable new words yet.
                     prepared = dict(prepared)
+                    if isinstance(prepared.get('asr_stream'), dict):
+                        prepared['asr_stream'] = dict(prepared['asr_stream'], input_batch_jobs=input_jobs)
                     # The committed source span can begin in an earlier raw
                     # window. Never label it as the newest received chunk.
                     source_frame = prepared.pop('_source_frame', call_frame)
@@ -579,7 +641,8 @@ class Worker:
                     await ws.send_json({'type': 'error', 'direction': name, 'epoch': epoch,
                                         'code': 'inference_failed', 'error_type': type(error).__name__})
             finally:
-                state.queue.task_done()
+                for _ in range(input_jobs):
+                    state.queue.task_done()
 
     async def consume_prepared(self, ws, name, state, wire=None):
         """Render prepared results in per-direction order using bounded memory."""
