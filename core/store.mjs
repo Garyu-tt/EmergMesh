@@ -194,7 +194,7 @@ function openSchema(db,initial){
 }
 
 export class ControlStore {
- #db; #authorize; #transition; #verifyReceipt;
+ #db; #authorize; #transition; #verifyReceipt; #rollbackUncertain=false;
  constructor(path,{initial,authorize,transition,verifyReceipt}){
   if(typeof authorize!=='function'||typeof transition!=='function')throw Error('trusted_handlers_required');
   this.#authorize=authorize;this.#transition=transition;this.#verifyReceipt=verifyReceipt;
@@ -210,9 +210,12 @@ export class ControlStore {
    throw e;
   }
  }
+ // A failed rollback may leave uncommitted writes visible on this connection.
+ #requireUsable(){if(this.#rollbackUncertain)throw Error('store_rollback_uncertain')}
  // Internal trusted operator view only. Never expose this raw snapshot to tenants.
- snapshot(){const row=this.#db.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();return {revision:row.revision,state:JSON.parse(row.payload)}}
+ snapshot(){this.#requireUsable();const row=this.#db.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();return {revision:row.revision,state:JSON.parse(row.payload)}}
  execute(subject,req,{faultHook}={}){
+  this.#requireUsable();
   const deny=reason=>({ok:false,reason});
   // Capture the trusted host's JSON principal once. Policy and transition get
   // independent copies; durable attribution must never reread caller fields.
@@ -258,11 +261,19 @@ export class ControlStore {
    this.#db.exec('COMMIT');committed=true;
    faultHook?.('after_commit');
    return {ok:true,result:durableResult,revision};
-  }catch(e){if(!committed){try{this.#db.exec('ROLLBACK')}catch{}}throw e}
+  }catch(e){
+   if(!committed){try{this.#db.exec('ROLLBACK')}catch(rollbackError){
+    // Only a confirmed end of the transaction permits reuse. Close remains available.
+    this.#rollbackUncertain=true;
+    try{this.#rollbackUncertain=this.#db.isTransaction!==false}catch{}
+    throw new AggregateError([e,rollbackError],'command and rollback failed',{cause:e});
+   }}
+   throw e;
+  }
  }
- pending(){return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision').all()}
+ pending(){this.#requireUsable();return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision').all()}
  // Reserved for a trusted control-plane consumer; never expose to tenants.
- reserveDelivery(event,consumer){return reserveDelivery(this.#db,this.#verifyReceipt,event,consumer)}
- finishDelivery(event,consumer,digest){return finishDelivery(this.#db,this.#verifyReceipt,event,consumer,digest)}
+ reserveDelivery(event,consumer){this.#requireUsable();return reserveDelivery(this.#db,this.#verifyReceipt,event,consumer)}
+ finishDelivery(event,consumer,digest){this.#requireUsable();return finishDelivery(this.#db,this.#verifyReceipt,event,consumer,digest)}
  close(){this.#db.close()}
 }
