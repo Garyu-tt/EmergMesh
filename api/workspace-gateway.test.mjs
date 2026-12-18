@@ -591,3 +591,39 @@ test('failed close fences pending and future requests, but permits cleanup retry
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('repeated close failures never dispatch a new verification or affect a replacement',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-close-retry-'));const path=join(dir,'db');
+ let calls=0,reject;
+ const cfg={initial:{workspaces:{a:{tenant:'red',active:true,epoch:7}}},
+  verifyPrincipal:()=>{calls++;return calls===1?new Promise((resolve,fail)=>{reject=fail}):who('red','a')}};
+ const old=openWorkspaceGateway(path,cfg);
+ let next;
+ t.after(()=>{try{old.close();next?.close()}finally{rmSync(dir,{recursive:true,force:true})}});
+ const pending=old.handle(ctxA,freeze());
+ const close=DatabaseSync.prototype.close;
+ let failures=0;
+ const unavailable={ok:false,reason:'unavailable'};
+ for(let attempt=0;attempt<2;attempt++){
+  DatabaseSync.prototype.close=function(){failures++;throw Error('fixture: release refused')};
+  try{assert.throws(()=>old.close(),/fixture: release refused/)}
+  finally{DatabaseSync.prototype.close=close}
+  for(const request of [get(),freeze(),{...freeze(),kind:'workspace.thaw'},{version:1,kind:'workspace.list'},null])
+   assert.deepEqual(await old.handle(ctxA,request),unavailable);
+  assert.equal(calls,1);
+ }
+ assert.equal(failures,2);
+ next=openWorkspaceGateway(path,cfg);
+ const expected={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:expected});
+ reject(Error('fixture: old verifier rejected'));
+ assert.deepEqual(await pending,unavailable);
+ old.close();old.close();
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:expected});
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:expected});
+ assert.equal(calls,4);
+ const db=new DatabaseSync(path,{readOnly:true});
+ try{
+  for(const table of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,1);
+ }finally{db.close()}
+});
