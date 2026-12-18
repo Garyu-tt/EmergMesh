@@ -180,6 +180,8 @@ if(process.argv[2]==='race-child'){
   let store;
   const opts={...handlers,authorize:(...args)=>{
    assert.throws(()=>store.execute(actor,req('nested')),/command_transaction_active/);
+   assert.throws(()=>store.reserveDelivery(event,'worker'),/store_transaction_active/);
+   assert.throws(()=>store.finishDelivery(event,'worker',receipt),/store_transaction_active/);
    return handlers.authorize(...args);
   }};
   store=new ControlStore(path,opts);cleanup.get(t).push(store);
@@ -260,6 +262,31 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:rollbackExecuted});
   }
   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ for(const stage of ['reserve','finish'])for(const beginExecuted of [false,true])test('delivery '+stage+' BEGIN refusal (executed='+beginExecuted+') recovers',t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  const operation=()=>stage==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt);
+  const primary=Error('injected delivery BEGIN refusal');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){if(beginExecuted)original.call(this,sql);throw primary}
+   if(sql==='ROLLBACK')rollbacks++;
+   return original.call(this,sql);
+  });
+  try{assert.throws(operation,e=>e===primary);assert.equal(rollbacks,beginExecuted?1:0)}
+  finally{mock.mock.restore()}
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+  const claim=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get();
+  if(stage==='reserve')assert.equal(claim,undefined);
+  else assert.deepEqual({...claim},{consumer:'worker',receipt_digest:null});
+  assert.deepEqual(store.pending().map(x=>({...x})),[event]);
+  assert.deepEqual(operation(),stage==='reserve'?{ok:true,state:'reserved'}:{ok:true,replayed:false});
+  assert.deepEqual(operation(),stage==='reserve'?{ok:true,state:'reconcile'}:{ok:true,replayed:true});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
  for(const stage of ['reserve','finish'])test('delivery '+stage+' commit completed before exception remains durable',t=>{
   const path=fixture(t),store=use(t,path);

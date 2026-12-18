@@ -88,3 +88,17 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('direct delivery writes do not roll back a caller-owned transaction',t=>{
+ const db=fixture(t);
+ db.exec('BEGIN IMMEDIATE');
+ db.prepare("UPDATE outbox SET delivered=1 WHERE id='second'").run();
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/store_transaction_active/);
+ assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/store_transaction_active/);
+ assert.equal(db.isTransaction,true);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,1);
+ assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,0);
+ db.exec('ROLLBACK');
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+});
