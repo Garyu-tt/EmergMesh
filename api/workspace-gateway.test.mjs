@@ -565,3 +565,29 @@ test('uncertain rollback fences gateway reads and writes until connection recove
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('failed close fences pending and future requests, but permits cleanup retry',async t=>{
+ const {api,reopen,counts,grants}=setup(t);
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,freeze());
+ const close=DatabaseSync.prototype.close;
+ let failures=0;
+ DatabaseSync.prototype.close=function(){failures++;throw Error('fixture: close refused')};
+ try{assert.throws(()=>api.close(),/fixture: close refused/)}
+ finally{DatabaseSync.prototype.close=close}
+ assert.equal(failures,1);
+ grants.set(ctxA,who('red','a'));
+ release(who('red','a'));
+ const unavailable={ok:false,reason:'unavailable'};
+ assert.deepEqual(await pending,unavailable);
+ for(const request of [get(),freeze(),{version:1,kind:'workspace.list'},null])
+  assert.deepEqual(await api.handle(ctxA,request),unavailable);
+ assert.deepEqual(counts(),[0,0]);
+ api.close();
+ api.close();
+ const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(counts(),[1,1]);
+});
