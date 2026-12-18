@@ -608,6 +608,39 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
   assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
  });
+ for(const executed of [false,true])test('migration BEGIN exception (executed='+executed+') releases owned transaction before close',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('injected migration BEGIN exception');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let rollbacks=0,closes=0,activeAtClose;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){
+    if(executed)originalExec.call(this,sql);
+    throw primary;
+   }
+   if(sql==='ROLLBACK')rollbacks++;
+   return originalExec.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   closes++;activeAtClose=this.isTransaction;return originalClose.call(this);
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>e===primary);
+   assert.equal(rollbacks,executed?1:0);assert.equal(closes,1);assert.equal(activeAtClose,false);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(before),[0,0]);
+   assert.equal(before.prepare("SELECT name FROM sqlite_schema WHERE name='delivery_receipts'").get(),undefined);
+   assert.deepEqual(JSON.parse(before.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{before.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
+ });
  test('driver exception after durable migration COMMIT preserves primary error',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);
