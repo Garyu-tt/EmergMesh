@@ -236,9 +236,11 @@ export class ControlStore {
    argsJson=canonical(req.args);
    fingerprint=createHash('sha256').update(canonical({actor:identity.id,tenant:identity.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
   }catch{return deny('invalid_payload')}
-  this.#db.exec('BEGIN IMMEDIATE');
-  let committed=false;
+  // Do not roll back an outer transaction on a reentrant BEGIN refusal.
+  const wasIdle=this.#db.isTransaction===false;
+  let began=false,committed=false;
   try{
+   this.#db.exec('BEGIN IMMEDIATE');began=true;
    const snap=this.snapshot();
    // This function is a trusted internal policy hook, not client-supplied evidence.
    const authorized=this.#authorize(JSON.parse(subjectJson),{...command,args:JSON.parse(argsJson)},structuredClone(snap.state));
@@ -262,6 +264,7 @@ export class ControlStore {
    faultHook?.('after_commit');
    return {ok:true,result:durableResult,revision};
   }catch(e){
+   if(!began&&!wasIdle)throw e;
    // The driver may report an exception after SQLite has ended the transaction.
    // Only a confirmed ended transaction permits skipping rollback.
    if(!committed){try{committed=this.#db.isTransaction===false}catch{}}

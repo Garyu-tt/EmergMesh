@@ -134,6 +134,56 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.execute(actor,req()).replayed,true);
   assert.equal(store.snapshot().revision,1);
  });
+ for(const executed of [false,true])test('command BEGIN exception after execution='+executed+' leaves store reusable',t=>{
+  const path=fixture(t),store=use(t,path),primary=Error('injected BEGIN exception');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){if(executed)original.call(this,sql);throw primary}
+   if(sql==='ROLLBACK')rollbacks++;
+   return original.call(this,sql);
+  });
+  try{assert.throws(()=>store.execute(actor,req()),e=>e===primary);assert.equal(rollbacks,executed?1:0)}
+  finally{mock.mock.restore()}
+  assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(store.pending(),[]);
+  const db=inspect(t,path);
+  for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.execute(actor,req()).replayed,true);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ test('command BEGIN exception with failed rollback fences the store until reopen',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers),primary=Error('BEGIN executed'),secondary=Error('rollback refused');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){original.call(this,sql);throw primary}
+   if(sql==='ROLLBACK'){rollbacks++;throw secondary}
+   return original.call(this,sql);
+  });
+  try{
+   try{assert.throws(()=>store.execute(actor,req()),e=>e instanceof AggregateError&&e.cause===primary&&e.errors[0]===primary&&e.errors[1]===secondary);assert.equal(rollbacks,1)}
+   finally{mock.mock.restore()}
+   for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])assert.throws(action,/store_rollback_uncertain/);
+  }finally{store.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.snapshot().revision,0);
+  assert.deepEqual(reopened.pending(),[]);
+  assert.equal(reopened.execute(actor,req()).ok,true);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+ });
+ test('reentrant command BEGIN refusal does not roll back the outer command',t=>{
+  const path=fixture(t);let store;
+  const nested={...handlers,authorize:(...args)=>{
+   assert.throws(()=>store.execute(actor,req('nested')),/transaction/);
+   return handlers.authorize(...args);
+  }};
+  store=new ControlStore(path,nested);cleanup.get(t).push(store);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(store.pending().map(x=>x.id),['move']);
+ });
  test('driver exception after durable command COMMIT preserves the original error',t=>{
   const path=fixture(t),store=use(t,path),primary=Error('driver exception after durable commit');
   const original=DatabaseSync.prototype.exec;
