@@ -34,7 +34,12 @@ function claimRow(db,id){
 function write(db,fn){
  db.exec('BEGIN IMMEDIATE');
  try{const result=fn();db.exec('COMMIT');return result}
- catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
+ catch(e){
+  try{db.exec('ROLLBACK')}catch(rollbackError){
+   throw new AggregateError([e,rollbackError],'delivery and rollback failed',{cause:e});
+  }
+  throw e;
+ }
 }
 export function reserveDelivery(db,verify,event,consumer){
  if(typeof verify!=='function'||!isDeliveryId(consumer))return rejected();

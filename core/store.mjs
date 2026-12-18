@@ -273,7 +273,17 @@ export class ControlStore {
  }
  pending(){this.#requireUsable();return this.#db.prepare('SELECT id,tenant,kind,revision FROM outbox WHERE delivered=0 ORDER BY revision').all()}
  // Reserved for a trusted control-plane consumer; never expose to tenants.
- reserveDelivery(event,consumer){this.#requireUsable();return reserveDelivery(this.#db,this.#verifyReceipt,event,consumer)}
- finishDelivery(event,consumer,digest){this.#requireUsable();return finishDelivery(this.#db,this.#verifyReceipt,event,consumer,digest)}
+ #deliveryWrite(fn){
+  this.#requireUsable();
+  try{return fn()}catch(e){
+   // A failed delivery write can leave the same connection in a transaction.
+   // Do not expose its uncommitted receipts or outbox state.
+   this.#rollbackUncertain=true;
+   try{this.#rollbackUncertain=this.#db.isTransaction!==false}catch{}
+   throw e;
+  }
+ }
+ reserveDelivery(event,consumer){return this.#deliveryWrite(()=>reserveDelivery(this.#db,this.#verifyReceipt,event,consumer))}
+ finishDelivery(event,consumer,digest){return this.#deliveryWrite(()=>finishDelivery(this.#db,this.#verifyReceipt,event,consumer,digest))}
  close(){this.#db.close()}
 }
