@@ -2,9 +2,9 @@
   "schema": 1,
   "repository": "https://github.com/Garyu-tt/ExoUI.git",
   "version": "0.2.0",
-  "commit": "65c94184d8b39239c7ea5fe6549841be6a9a7968",
-  "git_tree": "429bb7b6c95587db4a3bdfb51921713a022f7c4f",
-  "source_tree_sha256": "b8e3f5dc47c62c9d8087d424f7cd71422a7abd58f3e0a95c1ea7a1d69dbcf224",
+  "commit": "09c3abd4ce470fc8b1204d856c7a49240a53d714",
+  "git_tree": "19bc787de6a185db26cfec2550d01c915cde8697",
+  "source_tree_sha256": "398e4fda31b2bba639703baeac4ec973db5cb8795f1fb3c499b0ac9af690304b",
   "source_files": 132,
   "review": "https://github.com/Garyu-tt/ExoUI/pull/25",
   "targets": [
