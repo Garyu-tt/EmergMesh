@@ -134,6 +134,28 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.execute(actor,req()).replayed,true);
   assert.equal(store.snapshot().revision,1);
  });
+ for(const beginExecuted of [false,true])test('command BEGIN refusal (executed='+beginExecuted+') preserves recovery',t=>{
+  const path=fixture(t),store=use(t,path);
+  const primary=Error('injected BEGIN refusal');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){if(beginExecuted)original.call(this,sql);throw primary}
+   if(sql==='ROLLBACK')rollbacks++;
+   return original.call(this,sql);
+  });
+  try{
+   assert.throws(()=>store.execute(actor,req()),e=>e===primary);
+   assert.equal(rollbacks,beginExecuted?1:0);
+  }finally{mock.mock.restore()}
+  assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(store.pending(),[]);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,0);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.execute(actor,req()).replayed,true);
+ });
  test('command rollback refusal fences uncertain transaction until close and reopen',t=>{
   const path=fixture(t),store=new ControlStore(path,handlers);
   const primary=Error('injected before commit'),secondary=Error('injected before rollback');
