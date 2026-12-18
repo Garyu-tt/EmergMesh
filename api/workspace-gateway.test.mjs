@@ -615,3 +615,39 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('cleanup retry can fail before release then after release without reopening dispatch',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,freeze());
+ const nativeClose=DatabaseSync.prototype.close;
+ const before=Error('fixture: close refused'),after=Error('fixture: close reply lost');
+ let calls=0;
+ DatabaseSync.prototype.close=function(){
+  calls++;
+  if(calls===1)throw before;
+  if(calls===2){nativeClose.call(this);throw after}
+  throw Error('closed handle reached native close again');
+ };
+ try{
+  assert.throws(()=>api.close(),e=>e===before);
+  assert.throws(()=>api.close(),e=>e===after);
+  api.close();
+  api.close();
+  assert.equal(calls,2);
+ }finally{DatabaseSync.prototype.close=nativeClose;release(who('red','a'))}
+ const unavailable={ok:false,reason:'unavailable'};
+ assert.deepEqual(await pending,unavailable);
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await api.handle(ctxA,freeze()),unavailable);
+ assert.deepEqual(await api.handle(ctxB,get('b')),unavailable);
+ assert.deepEqual(counts(),[0,0]);
+ const next=reopen();
+ const expected={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:expected});
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:expected});
+ assert.deepEqual(await next.handle(ctxB,get('b')),{ok:true,workspace:{workspaceId:'b',epoch:7,active:true}});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
