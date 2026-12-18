@@ -1766,6 +1766,21 @@ if(process.argv[2]==='race-child'){
   for(const name of ['operations','outbox'])assert.equal(reader.prepare('SELECT count(*) n FROM '+name).get().n,1);
   assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('ignored control-state update never writes command journals',t=>{
+  const path=fixture(t),s=use(t,path),db=new DatabaseSync(path);
+  try{
+   db.exec('CREATE TRIGGER command_ignore_update BEFORE UPDATE ON control_state BEGIN SELECT RAISE(IGNORE); END');
+   assert.throws(()=>s.execute(actor,req()),/revision_conflict/);
+   assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+   assert.deepEqual(s.pending(),[]);
+   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.exec('DROP TRIGGER command_ignore_update');db.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(s.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
