@@ -61,7 +61,11 @@ server's observation timestamp.
 - HTTP denial, timeout, malformed result, exception or stale age clears visible
   workspace rows. Previously accepted rows never act as cached authorization.
 - The current connection rejects a lower known epoch or a changed desired state
-  at the same epoch. New connection establishment is explicit.
+  at the same epoch, including after a row disappears from the authorized list.
+  This is observation history only, never cached authorization. The history is
+  bounded to 4,096 distinct IDs per connection; a response introducing more
+  IDs is rejected atomically, with rows hidden. A new connection is required
+  to accept additional IDs. New connection establishment is explicit.
 - `stop()` closes the publication gate before cancelling network work. Late
   responses cannot republish. Worker cleanup is joined when the transport dies.
   No detached worker or unbounded retry is used.

@@ -80,16 +80,26 @@ private:
             invalidate(reason, reason == "denied" ? "Сервис отказал в доступе. Ранее полученные строки скрыты." : "Нет подтверждённого ответа R05. Ранее полученные строки скрыты.");
             return;
         }
+        std::size_t newIds = 0;
         for (const auto& item : parsed.workspaces) {
             const auto it = epochs_.find(item.id);
+            if (it == epochs_.end()) ++newIds;
             if (it != epochs_.end() && (item.epoch < it->second.first || (item.epoch == it->second.first && item.desiredActive != it->second.second))) {
                 invalidate("stale_epoch", "Сервис прислал несовместимую версию. Требуется новое подключение."); return;
             }
         }
-        std::map<std::string, std::pair<std::uint64_t, bool>> next;
-        for (const auto& item : parsed.workspaces) next.emplace(item.id, std::pair{item.epoch, item.desiredActive});
-        epochs_ = std::move(next); state_.workspaces = parsed.workspaces;
-        state_.connected = true; state_.sourceObservedAt = wallClock_(); received_ = std::chrono::steady_clock::now();
+        if (newIds > GatewayEpochHistoryLimit - epochs_.size()) {
+            invalidate("epoch_history_limit", "Превышен предел истории версий. Для новых идентификаторов требуется новое подключение."); return;
+        }
+        // Keep history for the whole connection, even when an authorized list
+        // temporarily omits an ID. Only the current list is visible/authorized.
+        // Build a candidate before committing so a failed receipt is atomic.
+        auto next = epochs_;
+        for (const auto& item : parsed.workspaces) next.insert_or_assign(item.id, std::pair{item.epoch, item.desiredActive});
+        const auto observedAt = wallClock_();
+        state_.workspaces = parsed.workspaces;
+        epochs_ = std::move(next);
+        state_.connected = true; state_.sourceObservedAt = observedAt; received_ = std::chrono::steady_clock::now();
         state_.sources[0] = {"workspaces", true, "Разрешённая R05 проекция; active — желаемое состояние"};
         state_.message = config_.isolatedLab ? "Изолированный стенд R05 · только чтение · реальные устройства не подключены" :
             "R05 · только чтение · наблюдаемое состояние устройств не предоставлено";

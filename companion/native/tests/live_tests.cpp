@@ -131,6 +131,49 @@ int main(int argc, char** argv) {
             snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; }); require(!snap.connected, "same epoch changed active refused");
             channel->send({200, projection(10, false), {}}); snap = waitFor(*transport, [](const auto& s) { return s.connected; }); require(snap.workspaces.front().epoch == 10, "new epoch recovers");
         });
+        test("scope removal does not erase known epoch within a connection", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            channel->send({200, projection(9), {}});
+            auto snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            auto revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(snap.connected && snap.workspaces.empty(), "scope reduction clears visible rows");
+            revision = snap.revision; channel->send({200, projection(8), {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty(), "known older epoch rejected after absence");
+            revision = snap.revision; channel->send({200, projection(9, false), {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty(), "same epoch changed state rejected after absence");
+            channel->send({200, projection(10, false), {}});
+            snap = waitFor(*transport, [](const auto& s) { return s.connected; });
+            require(snap.workspaces.size() == 1 && snap.workspaces[0].epoch == 10 && !snap.workspaces[0].desiredActive,
+                    "current authorized state recovers");
+        });
+        test("bounded epoch history rejects excess distinct IDs atomically", [] {
+            auto channel = std::make_shared<TestChannel>(); auto transport = makeR05Transport(config(), channel);
+            static_assert(GatewayEpochHistoryLimit % GatewayWorkspaceLimit == 0);
+            auto snap = transport->snapshot(Role::Admin);
+            for (std::size_t start = 0; start < GatewayEpochHistoryLimit; start += GatewayWorkspaceLimit) {
+                std::string list = R"({"ok":true,"workspaces":[)";
+                for (std::size_t i = start; i < start + GatewayWorkspaceLimit; ++i) {
+                    if (i != start) list += ',';
+                    list += R"({"workspaceId":"w)" + std::to_string(10000 + i) + R"(","epoch":1,"active":true})";
+                }
+                list += "]}";
+                const auto revision = snap.revision; channel->send({200, std::move(list), {}});
+                snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+                require(snap.connected && snap.workspaces.size() == GatewayWorkspaceLimit, "history accepts full bounded batches");
+            }
+            auto revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"w10000","epoch":2,"active":false},{"workspaceId":"z-new","epoch":0,"active":true}]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(!snap.connected && snap.workspaces.empty() && snap.sources.front().message == "epoch_history_limit", "over-budget list hidden");
+            revision = snap.revision;
+            channel->send({200, R"({"ok":true,"workspaces":[{"workspaceId":"w10000","epoch":1,"active":true}]})", {}});
+            snap = waitFor(*transport, [&](const auto& s) { return s.revision > revision; });
+            require(snap.connected && snap.workspaces.size() == 1 && snap.workspaces[0].epoch == 1, "over-budget response did not advance known epoch");
+        });
         test("monotonic freshness expires without socket completion", [] {
             auto channel = std::make_shared<TestChannel>(); auto options = config(); options.freshnessMs = 100;
             auto transport = makeR05Transport(options, channel); channel->send({200, projection(), {}});

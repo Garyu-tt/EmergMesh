@@ -10,6 +10,8 @@ namespace emergmesh {
 inline constexpr std::string_view R05ListRequest = R"({"version":1,"kind":"workspace.list"})";
 inline constexpr std::size_t GatewayBodyLimit = 65536;
 inline constexpr std::size_t GatewayWorkspaceLimit = 256;
+// Lifetime observation history, not cached authorization. A new connection resets it.
+inline constexpr std::size_t GatewayEpochHistoryLimit = 4096;
 
 struct GatewayReply {
     unsigned status = 0;
