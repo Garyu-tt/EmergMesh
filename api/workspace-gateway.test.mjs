@@ -591,3 +591,36 @@ test('failed close fences pending and future requests, but permits cleanup retry
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('close response lost after release permits safe cleanup retry without reopening dispatch',async t=>{
+ const {api,reopen,counts,grants}=setup(t);
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:frozen});
+ let release;
+ grants.set(ctxB,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxB,freeze('b','pending-blue'));
+ const close=DatabaseSync.prototype.close;
+ let calls=0;
+ DatabaseSync.prototype.close=function(...args){
+  const result=close.apply(this,args);calls++;
+  throw Error('fixture: lost close response');
+ };
+ try{assert.throws(()=>api.close(),/fixture: lost close response/)}
+ finally{DatabaseSync.prototype.close=close}
+ assert.equal(calls,1);
+ grants.set(ctxB,who('blue','b'));
+ release(who('blue','b'));
+ const unavailable={ok:false,reason:'unavailable'};
+ assert.deepEqual(await pending,unavailable);
+ assert.deepEqual(await api.handle(ctxA,get()),unavailable);
+ assert.deepEqual(await api.handle(ctxB,freeze('b','pending-blue')),unavailable);
+ assert.deepEqual(counts(),[1,1]);
+ api.close();api.close();
+ const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:frozen});
+ const blue=freeze('b','pending-blue');
+ const changed={workspaceId:'b',epoch:8,active:false};
+ assert.deepEqual(await next.handle(ctxB,blue),{ok:true,replayed:false,workspace:changed});
+ assert.deepEqual(await next.handle(ctxB,blue),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(counts(),[2,2]);
+});

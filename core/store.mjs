@@ -301,5 +301,6 @@ export class ControlStore {
  }
  reserveDelivery(event,consumer){return this.#deliveryWrite(()=>reserveDelivery(this.#db,this.#verifyReceipt,event,consumer))}
  finishDelivery(event,consumer,digest){return this.#deliveryWrite(()=>finishDelivery(this.#db,this.#verifyReceipt,event,consumer,digest))}
- close(){this.#db.close()}
+ // Retry cleanup safely if the underlying close already released the handle.
+ close(){if(this.#db.isOpen)this.#db.close()}
 }
