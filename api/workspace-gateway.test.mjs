@@ -530,3 +530,35 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('a failed pre-commit response leaves the request ID reusable for an authorized different payload',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const peer=reopen();
+ grants.set(ctxA,{...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]});
+ const first=freeze('a','uncommitted-id');
+ const second=freeze('c','uncommitted-id');
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: pre-commit failure')}
+  return exec.call(this,sql,...args);
+ };
+ try{response=await api.handle(ctxA,first)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(outboxKinds(),[]);
+ const unchanged={workspaceId:'a',epoch:7,active:true};
+ assert.deepEqual(await peer.handle(ctxA,get()),{ok:true,workspace:unchanged});
+ const frozen={workspaceId:'c',epoch:8,active:false};
+ assert.deepEqual(await peer.handle(ctxA,second),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,first),conflict);
+ close(api);close(peer);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,first),conflict);
+ assert.deepEqual(await restored.handle(ctxA,second),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:unchanged});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
