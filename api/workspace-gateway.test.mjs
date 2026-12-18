@@ -615,3 +615,31 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('lost close acknowledgement cannot fence a replacement or revive old dispatch',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ const principal=who('red','a',[G,F,'workspace.thaw']);
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const stale=api.handle(ctxA,{version:1,kind:'workspace.thaw',workspaceId:'a',requestId:'old-thaw',expectedEpoch:8});
+ const nativeClose=DatabaseSync.prototype.close;
+ DatabaseSync.prototype.close=function(){nativeClose.call(this);throw Error('fixture: close acknowledgement lost')};
+ try{assert.throws(()=>api.close(),/close acknowledgement lost/)}
+ finally{DatabaseSync.prototype.close=nativeClose}
+ const replacement=reopen();
+ grants.set(ctxA,principal);
+ const request=freeze('a','replacement-freeze');
+ const workspace={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await replacement.handle(ctxA,request),{ok:true,replayed:false,workspace});
+ release(principal);
+ assert.deepEqual(await stale,{ok:false,reason:'unavailable'});
+ let calls=0;
+ DatabaseSync.prototype.close=function(){calls++;return nativeClose.call(this)};
+ try{api.close();api.close();assert.equal(calls,0)}
+ finally{DatabaseSync.prototype.close=nativeClose}
+ assert.deepEqual(await replacement.handle(ctxA,request),{ok:true,replayed:true,workspace});
+ assert.deepEqual(await replacement.handle(ctxA,get()),{ok:true,workspace});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
