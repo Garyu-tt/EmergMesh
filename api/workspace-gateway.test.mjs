@@ -467,3 +467,32 @@ test('verification rejected after close remains unavailable and never writes',as
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('old verifier completions cannot observe or change a reopened gateway',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ let resolveRead,resolveWrite,resolveInvalid;
+ grants.set(ctxA,new Promise(resolve=>{resolveRead=resolve}));
+ grants.set(ctxB,new Promise(resolve=>{resolveWrite=resolve}));
+ grants.set(viewer,new Promise(resolve=>{resolveInvalid=resolve}));
+ const read=api.handle(ctxA,{version:1,kind:'workspace.list'});
+ const write=api.handle(ctxB,freeze('b','old'));
+ const invalidPrincipal=api.handle(viewer,get());
+ close(api);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a'));
+ grants.set(ctxB,who('blue','b'));
+ assert.deepEqual(await restored.handle(ctxA,freeze()),{
+  ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ resolveRead(who('red','a'));
+ resolveWrite(who('blue','b'));
+ resolveInvalid(null);
+ for(const pending of [read,write,invalidPrincipal])
+  assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ assert.deepEqual(await restored.handle(ctxB,get('b')),{
+  ok:true,workspace:{workspaceId:'b',epoch:7,active:true}});
+ assert.deepEqual(await restored.handle(ctxB,freeze('b','old')),{
+  ok:true,replayed:false,workspace:{workspaceId:'b',epoch:8,active:false}});
+ assert.deepEqual(counts(),[2,2]);
+});
