@@ -250,6 +250,29 @@ if(process.argv[2]==='race-child'){
   }
   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ for(const stage of ['reserve','finish'])for(const beginExecuted of [false,true])test('delivery '+stage+' BEGIN refusal (executed='+beginExecuted+') preserves recovery',t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  const operation=()=>stage==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt);
+  const primary=Error('injected delivery BEGIN refusal'),original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){if(beginExecuted)original.call(this,sql);throw primary}
+   if(sql==='ROLLBACK')rollbacks++;
+   return original.call(this,sql);
+  });
+  try{assert.throws(operation,e=>e===primary);assert.equal(rollbacks,beginExecuted?1:0)}
+  finally{mock.mock.restore()}
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(store.pending().map(x=>({...x})),[event]);
+  const db=inspect(t,path);
+  const claim=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get();
+  if(stage==='reserve')assert.equal(claim,undefined);
+  else assert.deepEqual({...claim},{consumer:'worker',receipt_digest:null});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(operation().ok,true);
+ });
  for(const stage of ['reserve','finish'])test('delivery '+stage+' commit completed before exception remains durable',t=>{
   const path=fixture(t),store=use(t,path);
   assert.equal(store.execute(actor,req()).ok,true);
