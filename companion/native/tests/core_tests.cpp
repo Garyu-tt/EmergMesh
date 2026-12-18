@@ -138,6 +138,29 @@ int main() {
             const auto next = core.execute(command(core, "session.request", "ws-anna", {}, "new-session")); require(next.ok && next.sessionId != pending.sessionId, "new request created");
             require(byId(next.snapshot.sessions, next.sessionId).status == "pending" && byId(next.snapshot.sessions, next.sessionId).generation == 1, "fresh generation requires consent");
         });
+        test("stop receipt remains scoped to its original endpoint", [] {
+            Core core(Mode::Demo, Role::Admin);
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "scope-a"));
+            require(first.ok, "first endpoint request");
+            const auto stop = command(core, "session.stop", first.sessionId, {{"local", "true"}}, "scope-stop");
+            require(core.execute(stop).ok, "stop by session ID resolves endpoint");
+            const auto other = core.execute(command(core, "session.request", "ws-daniel", {}, "scope-b"));
+            require(other.ok, "other endpoint request");
+            const auto otherConsent = command(core, "session.consent", other.sessionId, {{"approved", "true"}, {"demoOwnerConsent", "true"}});
+            require(core.execute(otherConsent).ok, "other endpoint active");
+            const auto rev = core.snapshot().revision;
+            const auto replay = core.execute(stop);
+            require(replay.ok && replay.replayed, "unrelated active session does not invalidate stop receipt");
+            require(replay.snapshot.revision == rev && byId(replay.snapshot.sessions, other.sessionId).status == "active",
+                    "replay does not revoke another endpoint");
+            const auto next = core.execute(command(core, "session.request", "ws-anna", {}, "scope-a-next"));
+            require(next.ok && next.sessionId != first.sessionId, "new endpoint generation");
+            const auto pendingRev = core.snapshot().revision;
+            const auto stale = core.execute(stop);
+            require(!stale.ok && stale.error == "conflict", "stop addressed to old session cannot acknowledge new generation");
+            require(stale.snapshot.revision == pendingRev && byId(stale.snapshot.sessions, next.sessionId).status == "pending" &&
+                    byId(stale.snapshot.sessions, other.sessionId).status == "active", "conflict preserves both endpoints");
+        });
         test("old stop receipt cannot acknowledge a newly authorized session", [] {
             Core core(Mode::Demo, Role::Employee);
             const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "first"));
