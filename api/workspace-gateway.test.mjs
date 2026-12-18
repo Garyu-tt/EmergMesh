@@ -498,3 +498,36 @@ test('closing one gateway fences all pending request kinds without fencing its r
  assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('concurrent duplicate verifications authorize each replay independently',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ const request=freeze('a','verified-duplicate');
+ const allowed=who('red','a'),revoked=who('red','a',[G]);
+ const releases=[],pending=[];
+ for(const gateway of [api,second,api]){
+  grants.set(ctxA,new Promise(resolve=>releases.push(resolve)));
+  pending.push(gateway.handle(ctxA,request));
+ }
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ try{
+  releases[1](allowed);
+  assert.deepEqual(await pending[1],{ok:true,replayed:false,workspace:frozen});
+  releases[0](revoked);
+  assert.deepEqual(await pending[0],denial);
+  assert.deepEqual(counts(),[1,1]);
+  releases[2](allowed);
+  assert.deepEqual(await pending[2],{ok:true,replayed:true,workspace:frozen});
+ }finally{for(const release of releases)release(revoked)}
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(api);close(second);
+ const restored=reopen();
+ grants.set(ctxA,revoked);
+ assert.deepEqual(await restored.handle(ctxA,request),denial);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:frozen});
+ grants.set(ctxA,allowed);
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
