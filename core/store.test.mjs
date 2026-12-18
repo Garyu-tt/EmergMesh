@@ -1385,9 +1385,15 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.snapshot().revision,1);
   assert.equal(reopened.snapshot().state.workspaces.w.owner,'n2');
   assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
-  assert.equal(reopened.execute(actor,req()).replayed,true);
+  const readRows=()=>['control_state','operations','outbox'].map(name=>db.prepare('SELECT * FROM '+name).all());
+  const durableRows=readRows();
+  const firstReplay=store.execute(actor,req());
+  assert.equal(firstReplay.replayed,true);
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(readRows(),durableRows);
+  assert.deepEqual(reopened.execute(actor,req()),firstReplay);
   assert.equal(reopened.snapshot().revision,1);
-  assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
+  assert.deepEqual(readRows(),durableRows);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
  test('exception rolls back all records',t=>{
