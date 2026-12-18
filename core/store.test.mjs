@@ -572,6 +572,34 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('driver exception after durable schema migration preserves original error and permits reopen',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('driver exception after durable migration commit');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   const result=original.call(this,sql);
+   if(sql==='COMMIT')throw primary;
+   return result;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>e===primary);
+   assert.equal(rollbacks,0);
+  }finally{mock.mock.restore()}
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(db),[0x454d4347,2]);
+   assert.deepEqual(JSON.parse(db.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(reopened.execute(actor,req()).ok,true);
+ });
  test('failed migration and failed close preserve legacy data and allow retry',t=>{
   const path=fixture(t),old=new DatabaseSync(path);
   legacy(old);

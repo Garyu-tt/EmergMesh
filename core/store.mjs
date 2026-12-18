@@ -186,7 +186,11 @@ function openSchema(db,initial){
   }
   db.exec('COMMIT');
  }catch(e){
-  try{db.exec('ROLLBACK')}catch(rollbackError){
+  // A driver error may arrive after SQLite has durably ended the migration.
+  // Preserve that error; roll back unless transaction end is confirmed.
+  let ended=false;
+  try{ended=db.isTransaction===false}catch{}
+  if(!ended)try{db.exec('ROLLBACK')}catch(rollbackError){
    throw new AggregateError([e,rollbackError],'schema migration and rollback failed',{cause:e});
   }
   throw e;
