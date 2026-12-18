@@ -1781,6 +1781,39 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,req()).replayed,true);
   assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
  });
+ // A nonzero UPDATE row count does not prove that the final state matches the transition.
+ for(const mutation of [
+  'DELETE FROM control_state WHERE id=1',
+  'UPDATE control_state SET revision=2 WHERE id=1',
+  "UPDATE control_state SET payload='{}' WHERE id=1",
+  "UPDATE control_state SET payload=payload||char(0) WHERE id=1"
+ ])test('command refuses altered post-update state: '+mutation,t=>{
+  const path=fixture(t),s=use(t,path),db=new DatabaseSync(path);
+  try{
+   db.exec(`CREATE TRIGGER command_alter_state AFTER UPDATE ON control_state BEGIN ${mutation}; END`);
+   assert.throws(()=>s.execute(actor,req()),/command_state_write_failed/);
+   assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+   assert.deepEqual(s.pending(),[]);
+   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0);
+  }finally{db.exec('DROP TRIGGER command_alter_state');db.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(s.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+ });
+ test('command refuses state corrupted by a later outbox insert',t=>{
+  const path=fixture(t),s=use(t,path),db=new DatabaseSync(path);
+  try{
+   db.exec("CREATE TRIGGER corrupt_after_outbox AFTER INSERT ON outbox BEGIN UPDATE control_state SET payload=payload||char(0) WHERE id=1; END");
+   assert.throws(()=>s.execute(actor,req()),/command_state_write_failed/);
+   assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.exec('DROP TRIGGER corrupt_after_outbox');db.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(s.execute(actor,req()).replayed,true);
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
@@ -2089,5 +2122,72 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).revision,1);
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
+
+for(const [name,mutation] of [
+ ['deleted','DELETE FROM control_state WHERE id=1'],
+ ['revision changed','UPDATE control_state SET revision=1 WHERE id=1'],
+ ['payload replaced',"UPDATE control_state SET payload='{}' WHERE id=1"],
+ ['payload NUL suffix',"UPDATE control_state SET payload=payload||char(0)||'suffix' WHERE id=1"]
+])test('fresh schema refuses initial state '+name+' by an after-insert trigger',t=>{
+ const path=fixture(t),originalPrepare=DatabaseSync.prototype.prepare;
+ let injected=0;
+ const hook=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+  if(sql==='INSERT INTO control_state VALUES(1,0,?)'){
+   injected++;
+   this.exec('CREATE TEMP TRIGGER mutate_initial AFTER INSERT ON control_state BEGIN '+mutation+'; END');
+  }
+  return originalPrepare.call(this,sql);
+ });
+ try{assert.throws(()=>{const unexpected=new ControlStore(path,handlers);unexpected.close()},/initial_state_insert_failed/)}
+ finally{hook.mock.restore()}
+ assert.equal(injected,1);
+ const db=new DatabaseSync(path,{readOnly:true});
+ try{
+  assert.deepEqual(meta(db),[0,0]);
+  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{db.close()}
+ const reopened=use(t,path);
+ assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+ assert.equal(reopened.execute(actor,req()).revision,1);
+ assert.equal(reopened.execute(actor,req()).replayed,true);
+});
+
+ // A successful return from the driver is not a substitute for schema identity.
+ for(const version of [0,1])for(const field of (version===0?['application_id','user_version']:['user_version']))
+ test('schema stamp omission rolls back version '+version+' '+field,t=>{
+  const path=fixture(t);
+  if(version===1){
+   const old=new DatabaseSync(path);
+   try{
+    legacy(old);old.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+    old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+   }finally{old.close()}
+  }
+  const originalExec=DatabaseSync.prototype.exec;
+  let omitted=0;
+  const hook=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql.startsWith('PRAGMA application_id=')&&sql.includes('; PRAGMA user_version=')){
+    omitted++;
+    return originalExec.call(this,sql.split('; ').filter(part=>!part.startsWith('PRAGMA '+field+'=')).join('; '));
+   }
+   return originalExec.call(this,sql);
+  });
+  try{assert.throws(()=>{const unexpected=new ControlStore(path,handlers);unexpected.close()},/schema_stamp_failed/)}
+  finally{hook.mock.restore()}
+  assert.equal(omitted,1);
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(db),version===0?[0,0]:[0x454d4347,1]);
+   const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all().map(r=>r.name);
+   assert.deepEqual(tables,version===0?[]:['control_state','operations','outbox']);
+   if(version===1)assert.equal(db.prepare('SELECT revision FROM control_state').get().revision,0);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+  const recovered=use(t,path);
+  assert.deepEqual(recovered.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(recovered.execute(actor,req()).revision,1);
+  assert.equal(recovered.execute(actor,req()).replayed,true);
+ });
 
 }
