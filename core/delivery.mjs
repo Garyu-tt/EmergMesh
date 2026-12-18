@@ -35,6 +35,12 @@ function write(db,fn){
  db.exec('BEGIN IMMEDIATE');
  try{const result=fn();db.exec('COMMIT');return result}
  catch(e){
+  // COMMIT can have completed before an exception reaches this boundary.
+  // Never roll back a confirmed ended transaction; preserve the original error.
+  // If transaction state is unavailable, still attempt rollback.
+  let ended=false;
+  try{ended=db.isTransaction===false}catch{}
+  if(ended)throw e;
   try{db.exec('ROLLBACK')}catch(rollbackError){
    throw new AggregateError([e,rollbackError],'delivery and rollback failed',{cause:e});
   }
