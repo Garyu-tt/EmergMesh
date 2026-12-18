@@ -238,6 +238,32 @@ if(process.argv[2]==='race-child'){
   assert.equal(operation().ok,true);
   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ for(const stage of ['reserve','finish'])for(const rollbackExecuted of [false,true])test('delivery '+stage+' BEGIN and rollback both report errors (rollback executed='+rollbackExecuted+')',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  const primary=Error('injected after delivery BEGIN'),secondary=Error('injected delivery rollback');
+  try{
+   assert.equal(store.execute(actor,req()).ok,true);
+   if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+   const operation=()=>stage==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt);
+   const original=DatabaseSync.prototype.exec;let rollbacks=0;
+   const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    if(sql==='BEGIN IMMEDIATE'){original.call(this,sql);throw primary}
+    if(sql==='ROLLBACK'){rollbacks++;if(rollbackExecuted)original.call(this,sql);throw secondary}
+    return original.call(this,sql);
+   });
+   try{assert.throws(operation,e=>e instanceof AggregateError&&e.cause===primary&&e.errors.length===2&&e.errors[0]===primary&&e.errors[1]===secondary);assert.equal(rollbacks,1)}
+   finally{mock.mock.restore()}
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+   assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,stage==='finish'?1:0);
+   if(rollbackExecuted){assert.equal(store.snapshot().revision,1);assert.equal(operation().ok,true)}
+   else for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>operation()])assert.throws(action,/store_rollback_uncertain/);
+  }finally{store.close()}
+  const reopened=use(t,path);
+  if(stage==='reserve')assert.equal(reopened.reserveDelivery(event,'worker').state,rollbackExecuted?'reconcile':'reserved');
+  else assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:rollbackExecuted});
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('nested delivery refusal does not fence or roll back outer command',t=>{
   const path=fixture(t);let store;
   const opts={...handlers,authorize:(...args)=>{
