@@ -2090,4 +2090,39 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+test('uncertain command rollback remains fenced through a lost close acknowledgement',t=>{
+ const path=fixture(t),store=use(t,path);
+ const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+ const primary=Error('before commit'),rollback=Error('rollback refused'),lost=Error('close acknowledgement lost');
+ const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+  if(sql==='ROLLBACK')throw rollback;
+  return originalExec.call(this,sql);
+ });
+ try{
+  assert.throws(()=>store.execute(actor,req(),{faultHook:phase=>{if(phase==='before_commit')throw primary}}),
+   e=>e instanceof AggregateError&&e.cause===primary&&e.errors[1]===rollback);
+ }finally{exec.mock.restore()}
+ let calls=0;
+ const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+  calls++;assert.equal(this.isTransaction,true);originalClose.call(this);throw lost;
+ });
+ try{
+  assert.throws(()=>store.close(),e=>e===lost);
+  store.close();
+  assert.equal(calls,1);
+ }finally{close.mock.restore()}
+ for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),
+   ()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+  assert.throws(action,/store_rollback_uncertain/);
+ const reopened=use(t,path),reader=inspect(t,path);
+ assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+ assert.deepEqual(reopened.pending(),[]);
+ for(const table of ['operations','outbox','delivery_receipts'])
+  assert.equal(reader.prepare('SELECT count(*) n FROM '+table).get().n,0);
+ assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ assert.equal(reopened.execute(actor,req()).revision,1);
+ assert.equal(reopened.execute(actor,req()).replayed,true);
+ assert.equal(reopened.pending().length,1);
+});
+
 }
