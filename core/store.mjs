@@ -236,9 +236,9 @@ export class ControlStore {
    argsJson=canonical(req.args);
    fingerprint=createHash('sha256').update(canonical({actor:identity.id,tenant:identity.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
   }catch{return deny('invalid_payload')}
-  this.#db.exec('BEGIN IMMEDIATE');
   let committed=false;
   try{
+   this.#db.exec('BEGIN IMMEDIATE');
    const snap=this.snapshot();
    // This function is a trusted internal policy hook, not client-supplied evidence.
    const authorized=this.#authorize(JSON.parse(subjectJson),{...command,args:JSON.parse(argsJson)},structuredClone(snap.state));
