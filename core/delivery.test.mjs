@@ -104,3 +104,27 @@ test('ignored claim insert cannot report reserved or authorize delivery',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+
+test('ignored finish updates roll back both receipt and outbox side effects',t=>{
+ for(const [table,sideEffect] of [
+  ['delivery_receipts',"UPDATE outbox SET delivered=1 WHERE id='second'"],
+  ['outbox',"UPDATE delivery_receipts SET receipt_digest='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' WHERE id='second'"]
+ ]){
+  const db=fixture(t),second={id:'second',tenant:'t2',kind:'move',revision:2};
+  assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+  const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+  const before=snapshot();
+  const when=" WHEN NEW.id='first'";
+  db.exec('CREATE TRIGGER ignore_finish BEFORE UPDATE ON '+table+when+' BEGIN '+sideEffect+'; SELECT RAISE(IGNORE); END');
+  assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/outbox_receipt_invariant/);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(db.isTransaction,false);
+  db.exec('DROP TRIGGER ignore_finish');
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+  assert.deepEqual(snapshot()[0][1],before[0][1]);
+  assert.deepEqual(snapshot()[1][1],before[1][1]);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }
+});
