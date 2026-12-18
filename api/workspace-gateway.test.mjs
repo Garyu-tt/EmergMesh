@@ -467,3 +467,33 @@ test('verification rejected after close remains unavailable and never writes',as
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('closing gateway inside verifier fences invalid principals and synchronous failures',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-reentrant-close-'));const path=join(dir,'db');
+ let api,mode='invalid',calls=0;
+ const cfg={initial:{workspaces:{a:{tenant:'red',active:true,epoch:7}}},
+  verifyPrincipal:()=>{
+   calls++;
+   if(mode==='open')return who('red','a');
+   if(mode==='denied')throw Error('identity unavailable');
+   api.close();
+   if(mode==='throw')throw Error('closed during verification');
+   return null;
+  }};
+ t.after(()=>{api?.close();rmSync(dir,{recursive:true,force:true})});
+ for(const failure of ['invalid','throw']){
+  api=openWorkspaceGateway(path,cfg);
+  mode='denied';
+  assert.deepEqual(await api.handle(ctxA,freeze()),denial);
+  mode=failure;
+  assert.deepEqual(await api.handle(ctxA,freeze()),{ok:false,reason:'unavailable'});
+  assert.deepEqual(await api.handle(ctxA,get()),{ok:false,reason:'unavailable'});
+  api.close();
+ }
+ assert.equal(calls,4);
+ api=openWorkspaceGateway(path,cfg);
+ mode='open';
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
+});
