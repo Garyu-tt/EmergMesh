@@ -106,3 +106,37 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// A failed first write must never reach the outbox update, even when SQLite
+// reports success with zero affected rows rather than raising an exception.
+for(const [name,fault,expected] of [
+ ['aborted receipt',"RAISE(ABORT,'injected_first_write_failure')",/injected_first_write_failure/],
+ ['ignored receipt','RAISE(IGNORE)',/outbox_receipt_invariant/]
+])test('receipt first-write failure stops the delivery transaction: '+name,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-first-write-'));
+ const path=join(dir,'fixture.sqlite');
+ let db;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  db.exec(`CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE OF receipt_digest ON delivery_receipts BEGIN SELECT ${fault}; END;
+    CREATE TEMP TRIGGER reject_second_write BEFORE UPDATE OF delivered ON outbox BEGIN SELECT RAISE(ABORT,'unexpected_second_write'); END;`);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),expected);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(db),[consumer,digest,1]);
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{
+  try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
