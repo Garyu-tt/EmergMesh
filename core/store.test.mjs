@@ -2075,4 +2075,49 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+
+ for(const inserted of [false,true])test('fresh initialization recovers initial insert driver fault (executed='+inserted+')',t=>{
+  const path=fixture(t),primary=Error('injected initial state insert fault');
+  const originalPrepare=DatabaseSync.prototype.prepare,originalExec=DatabaseSync.prototype.exec;
+  let attempts=0,rollbacks=0;
+  const prepare=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+   const stmt=originalPrepare.call(this,sql);
+   if(sql!=='INSERT INTO control_state VALUES(1,0,?)')return stmt;
+   return {run(...args){
+    attempts++;
+    if(inserted){
+     assert.equal(stmt.run(...args).changes,1);
+    }
+    throw primary;
+   }};
+  });
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   return originalExec.call(this,sql);
+  });
+  try{
+   assert.throws(()=>{const unexpected=new ControlStore(path,handlers);unexpected.close()},e=>e===primary);
+   assert.equal(attempts,1);assert.equal(rollbacks,1);
+  }finally{exec.mock.restore();prepare.mock.restore()}
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").all(),[]);
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{db.close()}
+  const recovered=new ControlStore(path,handlers);
+  try{
+   assert.deepEqual(recovered.snapshot(),{revision:0,state:handlers.initial});
+   assert.equal(recovered.execute(actor,req()).revision,1);
+  }finally{recovered.close()}
+  const reopened=use(t,path);
+  assert.equal(reopened.snapshot().revision,1);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  const durable=inspect(t,path);
+  assert.deepEqual(meta(durable),[0x454d4347,2]);
+  for(const name of ['control_state','operations','outbox'])
+   assert.equal(durable.prepare('SELECT count(*) n FROM '+name).get().n,1);
+  assert.equal(durable.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+
 }
