@@ -110,6 +110,54 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ for(const preexisting of [false,true])for(const closeFails of [false,true])test('WAL refusal preserves committed schema (legacy '+preexisting+', close failure '+closeFails+')',t=>{
+  const path=fixture(t);
+  if(preexisting){
+   const old=new DatabaseSync(path);
+   try{legacy(old);old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial))}finally{old.close()}
+  }
+  const primary=Object.assign(Error('injected WAL IOERR'),{code:'ERR_SQLITE_ERROR',errcode:10});
+  const closeError=Error('injected close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalPrepare=DatabaseSync.prototype.prepare,originalClose=DatabaseSync.prototype.close;
+  const events=[];
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='COMMIT'||sql==='ROLLBACK')events.push(sql);
+   return originalExec.call(this,sql);
+  });
+  const prepare=t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+   if(sql==='PRAGMA journal_mode=WAL'){events.push('wal');throw primary}
+   return originalPrepare.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   events.push('close');
+   const timeout=originalPrepare.call(this,'PRAGMA busy_timeout').get().timeout;
+   originalClose.call(this);
+   assert.equal(timeout,5000);
+   if(closeFails)throw closeError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),error=>{
+    if(!closeFails)return error===primary;
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause,primary);
+    assert.equal(error.errors.length,2);
+    assert.equal(error.errors[0],primary);
+    assert.equal(error.errors[1],closeError);
+    return true;
+   });
+   assert.deepEqual(events,['COMMIT','wal','close']);
+  }finally{close.mock.restore();prepare.mock.restore();exec.mock.restore()}
+  const db=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(db),[0x454d4347,2]);
+   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'delete');
+   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+   assert.deepEqual(JSON.parse(db.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+  }finally{db.close()}
+  const recovered=new ControlStore(path,{...handlers,initial:undefined});
+  try{assert.deepEqual(recovered.snapshot(),{revision:0,state:handlers.initial})}finally{recovered.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
@@ -488,6 +536,45 @@ if(process.argv[2]==='race-child'){
     assert.ok(e instanceof AggregateError);
     assert.equal(e.cause,primary);
     assert.deepEqual(e.errors,[primary,rollbackError]);
+    return true;
+   });
+   assert.equal(rollbacks,1);assert.equal(closes,1);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(before),[0,0]);
+   assert.equal(before.prepare("SELECT name FROM sqlite_schema WHERE name='delivery_receipts'").get(),undefined);
+   assert.deepEqual(JSON.parse(before.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{before.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
+ });
+ test('migration commit, rollback and close failures retain nested causes and permit retry',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('injected migration commit failure'),rollbackError=Error('injected rollback failure'),cleanupError=Error('injected close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let rollbacks=0,closes=0;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='COMMIT')throw primary;
+   if(sql==='ROLLBACK'){rollbacks++;throw rollbackError}
+   return originalExec.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   closes++;originalClose.call(this);throw cleanupError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>{
+    assert.ok(e instanceof AggregateError);
+    const migrationError=e.cause;
+    assert.ok(migrationError instanceof AggregateError);
+    assert.equal(migrationError.cause,primary);
+    assert.deepEqual(migrationError.errors,[primary,rollbackError]);
+    assert.deepEqual(e.errors,[migrationError,cleanupError]);
     return true;
    });
    assert.equal(rollbacks,1);assert.equal(closes,1);
