@@ -914,9 +914,10 @@ class NetworkClient:
                 self.endpoint.report("network_unavailable", reason="bounded retries exhausted; use Retry")
 
 
-def run_gui(initial=None):
+def run_gui(initial=None, *, control_factory=None):
     import tkinter as tk
     from tkinter import messagebox, ttk
+    from .endpoint_control import EndpointControlLifecycle
 
     backend = SoundcardBackend()
     inventory = backend.inventory()
@@ -924,6 +925,7 @@ def run_gui(initial=None):
     root.title("EmergMesh — голосовой перевод R02")
     root.geometry("1080x850")
     runtime = [None]
+    lifecycle = [None]
     initial = initial or {}
     url = tk.StringVar(value=initial.get("url", "ws://127.0.0.1:8766/v2/stream"))
     token_env = tk.StringVar(value=initial.get("token_env", "EMERGMESH_VOICE_TOKEN"))
@@ -1031,10 +1033,14 @@ def run_gui(initial=None):
                                                   max_start_age_s=initial.get("max_start_age_s", 3.0),
                                                   reconnect_attempts=initial.get("reconnect_attempts", 8)))
             runtime[0] = Endpoint(config, backend=backend)
-            runtime[0].start()
+            lifecycle[0] = EndpointControlLifecycle(runtime[0], control_factory)
+            lifecycle[0].start()
             for widget in selectors:
                 widget.configure(state="disabled")
         except Exception as error:
+            if lifecycle[0] is not None:
+                lifecycle[0].stop()
+            lifecycle[0] = None
             runtime[0] = None
             messagebox.showerror("EmergMesh", str(error))
     def mute_all(event=None):
@@ -1046,8 +1052,8 @@ def run_gui(initial=None):
         if runtime[0] is not None:
             runtime[0].network.start()
     def stop():
-        if runtime[0] is not None:
-            runtime[0].stop()
+        if lifecycle[0] is not None:
+            lifecycle[0].stop()
         root.destroy()
     ttk.Button(bar, text="Запустить", command=start).pack(side="left", padx=5)
     ttk.Button(bar, text="Тишина / Esc", command=mute_all).pack(side="left", padx=5)

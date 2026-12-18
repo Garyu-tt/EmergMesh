@@ -1,8 +1,17 @@
 # Control UI integration with the existing EmergMesh endpoint
 
-Status: source integration identified; a reusable in-process controller has
-local synthetic tests. No VM web UI, control listener, browser login, outbound
-agent connection, or audio-device action is deployed by this change.
+Status: a source candidate now includes the VM broker/page, separate browser
+authentication, an outbound native client and a lifecycle hook into the existing
+Tk endpoint. It is not deployed on VM106 or Windows. Local tests use real
+HTTP/WebSockets and the existing Endpoint with fake device inventory, without
+opening audio devices or models. See [CONTROL_BROKER.md](CONTROL_BROKER.md) for
+the implemented contract, invocation and remaining target acceptance.
+
+## Earlier integration analysis
+
+The following analysis records the design before the broker/client were added.
+References below to a future broker, listener or lifecycle hook describe that
+earlier source state; current implementation details are in CONTROL_BROKER.md.
 
 ## Existing implementation
 

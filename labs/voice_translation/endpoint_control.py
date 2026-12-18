@@ -59,6 +59,14 @@ class EndpointController:
         self.controller_id = secrets.token_hex(16)  # Public instance fence, not a credential.
         self._lock = threading.RLock()
         self._views, self._results = OrderedDict(), OrderedDict()
+        self._active = True
+
+    def deactivate(self):
+        """Fence queued work after a control connection ends; never changes audio."""
+        with self._lock:
+            self._active = False
+            self._views.clear()
+            self._results.clear()
 
     def _time(self):
         value = self.clock()
@@ -74,6 +82,8 @@ class EndpointController:
     def view(self):
         """Allowlisted presentation data only; no event logs or raw snapshots."""
         with self._lock:
+            if not self._active:
+                raise ControlError("control_connection_closed")
             now = self._time()
             self._prune_views(now)
             pending = self.endpoint.pending_voice_revocations()
@@ -118,6 +128,8 @@ class EndpointController:
         return float(value) if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 15 else None
 
     def _parse(self, command):
+        if not self._active:
+            raise ControlError("control_connection_closed")
         base = {"version", "controller_id", "command_id", "direction", "operation"}
         optional_view = {"view_id", "expected_epoch"}
         if (type(command) is not dict or type(command.get("version")) is not int or command["version"] != 1
@@ -201,3 +213,46 @@ class EndpointController:
             while len(self._results) > MAX_RESULTS:
                 self._results.popitem(last=False)
             return {**result, "replayed": False, "state": self.view()}
+
+
+class EndpointControlLifecycle:
+    """Own the existing endpoint and its optional control client together.
+
+    A failed control-client startup cannot orphan a newly opened capture. On
+    close, local audio is stopped before waiting for any network cleanup.
+    """
+    def __init__(self, endpoint, control_factory=None):
+        self.endpoint, self.control_factory = endpoint, control_factory
+        self.control = None
+        self.started = False
+        self.closed = False
+
+    def start(self):
+        if self.started or self.closed:
+            raise RuntimeError("endpoint lifecycle has already been used")
+        self.started = True
+        try:
+            self.endpoint.start()
+            if self.control_factory is not None:
+                self.control = self.control_factory(self.endpoint)
+                self.control.start()
+        except Exception:
+            self.stop()
+            raise
+
+    def stop(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self.endpoint.stop()
+        finally:
+            try:
+                if self.control is not None:
+                    self.control.stop()
+            finally:
+                try:
+                    self.endpoint.join()
+                finally:
+                    if self.control is not None:
+                        self.control.join()

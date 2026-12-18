@@ -118,12 +118,21 @@ class Relay:
         return downstream
 
 
-def create_app(upstream, token, upstream_token, **kwargs):
+def create_app(upstream, token, upstream_token, *, control=None, **kwargs):
     relay = Relay(upstream, token, upstream_token, **kwargs)
     app = web.Application(client_max_size=MAX_PACKET)
     app.router.add_get('/healthz', relay.health)
     app.router.add_get('/v2/stream', relay.connect)
     app.on_shutdown.append(relay.shutdown)
+    if control is not None:
+        from .control_broker import install_control_routes
+        if type(control) is not dict or set(control) != {"origin", "agent_token", "operator_token"}:
+            raise ValueError('explicit browser and native control configuration required')
+        for value in (control['agent_token'], control['operator_token']):
+            if not isinstance(value, str) or any(hmac.compare_digest(value.encode(), other.encode())
+                                               for other in (token, upstream_token)):
+                raise ValueError('control credentials must differ from audio credentials')
+        install_control_routes(app, **control)
     return app
 
 
@@ -135,6 +144,7 @@ def main():
     p.add_argument('--ca-file')
     p.add_argument('--cert')
     p.add_argument('--key')
+    p.add_argument('--control-origin', help='enable the optional operator page at this exact HTTPS origin')
     a = p.parse_args()
     context = None
     if a.cert and a.key:
@@ -142,8 +152,13 @@ def main():
         context.load_cert_chain(a.cert, a.key)
     if a.host not in ('127.0.0.1', '::1', 'localhost') and context is None:
         p.error('non-loopback relay requires TLS or an authorized SSH tunnel')
+    control = None
+    if a.control_origin:
+        control = dict(origin=a.control_origin,
+                       agent_token=os.environ.get('EMERGMESH_CONTROL_AGENT_TOKEN', ''),
+                       operator_token=os.environ.get('EMERGMESH_CONTROL_OPERATOR_TOKEN', ''))
     app = create_app(a.upstream, os.environ.get('EMERGMESH_VOICE_TOKEN', ''),
-                     os.environ.get('EMERGMESH_GPU_TOKEN', ''), ca_file=a.ca_file)
+                     os.environ.get('EMERGMESH_GPU_TOKEN', ''), ca_file=a.ca_file, control=control)
     web.run_app(app, host=a.host, port=a.port, ssl_context=context, access_log=None)
 
 

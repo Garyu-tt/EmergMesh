@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EmergMesh — голосовой перевод</title>
+  <link rel="stylesheet" href="/r02/control.css">
+  <script src="/r02/control.js" defer></script>
+</head>
+<body>
+<main>
+  <header><div><p class="eyebrow">EMERGMESH · R02</p><h1>Голосовой перевод</h1></div><span id="connection" role="status">Проверяю подключение</span></header>
+  <section id="login-panel" hidden>
+    <h2>Вход в управление</h2>
+    <p>Введите отдельный код оператора, настроенный для этой системы.</p>
+    <form id="login-form"><label for="access-code">Код доступа</label><input id="access-code" name="access_code" type="password" autocomplete="current-password" required maxlength="256"><button type="submit">Войти</button></form>
+    <p>Вход не запускает запись и не меняет режим звука.</p>
+  </section>
+  <section id="control-panel" hidden>
+    <div class="toolbar"><p id="status">Ожидаю локальный аудиоклиент.</p><button id="mute-all" class="stop" disabled>Отключить звук обоих каналов</button></div>
+    <div id="routes" class="routes"></div>
+    <p class="note">Если связь с этой страницей потеряна, используйте «Тишина / Esc» в окне аудиоклиента на компьютере. Esc действует, когда это окно в фокусе.</p>
+    <p class="note">Качество переноса голоса и задержка ещё проходят испытания.</p>
+    <button id="logout" class="secondary">Выйти из управления</button>
+  </section>
+  <p id="message" role="status" aria-live="polite"></p>
+  <noscript>Для управления нужен JavaScript. Локальные кнопки аудиоклиента продолжают работать независимо от страницы.</noscript>
+</main>
+</body>
+</html>
