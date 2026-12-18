@@ -104,3 +104,19 @@ test('ignored claim insert cannot report reserved or authorize delivery',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+
+test('ignored claim rolls back trigger side effects on another tenant',t=>{
+ const db=fixture(t);
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const before=snapshot();
+ db.exec("CREATE TRIGGER ignore_claim_with_side_effect BEFORE INSERT ON delivery_receipts WHEN NEW.id='first' BEGIN UPDATE outbox SET delivered=1 WHERE id='second'; SELECT RAISE(IGNORE); END");
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),/outbox_receipt_invariant/);
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(snapshot(),before);
+ db.exec('DROP TRIGGER ignore_claim_with_side_effect');
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(db.prepare("SELECT * FROM outbox WHERE id='second'").get(),before[0][1]);
+ assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+});
