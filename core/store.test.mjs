@@ -2090,4 +2090,32 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+test('direct store close acknowledgement loss preserves completed delivery and permits no-op cleanup',t=>{
+ const path=fixture(t),store=use(t,path);
+ assert.equal(store.execute(actor,req()).revision,1);
+ assert.equal(store.reserveDelivery(event,'worker').ok,true);
+ assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+ const close=DatabaseSync.prototype.close;
+ const sentinel=Error('fixture: direct close acknowledgement lost');
+ let calls=0;
+ DatabaseSync.prototype.close=function(){calls++;close.call(this);throw sentinel};
+ try{
+  assert.throws(()=>store.close(),error=>error===sentinel);
+  store.close();
+  assert.equal(calls,1);
+ }finally{DatabaseSync.prototype.close=close}
+ const reopened=use(t,path);
+ assert.equal(reopened.snapshot().revision,1);
+ assert.equal(reopened.execute(actor,req()).replayed,true);
+ assert.deepEqual(reopened.pending(),[]);
+ assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+ assert.throws(()=>store.snapshot());
+ assert.throws(()=>store.pending());
+ store.close();
+ const db=inspect(t,path);
+ assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,1);
+ assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+ assert.equal(db.prepare('SELECT receipt_digest FROM delivery_receipts WHERE id=?').get(event.id).receipt_digest,receipt);
+});
+
 }
