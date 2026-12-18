@@ -44,6 +44,35 @@ The native UI runner's `-AllowSoftware` option is for functional CI only. Softwa
 rendering does not qualify as hardware visual acceptance. Screenshots require an
 interactive native HWND with a newly presented hardware frame.
 
+## Startup, idle CPU and memory on Windows
+
+`tests/measure_windows.ps1` runs five fresh application processes with separate
+GUID-scoped profiles, three seconds of settling and 60 seconds of idle sampling
+per process at a nominal 500 ms interval. Use new absolute report/profile paths
+and substitute the full reviewed build identifiers below:
+
+```powershell
+./tests/measure_windows.ps1 -ApplicationPath C:/release/EmergMeshCompanion.exe -ReportPath C:/qa/new-idle.json -ProfileRoot C:/qa/new-idle-profiles -ApplicationRevision "FULL_APP_COMMIT" -ExoUIRevision "FULL_EXOUI_COMMIT" -SourceTreeSha256 "APP_SOURCE_TREE_SHA256" -ExpectedApplicationSha256 "APP_EXE_SHA256"
+```
+
+The expected EXE hash is checked before measurement. The report retains raw
+samples, working set, private committed bytes, the separate private-working-set
+counter, process CPU, handles/threads, readiness and cleanup results. Native
+`startup_ms` excludes the Windows loader; it is not a complete cold-start metric.
+A bounded 30-second counter-provider preflight queries only the script's own
+PID before starting the measured children. It does not extend the five-second
+deadline of the queries used during measurement; failures remain in the report.
+
+Run this after the other Windows QA operator has handed off the machine. The
+script closes only its own child process objects, with cached-handle/start-time
+identity checks and a bounded fallback. It does not terminate other applications
+or delete the isolated profiles. To take a screenshot, optionally use
+`-FinalCaptureHoldSeconds 30`: the final owned HWND is identified in a marker
+after **all** timed samples, and is then held briefly for the separate capture
+operator. The script does not automate screenshots during the measured interval.
+This idle measurement is separate from the topology frame benchmark and does not
+measure GPU utilization, GPU memory or input-to-photon latency.
+
 ## Actual R05 gateway and WinHTTP
 
 `EmergMeshLiveHttpTests.exe` is **not a standalone smoke test**. It requires the

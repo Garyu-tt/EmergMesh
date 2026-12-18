@@ -280,7 +280,7 @@ def package(build: Path, out: Path) -> dict:
             **{name: path.read_bytes() for name, path in benchmark_outputs.items()},
             "README.md": (ROOT / "tests" / "windows-test-bundle.md").read_bytes(),
         }
-        for name in ("run_native_ui.ps1", "installer_smoke.ps1", "run_live_gateway.ps1"):
+        for name in ("run_native_ui.ps1", "installer_smoke.ps1", "run_live_gateway.ps1", "measure_windows.ps1"):
             tests["tests/" + name] = (ROOT / "tests" / name).read_bytes()
         for name in ("tests/r05_bridge_integration.mjs", "tests/r05_visual_integration.mjs",
                      "labs/r05-readonly-bridge.mjs", "labs/r05-upstream.lock.json"):

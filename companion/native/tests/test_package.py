@@ -84,7 +84,7 @@ class PackageTests(unittest.TestCase):
         self.write(self.root / "LICENSES" / "Historical-Exoboot-artwork-LICENSES.md", historical)
         self.write(self.root / "LICENSES" / "Exoboot-artwork-LICENSES.md", b"\n".join(notices + [historical]))
         for name in ("tests/windows-test-bundle.md", "tests/run_native_ui.ps1",
-                     "tests/installer_smoke.ps1", "tests/run_live_gateway.ps1",
+                     "tests/installer_smoke.ps1", "tests/run_live_gateway.ps1", "tests/measure_windows.ps1",
                      "tests/r05_bridge_integration.mjs", "tests/r05_visual_integration.mjs",
                      "labs/r05-readonly-bridge.mjs", "labs/r05-upstream.lock.json"):
             self.write(self.root / name, "fixture runner: " + name)
@@ -226,7 +226,7 @@ class PackageTests(unittest.TestCase):
         with zipfile.ZipFile(archive_path) as archive:
             names = set(archive.namelist())
             self.assertTrue(set(package.TEST_NAMES + package.BENCHMARK_NAMES).issubset(names))
-            self.assertTrue({"tests/run_live_gateway.ps1", "tests/r05_bridge_integration.mjs",
+            self.assertTrue({"tests/run_live_gateway.ps1", "tests/measure_windows.ps1", "tests/r05_bridge_integration.mjs",
                              "tests/r05_visual_integration.mjs", "labs/r05-readonly-bridge.mjs",
                              "labs/r05-upstream.lock.json"}.issubset(names))
         for artifact in manifest["artifacts"]:
