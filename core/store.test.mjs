@@ -187,6 +187,42 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.snapshot().revision,1);
   assert.equal(inspect(t,path).prepare('SELECT count(*) n FROM operations').get().n,1);
  });
+ for(const ended of [false,true])test('command BEGIN then rollback exception (ended='+ended+')',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  const primary=Error('BEGIN completed then failed'),secondary=Error('rollback failed');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  try{
+   const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    if(sql==='BEGIN IMMEDIATE'){original.call(this,sql);throw primary}
+    if(sql==='ROLLBACK'){rollbacks++;if(ended)original.call(this,sql);throw secondary}
+    return original.call(this,sql);
+   });
+   try{
+    assert.throws(()=>store.execute(actor,req()),e=>{
+     assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);
+     assert.deepEqual(e.errors,[primary,secondary]);return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{mock.mock.restore()}
+   const db=inspect(t,path);
+   for(const table of ['operations','outbox','delivery_receipts'])
+    assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0);
+   if(ended){
+    assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+    assert.equal(store.execute(actor,req()).ok,true);
+   }else{
+    for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>store.reserveDelivery(event,'worker')])
+     assert.throws(action,/store_rollback_uncertain/);
+   }
+  }finally{store.close()}
+  const reopened=use(t,path);
+  const result=reopened.execute(actor,req());
+  assert.equal(result.ok,true);assert.equal(result.replayed===true,ended);
+  assert.equal(reopened.snapshot().revision,1);
+  assert.equal(reopened.pending().length,1);
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('command rollback refusal fences uncertain transaction until close and reopen',t=>{
   const path=fixture(t),store=new ControlStore(path,handlers);
   const primary=Error('injected before commit'),secondary=Error('injected before rollback');
