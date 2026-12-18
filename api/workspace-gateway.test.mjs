@@ -33,7 +33,10 @@ function setup(t,initialEpoch=7){
  const outboxKinds=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
   return db.prepare('SELECT kind FROM outbox ORDER BY revision').all().map(row=>row.kind);
  }finally{db.close()}};
- return {api:reopen(),reopen,close,counts,grants,outboxKinds};
+ const durableRows=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
+  return ['control_state','operations','outbox'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+ }finally{db.close()}};
+ return {api:reopen(),reopen,close,counts,grants,outboxKinds,durableRows};
 }
 test('requires a verifier; does not infer identity from public fields',async t=>{
  assert.throws(()=>openWorkspaceGateway(':memory:'),/trusted_principal_verifier_required/);
@@ -466,4 +469,72 @@ test('verification rejected after close remains unavailable and never writes',as
  assert.deepEqual(await restored.handle(ctxA,freeze()),
   {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
+});
+
+// The trusted verifier may close the gateway synchronously before it returns
+// or throws. In both cases the current operation must be fenced, and the
+// closed instance must never dispatch another verification.
+for(const throwsAfterClose of [false,true]){
+ test('reentrant verifier close fences '+(throwsAfterClose?'synchronous throw':'synchronous result'),async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-reentrant-close-'));const path=join(dir,'db');
+  const initial={workspaces:{a:{tenant:'red',active:true,epoch:7}}};
+  const principal=who('red','a');
+  let api,calls=0;
+  api=openWorkspaceGateway(path,{initial,verifyPrincipal:()=>{
+   calls++;api.close();
+   if(throwsAfterClose)throw Error('closed by verifier');
+   return principal;
+  }});
+  t.after(()=>{api.close();rmSync(dir,{recursive:true,force:true})});
+  const request=freeze();
+  const unavailable={ok:false,reason:'unavailable'};
+  assert.deepEqual(await api.handle(ctxA,request),unavailable);
+  for(const input of [get(),request,{version:1,kind:'workspace.list'},null])
+   assert.deepEqual(await api.handle(ctxA,input),unavailable);
+  assert.equal(calls,1);
+  const reader=new DatabaseSync(path,{readOnly:true});
+  try{
+   for(const table of ['operations','outbox'])
+    assert.equal(reader.prepare('SELECT count(*) n FROM '+table).get().n,0);
+  }finally{reader.close()}
+  const fresh=openWorkspaceGateway(path,{initial,verifyPrincipal:()=>principal});
+  try{
+   assert.deepEqual(await fresh.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+   const workspace={workspaceId:'a',epoch:8,active:false};
+   assert.deepEqual(await fresh.handle(ctxA,request),{ok:true,replayed:false,workspace});
+   assert.deepEqual(await fresh.handle(ctxA,request),{ok:true,replayed:true,workspace});
+  }finally{fresh.close()}
+ });
+}
+
+test('closing retires every pending verifier outcome without affecting a replacement gateway',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds,durableRows}=setup(t);
+ let allow,deny,fail;
+ grants.set(ctxA,new Promise(resolve=>{allow=resolve}));
+ grants.set(ctxB,new Promise(resolve=>{deny=resolve}));
+ grants.set(viewer,new Promise((resolve,reject)=>{fail=reject}));
+ const pending=[
+  api.handle(ctxA,freeze()),
+  api.handle(ctxB,{version:1,kind:'workspace.list'}),
+  api.handle(viewer,get())
+ ];
+ close(api);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a'));
+ const changed={workspaceId:'a',epoch:8,active:false};
+ let committed;
+ try{
+  assert.deepEqual(await restored.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:changed});
+  committed=durableRows();
+ }finally{
+  // Settle in an order different from invocation, including malformed identity.
+  fail(Error('verification interrupted'));
+  deny(null);
+  allow(who('red','a'));
+ }
+ assert.deepEqual(await Promise.all(pending),Array(3).fill({ok:false,reason:'unavailable'}));
+ assert.deepEqual(await restored.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:changed});
+ assert.deepEqual(durableRows(),committed);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
 });
