@@ -2090,4 +2090,53 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+test('poisoned transaction remains invisible through uncertain close and recovery',async t=>{
+ for(const afterRelease of [false,true]){
+  await t.test(afterRelease?'close fails after release':'close fails before release',t=>{
+   const path=fixture(t),store=use(t,path),reader=inspect(t,path);
+   const nativeExec=DatabaseSync.prototype.exec;
+   const failure=Error('fixture: commit refused');
+   const rollbackFailure=Error('fixture: rollback refused');
+   let writer;
+   DatabaseSync.prototype.exec=function(sql){
+    if(sql==='ROLLBACK'){writer=this;throw rollbackFailure}
+    return nativeExec.call(this,sql);
+   };
+   try{
+    assert.throws(()=>store.execute(actor,req(),{faultHook:phase=>{
+     if(phase==='before_commit')throw failure;
+    }}),e=>e instanceof AggregateError&&e.errors[0]===failure&&e.errors[1]===rollbackFailure);
+   }finally{DatabaseSync.prototype.exec=nativeExec}
+   assert.equal(writer.isTransaction,true);
+   const unchanged=()=>{
+    assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+    assert.equal(reader.prepare('SELECT count(*) n FROM operations').get().n,0);
+    assert.equal(reader.prepare('SELECT count(*) n FROM outbox').get().n,0);
+   };
+   unchanged();
+   assert.throws(()=>store.snapshot(),/store_rollback_uncertain/);
+   const nativeClose=DatabaseSync.prototype.close,closeFailure=Error('fixture: close refused');
+   DatabaseSync.prototype.close=function(){
+    assert.equal(this,writer);
+    if(afterRelease)nativeClose.call(this);
+    throw closeFailure;
+   };
+   try{assert.throws(()=>store.close(),e=>e===closeFailure)}
+   finally{DatabaseSync.prototype.close=nativeClose}
+   assert.equal(writer.isOpen,!afterRelease);
+   unchanged();
+   assert.throws(()=>store.pending(),/store_rollback_uncertain/);
+   store.close();
+   store.close();
+   assert.equal(writer.isOpen,false);
+   unchanged();
+   const next=use(t,path);
+   assert.equal(next.execute(actor,req()).revision,1);
+   assert.equal(next.execute(actor,req()).replayed,true);
+   assert.equal(reader.prepare('SELECT count(*) n FROM operations').get().n,1);
+   assert.equal(reader.prepare('SELECT count(*) n FROM outbox').get().n,1);
+  });
+ }
+});
+
 }
