@@ -171,3 +171,46 @@ test('engine rollback during '+column+' update preserves durable claim',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+test('lost delivery COMMIT response preserves exactly one durable receipt',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-lost-commit-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,reader;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=open(path);
+  const original=Error('fixture: commit response lost');
+  const exec=DatabaseSync.prototype.exec;
+  let commits=0,rollbacks=0;
+  DatabaseSync.prototype.exec=function(sql,...args){
+   if(this===db&&sql==='ROLLBACK')rollbacks++;
+   const result=exec.call(this,sql,...args);
+   if(this===db&&sql==='COMMIT'){
+    commits++;
+    assert.equal(this.isTransaction,false);
+    assert.deepEqual(rows(reader),[consumer,digest,1]);
+    throw original;
+   }
+   return result;
+  };
+  try{assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),e=>e===original)}
+  finally{DatabaseSync.prototype.exec=exec}
+  assert.deepEqual([commits,rollbacks],[1,0]);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'delivered'});
+  assert.deepEqual(finishDelivery(db,verify,event,'other',digest),{ok:false,reason:'rejected'});
+  assert.deepEqual(finishDelivery(db,()=>true,event,consumer,'b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(finishDelivery(db,()=>false,event,consumer,digest),{ok:false,reason:'unverified'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+ }finally{
+  try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
