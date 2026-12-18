@@ -1781,6 +1781,58 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,req()).replayed,true);
   assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
  });
+ // A zero-row state update must not publish a command or an outbox entry.
+ test('ignored control state update never reaches journal writes and recovers',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   const db=new DatabaseSync(path);
+   try{
+    db.exec(`CREATE TRIGGER ignore_state BEFORE UPDATE ON control_state BEGIN SELECT RAISE(IGNORE); END;
+     CREATE TRIGGER forbid_operation BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT,'unexpected_operation_insert'); END;
+     CREATE TRIGGER forbid_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'unexpected_outbox_insert'); END;`);
+    assert.throws(()=>s.execute(actor,req()),/revision_conflict/);
+    assert.deepEqual(s.snapshot(),{revision:0,state:handlers.initial});
+    assert.deepEqual(s.pending(),[]);
+    for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,0);
+    db.exec('DROP TRIGGER ignore_state; DROP TRIGGER forbid_operation; DROP TRIGGER forbid_outbox');
+   }finally{db.close()}
+  }finally{s.close()}
+  const reopened=use(t,path),reader=inspect(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(reopened.execute(actor,req()).revision,1);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.deepEqual(reopened.pending().map(x=>({...x})),[event]);
+  assert.equal(reopened.snapshot().state.workspaces.w.owner,'n2');
+  for(const name of ['operations','outbox'])assert.equal(reader.prepare('SELECT count(*) n FROM '+name).get().n,1);
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ // An ignored UPDATE can still have executed trigger side effects. The
+ // enclosing transaction must restore every durable row, not just revision.
+ test('ignored state update rolls back prior receipt side effect and permits replay',t=>{
+  const path=fixture(t),s=use(t,path);
+  assert.equal(s.execute(actor,req()).revision,1);
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  const db=new DatabaseSync(path),reader=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(
+   name=>reader.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+  const before=rows(),command={...req('move-again',1),args:{...req().args,epoch:2,target:'n3'}};
+  try{
+   db.exec("CREATE TRIGGER ignore_with_effect BEFORE UPDATE ON control_state BEGIN UPDATE delivery_receipts SET consumer='other' WHERE id='move'; SELECT RAISE(IGNORE); END");
+   assert.throws(()=>s.execute(actor,command),/revision_conflict/);
+   assert.deepEqual(rows(),before);
+   assert.equal(s.snapshot().revision,1);
+   assert.deepEqual(s.pending().map(x=>({...x})),[event]);
+  }finally{db.exec('DROP TRIGGER ignore_with_effect');db.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.equal(reopened.execute(actor,command).revision,2);
+  const after=rows();
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.deepEqual(rows(),after);
+  assert.equal(reopened.snapshot().state.workspaces.w.owner,'n3');
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('unfenced move does not commit',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,{...req(),args:{...req().args,fenced:false}}).reason,'transition_rejected');assert.equal(s.snapshot().revision,0);
  });
