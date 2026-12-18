@@ -430,3 +430,40 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('closed gateway refuses new requests before calling the identity verifier',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-closed-'));const path=join(dir,'db');
+ let calls=0;
+ const cfg={initial:{workspaces:{a:{tenant:'red',active:true,epoch:7}}},
+  verifyPrincipal:()=>{calls++;return who('red','a')}};
+ const api=openWorkspaceGateway(path,cfg);
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ api.close();
+ for(const request of [get(),freeze(),{version:1,kind:'workspace.list'}])
+  assert.deepEqual(await api.handle(ctxA,request),{ok:false,reason:'unavailable'});
+ assert.equal(calls,1);
+ assert.deepEqual(await api.handle(ctxA,null),{ok:false,reason:'unavailable'});
+ api.close();
+ const reopened=openWorkspaceGateway(path,cfg);
+ try{
+  assert.deepEqual(await reopened.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+  assert.deepEqual(await reopened.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ }finally{reopened.close()}
+});
+
+test('verification rejected after close remains unavailable and never writes',async t=>{
+ const {api,reopen,close,grants,counts}=setup(t);
+ let reject;
+ grants.set(ctxA,new Promise((resolve,fail)=>{reject=fail}));
+ const pending=api.handle(ctxA,freeze());
+ close(api);
+ reject(Error('verifier stopped'));
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[0,0]);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,freeze()),
+  {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(counts(),[1,1]);
+});
