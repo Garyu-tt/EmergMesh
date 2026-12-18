@@ -171,3 +171,50 @@ test('engine rollback during '+column+' update preserves durable claim',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// Model a driver losing the COMMIT acknowledgement after SQLite made the
+// transaction durable. Reconciliation must not write the same receipt twice.
+for(const phase of ['reserve','finish'])
+test('lost commit acknowledgement during '+phase+' is recoverable',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-commit-ack-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,reader;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  if(phase==='finish')assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=open(path);
+  const error=Error('lost_commit_ack');
+  let rollbackCalls=0,commits=0;
+  const driver={
+   get isTransaction(){return db.isTransaction},
+   prepare:sql=>db.prepare(sql),
+   exec(sql){
+    if(sql==='ROLLBACK')++rollbackCalls;
+    db.exec(sql);
+    if(sql==='COMMIT'){++commits;throw error}
+   }
+  };
+  assert.throws(()=>phase==='reserve'
+   ?reserveDelivery(driver,verify,event,consumer)
+   :finishDelivery(driver,verify,event,consumer,digest),e=>e===error);
+  assert.equal(commits,1);
+  assert.equal(rollbackCalls,0);
+  assert.equal(db.isTransaction,false);
+  const durable=phase==='reserve'?[consumer,null,0]:[consumer,digest,1];
+  assert.deepEqual(rows(reader),durable);
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(rows(db),durable);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),
+   {ok:true,state:phase==='reserve'?'reconcile':'delivered'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),
+   {ok:true,replayed:phase==='finish'});
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ }finally{
+  try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
