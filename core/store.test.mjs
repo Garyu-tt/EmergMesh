@@ -175,6 +175,45 @@ if(process.argv[2]==='race-child'){
   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,1);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ for(const ended of [false,true])test('command BEGIN then rollback exception (ended='+ended+')',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  const primary=Error('command BEGIN executed then failed'),secondary=Error('command rollback exception');
+  try{
+   const original=DatabaseSync.prototype.exec;
+   let rollbacks=0;
+   const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    if(sql==='BEGIN IMMEDIATE'){original.call(this,sql);throw primary}
+    if(sql==='ROLLBACK'){rollbacks++;if(ended)original.call(this,sql);throw secondary}
+    return original.call(this,sql);
+   });
+   try{
+    assert.throws(()=>store.execute(actor,req()),e=>{
+     assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);
+     assert.deepEqual(e.errors,[primary,secondary]);return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{mock.mock.restore()}
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT revision FROM control_state').get().revision,0);
+   for(const table of ['operations','outbox','delivery_receipts'])
+    assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
+   if(ended){
+    assert.equal(store.snapshot().revision,0);
+    assert.deepEqual(store.execute(actor,req()),{ok:true,result:{ok:true,epoch:2},revision:1});
+   }else{
+    for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+     assert.throws(action,/store_rollback_uncertain/);
+   }
+  }finally{store.close()}
+  const reopened=use(t,path);
+  const expected={ok:true,result:{ok:true,epoch:2},revision:1};
+  if(ended)expected.replayed=true;
+  assert.deepEqual(reopened.execute(actor,req()),expected);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('nested command cannot roll back the outer command transaction',t=>{
   const path=fixture(t);
   let store;
