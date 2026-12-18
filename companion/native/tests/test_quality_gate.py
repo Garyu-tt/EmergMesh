@@ -202,6 +202,21 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "symlink"):
             self.evaluate(self.document)
 
+    def test_hardlink_alias_cannot_supply_a_second_evidence_record(self):
+        root = self.manifest.parent
+        source = root / "screenshot.json"
+        alias = root / "recording.json"
+        alias.unlink()
+        try:
+            alias.hardlink_to(source)
+        except OSError as error:
+            self.skipTest(f"Hard links not available: {error}")
+        # Fixture media already have identical bytes; distinct files are valid,
+        # but two names for the same file must not count as distinct evidence.
+        for mode in ("candidate", "stable"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(gate.GateError, "same file"):
+                self.evaluate(mode=mode)
+
     def test_duplicate_json_keys_and_unknown_fields_refused(self):
         self.manifest.write_text('{"schema":1,"schema":1}', encoding="utf-8")
         with self.assertRaisesRegex(gate.GateError, "Duplicate JSON"):
