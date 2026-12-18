@@ -58,6 +58,7 @@ class PackageTests(unittest.TestCase):
         self.write(self.root / "EXOUI.lock.json", json.dumps({
             "commit": "a" * 40, "source_tree_sha256": tree,
         }))
+        self.write(self.build / "CMakeCache.txt", f"EXOUI_SOURCE_DIR:PATH={directory}\n")
         return directory
 
     def source_fixture(self):
@@ -145,6 +146,22 @@ class PackageTests(unittest.TestCase):
             self.assertIn(name, files)
         self.assertEqual(provenance["locked_commit"], "a" * 40)
         self.assertIsNone(provenance["repository_head"])
+
+    def test_release_requires_build_cache(self):
+        self.dependency_fixture()
+        (self.build / "CMakeCache.txt").unlink()
+        with self.assertRaisesRegex(ValueError, "CMakeCache"):
+            package.dependency(self.build, require_lock=True)
+        # A development probe may still use the bundled checkout.
+        package.dependency(self.build)
+
+    def test_release_rejects_removed_cached_source_even_with_override(self):
+        directory = self.dependency_fixture()
+        self.write(self.build / "CMakeCache.txt",
+                   f"EXOUI_SOURCE_DIR:PATH={self.root / 'removed'}\n")
+        os.environ["EM_EXOUI_SOURCE"] = str(directory)
+        with self.assertRaisesRegex(ValueError, "CMakeCache"):
+            package.dependency(self.build, require_lock=True)
 
     def test_release_requires_lock(self):
         self.dependency_fixture()
