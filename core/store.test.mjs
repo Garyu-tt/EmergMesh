@@ -208,6 +208,29 @@ if(process.argv[2]==='race-child'){
   }
   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ for(const stage of ['reserve','finish'])test('delivery '+stage+' commit completed before exception remains durable',t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  const operation=()=>stage==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt);
+  const primary=Error('injected after delivery commit');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   const result=original.call(this,sql);
+   if(sql==='COMMIT')throw primary;
+   return result;
+  });
+  try{assert.throws(operation,e=>e===primary);assert.equal(rollbacks,0)}
+  finally{mock.mock.restore()}
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,1);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,stage==='finish'?1:0);
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(operation(),stage==='finish'?{ok:true,replayed:true}:{ok:true,state:'reconcile'});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
