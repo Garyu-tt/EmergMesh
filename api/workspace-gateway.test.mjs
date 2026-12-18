@@ -530,3 +530,39 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('lost thaw response replays historical projection after another operator refreezes',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const T='workspace.thaw';
+ const other=Object.freeze({});
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ grants.set(other,{...who('red','a'),id:'second-operator'});
+ const thaw={...freeze('a','lost-thaw',8),kind:T};
+ const active={workspaceId:'a',epoch:9,active:true};
+ const frozen={workspaceId:'a',epoch:10,active:false};
+ assert.equal((await api.handle(ctxA,freeze())).ok,true);
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost thaw response')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,thaw)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[2,2]);
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(other,get()),{ok:true,workspace:active});
+ assert.deepEqual(await restored.handle(other,freeze('a','lost-thaw',9)),{ok:true,replayed:false,workspace:frozen});
+ grants.set(ctxA,who('red','a',[G,F]));
+ assert.deepEqual(await restored.handle(ctxA,thaw),denial);
+ grants.set(ctxA,who('red','a',[G,F,T]));
+ assert.deepEqual(await restored.handle(ctxA,thaw),{ok:true,replayed:true,workspace:active});
+ assert.deepEqual(await restored.handle(ctxA,{...thaw,requestId:'new-thaw'}),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+});
