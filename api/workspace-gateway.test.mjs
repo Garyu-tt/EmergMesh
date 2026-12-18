@@ -565,3 +565,39 @@ test('uncertain rollback fences gateway reads and writes until connection recove
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('confirmed rollback with lost response permits same-handle authorized retry',async t=>{
+ const {api,counts,outboxKinds,grants,close,reopen}=setup(t);
+ const request=freeze('a','lost-rollback-response');
+ const before={workspaceId:'a',epoch:7,active:true};
+ const after={workspaceId:'a',epoch:8,active:false};
+ const exec=DatabaseSync.prototype.exec;
+ let commits=0,rollbacks=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){assert.equal(this.isTransaction,true);commits++;throw Error('fixture: commit refused')}
+  if(sql==='ROLLBACK'){
+   assert.equal(this.isTransaction,true);rollbacks++;
+   exec.call(this,sql,...args);
+   assert.equal(this.isTransaction,false);
+   throw Error('fixture: lost rollback response');
+  }
+  return exec.call(this,sql,...args);
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(outboxKinds(),[]);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:before});
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await api.handle(ctxA,request),denial);
+ assert.deepEqual(counts(),[0,0]);
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:after});
+ close(api);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:after});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
