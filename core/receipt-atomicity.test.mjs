@@ -137,3 +137,35 @@ test('ignored receipt digest update never attempts delivery flag update',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// A successful row count is insufficient if a later write changes the receipt.
+for(const [name,mutation] of [
+ ['digest substitution',`UPDATE delivery_receipts SET receipt_digest='${'b'.repeat(64)}' WHERE id=NEW.id`],
+ ['consumer substitution',"UPDATE delivery_receipts SET consumer='different-worker' WHERE id=NEW.id"],
+ ['delivery reversal','UPDATE outbox SET delivered=0 WHERE id=NEW.id']
+])test('delivery postcondition rejects '+name,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-postcondition-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,reader;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=open(path);
+  db.exec(`CREATE TEMP TRIGGER mutate_delivery AFTER UPDATE OF delivered ON outbox WHEN NEW.delivered=1 BEGIN ${mutation}; END`);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),/outbox_receipt_invariant/);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(rows(reader),[consumer,null,0]);
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ }finally{
+  try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
