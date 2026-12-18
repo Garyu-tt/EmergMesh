@@ -1,0 +1,24 @@
+# Bounded own-window diagnostics
+
+This diagnostic-only 0.7 slice investigates [#1585](https://github.com/Garyu-tt/EmergMesh/issues/1585). It deliberately preserves the frozen R5 rendering and input scheduling. It does not claim that a particular timer, driver, input source or text measurement binding caused the sustained idle CPU seen in R5.
+
+Start the existing native executable with `--ui-diagnostics C:\\absolute\\new-report.json`. The parent directory must exist. `CREATE_NEW` reserves the output; an existing file is never replaced. Counts accumulate only inside this application, on its UI thread. A successful ordinary exit writes `completed: true`; a failed `GetMessage` reports exit code 2 and incomplete diagnostics; an exceptional shutdown writes incomplete evidence when possible. The file remains empty while measuring. Shutdown does not wait for a background diagnostics service. Normal tray-close behavior is unchanged; use Quit or the existing `--benchmark` mode when collecting a bounded automated run.
+
+The collector stores fixed numeric message categories, rebuild origins, refresh changes, input polls, motion changes and phase elapsed timings. It stores no key values, pointer coordinates, workspace/user IDs, document names, clipboard, token, endpoint or desktop content. It installs no global hook and reads no foreign window. The caller must bind the report to its owned PID, EXE SHA-256, source commit, dependency lock and external CPU sample receipt.
+
+## Bounds and interpretation
+
+- Collection is opt-in. With the option absent, count/timing methods return without reading the clock or writing state; the fixed object still occupies approximately 151 KiB. No new timer is installed.
+- At most 300 one-second buckets are retained, each no larger than 512 bytes. Total collector state is statically limited to 256 KiB. Events past five minutes remain in overall totals and increment `timeline_overflow_events`; old buckets are never wrapped or erased.
+- Hot collection has no allocation, lock, JSON or file I/O. Serialization occurs after the window loop stops, using a bounded output under 2 MiB. Write failure yields process exit code 2 on the ordinary exit path. Abnormal process termination can leave an empty/incomplete report and is not a successful measurement.
+- `window_message`, `animation`, `rebuild` and `paint` timers can nest. Do not sum them as process CPU. Durations use a monotonic wall clock and can include driver/blocking time.
+- Inside `paint`, `resize`, `paint_input_sync`, `scene_materialize` and `graphics` are non-overlapping child phases. Their overall sum plus the uninstrumented remainder gives the outer paint elapsed time. Child phases are attributed to their completion second; compare complete-run totals when a phase crosses a second boundary. `graphics` includes both draw and Present; GPU timestamps and thread CPU attribution are not collected.
+- `rebuild_invalidate_requested` counts this app's rebuild invalidation site only. ExoUI host invalidations, other explicit invalidations and OS exposure paints are not misrepresented as fully traced. `paint_render_succeeded` records the existing render API result, which may include an occluded frame; it does not claim successful presentation. Actual `final_presented_frames` is read once during export from the host, alongside the number of submitted frames. `paint_render_failed` also counts resize failures. No per-frame diagnostic snapshot copies or allocations are added.
+- Rebuild origin is the enclosing message category, not a proof of causal input latency. Synchronous callbacks inherit that origin and reentrant messages restore the previous origin on return. `other` remains visible. Platform-consumed messages and app shortcuts are counted separately.
+- Input sync invoked by rebuild is counted, but its time belongs to rebuild; `paint_input_sync` measures only the call during paint. This exposes the already identified scene materialization outside the older benchmark's timed phases without changing text-measurer binding.
+
+## Validation and release boundary
+
+Portable tests cover disabled collection, second boundaries, completion order, repeated start, the five-minute boundary, explicit overflow, retained overall totals, no wraparound, invalid enum inputs, integer saturation, output disclosure and memory/output limits. Actual Windows qualification must then bind a new opt-in trace to the executable and unchanged ExoUI source. The existing native UI checks must still pass because this PR is instrumentation only.
+
+Physical hardware traces, source/EXE binding and any subsequent optimization will be reported separately. An absent, truncated, incomplete or hash-mismatched trace never closes #1585 or the stable UX gate. Real activity, background interference and unfavourable runs must remain in the report.

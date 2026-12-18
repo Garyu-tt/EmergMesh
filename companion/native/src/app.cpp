@@ -37,10 +37,12 @@
 #include <tuple>
 #include "emergmesh/core.hpp"
 #include "emergmesh/platform.hpp"
+#include "emergmesh/ui_diagnostics.hpp"
 
 namespace em=emergmesh;
 namespace os=emergmesh::platform;
 namespace xu=exoui;
+namespace ud=emergmesh::ui_diagnostics;
 using xu::Rect;
 using xu::Icon;
 using xu::Color;
@@ -49,12 +51,44 @@ constexpr wchar_t AppClass[]=L"EmergMesh.ExoUI.Companion.060";
 constexpr UINT QaMessage=WM_APP+0x60,RefreshMessage=WM_APP+0x62,FaultMessage=WM_APP+0x63;
 constexpr UINT_PTR RefreshTimer=0xE401,MotionTimer=0xE403,InputTimer=0xE404;
 constexpr int EmergencyHotkey=0xE402;
+ud::Counter messageCategory(UINT message,WPARAM wp){
+    using C=ud::Counter;
+    switch(message){
+    case WM_PAINT:return C::PaintMessage;
+    case WM_SIZE:return C::SizeMessage;
+    case WM_DPICHANGED:return C::DpiMessage;
+    case WM_SETFOCUS:case WM_KILLFOCUS:case WM_ACTIVATE:case WM_ACTIVATEAPP:return C::FocusMessage;
+    case WM_MOUSEMOVE:case WM_MOUSELEAVE:case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:
+    case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_LBUTTONDBLCLK:case WM_MBUTTONDOWN:case WM_MBUTTONUP:
+    case WM_RBUTTONDOWN:case WM_RBUTTONUP:case WM_CAPTURECHANGED:
+    case WM_POINTERDOWN:case WM_POINTERUP:case WM_POINTERUPDATE:case WM_POINTERCAPTURECHANGED:return C::PointerMessage;
+    case WM_KEYDOWN:case WM_KEYUP:case WM_SYSKEYDOWN:case WM_SYSKEYUP:case WM_CHAR:case WM_SYSCHAR:case WM_UNICHAR:
+    case WM_IME_STARTCOMPOSITION:case WM_IME_COMPOSITION:case WM_IME_ENDCOMPOSITION:case WM_IME_SETCONTEXT:
+    case WM_IME_REQUEST:case WM_GETDLGCODE:return C::KeyImeMessage;
+    case WM_SETCURSOR:return C::CursorMessage;
+    case WM_GETOBJECT:return C::AccessMessage;
+    case WM_TIMER:return wp==RefreshTimer?C::RefreshTimer:wp==InputTimer?C::InputTimer:wp==MotionTimer?C::MotionTimer:C::OtherMessage;
+    case RefreshMessage:return C::RefreshMessage;
+    default:return C::OtherMessage;
+    }
+}
+ud::Counter rebuildCategory(ud::Counter category){
+    using C=ud::Counter;
+    switch(category){
+    case C::PointerMessage:case C::KeyImeMessage:case C::InputTimer:return C::RebuildFromInput;
+    case C::MotionTimer:return C::RebuildFromMotion;
+    case C::RefreshTimer:case C::RefreshMessage:return C::RebuildFromRefresh;
+    case C::FocusMessage:case C::SizeMessage:case C::DpiMessage:return C::RebuildFromWindow;
+    default:return C::RebuildFromOther;
+    }
+}
 const std::array<std::string,5> RootNames={"Главная","Устройства","Сеть","Организация","Система"};
 const std::array<Icon,5> RootIcons={Icon::Home,Icon::Monitor,Icon::Network,Icon::Organization,Icon::Settings};
 struct NavState {std::size_t active{},focused{};void select(std::size_t value){if(value<5)active=focused=value;}void move(int d){focused=(focused+5+d)%5;}};
 struct View {std::string context="overview",selected,tab="overview",query;int sortColumn{};bool ascending{true};int contextScroll{};};
 struct TableRow {std::string id;std::vector<std::string> cells;};
 struct ScrollFinish {xu::Surface& surface;~ScrollFinish(){surface.endScroll();}};
+struct RebuildOrigin {ud::Counter& current;ud::Counter previous;RebuildOrigin(ud::Counter& value,ud::Counter next):current(value),previous(value){current=next;}~RebuildOrigin(){current=previous;}};
 struct AppAction {std::string id;Rect rect;bool enabled{},selected{};};
 std::wstring w(std::string_view value){return os::utf8ToWide(value);}
 std::string s(std::wstring_view value){return os::wideToUtf8(value);}
@@ -115,6 +149,29 @@ std::string endpointCredentialScope(std::string_view endpoint){
 
 class Application {
 public:
+    ud::Recorder uiDiagnostics;
+    ud::Counter rebuildOrigin{ud::Counter::RebuildFromOther};
+    HANDLE diagnosticsFile{INVALID_HANDLE_VALUE};
+    void startDiagnostics(const std::filesystem::path& path){
+        if(!path.is_absolute()||diagnosticsFile!=INVALID_HANDLE_VALUE)throw std::runtime_error("UI diagnostics requires a new absolute file");
+        diagnosticsFile=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(diagnosticsFile==INVALID_HANDLE_VALUE)throw std::runtime_error("Cannot create a new UI diagnostics file");
+        uiDiagnostics.start();
+    }
+    bool finishDiagnostics(bool completed) noexcept {
+        if(diagnosticsFile==INVALID_HANDLE_VALUE)return true;
+        bool ok=false;
+        try{
+            const auto graphicsState=graphics.diagnostics();std::ostringstream out;
+            out<<"{\"schema\":1,\"pid\":"<<GetCurrentProcessId()<<",\"completed\":"<<(completed?"true":"false")
+               <<",\"hardware\":"<<(graphicsState.hardware?"true":"false")<<",\"final_frame_number\":"<<graphicsState.frameNumber
+               <<",\"final_presented_frames\":"<<graphicsState.presentedFrames
+               <<",\"privacy\":\"numeric own-window categories only; no input values or user content\",\"measurement\":";
+            uiDiagnostics.write(out);out<<"}\n";const auto bytes=out.str();DWORD written{};
+            ok=bytes.size()<2*1024*1024&&WriteFile(diagnosticsFile,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)&&written==bytes.size();
+        }catch(...){}
+        CloseHandle(diagnosticsFile);diagnosticsFile=INVALID_HANDLE_VALUE;return ok;
+    }
     std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
     HINSTANCE instance{};HWND window{};
     em::Core core;em::Snapshot snapshot;os::Agent agent;os::Settings settings;
@@ -145,7 +202,7 @@ public:
     ~Application() noexcept {
         // Initialization and shortcut callbacks may throw before the normal quit
         // path. Never leave a live HWND pointing at this stack-owned instance.
-        exitRequested=true;initialized=false;
+        finishDiagnostics(false);exitRequested=true;initialized=false;
         const auto owned=window;
         if(owned&&IsWindow(owned)){
             KillTimer(owned,RefreshTimer);KillTimer(owned,MotionTimer);KillTimer(owned,InputTimer);
@@ -173,7 +230,13 @@ public:
         if(incoming.instanceId!=snapshot.instanceId){locallyStopped.clear();pendingStops.clear();terminalHistory.clear();terminalDrafts.clear();terminalInputKey.clear();readNotifications.clear();filePreview.clear();tableSelections.clear();tableKey.clear();tableSelected.clear();}
         snapshot=std::move(incoming);return true;
     }
-    void refreshSnapshot(){if(building||qa||exitRequested||uiFaulted||!IsWindowEnabled(window))return;if(applySnapshot(core.snapshot())){if(!isDemo())banner.clear();rebuild();}}
+    void refreshSnapshot(){
+        if(building||qa||exitRequested||uiFaulted||!IsWindowEnabled(window))return;
+        uiDiagnostics.count(ud::Counter::RefreshAttempt);bool changed{};
+        {ud::Timer timing(uiDiagnostics,ud::Phase::Snapshot);changed=applySnapshot(core.snapshot());}
+        uiDiagnostics.count(changed?ud::Counter::SnapshotChanged:ud::Counter::SnapshotUnchanged);
+        if(changed){if(!isDemo())banner.clear();rebuild();}
+    }
     void recordFault(const char* detail) noexcept {
         uiFaulted=true;building=buildingPanel=buildingContext=false;
         try{for(const auto& v:snapshot.sessions)if(v.status=="active"||v.status=="pending")locallyStopped.insert(revocationKey(v.id));banner="Ошибка интерфейса. Локальный доступ к сеансам заблокирован; операция не подтверждена.";if(detail){std::string value(detail);if(value.size()<240){(void)w(value);banner+=" "+value;}}}catch(...){}
@@ -757,7 +820,9 @@ public:
         if(width>1050){subtle("top-vpn",isDemo()?"VPN · демо":"VPN · нет API",{right-192,7,105,34},[this]{if(isDemo()){vpn=!vpn;rebuild();}else say("Реальный VPN-транспорт ещё не подключён");},Icon::Shield);subtle("top-sessions",activeSessions()?std::to_string(activeSessions())+" сеансов":"Нет сеансов",{right-313,7,118,34},[this]{notificationsMenu();surface.setScrollOffset("zephyr-scroll",300);rebuild();},Icon::Remote);shape({right-402,22,4,4},isDemo()?theme.mint:theme.warning,false,2);label(isDemo()?"Демо-сервис":snapshot.connected?"R05 · чтение":"Нет сервиса",{right-392,16,90,22},10,false,theme.muted);}
     }
     void rebuild(){
-        if(!initialized||!window||!IsWindow(window)||building||exitRequested)return;
+        uiDiagnostics.count(ud::Counter::RebuildRequested);uiDiagnostics.count(rebuildOrigin);
+        if(!initialized||!window||!IsWindow(window)||building||exitRequested){uiDiagnostics.count(ud::Counter::RebuildSkipped);return;}
+        ud::Timer timing(uiDiagnostics,ud::Phase::Rebuild);
         // All navigation paths (including roles, Live mode and device inspector)
         // leave graph fullscreen consistently and restore the preceding window.
         if(topologyFullscreen&&(!isDemo()||focus.active!=2||(view().context!="topology"&&view().context!="overview"))){cancelGraphGesture();topologyFullscreen=false;if(!topologyWasFullscreen&&fullscreen){toggleFullscreen();return;}}
@@ -786,23 +851,27 @@ public:
         if(!topologyFullscreen&&focus.active>0&&!contextWanted&&!contextMotion.visible()){xu::ButtonOptions option;option.style=xu::ButtonStyle::Icon;option.icon=Icon::PanelOpen;surface.button("open-context",{layout.workspace.x+3,layout.workspace.y+4,27,25},"Показать контекст",[this]{if(layout.width<=850)narrowContextOpen=true;else{settings.contextCollapsed=false;save();}rebuild();surface.setFocus("search-"+std::to_string(focus.active));},option);}
         if(rememberedContextOverlay&&contextMotion.visible()){shape({layout.rail.right(),layout.top.bottom(),layout.width-layout.rail.w,layout.height-layout.top.h-layout.status.h},Color::rgb(0,.33f*contextMotion.progress()));drawContext();}
         topBar();line(0,layout.status.y,layout.width,layout.status.y,theme.border);glyph(Icon::Mesh,{14,layout.status.y+8,11,11});mono("EMERGMESH",{32,layout.status.y+6,73,17},8);label(banner.empty()?(isDemo()?"Синтетические данные · реальные устройства не подключены":snapshot.message):banner,{105,layout.status.y+7,std::max(100.f,layout.width-400),19},8,false,theme.muted);mono("0.6.0 · ExoUI",{layout.width-118,layout.status.y+6,108,18},8);
-        if(zephyrMotion.visible())zephyrPanel();if(modalMotion.visible())modalPanel(renderedModal);surface.setFocusScope(modalMotion.visible()?"modal":zephyrMotion.visible()?"zephyr":rememberedContextOverlay&&contextMotion.visible()?"context":"");surface.end();chromeControls.clear();for(const auto& item:surface.accessibility())if(item.bounds.y<48&&item.bounds.bottom()<=48)chromeControls.push_back(item.bounds);graphics.synchronizeInput(surface);
-        if(animationsActive()&&!motionTimerRunning){lastMotionTick=std::chrono::steady_clock::now();SetTimer(window,MotionTimer,16,nullptr);motionTimerRunning=true;}InvalidateRect(window,nullptr,FALSE);
+        if(zephyrMotion.visible())zephyrPanel();if(modalMotion.visible())modalPanel(renderedModal);surface.setFocusScope(modalMotion.visible()?"modal":zephyrMotion.visible()?"zephyr":rememberedContextOverlay&&contextMotion.visible()?"context":"");surface.end();chromeControls.clear();for(const auto& item:surface.accessibility())if(item.bounds.y<48&&item.bounds.bottom()<=48)chromeControls.push_back(item.bounds);
+        uiDiagnostics.count(ud::Counter::SyncFromRebuild);graphics.synchronizeInput(surface);
+        if(animationsActive()&&!motionTimerRunning){lastMotionTick=std::chrono::steady_clock::now();SetTimer(window,MotionTimer,16,nullptr);motionTimerRunning=true;}
+        uiDiagnostics.count(ud::Counter::RebuildCompleted);uiDiagnostics.count(ud::Counter::InvalidateRequested);InvalidateRect(window,nullptr,FALSE);
     }
 
 
     bool animationsActive() const{return surface.animationsActive()||pageMotion.active()||zephyrMotion.active()||contextMotion.active()||modalMotion.active();}
     void animate(){
+        ud::Timer timing(uiDiagnostics,ud::Phase::Animation);
         const auto now=std::chrono::steady_clock::now();const auto dt=std::clamp(std::chrono::duration<float>(now-lastMotionTick).count(),0.f,.1f);lastMotionTick=now;
         const bool modalWas=modalMotion.visible(),zephyrWas=zephyrMotion.visible();
         bool changed=surface.tick(dt);changed=pageMotion.tick(dt,settings.reducedMotion)||changed;changed=zephyrMotion.tick(dt,settings.reducedMotion)||changed;changed=contextMotion.tick(dt,settings.reducedMotion)||changed;changed=modalMotion.tick(dt,settings.reducedMotion)||changed;
-        if(changed)rebuild();
+        if(changed){uiDiagnostics.count(ud::Counter::AnimationChanged);rebuild();}
         if(modalWas&&!modalMotion.visible())surface.setFocus(modalReturnFocus);else if(zephyrWas&&!zephyrMotion.visible())surface.setFocus(zephyrReturnFocus);
         if(!animationsActive()){KillTimer(window,MotionTimer);motionTimerRunning=false;}
     }
 
     bool key(MSG& message){
         if(message.message!=WM_KEYDOWN&&message.message!=WM_SYSKEYDOWN)return false;
+        RebuildOrigin origin(rebuildOrigin,ud::Counter::RebuildFromInput);
         const bool ctrl=GetKeyState(VK_CONTROL)<0,alt=GetKeyState(VK_MENU)<0;
         if((modalMotion.visible()&&modal.empty())||(zephyrMotion.visible()&&!zephyr))return true;
         const bool repeat=(static_cast<std::uintptr_t>(message.lParam)&(std::uintptr_t{1}<<30))!=0;if(repeat&&((alt&&((message.wParam>='1'&&message.wParam<='5')||message.wParam=='Z'))||(ctrl&&message.wParam=='K')||(ctrl&&alt&&message.wParam=='Q')||message.wParam==VK_F11||message.wParam==VK_ESCAPE))return true;
@@ -825,9 +894,14 @@ public:
     }
 
     bool paintFrame(std::string* error=nullptr){
-        RECT client{};GetClientRect(window,&client);if(client.right<=0||client.bottom<=0)return false;
-        if(!graphics.resize(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom),dpi,error))return false;
-        graphics.synchronizeInput(surface);const bool painted=graphics.render(surface.render(),error);if(painted&&!benchmarkPath.empty()&&!benchmarkWritten){const auto d=graphics.diagnostics();if(d.lastFramePresented){const auto file=std::filesystem::path(w(benchmarkPath));if(!file.is_absolute()||std::filesystem::exists(file))throw std::runtime_error("Benchmark path must be a new absolute file");const auto temporary=file.wstring()+L".pending";std::ofstream output(std::filesystem::path(temporary),std::ios::binary);output<<"{\"schema\":1,\"pid\":"<<GetCurrentProcessId()<<",\"startup_ms\":"<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count()<<",\"startup_definition\":\"Application construction to first successful Present; excludes OS loader\",\"first_frame_presented\":true,\"client_width_px\":"<<d.pixelWidth<<",\"client_height_px\":"<<d.pixelHeight<<",\"dpi\":"<<d.dpi<<",\"hardware\":"<<(d.hardware?"true":"false")<<",\"software_fallback\":"<<(d.softwareFallback?"true":"false")<<",\"adapter\":\""<<escaped(d.adapter)<<"\",\"renderer\":\""<<escaped(d.renderer)<<"\",\"frame_number\":"<<d.frameNumber<<"}\n";output.close();if(!output)throw std::runtime_error("Benchmark output failed");std::filesystem::rename(temporary,file);benchmarkWritten=true;}}return painted;
+        ud::Timer timing(uiDiagnostics,ud::Phase::Paint);
+        RECT client{};GetClientRect(window,&client);if(client.right<=0||client.bottom<=0){uiDiagnostics.count(ud::Counter::PaintSkipped);return false;}
+        {ud::Timer resize(uiDiagnostics,ud::Phase::Resize);if(!graphics.resize(static_cast<unsigned>(client.right),static_cast<unsigned>(client.bottom),dpi,error)){uiDiagnostics.count(ud::Counter::PaintRenderFailed);return false;}}
+        uiDiagnostics.count(ud::Counter::SyncFromPaint);{ud::Timer sync(uiDiagnostics,ud::Phase::InputSync);graphics.synchronizeInput(surface);}
+        const xu::Scene* scene{};{ud::Timer materialize(uiDiagnostics,ud::Phase::SceneMaterialize);scene=&surface.render();}
+        bool painted{};{ud::Timer draw(uiDiagnostics,ud::Phase::Graphics);painted=graphics.render(*scene,error);}
+        uiDiagnostics.count(painted?ud::Counter::PaintRenderSucceeded:ud::Counter::PaintRenderFailed);
+        if(painted&&!benchmarkPath.empty()&&!benchmarkWritten){const auto d=graphics.diagnostics();if(d.lastFramePresented){const auto file=std::filesystem::path(w(benchmarkPath));if(!file.is_absolute()||std::filesystem::exists(file))throw std::runtime_error("Benchmark path must be a new absolute file");const auto temporary=file.wstring()+L".pending";std::ofstream output(std::filesystem::path(temporary),std::ios::binary);output<<"{\"schema\":1,\"pid\":"<<GetCurrentProcessId()<<",\"startup_ms\":"<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count()<<",\"startup_definition\":\"Application construction to first successful Present; excludes OS loader\",\"first_frame_presented\":true,\"client_width_px\":"<<d.pixelWidth<<",\"client_height_px\":"<<d.pixelHeight<<",\"dpi\":"<<d.dpi<<",\"hardware\":"<<(d.hardware?"true":"false")<<",\"software_fallback\":"<<(d.softwareFallback?"true":"false")<<",\"adapter\":\""<<escaped(d.adapter)<<"\",\"renderer\":\""<<escaped(d.renderer)<<"\",\"frame_number\":"<<d.frameNumber<<"}\n";output.close();if(!output)throw std::runtime_error("Benchmark output failed");std::filesystem::rename(temporary,file);benchmarkWritten=true;}}return painted;
     }
     static bool promotedPointerMouse(){return (static_cast<ULONG_PTR>(GetMessageExtraInfo())&0xffffff00u)==0xff515700u;}
     void cancelGraphGesture(){const bool owned=topologyView.graph().gestureActive();topologyView.graph().cancelGesture();if(owned&&!dragging&&GetCapture()==window)ReleaseCapture();}
@@ -845,6 +919,8 @@ public:
         if(result.changed)rebuild();return true;
     }
     LRESULT handle(HWND h,UINT message,WPARAM wp,LPARAM lp){
+        const auto category=messageCategory(message,wp);uiDiagnostics.count(category);
+        ud::Timer timing(uiDiagnostics,ud::Phase::WindowMessage);RebuildOrigin origin(rebuildOrigin,rebuildCategory(category));
         LRESULT result{};if(xu::handleClientChromeMessage(h,message,wp,lp,48,chromeControls,fullscreen,result))return result;if(initialized&&agent.handleMessage(message,wp,lp,result))return result;
         if(((modalMotion.visible()&&modal.empty())||(zephyrMotion.visible()&&!zephyr))&&(message==WM_LBUTTONDOWN||message==WM_LBUTTONUP||message==WM_LBUTTONDBLCLK||message==WM_MOUSEWHEEL||message==WM_POINTERDOWN||message==WM_POINTERUP))return 0;
         switch(message){
@@ -864,7 +940,7 @@ public:
         case WM_KILLFOCUS:cancelGraphGesture();rebuild();break;
         case WM_ACTIVATEAPP:if(!wp){cancelGraphGesture();rebuild();}break;
         case WM_HOTKEY:if(static_cast<int>(wp)==EmergencyHotkey){stopAll();return 0;}break;
-        case WM_TIMER:if(wp==RefreshTimer){refreshSnapshot();return 0;}if(wp==MotionTimer){animate();return 0;}if(wp==InputTimer){if(!topologyView.graph().gestureActive()&&graphics.pollGamepad(surface,.05f))rebuild();return 0;}break;
+        case WM_TIMER:if(wp==RefreshTimer){refreshSnapshot();return 0;}if(wp==MotionTimer){animate();return 0;}if(wp==InputTimer){bool handled{};{ud::Timer input(uiDiagnostics,ud::Phase::InputPoll);handled=!topologyView.graph().gestureActive()&&graphics.pollGamepad(surface,.05f);}if(handled){uiDiagnostics.count(ud::Counter::InputHandled);rebuild();}return 0;}break;
         case RefreshMessage:refreshSnapshot();return 0;
         case FaultMessage:{faultQueued=false;recoveringFault=true;const auto failure=banner;try{uiFaulted=!stopAll(false);banner=failure;rebuild();}catch(...){uiFaulted=true;if(qa||visual)PostMessageW(window,QaMessage+1,2,0);}recoveringFault=false;return 0;}
         case WM_CLOSE:if(!exitRequested&&settings.minimizeToTray&&!qa&&!visual){if(!agent.hideToTray())quit();}else quit();return 0;
@@ -874,7 +950,7 @@ public:
         case QaMessage:try{if(!liveLabEndpoint.empty())captureLiveLab();else if(visual)captureVisualMatrix();else runQa();}catch(const std::exception& e){processExitCode=2;const auto failure=visual?std::filesystem::path(w(visualPath))/L"failure.txt":std::filesystem::path(w(qaPath));std::ofstream out(failure);out<<e.what();PostMessageW(window,QaMessage+1,2,0);}return 0;
         case QaMessage+1:processExitCode=static_cast<int>(wp);cancelGraphGesture();saveTopology();core.disconnectLive();agent.shutdown();DestroyWindow(window);return 0;
         }
-        if(initialized&&graphics.handleMessage(message,wp,lp,surface,result)){rebuild();return result;}
+        if(initialized&&graphics.handleMessage(message,wp,lp,surface,result)){uiDiagnostics.count(ud::Counter::HostHandled);rebuild();return result;}
         return DefWindowProcW(h,message,wp,lp);
     }
     void sizeClient(float width,float height){
@@ -1017,11 +1093,12 @@ public:
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);if(FAILED(com))return 1;
-    int result=1;try{int count{};LPWSTR* args=CommandLineToArgvW(GetCommandLineW(),&count);if(!args)throw std::runtime_error("Command line unavailable");std::filesystem::path profile;std::string qaFile,visualDirectory,benchmarkFile,liveLabEndpoint;bool minimized=false,allowSoftwareQa=false;
-        for(int i=1;i<count;i++){const std::wstring_view arg=args[i];if(arg==L"--profile"&&i+1<count)profile=args[++i];else if(arg==L"--self-test"&&i+1<count)qaFile=s(args[++i]);else if(arg==L"--visual-capture"&&i+1<count)visualDirectory=s(args[++i]);else if(arg==L"--live-lab-endpoint"&&i+1<count)liveLabEndpoint=s(args[++i]);else if(arg==L"--benchmark"&&i+1<count)benchmarkFile=s(args[++i]);else if(arg==L"--allow-software-qa")allowSoftwareQa=true;else if(arg==L"--minimized"||arg==L"--autostart")minimized=true;}LocalFree(args);
+    int result=1;try{int count{};LPWSTR* args=CommandLineToArgvW(GetCommandLineW(),&count);if(!args)throw std::runtime_error("Command line unavailable");std::filesystem::path profile;std::string qaFile,visualDirectory,benchmarkFile,liveLabEndpoint;std::filesystem::path diagnosticsFile;bool minimized=false,allowSoftwareQa=false;
+        for(int i=1;i<count;i++){const std::wstring_view arg=args[i];if(arg==L"--profile"&&i+1<count)profile=args[++i];else if(arg==L"--self-test"&&i+1<count)qaFile=s(args[++i]);else if(arg==L"--visual-capture"&&i+1<count)visualDirectory=s(args[++i]);else if(arg==L"--live-lab-endpoint"&&i+1<count)liveLabEndpoint=s(args[++i]);else if(arg==L"--benchmark"&&i+1<count)benchmarkFile=s(args[++i]);else if(arg==L"--ui-diagnostics"&&i+1<count)diagnosticsFile=args[++i];else if(arg==L"--allow-software-qa")allowSoftwareQa=true;else if(arg==L"--minimized"||arg==L"--autostart")minimized=true;}LocalFree(args);
         if(!liveLabEndpoint.empty()&&(visualDirectory.empty()||!profile.is_absolute()||std::filesystem::exists(profile)||!qaFile.empty()))throw std::runtime_error("Live lab capture requires --visual-capture and a new absolute --profile directory");
         if(profile.empty()){const auto marker=std::filesystem::path(os::executablePath()).parent_path()/L"portable.mode";if(std::filesystem::exists(marker))profile=marker.parent_path()/L"data";}
-        Application app(profile);app.instance=instance;app.qa=!qaFile.empty();app.qaPath=qaFile;app.allowSoftwareQa=allowSoftwareQa;app.visual=!visualDirectory.empty();app.visualPath=visualDirectory;app.benchmarkPath=benchmarkFile;app.liveLabEndpoint=liveLabEndpoint;app.quiet=app.qa||app.visual||!benchmarkFile.empty();if(!benchmarkFile.empty()){app.settings.minimizeToTray=false;app.settings.sound=false;app.settings.notifications=false;}
-        if(app.initialize(minimized?SW_HIDE:show)){if(minimized)app.agent.hideToTray();MSG message{};while(GetMessageW(&message,nullptr,0,0)>0){if(!app.key(message)){TranslateMessage(&message);DispatchMessageW(&message);}}result=app.processExitCode;}
+        Application app(profile);if(!diagnosticsFile.empty())app.startDiagnostics(diagnosticsFile);app.instance=instance;app.qa=!qaFile.empty();app.qaPath=qaFile;app.allowSoftwareQa=allowSoftwareQa;app.visual=!visualDirectory.empty();app.visualPath=visualDirectory;app.benchmarkPath=benchmarkFile;app.liveLabEndpoint=liveLabEndpoint;app.quiet=app.qa||app.visual||!benchmarkFile.empty();if(!benchmarkFile.empty()){app.settings.minimizeToTray=false;app.settings.sound=false;app.settings.notifications=false;}
+        if(app.initialize(minimized?SW_HIDE:show)){if(minimized)app.agent.hideToTray();MSG message{};int loopStatus{};while((loopStatus=GetMessageW(&message,nullptr,0,0))>0){if(app.key(message))app.uiDiagnostics.count(ud::Counter::Shortcut);else{TranslateMessage(&message);DispatchMessageW(&message);}}result=loopStatus<0?2:app.processExitCode;}
+        if(!app.finishDiagnostics(result==0))result=2;
     }catch(const std::exception& e){MessageBoxW(nullptr,w(e.what()).c_str(),L"EmergMesh Companion",MB_OK|MB_ICONERROR);}CoUninitialize();return result;
 }
