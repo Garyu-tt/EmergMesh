@@ -498,3 +498,27 @@ test('closing one gateway fences all pending request kinds without fencing its r
  assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('late rejected verification cannot mask a committed replacement replay',async t=>{
+ const {api,close,reopen,counts,grants,outboxKinds}=setup(t);
+ const request=freeze('a','same-request-after-close');
+ let reject;
+ grants.set(ctxA,new Promise((resolve,fail)=>{reject=fail}));
+ const pending=api.handle(ctxA,request);
+ close(api);
+ const next=reopen();
+ grants.set(ctxA,who('red','a'));
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ try{
+  assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ }finally{reject(Error('old verifier rejected'))}
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxB,get('a')),denial);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(next);
+ const final=reopen();
+ assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+});
