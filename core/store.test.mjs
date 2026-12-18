@@ -134,6 +134,26 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.execute(actor,req()).replayed,true);
   assert.equal(store.snapshot().revision,1);
  });
+ test('driver exception after durable command COMMIT preserves the original error',t=>{
+  const path=fixture(t),store=use(t,path),primary=Error('driver exception after durable commit');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   const result=original.call(this,sql);
+   if(sql==='COMMIT')throw primary;
+   return result;
+  });
+  try{
+   assert.throws(()=>store.execute(actor,req()),e=>e===primary);
+   assert.equal(rollbacks,0);
+  }finally{mock.mock.restore()}
+  assert.equal(store.snapshot().revision,1);
+  assert.equal(store.execute(actor,req()).replayed,true);
+  const db=inspect(t,path);
+  for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,1);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('command rollback refusal fences uncertain transaction until close and reopen',t=>{
   const path=fixture(t),store=new ControlStore(path,handlers);
   const primary=Error('injected before commit'),secondary=Error('injected before rollback');

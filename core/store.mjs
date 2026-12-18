@@ -262,6 +262,9 @@ export class ControlStore {
    faultHook?.('after_commit');
    return {ok:true,result:durableResult,revision};
   }catch(e){
+   // The driver may report an exception after SQLite has ended the transaction.
+   // Only a confirmed ended transaction permits skipping rollback.
+   if(!committed){try{committed=this.#db.isTransaction===false}catch{}}
    if(!committed){try{this.#db.exec('ROLLBACK')}catch(rollbackError){
     // Only a confirmed end of the transaction permits reuse. Close remains available.
     this.#rollbackUncertain=true;
