@@ -208,6 +208,30 @@ if(process.argv[2]==='race-child'){
   }
   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('command COMMIT completed before exception preserves primary and durable replay',t=>{
+  const path=fixture(t),store=use(t,path);
+  const primary=Error('injected after SQLite command commit');
+  const original=DatabaseSync.prototype.exec;
+  let commits=0,rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   const result=original.call(this,sql);
+   if(sql==='COMMIT'){commits++;throw primary}
+   return result;
+  });
+  try{assert.throws(()=>store.execute(actor,req()),e=>e===primary);assert.equal(commits,1);assert.equal(rollbacks,0)}
+  finally{mock.mock.restore()}
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n,1);
+  assert.equal(store.snapshot().revision,1);
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),store.snapshot());
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n,1);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  for(const stage of ['reserve','finish'])test('delivery '+stage+' commit completed before exception remains durable',t=>{
   const path=fixture(t),store=use(t,path);
   assert.equal(store.execute(actor,req()).ok,true);
