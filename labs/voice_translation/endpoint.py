@@ -378,15 +378,25 @@ class Endpoint:
             with route.lock:
                 route.voice_required = (route.config.identity_required or route.voice_required
                                         or bool(voice and voice["identity_required"]))
+                previous = route.session.epoch
                 route.session.reconnect()
-                route.reset_capture()
+                if route.session.epoch != previous:
+                    route.reset_capture()
+                else:
+                    # Original keeps its local sample clock and open player
+                    # across transport changes. User controls still reset it.
+                    route.wake.set()
         self.report("network_ready")
 
     def network_lost(self, reason):
         for route in self.routes.values():
             with route.lock:
+                previous = route.session.epoch
                 route.session.disconnect()
-                route.reset_capture()
+                if route.session.epoch != previous:
+                    route.reset_capture()
+                else:
+                    route.wake.set()
         while True:
             try:
                 self.outbound.get_nowait()

@@ -116,6 +116,11 @@ class DirectionSession:
     def disconnect(self) -> int:
         with self._lock:
             self.connected = False
+            # Original is a local audio route: a transport transition must not
+            # revoke its captured/queued PCM or an in-progress capture callback.
+            # Mode changes, mute and close still invalidate that local epoch.
+            if self.mode == "Original":
+                return self.epoch
             return self._invalidate()
 
     def reconnect(self) -> int:
@@ -123,6 +128,8 @@ class DirectionSession:
             if self.closed:
                 raise RuntimeError("session is closed")
             self.connected = True
+            if self.mode == "Original":
+                return self.epoch
             return self._invalidate()
 
     def close(self) -> None:
