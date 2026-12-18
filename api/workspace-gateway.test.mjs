@@ -565,3 +565,53 @@ test('uncertain rollback fences gateway reads and writes until connection recove
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('poisoned transaction fences already pending verification across tenants and preserves prior receipts',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const T='workspace.thaw',list={version:1,kind:'workspace.list'};
+ const prior=freeze('a','durable-freeze');
+ const thaw={version:1,kind:T,workspaceId:'a',requestId:'uncertain-thaw',expectedEpoch:8};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ const thawed={workspaceId:'a',epoch:9,active:true};
+ const blue={workspaceId:'b',epoch:7,active:true};
+ const unavailable={ok:false,reason:'unavailable'};
+ const principal=who('red','a',[G,F,T]);
+ grants.set(ctxA,principal);
+ assert.deepEqual(await api.handle(ctxA,prior),{ok:true,replayed:false,workspace:frozen});
+ const bluePrincipal=who('blue','b'),blueRequest=freeze('b','blue-pending');
+ let releaseBlue,releaseRead;
+ grants.set(ctxB,new Promise(resolve=>{releaseBlue=resolve}));
+ grants.set(viewer,new Promise(resolve=>{releaseRead=resolve}));
+ const pendingBlue=api.handle(ctxB,blueRequest);
+ const pendingRead=api.handle(viewer,list);
+ const exec=DatabaseSync.prototype.exec;
+ let commits=0,rollbacks=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){assert.equal(this.isTransaction,true);commits++;throw Error('fixture: commit refused')}
+  if(sql==='ROLLBACK'){assert.equal(this.isTransaction,true);rollbacks++;throw Error('fixture: rollback refused')}
+  return exec.call(this,sql,...args);
+ };
+ try{response=await api.handle(ctxA,thaw)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ assert.deepEqual(response,unavailable);
+ releaseBlue(bluePrincipal);
+ releaseRead(who('red','a',[G]));
+ assert.deepEqual(await Promise.all([pendingBlue,pendingRead]),[unavailable,unavailable]);
+ assert.deepEqual(await api.handle(ctxA,prior),unavailable);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(api);
+ const next=reopen();
+ grants.set(ctxB,bluePrincipal);
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxB,get('b')),{ok:true,workspace:blue});
+ assert.deepEqual(await next.handle(ctxA,prior),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxA,thaw),{ok:true,replayed:false,workspace:thawed});
+ assert.deepEqual(await next.handle(ctxA,thaw),{ok:true,replayed:true,workspace:thawed});
+ const blueFrozen={workspaceId:'b',epoch:8,active:false};
+ assert.deepEqual(await next.handle(ctxB,blueRequest),{ok:true,replayed:false,workspace:blueFrozen});
+ assert.deepEqual(await next.handle(ctxB,blueRequest),{ok:true,replayed:true,workspace:blueFrozen});
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+});
