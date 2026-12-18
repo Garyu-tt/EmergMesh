@@ -503,6 +503,76 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
   assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
  });
+ test('failed migration begin and failed close preserve legacy data and allow retry',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('injected migration begin failure'),cleanupError=Error('injected close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let rollbacks=0,closes=0;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE')throw primary;
+   if(sql==='ROLLBACK')rollbacks++;
+   return originalExec.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   closes++;originalClose.call(this);throw cleanupError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>{
+    assert.ok(e instanceof AggregateError);
+    assert.equal(e.cause,primary);
+    assert.deepEqual(e.errors,[primary,cleanupError]);
+    return true;
+   });
+   assert.equal(rollbacks,0);assert.equal(closes,1);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(before),[0,0]);
+   assert.equal(before.prepare("SELECT name FROM sqlite_schema WHERE name='delivery_receipts'").get(),undefined);
+   assert.deepEqual(JSON.parse(before.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{before.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
+ });
+ test('schema open retains rollback failure and does not leave partial schema',t=>{
+  const path=fixture(t);
+  const primary=Error('injected schema write failure'),rollbackError=Error('injected rollback failure');
+  const realExec=DatabaseSync.prototype.exec;
+  for(const rollbackFails of [false,true]){
+   let rollbacks=0;
+   const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    const value=realExec.call(this,sql);
+    if(sql.startsWith('CREATE TABLE control_state'))throw primary;
+    if(sql==='ROLLBACK'){
+     rollbacks++;
+     if(rollbackFails)throw rollbackError;
+    }
+    return value;
+   });
+   try{
+    assert.throws(()=>new ControlStore(path,handlers),e=>{
+     if(rollbackFails){
+      assert.ok(e instanceof AggregateError);
+      assert.equal(e.cause,primary);
+      assert.deepEqual(e.errors,[primary,rollbackError]);
+     }else assert.equal(e,primary);
+     return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{exec.mock.restore()}
+   const raw=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.deepEqual(meta(raw),[0,0]);
+    assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM sqlite_schema").get().n,0);
+   }finally{raw.close()}
+  }
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
