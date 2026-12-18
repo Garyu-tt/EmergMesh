@@ -161,3 +161,25 @@ test('malformed consumer identities cannot touch a pending or completed receipt'
  }
  assert.equal(db.prepare('SELECT consumer FROM delivery_receipts').get().consumer,owner);
 });
+
+test('receipt verifier accepts only literal true without assimilating thenables',t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ let reads=0;
+ const thenable={get then(){reads++;throw Error('unexpected thenable assimilation')}};
+ const proxy=new Proxy({}, {get(){reads++;throw Error('unexpected proxy access')}});
+ const invalid=[false,undefined,null,1,'true',new Boolean(true),thenable,proxy];
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ for(const completed of [false,true]){
+  const before=snapshot();
+  for(const value of invalid){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,e=>{calls++;assert.ok(Object.isFrozen(e));return value},event,'worker',digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.equal(reads,0);
+   assert.equal(db.isTransaction,false);
+   assert.deepEqual(snapshot(),before);
+  }
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+ }
+});
