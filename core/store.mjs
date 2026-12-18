@@ -141,8 +141,8 @@ function checkDurableState(db,version,revision,decoder){
 function openSchema(db,initial){
  // One writer owns the check and the migration. No DDL, journal mode change, or
  // version stamp occurs before we know this is an empty or recognized database.
- db.exec('BEGIN IMMEDIATE');
  try{
+  db.exec('BEGIN IMMEDIATE');
   const version=db.prepare('PRAGMA user_version').get().user_version;
   const app=db.prepare('PRAGMA application_id').get().application_id;
   if(app!==0&&app!==APPLICATION_ID)throw Error('foreign_database');
@@ -240,9 +240,12 @@ export class ControlStore {
    argsJson=canonical(req.args);
    fingerprint=createHash('sha256').update(canonical({actor:identity.id,tenant:identity.tenant,kind:command.kind,args:JSON.parse(argsJson)})).digest('hex');
   }catch{return deny('invalid_payload')}
-  this.#db.exec('BEGIN IMMEDIATE');
+  // A nested command must not roll back the transaction owned by its caller.
+  if(this.#db.isTransaction===true)throw Error('command_transaction_active');
   let committed=false;
   try{
+   // BEGIN can succeed before the driver reports an exception.
+   this.#db.exec('BEGIN IMMEDIATE');
    const snap=this.snapshot();
    // This function is a trusted internal policy hook, not client-supplied evidence.
    const authorized=this.#authorize(JSON.parse(subjectJson),{...command,args:JSON.parse(argsJson)},structuredClone(snap.state));
