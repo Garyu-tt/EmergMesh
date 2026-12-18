@@ -183,3 +183,31 @@ test('receipt verifier accepts only literal true without assimilating thenables'
   assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
  }
 });
+
+test('receipt verifier cannot nest delivery or roll back its enclosing transaction',t=>{
+ const db=fixture(t);
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ for(const completed of [false,true]){
+  const before=snapshot(),fault=Error('verifier fault');
+  assert.throws(()=>finishDelivery(db,()=>{
+   assert.equal(db.isTransaction,true);
+   assert.throws(()=>reserveDelivery(db,verify,second,'other'),/delivery_transaction_active/);
+   assert.equal(db.isTransaction,true);
+   assert.deepEqual(snapshot(),before);
+   throw fault;
+  },event,'worker',digest),error=>error===fault);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(finishDelivery(db,()=>{
+   assert.throws(()=>finishDelivery(db,verify,event,'worker',digest),/delivery_transaction_active/);
+   assert.equal(db.isTransaction,true);
+   return true;
+  },event,'worker',digest),{ok:true,replayed:completed});
+  assert.equal(db.isTransaction,false);
+ }
+ assert.deepEqual(reserveDelivery(db,verify,second,'other'),{ok:true,state:'reserved'});
+ assert.deepEqual(finishDelivery(db,verify,second,'other',digest),{ok:true,replayed:false});
+ assert.equal(db.prepare('SELECT sum(delivered) AS n FROM outbox').get().n,2);
+});
