@@ -428,6 +428,39 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(operation(),stage==='finish'?{ok:true,replayed:true}:{ok:true,state:'reconcile'});
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ // Read-only delivery decisions still have a transaction boundary. A
+ // driver error must never be converted into a successful replay or refusal.
+ for(const mode of ['reconcile','delivered','receipt_conflict','wrong_worker'])for(const committed of [false,true])test('delivery read-only '+mode+' COMMIT failure (executed='+committed+')',t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  if(mode==='delivered'||mode==='receipt_conflict')
+   assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  const action=mode==='reconcile'||mode==='delivered'?()=>store.reserveDelivery(event,'worker'):
+   mode==='receipt_conflict'?()=>store.finishDelivery(event,'worker','b'.repeat(64)):
+   ()=>store.finishDelivery(event,'other',receipt);
+  const db=inspect(t,path);
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY 1').all());
+  const before=rows(),expected=action();
+  assert.deepEqual(expected,mode==='reconcile'?{ok:true,state:'reconcile'}:mode==='delivered'?{ok:true,state:'delivered'}:
+   {ok:false,reason:mode==='receipt_conflict'?'receipt_conflict':'rejected'});
+  const primary=Error('read-only delivery COMMIT failure'),original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   if(sql==='COMMIT'){if(committed)original.call(this,sql);throw primary}
+   return original.call(this,sql);
+  });
+  try{assert.throws(action,e=>e===primary);assert.equal(rollbacks,committed?0:1)}
+  finally{mock.mock.restore()}
+  assert.deepEqual(rows(),before);
+  assert.deepEqual(action(),expected);
+  assert.deepEqual(rows(),before);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.reserveDelivery(event,'worker'),{ok:true,state:mode==='delivered'||mode==='receipt_conflict'?'delivered':'reconcile'});
+  assert.deepEqual(rows(),before);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
