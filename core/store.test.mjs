@@ -503,6 +503,38 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
   assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
  });
+ test('fresh schema rollback failure leaves an empty database after close',t=>{
+  const path=fixture(t);
+  const primary=Error('injected fresh schema commit failure'),rollbackError=Error('injected fresh rollback failure');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let rollbacks=0,closes=0;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='COMMIT')throw primary;
+   if(sql==='ROLLBACK'){rollbacks++;throw rollbackError}
+   return originalExec.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   closes++;originalClose.call(this);
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>{
+    assert.ok(e instanceof AggregateError);
+    assert.equal(e.cause,primary);
+    assert.deepEqual(e.errors,[primary,rollbackError]);
+    return true;
+   });
+   assert.equal(rollbacks,1);assert.equal(closes,1);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(before),[0,0]);
+   assert.deepEqual(before.prepare("SELECT name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").all(),[]);
+   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{before.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
+ });
  test('WAL negotiation bounds a held reader wait and reopens after release',t=>{
   const path=fixture(t);
   const initial=new ControlStore(path,handlers);
