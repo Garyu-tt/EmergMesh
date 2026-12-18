@@ -722,6 +722,35 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ test('bootstrap refuses a silently ignored initial state insert and can retry',t=>{
+  const path=fixture(t),original=DatabaseSync.prototype.exec;
+  let injected=0,rollbacks=0;
+  // Install a temporary fault trigger on the actual initializing connection.
+  // Its RAISE(IGNORE) returns a real zero-change result from SQLite.
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   const result=original.call(this,sql);
+   if(sql.startsWith('CREATE TABLE control_state ')){
+    injected++;
+    original.call(this,'CREATE TEMP TRIGGER ignore_initial BEFORE INSERT ON control_state BEGIN SELECT RAISE(IGNORE); END;');
+   }
+   if(sql==='ROLLBACK')rollbacks++;
+   return result;
+  });
+  try{
+   assert.throws(()=>{const store=new ControlStore(path,handlers);store.close()},/initial_state_insert_failed/);
+   assert.equal(injected,1);assert.equal(rollbacks,1);
+  }finally{mock.mock.restore()}
+  const empty=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(empty),[0,0]);
+   assert.equal(empty.prepare("SELECT count(*) n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+   assert.equal(empty.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{empty.close()}
+  const recovered=use(t,path);
+  assert.deepEqual(recovered.snapshot(),{revision:0,state:handlers.initial});
+  assert.equal(recovered.execute(actor,req()).revision,1);
+  assert.equal(use(t,path).execute(actor,req()).replayed,true);
+ });
  test('store open preserves the primary failure when connection cleanup also fails',t=>{
   const path=fixture(t);
   const primary=Error('injected open failure'),cleanupError=Error('injected close failure');
