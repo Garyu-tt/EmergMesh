@@ -2,11 +2,11 @@
   "schema": 1,
   "repository": "https://github.com/Garyu-tt/ExoUI.git",
   "version": "0.2.0",
-  "commit": "09c3abd4ce470fc8b1204d856c7a49240a53d714",
-  "git_tree": "19bc787de6a185db26cfec2550d01c915cde8697",
-  "source_tree_sha256": "398e4fda31b2bba639703baeac4ec973db5cb8795f1fb3c499b0ac9af690304b",
-  "source_files": 132,
-  "review": "https://github.com/Garyu-tt/ExoUI/pull/25",
+  "commit": "410e87ba2a14363c591b11391dc89c70ce8df4bc",
+  "git_tree": "8df800946a475c13f6d3df43fd521225bf29aac9",
+  "source_tree_sha256": "cfe7b43ca8ab8dd50d93ea1f10b78f560886e366c6d5ec51a1600475fe64b14c",
+  "source_files": 133,
+  "review": "https://github.com/Garyu-tt/ExoUI/pull/38",
   "targets": [
     "ExoUI::Widgets",
     "ExoUI::Win32"
