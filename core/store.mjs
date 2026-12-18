@@ -285,6 +285,8 @@ export class ControlStore {
  // Reserved for a trusted control-plane consumer; never expose to tenants.
  #deliveryWrite(fn){
   this.#requireUsable();
+  // Reject reentry before recovery: the active transaction belongs to the caller.
+  if(this.#db.isTransaction===true)throw Error('delivery_transaction_active');
   try{return fn()}catch(e){
    // A failed delivery write can leave the same connection in a transaction.
    // Do not expose its uncommitted receipts or outbox state.

@@ -284,6 +284,39 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(operation(),stage==='finish'?{ok:true,replayed:true}:{ok:true,state:'reconcile'});
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ for(const stage of ['reserve','finish'])for(const began of [false,true])test('delivery '+stage+' BEGIN driver failure (executed='+began+')',t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  const operation=()=>stage==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt);
+  const primary=Error('injected delivery BEGIN failure'),original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   if(sql==='BEGIN IMMEDIATE'){if(began)original.call(this,sql);throw primary}
+   return original.call(this,sql);
+  });
+  try{assert.throws(operation,e=>e===primary);assert.equal(rollbacks,began?1:0)}
+  finally{mock.mock.restore()}
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(store.pending().map(x=>({...x})),[event]);
+  assert.equal(operation().ok,true);
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ test('nested delivery cannot fence or roll back its owning command',t=>{
+  const path=fixture(t);let store;
+  const opts={...handlers,authorize:(...args)=>{
+   assert.throws(()=>store.reserveDelivery(event,'worker'),/delivery_transaction_active/);
+   assert.throws(()=>store.finishDelivery(event,'worker',receipt),/delivery_transaction_active/);
+   return handlers.authorize(...args);
+  }};
+  store=new ControlStore(path,opts);cleanup.get(t).push(store);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(store.pending().map(x=>({...x})),[event]);
+  assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  assert.equal(store.finishDelivery(event,'worker',receipt).ok,true);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
