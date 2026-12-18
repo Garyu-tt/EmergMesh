@@ -615,3 +615,39 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('repeated pre-release close failures keep dispatch fenced until cleanup succeeds',async t=>{
+ const {api,reopen,counts,grants}=setup(t);
+ let reject;
+ grants.set(ctxA,new Promise((_,fail)=>{reject=fail}));
+ const pending=api.handle(ctxA,freeze());
+ const nativeClose=DatabaseSync.prototype.close;
+ let calls=0;
+ const unavailable={ok:false,reason:'unavailable'};
+ try{
+  DatabaseSync.prototype.close=function(){
+   calls++;
+   assert.equal(this.isOpen,true);
+   if(calls<3)throw Error('fixture: close still refused');
+   return nativeClose.call(this);
+  };
+  assert.throws(()=>api.close(),/fixture: close still refused/);
+  reject(Error('fixture: late verifier rejection'));
+  assert.deepEqual(await pending,unavailable);
+  assert.deepEqual(await api.handle(ctxB,freeze('b')),unavailable);
+  assert.throws(()=>api.close(),/fixture: close still refused/);
+  assert.deepEqual(await api.handle(ctxB,get('b')),unavailable);
+  assert.deepEqual(await api.handle(ctxB,{version:1,kind:'workspace.list'}),unavailable);
+  api.close();
+  api.close();
+  assert.equal(calls,3);
+ }finally{DatabaseSync.prototype.close=nativeClose}
+ assert.deepEqual(counts(),[0,0]);
+ grants.set(ctxA,who('red','a'));
+ const next=reopen();
+ const workspace={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace});
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace});
+ assert.deepEqual(await next.handle(ctxB,get('b')),{ok:true,workspace:{workspaceId:'b',epoch:7,active:true}});
+ assert.deepEqual(counts(),[1,1]);
+});
