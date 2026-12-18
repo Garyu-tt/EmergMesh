@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Package native, source, and test deliverables with deterministic ZIP metadata."""
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+import zipfile
+from verify_pe import PEVerificationError, verify_native_pe, verify_release
+
+root = pathlib.Path(__file__).resolve().parents[1]
+repository = root.parent.parent
+if len(sys.argv) != 3:
+    raise SystemExit("Usage: package.py BUILD_DIRECTORY OUTPUT_DIRECTORY (requires app, installer, and all test EXEs)")
+build = pathlib.Path(sys.argv[1]).resolve()
+out = pathlib.Path(sys.argv[2]).resolve()
+version = "0.4.0"
+application = build / "EmergMeshCompanion.exe"
+setup = build / "EmergMeshSetup.exe"
+test_names = ("EmergMeshCoreTests.exe", "EmergMeshLayoutTests.exe", "EmergMeshPlatformTests.exe")
+artifact_names = (
+    application.name,
+    f"EmergMesh-Companion-{version}-Windows-x64-Portable.zip",
+    f"EmergMesh-Companion-{version}-Setup-x64.exe",
+    f"EmergMesh-Companion-{version}-Windows-x64-Tests.zip",
+    f"EmergMesh-Companion-{version}-Source.zip",
+)
+metadata_names = ("SHA256SUMS.txt", "build-artifacts.json")
+for path in (application, setup, *(build / name for name in test_names)):
+    if not path.is_file():
+        raise SystemExit(f"Required build output is missing: {path.name}")
+try:
+    verification = verify_release(setup, application, root)
+except PEVerificationError as error:
+    raise SystemExit(str(error)) from error
+if out.exists():
+    unexpected = [path.name for path in out.iterdir() if path.name not in artifact_names + metadata_names or not path.is_file()]
+    if unexpected:
+        raise SystemExit("Use a dedicated package output directory; unexpected entries: " + ", ".join(unexpected))
+out.parent.mkdir(parents=True, exist_ok=True)
+staging = tempfile.TemporaryDirectory(prefix=".emergmesh-package-", dir=out.parent)
+stage = pathlib.Path(staging.name)
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+def pe(path):
+    try:
+        verify_native_pe(path)
+    except PEVerificationError as error:
+        raise SystemExit(str(error)) from error
+
+def archive(path, files):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as target:
+        for name, content in sorted(files.items()):
+            item = zipfile.ZipInfo(name, (2026, 12, 18, 0, 0, 0))
+            item.compress_type = zipfile.ZIP_DEFLATED
+            item.external_attr = 0o100644 << 16
+            target.writestr(item, content)
+    with zipfile.ZipFile(path) as check:
+        if check.testzip() is not None:
+            raise SystemExit("Archive CRC failure")
+
+pe(application)
+shutil.copyfile(application, stage / application.name)
+files = {"EmergMeshCompanion.exe": application.read_bytes(), "portable.mode": b"EmergMesh Companion portable profile\n"}
+legal = {"NOTICE.md": (root / "NOTICE.md").read_bytes()}
+for path in root.joinpath("LICENSES").glob("*"):
+    if path.is_file():
+        legal["LICENSES/" + path.name] = path.read_bytes()
+files.update(legal)
+for name in ("README.md", "NOTICE.md"):
+    files[name] = (root / name).read_bytes()
+for path in root.joinpath("docs").glob("*.md"):
+    files["docs/" + path.name] = path.read_bytes()
+archive(stage / artifact_names[1], files)
+pe(setup)
+shutil.copyfile(setup, stage / artifact_names[2])
+
+tests = dict(legal)
+for name in test_names:
+    path = build / name
+    pe(path)
+    tests[name] = path.read_bytes()
+archive(stage / artifact_names[3], tests)
+
+source = {}
+source_prefix = pathlib.PurePosixPath(f"EmergMesh-Companion-{version}")
+for path in root.rglob("*"):
+    relative = path.relative_to(root)
+    if not path.is_file() or any(part in {"build", "dist", "qa", "data", ".git", "__pycache__"} for part in relative.parts):
+        continue
+    if path.is_relative_to(stage) or path.is_relative_to(out):
+        continue
+    source[str(source_prefix / "companion" / "native" / relative)] = path.read_bytes()
+for name in ("README.md", ".github/workflows/companion-native.yml"):
+    path = repository / name
+    if not path.is_file():
+        raise SystemExit(f"Required repository source is missing: {name}")
+    source[str(source_prefix / name)] = path.read_bytes()
+archive(stage / artifact_names[4], source)
+
+manifest = []
+for name in sorted(artifact_names):
+    path = stage / name
+    manifest.append({"file": path.name, "bytes": path.stat().st_size, "sha256": sha(path)})
+(stage / "SHA256SUMS.txt").write_text("".join(f"{record['sha256']}  {record['file']}\n" for record in manifest), encoding="utf-8")
+(stage / "build-artifacts.json").write_text(json.dumps({"version": version, "format": "native Windows PE32+ x86_64", "artifacts": manifest, "embedded_resources": verification}, indent=2)+"\n", encoding="utf-8")
+out.mkdir(parents=True, exist_ok=True)
+for name in artifact_names + metadata_names:
+    os.replace(stage / name, out / name)
+staging.cleanup()
+print(json.dumps(manifest, indent=2))

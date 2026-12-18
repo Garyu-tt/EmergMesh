@@ -1,0 +1,293 @@
+#include "emergmesh/core.hpp"
+#include "../src/internal.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <set>
+#include <stdexcept>
+#include <thread>
+#include <utility>
+
+using namespace emergmesh;
+namespace {
+std::size_t cases = 0, checks = 0;
+void require(bool condition, const char* message) { ++checks; if (!condition) throw std::runtime_error(message); }
+void test(const char* name, const std::function<void()>& run) { run(); ++cases; std::cout << "PASS " << name << '\n'; }
+template<class T> const T& byId(const std::vector<T>& values, const std::string& id) {
+    const auto found = std::find_if(values.begin(), values.end(), [&](const T& value) { return value.id == id; });
+    if (found == values.end()) throw std::runtime_error("test resource missing: " + id);
+    return *found;
+}
+bool includes(const std::vector<std::string>& values, const std::string& value) { return std::find(values.begin(), values.end(), value) != values.end(); }
+Command command(Core& core, std::string action, std::string target = {}, std::map<std::string, std::string> input = {}, std::string requestId = {}) {
+    Command result; result.action = std::move(action); result.target = std::move(target); result.input = std::move(input); result.requestId = std::move(requestId);
+    const auto state = core.snapshot(); result.expectedInstanceId = state.instanceId;
+    for (const auto& device : state.devices) if (device.id == result.target) result.expectedVersion = device.version;
+    for (const auto& task : state.tasks) if (task.id == result.target) result.expectedVersion = task.version;
+    for (const auto& request : state.requests) if (request.id == result.target) result.expectedVersion = request.version;
+    for (const auto& policy : state.policies) if (policy.id == result.target) result.expectedVersion = policy.version;
+    return result;
+}
+const detail::ReadAdapter noRead = [](const Principal&, const Device&, const Command&, std::int64_t) { Result result; result.ok = true; return result; };
+}
+int main() {
+    try {
+        test("fixture completeness and detached projections", [] {
+            Core core; auto snapshot = core.snapshot();
+            require(snapshot.mode == Mode::Demo && snapshot.connected, "demo connection");
+            require(snapshot.devices.size() == 15 && snapshot.people.size() == 9, "fixture counts");
+            require(snapshot.organizations.size() == 2 && snapshot.departments.size() == 4, "organization counts");
+            require(snapshot.connections.size() == 14 && snapshot.tasks.size() == 7, "graph and tasks");
+            require(snapshot.requests.size() == 4 && snapshot.policies.size() == 6, "requests policies");
+            require(snapshot.reports.size() == 4 && snapshot.integrations.size() == 8, "reports adapters");
+            require(snapshot.personas.size() == 4 && !snapshot.instanceId.empty(), "scenario choices");
+            for (const auto& persona : snapshot.personas) require(persona.grants.empty(), "scenario choice must not carry authority");
+            snapshot.devices.front().name = "Changed outside service";
+            require(core.snapshot().devices.front().name != "Changed outside service", "projection is a copy");
+            require(byId(snapshot.devices, "ws-anna").allowedTabs.size() == 9, "admin has all nine supported tabs");
+            require(byId(snapshot.devices, "ipmi-node").cpu == -1, "unknown metrics are not zero");
+        });
+        test("all four role projections", [] {
+            Core core;
+            for (const auto& [role, count] : {std::pair{Role::Admin, 15u}, {Role::Manager, 13u}, {Role::Lead, 7u}, {Role::Employee, 3u}}) {
+                core.setRole(role); const auto snapshot = core.snapshot(); require(snapshot.devices.size() == count, "role-scoped device count");
+                std::set<std::string> ids; for (const auto& device : snapshot.devices) ids.insert(device.id);
+                for (const auto& link : snapshot.connections) require(ids.contains(link.source) && ids.contains(link.target), "no graph endpoint leaks");
+            }
+            const auto employee = core.snapshot(); require(employee.people.size() == 3, "employee sees permitted colleagues");
+            require(employee.tasks.size() == 2 && employee.requests.size() == 1, "employee private task/request projection");
+            require(employee.reports.size() == 1 && employee.connections.size() == 2, "employee private reports and graph");
+            for (const auto& device : employee.devices) require(device.address.empty(), "employee address redaction");
+        });
+        test("permission and scope remain paired", [] {
+            Principal p; p.id = "one"; p.organizationId = "a";
+            Scope orgA; orgA.kind = ScopeKind::Organization; orgA.organizationId = "a";
+            Scope orgB = orgA; orgB.organizationId = "b";
+            p.grants = {{"device.read", orgA}, {"device.manage", orgB}};
+            Device a; a.id = "a-device"; a.organizationId = "a"; a.capabilities = {"settings"};
+            require(permitted(p, "device.read", a), "read allowed in A");
+            require(!permitted(p, "device.manage", a), "B manage cannot mix with A scope");
+            require(!deviceActionAllowed(p, "device.update", a), "capability does not confer authority");
+            Scope resource; resource.kind = ScopeKind::Resource; resource.resourceId = a.id;
+            p.grants.push_back({"device.manage", resource}); require(deviceActionAllowed(p, "device.update", a), "resource grant works");
+        });
+        test("manager and lead do not inherit technical privileges", [] {
+            Core core(Mode::Demo, Role::Manager);
+            require(!core.can("terminal.run", "pve-core"), "manager not infrastructure operator");
+            require(!core.can("session.request", "ws-anna"), "manager cannot screen staff by title");
+            core.setRole(Role::Lead); require(!core.can("terminal.run", "ws-anna"), "lead cannot terminal other owner");
+            require(core.can("terminal.run", "ws-daniel"), "lead can own workstation");
+            require(!core.can("request.resolve", "req-3"), "lead denied other department");
+            require(core.can("request.resolve", "req-1"), "lead may manage team request");
+            core.setRole(Role::Employee); require(!core.can("terminal.run", "ws-eva"), "cross-tenant denied");
+        });
+        test("technical capabilities intersect with grants", [] {
+            Core core; auto snapshot = core.snapshot();
+            require(!includes(byId(snapshot.devices, "lxc-dev").allowedTabs, "desktop"), "container has no desktop");
+            require(!core.can("session.request", "lxc-dev"), "unsupported remote command refused");
+            require(!core.can("terminal.run", "phone-anna"), "Android has no terminal capability");
+            core.setRole(Role::Employee); snapshot = core.snapshot();
+            require(!includes(byId(snapshot.devices, "ws-anna").allowedTabs, "settings"), "employee settings hidden by service");
+            require(byId(snapshot.devices, "ws-anna").services.empty(), "unauthorized service projection removed");
+        });
+        test("versioned rename and exact authorized replay", [] {
+            Core core; auto update = command(core, "device.update", "ws-anna", {{"name", "Рабочее место Ω"}}, "rename-1");
+            const auto first = core.execute(update); require(first.ok && !first.replayed, "first rename");
+            require(byId(first.snapshot.devices, "ws-anna").name == "Рабочее место Ω", "unicode name retained");
+            const auto replay = core.execute(update); require(replay.ok && replay.replayed, "exact replay");
+            require(first.snapshot.revision == replay.snapshot.revision, "replay no additional mutation");
+            update.input["name"] = "Different"; require(!core.execute(update).ok, "same ID changed payload denied");
+            update.requestId = "rename-2"; require(!core.execute(update).ok, "new ID stale version denied");
+        });
+        test("mutation requires version and invalid text is atomic", [] {
+            Core core; auto request = command(core, "device.update", "ws-anna", {{"name", "Valid name"}});
+            const auto before = core.snapshot(); request.expectedVersion.reset(); require(!core.execute(request).ok, "missing version refused");
+            request.expectedVersion = 1; request.input["name"] = std::string("\xc0\xaf", 2); require(!core.execute(request).ok, "malformed UTF8 refused");
+            request.input["name"] = " "; require(!core.execute(request).ok, "blank text refused");
+            require(core.snapshot().revision == before.revision && byId(core.snapshot().devices, "ws-anna").version == 1, "invalid command has no write");
+        });
+        test("concurrent same-version writes have one winner", [] {
+            Core core;
+            auto a = command(core, "device.update", "ws-anna", {{"name", "First title"}}, "concurrent-a");
+            auto b = a; b.requestId = "concurrent-b"; b.input["name"] = "Second title";
+            Result ra, rb; std::thread ta([&] { ra = core.execute(a); }); std::thread tb([&] { rb = core.execute(b); }); ta.join(); tb.join();
+            require(ra.ok != rb.ok, "one CAS winner");
+            require(byId(core.snapshot().devices, "ws-anna").version == 2, "single increment");
+        });
+        test("authorization checked before replay after grant revocation", [] {
+            auto model = detail::demoModel(); Command request; request.action = "device.update"; request.target = "ws-anna"; request.input["name"] = "Authorized"; request.requestId = "grant-replay"; request.expectedVersion = 1;
+            require(detail::dispatch(model, Role::Admin, request, 1000, noRead).ok, "initial authorized command");
+            const auto grants = model.principals.at(Role::Admin).grants; model.principals.at(Role::Admin).grants.clear();
+            const auto denied = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(!denied.ok && denied.error == "denied", "old receipt is not a grant");
+            model.principals.at(Role::Admin).grants = grants; const auto replay = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(replay.ok && replay.replayed, "fresh authority permits exact replay");
+        });
+        test("explicit remote consent and stop generation", [] {
+            std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            auto request = command(core, "session.request", "ws-anna", {}, "session-request"); const auto pending = core.execute(request); require(pending.ok, "request accepted");
+            const auto& pendingSession = byId(pending.snapshot.sessions, pending.sessionId); require(pendingSession.status == "pending", "does not auto connect");
+            auto consent = command(core, "session.consent", pending.sessionId, {{"approved", "true"}}, "consent"); require(!core.execute(consent).ok, "missing modeled owner consent refused");
+            consent.input["demoOwnerConsent"] = "true"; const auto accepted = core.execute(consent); require(accepted.ok && byId(accepted.snapshot.sessions, pending.sessionId).status == "active", "explicit grant connects");
+            const auto replay = core.execute(consent); require(replay.ok && replay.replayed, "active consent replay is authorized and idempotent");
+            const auto stop = core.execute(command(core, "session.stop", "ws-anna", {{"local", "true"}}, "stop")); require(stop.ok, "local stop accepted");
+            require(byId(stop.snapshot.sessions, pending.sessionId).status == "stopped", "endpoint stopped");
+            require(!core.execute(request).ok && !core.execute(consent).ok, "old request/consent cannot revive");
+            const auto next = core.execute(command(core, "session.request", "ws-anna", {}, "new-session")); require(next.ok && next.sessionId != pending.sessionId, "new request created");
+            require(byId(next.snapshot.sessions, next.sessionId).status == "pending" && byId(next.snapshot.sessions, next.sessionId).generation == 1, "fresh generation requires consent");
+        });
+        test("decline and expiry fail closed", [] {
+            std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            auto request = core.execute(command(core, "session.request", "ws-anna"));
+            auto denied = core.execute(command(core, "session.consent", request.sessionId, {{"approved", "false"}, {"demoOwnerConsent", "true"}})); require(denied.ok, "decline records decision");
+            require(byId(denied.snapshot.sessions, request.sessionId).status == "stopped", "declined session never active");
+            request = core.execute(command(core, "session.request", "ws-anna")); now += 300001;
+            require(byId(core.snapshot().sessions, request.sessionId).status == "stopped", "expired pending is projected stopped");
+            require(!core.execute(command(core, "session.consent", request.sessionId, {{"approved", "true"}, {"demoOwnerConsent", "true"}})).ok, "expired consent refused");
+        });
+        test("session quality and audio are validated and retained", [] {
+            Core core(Mode::Demo, Role::Employee);
+            const auto first = core.execute(command(core, "session.request", "ws-anna"));
+            require(first.ok && !byId(first.snapshot.sessions, first.sessionId).audio, "audio defaults off");
+            require(core.execute(command(core, "session.stop", "ws-anna")).ok, "stop before changed next-session options");
+            const auto before = core.snapshot().revision;
+            const auto invalid = core.execute(command(core, "session.request", "ws-anna", {{"audio", "yes"}}));
+            require(!invalid.ok && invalid.error == "invalid_request" && invalid.snapshot.revision == before, "invalid audio refused atomically");
+            const auto next = core.execute(command(core, "session.request", "ws-anna", {{"audio", "true"}, {"quality", "performance"}}));
+            const auto& session = byId(next.snapshot.sessions, next.sessionId);
+            require(next.ok && session.audio && session.quality == "performance", "next session stores requested quality and audio");
+            require(session.status == "pending", "media options never imply consent");
+        });
+        test("session actions are scoped to requester and endpoint owner", [] {
+            Core core(Mode::Demo, Role::Employee); const auto pending = core.execute(command(core, "session.request", "ws-anna"));
+            core.setRole(Role::Admin); const auto view = core.snapshot(); const auto& foreign = byId(view.sessions, pending.sessionId);
+            require(!includes(foreign.allowedActions, "session.consent"), "admin cannot impersonate endpoint decision");
+            require(includes(foreign.allowedActions, "session.stop"), "admin may terminate visible endpoint session");
+            require(!core.execute(command(core, "session.consent", pending.sessionId, {{"approved", "true"}, {"demoOwnerConsent", "true"}})).ok, "foreign consent denied in service");
+            const auto own = core.execute(command(core, "session.request", "ws-anna")); require(own.ok && own.sessionId != pending.sessionId, "admin own session independent");
+            require(includes(byId(own.snapshot.sessions, own.sessionId).allowedActions, "session.consent"), "own modeled consent allowed");
+            core.setRole(Role::Employee); const auto stop = core.execute(command(core, "session.stop", "ws-anna")); require(stop.ok, "owner stops all endpoint sessions");
+            for (const auto& session : stop.snapshot.sessions) if (session.deviceId == "ws-anna") require(session.status == "stopped", "all sessions stopped");
+        });
+        test("local stop independent of endpoint online status", [] {
+            auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(result.ok, "initial request");
+            for (auto& device : model.state.devices) if (device.id == "ws-anna") device.status = "offline";
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna";
+            require(detail::dispatch(model, Role::Employee, stop, 1000, noRead).ok, "offline does not gate local stop");
+            require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "offline prevents new request");
+        });
+        test("generation exhaustion forbids new connections", [] {
+            auto model = detail::demoModel(); model.generations["ws-anna"] = std::numeric_limits<std::uint64_t>::max();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(!result.ok && result.error == "exhausted", "no generation wraparound");
+            require(model.state.sessions.empty(), "no partial session created");
+        });
+        test("terminal allowlist contains no OS execution", [] {
+            Core core(Mode::Demo, Role::Employee);
+            auto result = core.execute(command(core, "terminal.run", "vm-anna", {{"command", "whoami"}})); require(result.ok && result.output == "Анна Мельник", "synthetic actor");
+            result = core.execute(command(core, "terminal.execute", "vm-anna", {{"command", "help"}})); require(result.ok && result.output.find("Демонстрационный") != std::string::npos, "alias contract");
+            result = core.execute(command(core, "terminal.run", "vm-anna", {{"command", "clear"}})); require(result.ok && result.clear, "clear is typed behavior");
+            for (const auto& input : {"rm -rf /", "help; whoami", "pwd\nwhoami", "$(whoami)", "cmd.exe"}) require(!core.execute(command(core, "terminal.run", "vm-anna", {{"command", input}})).ok, "non-allowlisted text denied");
+        });
+        test("synthetic files are bounded and path-scoped", [] {
+            Core core(Mode::Demo, Role::Employee);
+            auto result = core.execute(command(core, "files.list", "ws-anna", {{"path", "/workspace"}})); require(result.ok && result.files.size() == 4, "root directory");
+            result = core.execute(command(core, "files.list", "ws-anna", {{"path", "/workspace/Проекты/EmergMesh Companion"}})); require(result.ok && result.files.size() == 1, "nested folder supported");
+            result = core.execute(command(core, "files.open", "ws-anna", {{"path", result.files.front().path}})); require(result.ok && result.output.find("демонстрационный") != std::string::npos, "nested file content");
+            for (const auto& path : {"/etc/passwd", "C:\\Users", "/workspace/../secrets", "/workspace/%2e%2e"}) require(!core.execute(command(core, "files.open", "ws-anna", {{"path", path}})).ok, "unknown path refused");
+            require(!core.execute(command(core, "files.list", "ws-eva", {{"path", "/workspace"}})).ok, "foreign tenant file read denied");
+        });
+        test("service toggles persist and respect capability", [] {
+            Core core; auto toggle = command(core, "service.toggle", "pve-core", {{"serviceId", "ssh"}, {"enabled", "false"}}, "service");
+            auto result = core.execute(toggle); require(result.ok, "service toggle");
+            require(!byId(byId(result.snapshot.devices, "pve-core").services, "ssh").enabled, "service state persisted");
+            require(core.execute(toggle).replayed, "service replay no duplicate");
+            core.setRole(Role::Employee); require(!core.execute(command(core, "service.toggle", "ws-anna", {{"serviceId", "ssh"}, {"enabled", "false"}})).ok, "employee cannot manage services");
+        });
+        test("task and request management preserve decisions", [] {
+            Core core(Mode::Demo, Role::Employee);
+            require(core.execute(command(core, "task.toggle", "task-1")).ok, "employee can own task");
+            require(!core.execute(command(core, "task.toggle", "task-2")).ok, "employee cannot teammate task");
+            auto created = core.execute(command(core, "request.create", {}, {{"title", "Новая рабочая среда"}, {"description", "Демонстрационный запрос"}}, "create-request")); require(created.ok, "employee request");
+            require(byId(created.snapshot.requests, created.resourceId).ownerId == "anna", "server owns assignment");
+            core.setRole(Role::Lead); auto resolved = core.execute(command(core, "request.resolve", created.resourceId, {{"decision", "rejected"}})); require(resolved.ok, "lead resolves own department");
+            require(byId(resolved.snapshot.requests, created.resourceId).decision == "rejected", "decision history retained");
+            require(!core.execute(command(core, "request.resolve", "req-3", {{"decision", "approved"}})).ok, "cross department refusal");
+        });
+        test("policy inheritance and scoped versions", [] {
+            Core core(Mode::Demo, Role::Lead); const auto snapshot = core.snapshot();
+            require(!byId(snapshot.policies, "policy-consent").editable, "mandatory consent immutable");
+            require(byId(snapshot.policies, "policy-eng-help").editable, "department policy editable");
+            require(!byId(snapshot.policies, "policy-orion-timeout").editable, "lead cannot company policy");
+            auto update = command(core, "policy.update", "policy-eng-help", {{"value", "false"}}); require(core.execute(update).ok, "scoped bool update");
+            require(!core.execute(update).ok, "stale policy rejected");
+            core.setRole(Role::Manager); require(!core.execute(command(core, "policy.update", "policy-orion-timeout", {{"value", "31"}})).ok, "timeout bounds");
+            require(core.execute(command(core, "policy.update", "policy-orion-timeout", {{"value", "10"}})).ok, "valid timeout");
+        });
+        test("unknown fields cannot inject authority", [] {
+            Core core(Mode::Demo, Role::Employee);
+            for (const auto& key : {"role", "grants", "tenant", "ownerId", "organizationId"}) require(!core.execute(command(core, "request.create", {}, {{"title", "New request"}, {key, "admin"}})).ok, "authority input refused");
+            auto request = command(core, "session.request", "ws-anna"); request.requestId = "bad/id"; require(!core.execute(request).ok, "unsafe operation ID refused");
+        });
+        test("offline and unsupported network diagnostics", [] {
+            Core core; require(!core.execute(command(core, "network.diagnose", "vm-stage", {{"kind", "ping"}})).ok, "offline diagnostics unavailable");
+            auto result = core.execute(command(core, "network.diagnose", "pve-core", {{"kind", "ping"}})); require(result.ok && result.output.find("не отправлялись") != std::string::npos, "diagnostic truthfulness");
+            require(!core.execute(command(core, "network.diagnose", "pve-core", {{"kind", "scan-all"}})).ok, "unsupported diagnostic refused");
+            core.setRole(Role::Employee); require(core.execute(command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}})).ok, "employee may diagnose own endpoint");
+            core.setRole(Role::Manager); require(!core.execute(command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}})).ok, "inventory scope alone does not grant diagnostics");
+        });
+        test("stale snapshot revision and instance refusal", [] {
+            Core core; auto first = core.snapshot(); auto older = first; older.revision = 0;
+            require(!snapshotMayReplace(first, older), "older same-instance snapshot rejected");
+            auto newer = first; ++newer.revision; require(snapshotMayReplace(first, newer), "newer revision accepted");
+            auto foreignRole = newer; foreignRole.persona.id = "foreign"; require(!snapshotMayReplace(first, foreignRole), "different persona rejected");
+            auto foreignInstance = newer; foreignInstance.instanceId = "other"; require(!snapshotMayReplace(first, foreignInstance), "unexpected instance rejected");
+            require(snapshotMayReplace(first, foreignInstance, true), "explicit reconnection accepts new instance");
+            auto update = command(core, "device.update", "ws-anna", {{"name", "Stale instance"}}); update.expectedInstanceId = "other"; require(!core.execute(update).ok, "old instance cannot mutate");
+        });
+        test("live transport is disconnected and never falls back to fixtures", [] {
+            Core core(Mode::Live); const auto live = core.snapshot();
+            require(!live.connected && live.mode == Mode::Live, "live explicitly disconnected");
+            require(live.devices.empty() && live.people.empty() && live.personas.empty(), "no synthetic inventory in live mode");
+            require(!core.can("device.update", "ws-anna"), "no live authority");
+            Command operation; operation.action = "device.update"; operation.target = "ws-anna";
+            const auto result = core.execute(operation); require(!result.ok && result.error == "disconnected", "live command fails closed");
+            core.setMode(Mode::Demo); const auto demo = core.snapshot(); require(demo.devices.size() == 15 && demo.instanceId != live.instanceId, "explicit demo mode only");
+            core.setMode(Mode::Live); core.setMode(Mode::Demo); require(core.snapshot().instanceId != demo.instanceId, "new demo instance invalidates old snapshot");
+        });
+        test("bounded receipts do not silently forget duplicate protection", [] {
+            auto model = detail::demoModel(); Command request; request.action = "terminal.run"; request.target = "pve-core"; request.input["command"] = "help";
+            for (int index = 0; index < 256; ++index) { request.requestId = "receipt-" + std::to_string(index); require(detail::dispatch(model, Role::Admin, request, 1000, noRead).ok, "bounded accepted receipt"); }
+            request.requestId = "overflow"; const auto overflow = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(!overflow.ok && overflow.error == "demo_limit", "capacity fail closed");
+            request.requestId = "receipt-0"; require(detail::dispatch(model, Role::Admin, request, 1000, noRead).replayed, "oldest receipt retained");
+        });
+        test("receipt exhaustion cannot prevent emergency stop or bypass reconnect gate", [] {
+            auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "pending before limit");
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            for (int index = 0; index < 256; ++index) { read.requestId = "full-" + std::to_string(index); require(detail::dispatch(model, Role::Admin, read, 1000, noRead).ok, "fill bounded receipts"); }
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "safety-stop";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1000, noRead); require(stopped.ok, "revocation survives receipt limit");
+            require(byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped", "endpoint visibly stopped");
+            require(model.receipts.size() == 256, "safety stop does not grow receipt store");
+            require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "empty id cannot bypass exhausted reconnect gate");
+        });
+        test("counter exhaustion preserves emergency revocation", [] {
+            auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "session before exhaustion");
+            model.generations["ws-anna"] = std::numeric_limits<std::uint64_t>::max();
+            model.state.sessions.back().generation = model.generations["ws-anna"];
+            model.state.revision = std::numeric_limits<std::uint64_t>::max(); model.sequence = std::numeric_limits<std::uint64_t>::max();
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1000, noRead);
+            require(stopped.ok && byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped", "all counter limits still permit stop");
+            require(model.generations["ws-anna"] == std::numeric_limits<std::uint64_t>::max() && model.state.revision == std::numeric_limits<std::uint64_t>::max(), "counters never wrap");
+            require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "no reconnect after exhausted generation");
+        });
+        std::cout << "RESULT " << cases << " cases, " << checks << " assertions: PASS\n";
+        return EXIT_SUCCESS;
+    } catch (const std::exception& error) { std::cerr << "FAIL after " << cases << " cases: " << error.what() << '\n'; return EXIT_FAILURE; }
+}

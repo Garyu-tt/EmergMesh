@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" data-theme="obsidian">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exoboot · IPMI</title>
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/console.css">
+<script defer src="/routes.js"></script><script defer src="/navigation.js"></script>
+<script defer src="/console.js"></script><script defer src="/telemetry.js"></script>
+</head>
+<body>
+@@ICONS@@
+<a class="skip-link" href="#inspector">Skip to content</a>
+<header class="statusbar">
+  <button class="icon-button" id="nav-back" type="button" aria-label="Back" title="Back"><svg aria-hidden="true"><use href="#exo-icon-back"/></svg></button>
+  <span class="status-context" id="status-context">Home</span>
+  <span id="connection" class="state" role="status" data-online="false">Offline</span>
+  <span class="status-spacer"></span>
+  <span class="status-transport"><svg aria-hidden="true"><use href="#exo-icon-usb"/></svg> IPMI · USB</span>
+  <button class="icon-button" id="shade-open" type="button" aria-label="Open Zephyr" aria-expanded="false" aria-controls="zephyr-shade"><svg class="wind" aria-hidden="true"><use href="#exo-icon-brand-zephyr"/></svg></button>
+</header>
+<main class="shell" id="shell">
+  <nav class="root-rail" id="root-rail" aria-label="Main sections"></nav>
+  <section class="hierarchy" aria-labelledby="hierarchy-title">
+    <div class="column-heading"><p class="eyebrow" data-copy="workspace">WORKSPACE</p><h2 id="hierarchy-title">Home</h2></div>
+    <div id="route-list" class="route-list" aria-label="Sections"></div>
+    <div class="column-foot"><span class="connection-dot"></span><span data-copy="localObserver">Local observer</span><p data-copy="focusHelp">Focus to inspect · Enter to open</p><span class="key-hint">F6 <span data-copy="nextColumn">Next column</span></span></div>
+  </section>
+  <section class="inspector" id="inspector" tabindex="-1" aria-labelledby="inspector-title">
+    <div class="inspector-heading"><p class="eyebrow" id="inspector-path">EXOBOOT / HOME</p><h1 id="inspector-title">Your console, in focus.</h1><p id="inspector-description" class="lead">The current session, its capabilities and useful details in one place.</p></div>
+    <section data-pane="home" class="home-view">
+      <div class="home-brand"><svg aria-hidden="true"><use href="#exo-icon-brand-exoboot"/></svg><div><strong>Exoboot</strong><span data-copy="platform">One platform. Your control.</span></div></div>
+      <dl class="summary-list"><div><dt data-copy="consoleVersion">Console version</dt><dd id="home-version">—</dd></div><div><dt data-copy="connection">Connection</dt><dd id="home-connection">Waiting for gateway</dd></div><div><dt data-copy="source">Source</dt><dd id="home-source">—</dd></div><div><dt data-copy="access">Access</dt><dd id="home-access">Not established</dd></div><div><dt data-copy="themeAuthority">Theme</dt><dd data-copy="localPalette">Local Obsidian · owner theme unavailable</dd></div></dl>
+      <div class="callout"><svg aria-hidden="true"><use href="#exo-icon-info"/></svg><p data-copy="homeTruth">Availability comes from the current device session. Missing firmware fields stay unavailable.</p></div>
+      <div class="action-row"><button type="button" data-open-route="EXO_PAGE_MANAGEMENT" data-copy="openRemote">Open remote display</button><button class="secondary" type="button" data-open-route="EXO_PAGE_DIAGNOSTICS" data-copy="viewTelemetry">View telemetry</button></div>
+    </section>
+    <section data-pane="remote" class="screen-panel" aria-labelledby="screen-title" hidden>
+      <div class="section-head"><h2 id="screen-title" data-copy="remoteDisplay">Remote display</h2><span id="source" class="tag">No session</span></div>
+      <div class="display"><img tabindex="0" id="frame" alt="Latest Exoboot display snapshot" hidden><div id="placeholder" role="status">Waiting for connection</div></div>
+      <div class="screen-foot"><span id="frame-state">No frame</span><span>1280 × 720</span><button type="button" id="pause" class="secondary" disabled>Pause</button></div>
+      <div class="screen-foot"><button type="button" id="control" disabled>Take control</button><span id="control-state" role="status">Observer</span></div>
+      <details class="input-help"><summary data-copy="inputHelp">Keyboard and pointer controls</summary><p class="muted" data-copy="inputKeys">WASD / FHTG sticks · arrows D-pad · J/K/U/I A/B/X/Y · Q/E L/R · Z/C ZL/ZR · Enter/Backspace +/−. Leaving the display releases input.</p></details>
+    </section>
+    <section data-pane="session remote" class="access" aria-labelledby="access-title" hidden>
+      <div class="section-head"><div><h2 id="access-title" data-copy="session">Local USB session</h2><p id="notice" role="status">Connecting to the local gateway automatically.</p></div><div class="action-row"><button type="button" id="connect" disabled>Connect</button><button type="button" class="secondary" id="disconnect">Disconnect</button></div></div>
+      <dl class="summary-list"><div><dt>MEAPI epoch</dt><dd id="epoch">—</dd></div><div><dt data-copy="frameId">Frame ID</dt><dd id="frame-id">—</dd></div><div><dt data-copy="frameAge">Frame age</dt><dd id="age">—</dd></div><div><dt data-copy="captureTime">Capture time</dt><dd id="capture">—</dd></div><div><dt data-copy="payloadSize">Payload size</dt><dd id="payload">—</dd></div></dl>
+      <h3 data-copy="worker">Worker</h3><p class="muted" id="worker-state">Waiting for connection</p><h3 data-copy="capabilities">Capabilities</h3><dl class="summary-list caps" id="capabilities"><div><dt>Status / screen</dt><dd>Awaiting session</dd></div></dl>
+    </section>
+    <section data-pane="power" class="power-view" hidden>
+      <p data-copy="powerDescription">Power actions use the existing authenticated gateway. They require a current frame and an explicit confirmation; a command is never retried automatically.</p>
+      <div class="action-list"><button type="button" class="secondary" id="power-4" disabled>Reload Exoboot</button><button type="button" class="secondary" id="power-5" disabled>Restart console</button><button type="button" class="secondary danger" id="power-6" disabled>Power off</button></div>
+      <p id="power-state" class="muted" role="status">Power unavailable</p><p id="power-receipt" class="muted" role="status"></p>
+    </section>
+    <section data-pane="telemetry" class="telemetry-panel" aria-labelledby="telemetry-title" hidden>
+      <div class="section-head"><div><h2 id="telemetry-title" data-copy="hardwareTelemetry">Hardware telemetry</h2><p id="telemetry-state" class="muted" role="status">Waiting for device telemetry</p></div><div class="action-row"><label for="telemetry-interval" data-copy="displayRefresh">Display refresh</label><select id="telemetry-interval"><option value="2">2 s</option><option value="5" selected>5 s</option><option value="10">10 s</option></select><button class="secondary" type="button" id="telemetry-export" disabled data-copy="exportCsv">Export CSV</button></div></div>
+      <p class="muted" data-copy="telemetryExplanation">Last 60 observations in this browser. Refresh reads the gateway cache; it does not alter sensor sampling. Battery net power is not total system power.</p><div id="telemetry-grid" class="telemetry-grid"></div>
+    </section>
+    <section data-pane="unavailable" class="empty-state" hidden><svg aria-hidden="true"><use href="#exo-icon-lock"/></svg><h2 data-copy="providerUnavailable">Device interface unavailable</h2><p id="unavailable-reason"></p><p class="muted" data-copy="preservedRoutes">This existing Exoboot route is preserved. Its settings remain with the device owner; the browser does not create a second copy.</p><button type="button" class="secondary" data-open-route="EXO_PAGE_MANAGEMENT" data-copy="useKvm">Open the supported KVM view</button></section>
+    <section data-pane="security" hidden><h2 data-copy="accessBoundary">Access and trust</h2><dl class="summary-list"><div><dt data-copy="browserScope">Browser scope</dt><dd>127.0.0.1</dd></div><div><dt data-copy="deviceAuth">Device authorization</dt><dd id="security-auth">Not established</dd></div><div><dt data-copy="enrollment">New computer pairing</dt><dd data-copy="notAvailable">Not available in this firmware contract</dd></div></dl><p class="muted" data-copy="securityExplanation">The browser never receives the device key. A separate login form cannot create console trust. Trusted-computer and revoke actions stay unavailable until the owner provides them.</p></section>
+    <section data-pane="settings" hidden><h2 data-copy="presentation">Interface</h2><label class="setting-row"><span><strong data-copy="appearance">Appearance</strong><small data-copy="localOnly">This browser only · no device configuration is changed</small></span><select id="appearance"><option value="obsidian">Obsidian</option><option value="daylight">Daylight</option></select></label><label class="setting-row"><span><strong data-copy="language">Language</strong><small>Русский / English</small></span><select id="language"><option value="en">English</option><option value="ru">Русский</option></select></label><label class="setting-row"><span><strong data-copy="syncTheme">Follow console theme</strong><small data-copy="themeMissing">This public gateway has no owner theme endpoint.</small></span><input type="checkbox" disabled aria-label="Follow console theme unavailable"></label><p class="muted" data-copy="editorBoundary">The existing Theme Editor remains the device owner. The native Companion negotiates its shared theme extension separately; local previews never overwrite a saved console theme.</p></section>
+    <section data-pane="about" hidden><div class="home-brand"><svg aria-hidden="true"><use href="#exo-icon-brand-exoboot"/></svg><div><strong>Exoboot</strong><span>Unified interface · R02</span></div></div><dl class="summary-list"><div><dt>Graphics</dt><dd>R01 · 107 vectors</dd></div><div><dt>Navigation</dt><dd>5 roots · 12 preserved routes</dd></div><div><dt>Renderer</dt><dd>Native SVG / CSS</dd></div></dl><p class="muted" data-copy="versionTruth">R02 identifies this interface revision, not the firmware installed on the console.</p></section>
+    <footer class="pane-footer"><span data-copy="localFoot">Local observer · no external services</span><span class="key-hint">↑↓ <span data-copy="select">Select</span> · Enter <span data-copy="open">Open</span> · Esc <span data-copy="back">Back</span></span></footer>
+  </section>
+</main>
+<div class="shade-layer" id="shade-layer" hidden><div class="shade-backdrop" id="shade-backdrop"></div><section class="zephyr-shade" id="zephyr-shade" role="dialog" aria-modal="true" aria-labelledby="shade-title"><div class="shade-heading"><svg class="wind" aria-hidden="true"><use href="#exo-icon-brand-zephyr"/></svg><h2 id="shade-title">Zephyr</h2><span class="status-spacer"></span><button class="icon-button" id="shade-close" aria-label="Close Zephyr"><svg aria-hidden="true"><use href="#exo-icon-close"/></svg></button></div><nav class="shade-navigation" aria-label="Zephyr"><button type="button" data-shade="system"><svg aria-hidden="true"><use href="#exo-icon-device"/></svg><span data-copy="system">System</span></button><button type="button" data-shade="modules"><svg aria-hidden="true"><use href="#exo-icon-folder"/></svg><span data-copy="modules">Modules</span></button><button type="button" data-shade="connections"><svg aria-hidden="true"><use href="#exo-icon-connections"/></svg><span data-copy="connections">Connections</span></button><button type="button" data-shade="settings"><svg aria-hidden="true"><use href="#exo-icon-settings"/></svg><span data-copy="settings">Settings</span></button></nav><div class="shade-widgets" id="shade-widgets"><div><svg aria-hidden="true"><use href="#exo-icon-usb"/></svg><strong>IPMI</strong><span id="shade-session">Waiting for session</span></div><div><svg aria-hidden="true"><use href="#exo-icon-theme"/></svg><strong data-copy="themeAuthority">Theme</strong><span data-copy="localPaletteShort">Local palette</span></div><div><svg aria-hidden="true"><use href="#exo-icon-brightness"/></svg><strong data-copy="brightness">Brightness</strong><span data-copy="providerRequired">Requires device provider</span></div></div><div id="shade-detail" class="shade-detail"></div><p class="muted" data-copy="shadeBoundary">The drawer preserves your current view. Runtime Zephyr keeps its separate right-side overlay and Capture + HOME shortcut.</p></section></div>
+<dialog id="confirm-dialog" aria-labelledby="confirm-title"><svg class="dialog-icon" aria-hidden="true"><use href="#exo-icon-power"/></svg><p class="eyebrow" data-copy="confirmAction">CONFIRM ACTION</p><h2 id="confirm-title"></h2><p data-copy="confirmPower">The console may disconnect. This command will be sent once to the current session.</p><div class="action-row"><button type="button" id="confirm-cancel" class="secondary" data-copy="cancel">Cancel</button><button type="button" id="confirm-accept" data-copy="confirm">Confirm</button></div></dialog>
+<noscript>This local console requires JavaScript for its existing device session. No commands run without it.</noscript>
+</body></html>
