@@ -106,3 +106,36 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// Failure of the first write must stop the second write, not just undo it.
+for(const [name,fault,expected] of [
+ ['aborted digest update',"RAISE(ABORT,'injected_first_write_failure')",/injected_first_write_failure/],
+ ['ignored digest update','RAISE(IGNORE)',/outbox_receipt_invariant/]
+])test('receipt refuses delivery after '+name,()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-first-write-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,reader;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=new DatabaseSync(path,{readOnly:true});
+  db.exec(`CREATE TEMP TRIGGER fail_digest BEFORE UPDATE OF receipt_digest ON delivery_receipts BEGIN SELECT ${fault}; END;
+   CREATE TEMP TRIGGER forbid_delivery BEFORE UPDATE OF delivered ON outbox BEGIN SELECT RAISE(ABORT,'second_write_attempted'); END`);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),expected);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(rows(reader),[consumer,null,0]);
+  db.close();db=undefined;
+  db=open(path);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ }finally{
+  try{reader?.close();db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
