@@ -498,3 +498,128 @@ test('closing one gateway fences all pending request kinds without fencing its r
  assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('late rejected and resolved verifications cannot interfere with a live replacement verification',async t=>{
+ const {api,close,reopen,counts,grants,outboxKinds}=setup(t);
+ const principal=who('red','a',[G,F,'workspace.thaw']);
+ let resolveOld,rejectOld,resolveLive;
+ grants.set(ctxA,new Promise(resolve=>{resolveOld=resolve}));
+ const oldFreeze=api.handle(ctxA,freeze('a','old-freeze'));
+ grants.set(ctxA,new Promise((resolve,reject)=>{rejectOld=reject}));
+ const oldList=api.handle(ctxA,{version:1,kind:'workspace.list'});
+ close(api);
+ const replacement=reopen();
+ grants.set(ctxA,new Promise(resolve=>{resolveLive=resolve}));
+ // Keep the replacement write pending while both old verifications settle.
+ const request=freeze('a','live-freeze');
+ const live=replacement.handle(ctxA,request);
+ rejectOld(Error('late verifier refusal'));
+ resolveOld(principal);
+ assert.deepEqual(await Promise.all([oldFreeze,oldList]),[
+  {ok:false,reason:'unavailable'},{ok:false,reason:'unavailable'}]);
+ assert.deepEqual(counts(),[0,0]);
+ // A different tenant can make progress before the replacement verifier settles.
+ const blue={workspaceId:'b',epoch:8,active:false};
+ assert.deepEqual(await replacement.handle(ctxB,freeze('b','blue-freeze')),
+  {ok:true,replayed:false,workspace:blue});
+ resolveLive(principal);
+ const red={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await live,{ok:true,replayed:false,workspace:red});
+ grants.set(ctxA,principal);
+ assert.deepEqual(await replacement.handle(ctxA,get('b')),denial);
+ assert.deepEqual(await replacement.handle(ctxA,{version:1,kind:'workspace.list'}),
+  {ok:true,workspaces:[red]});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+ close(replacement);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:red});
+ assert.deepEqual(await restored.handle(ctxB,freeze('b','blue-freeze')),
+  {ok:true,replayed:true,workspace:blue});
+ assert.deepEqual(counts(),[2,2]);
+});
+
+test('late rejected verification cannot mask a committed replacement replay',async t=>{
+ const {api,close,reopen,counts,grants,outboxKinds}=setup(t);
+ const request=freeze('a','same-request-after-close');
+ let reject;
+ grants.set(ctxA,new Promise((resolve,fail)=>{reject=fail}));
+ const pending=api.handle(ctxA,request);
+ close(api);
+ const next=reopen();
+ grants.set(ctxA,who('red','a'));
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ try{
+  assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ }finally{reject(Error('old verifier rejected'))}
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(await next.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await next.handle(ctxB,get('a')),denial);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(next);
+ const final=reopen();
+ assert.deepEqual(await final.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+});
+
+test('delayed historical replay requires current verified grant without changing newer durable state',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const writer=reopen();
+ const principal=who('red','a',[G,F,'workspace.thaw']);
+ grants.set(ctxA,principal);
+ const first=freeze('a','historical-freeze');
+ const old={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await writer.handle(ctxA,first),{ok:true,replayed:false,workspace:old});
+ let releaseDenied,releaseAllowed;
+ grants.set(ctxA,new Promise(resolve=>{releaseDenied=resolve}));
+ const deniedReplay=api.handle(ctxA,first);
+ grants.set(ctxA,new Promise(resolve=>{releaseAllowed=resolve}));
+ const allowedReplay=api.handle(ctxA,first);
+ grants.set(ctxA,principal);
+ const thaw={version:1,kind:'workspace.thaw',workspaceId:'a',requestId:'newer-thaw',expectedEpoch:8};
+ const current={workspaceId:'a',epoch:9,active:true};
+ assert.deepEqual(await writer.handle(ctxA,thaw),{ok:true,replayed:false,workspace:current});
+ releaseDenied(who('red','a',[G]));
+ assert.deepEqual(await deniedReplay,denial);
+ releaseAllowed(principal);
+ assert.deepEqual(await allowedReplay,{ok:true,replayed:true,workspace:old});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:current});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,'workspace.thaw']);
+ close(api);close(writer);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,first),{ok:true,replayed:true,workspace:old});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:current});
+ assert.deepEqual(counts(),[2,2]);
+});
+
+test('a stale resolved write cannot retarget the replacement request ID across workspaces',async t=>{
+ const {api,close,reopen,counts,grants,outboxKinds}=setup(t);
+ const principal={...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]};
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const old=freeze('a','shared-id-after-close');
+ const pending=api.handle(ctxA,old);
+ close(api);
+ const next=reopen();
+ grants.set(ctxA,principal);
+ const winner=freeze('c',old.requestId);
+ const frozen={workspaceId:'c',epoch:8,active:false};
+ const unchanged={workspaceId:'a',epoch:7,active:true};
+ try{
+  assert.deepEqual(await next.handle(ctxA,winner),{ok:true,replayed:false,workspace:frozen});
+ }finally{release(principal)}
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(await next.handle(ctxA,old),conflict);
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:unchanged});
+ assert.deepEqual(await next.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(next);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,old),conflict);
+ assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:unchanged});
+ assert.deepEqual(counts(),[1,1]);
+});
