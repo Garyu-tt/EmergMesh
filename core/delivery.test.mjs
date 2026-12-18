@@ -104,3 +104,29 @@ test('ignored claim insert cannot report reserved or authorize delivery',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+
+// A verifier failure must never turn an existing reservation into a receipt,
+// and must not erase an already committed receipt on a later replay.
+test('throwing receipt verifier preserves durable state and permits retry',t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ for(const replayed of [false,true]){
+  const before=snapshot(),fault=new Error('verifier transport failed');
+  let calls=0;
+  assert.throws(()=>finishDelivery(db,e=>{
+   calls++;
+   assert.deepEqual(e,{...event,consumer:'worker',digest});
+   assert.equal(Object.isFrozen(e),true);
+   assert.equal(db.isTransaction,true);
+   throw fault;
+  },event,'worker',digest),error=>error===fault);
+  assert.equal(calls,1);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed});
+ }
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='first'").get().delivered,1);
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,1);
+});
