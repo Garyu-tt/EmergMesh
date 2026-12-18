@@ -565,3 +565,43 @@ test('uncertain rollback fences gateway reads and writes until connection recove
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('pending verified requests cannot use a gateway poisoned during another request',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const principal=who('red','a',[G,F,'workspace.thaw']);
+ const commands=[get(),list,freeze('a','pending-poison'),
+  {version:1,kind:'workspace.thaw',workspaceId:'a',requestId:'pending-thaw',expectedEpoch:8}];
+ const releases=[],pending=[];
+ for(const command of commands){
+  grants.set(ctxA,new Promise(resolve=>releases.push(resolve)));
+  pending.push(api.handle(ctxA,command));
+ }
+ grants.set(ctxA,principal);
+ const exec=DatabaseSync.prototype.exec;
+ let commits=0,rollbacks=0;
+ const failed=freeze('a','poison-trigger');
+ const unavailable={ok:false,reason:'unavailable'};
+ let result;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='COMMIT'){commits++;throw Error('fixture: commit refused')}
+  if(sql==='ROLLBACK'){rollbacks++;throw Error('fixture: rollback refused')}
+  return exec.call(this,sql,...args);
+ };
+ try{result=await api.handle(ctxA,failed)}
+ finally{DatabaseSync.prototype.exec=exec;for(const release of releases.reverse())release(principal)}
+ assert.equal(commits,1);assert.equal(rollbacks,1);
+ assert.deepEqual(result,unavailable);
+ assert.deepEqual(await Promise.all(pending),commands.map(()=>unavailable));
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(outboxKinds(),[]);
+ close(api);
+ const restored=reopen();
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ assert.deepEqual(await restored.handle(ctxA,failed),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,failed),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
