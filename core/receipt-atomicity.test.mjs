@@ -106,3 +106,49 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// A reservation is not durable until COMMIT accepts all deferred constraints.
+test('reservation rolls back its claim on deferred constraint failure at commit',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-claim-commit-'));
+ const path=join(dir,'fixture.sqlite');
+ let db;
+ const other={id:'other-event',tenant:'t2',kind:'move',revision:2};
+ const openDb=()=>{db=open(path)};
+ const snapshot=()=>['outbox','delivery_receipts','claim_guard'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ try{
+  openDb();
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.exec('CREATE TABLE guard_parent (id INTEGER PRIMARY KEY); CREATE TABLE claim_guard (id INTEGER PRIMARY KEY REFERENCES guard_parent(id) DEFERRABLE INITIALLY DEFERRED)');
+  const insert=db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)');
+  for(const e of [event,other])insert.run(e.id,e.tenant,e.kind,e.revision);
+  assert.deepEqual(reserveDelivery(db,verify,other,'other-worker'),{ok:true,state:'reserved'});
+  const before=snapshot();
+  db.exec(`CREATE TEMP TRIGGER fail_claim_commit AFTER INSERT ON delivery_receipts WHEN NEW.id='${event.id}'
+   BEGIN
+    UPDATE delivery_receipts SET consumer='corrupted-worker' WHERE id='other-event';
+    INSERT INTO claim_guard VALUES(1);
+   END`);
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),/FOREIGN KEY constraint failed/);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),before);
+  const observer=open(path);
+  try{for(const [i,table] of ['outbox','delivery_receipts','claim_guard'].entries())assert.deepEqual(observer.prepare('SELECT * FROM '+table+' ORDER BY id').all(),before[i])}finally{observer.close()}
+  assert.deepEqual(finishDelivery(db,()=>{throw Error('unexpected verifier')},event,consumer,digest),{ok:false,reason:'rejected'});
+  db.close();db=undefined;openDb();
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  db.close();db=undefined;openDb();
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  const after=snapshot();
+  for(const i of [0,1])assert.deepEqual(after[i].filter(row=>row.id===other.id),before[i].filter(row=>row.id===other.id));
+  assert.deepEqual(after[2],[]);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{
+  try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
