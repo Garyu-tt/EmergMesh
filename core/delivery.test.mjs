@@ -104,3 +104,31 @@ test('ignored claim insert cannot report reserved or authorize delivery',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+
+test('receipt verifier cannot nest delivery writes or consume another reservation',t=>{
+ const db=fixture(t);
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,second,'worker2'),{ok:true,state:'reserved'});
+ const before=snapshot();
+ for(const nested of [
+  ()=>reserveDelivery(db,verify,second,'worker2'),
+  ()=>finishDelivery(db,verify,second,'worker2',digest)
+ ]){
+  assert.throws(()=>finishDelivery(db,nested,event,'worker',digest),/delivery_transaction_active/);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),before);
+ }
+ assert.deepEqual(finishDelivery(db,e=>{
+  assert.equal(Object.isFrozen(e),true);
+  assert.throws(()=>finishDelivery(db,verify,second,'worker2',digest),/delivery_transaction_active/);
+  assert.equal(db.isTransaction,true);
+  return true;
+ },event,'worker',digest),{ok:true,replayed:false});
+ assert.equal(db.prepare("SELECT delivered FROM outbox WHERE id='second'").get().delivered,0);
+ assert.deepEqual(finishDelivery(db,verify,second,'worker2',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(finishDelivery(db,verify,second,'worker2',digest),{ok:true,replayed:true});
+ assert.equal(db.isTransaction,false);
+});
