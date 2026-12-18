@@ -32,8 +32,9 @@ function claimRow(db,id){
  return db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(id);
 }
 function write(db,fn){
- db.exec('BEGIN IMMEDIATE');
- try{const result=fn();db.exec('COMMIT');return result}
+ // Refuse an existing transaction before taking ownership of rollback.
+ if(db.isTransaction)throw Error('store_transaction_active');
+ try{db.exec('BEGIN IMMEDIATE');const result=fn();db.exec('COMMIT');return result}
  catch(e){
   // COMMIT can have completed before an exception reaches this boundary.
   // Never roll back a confirmed ended transaction; preserve the original error.
