@@ -1,0 +1,33 @@
+{
+  "project": "emergmesh",
+  "assets": [
+    {
+      "path": "docs/assets/brand/emergmesh-banner-dark.svg",
+      "sha256": "39bac477e1fb1f85b9827a58e294d7afb20aaf17b34c2c1c7614514f563a37a4"
+    },
+    {
+      "path": "docs/assets/brand/emergmesh-logo-dark.svg",
+      "sha256": "2746a6ec9d1bef515449babd64efd1e4cc7224e8fcb7258a42a128338dacce13"
+    },
+    {
+      "path": "docs/assets/brand/emergmesh-architecture-dark.svg",
+      "sha256": "d3dad6c3d8fd53ecc2b571146a96b47c22dec69d3a128a5015751a4a2bdecf4c"
+    },
+    {
+      "path": "docs/assets/brand/emergmesh-banner-light.svg",
+      "sha256": "344b7143e90dd0700452b6b9fa134009764f30683e3c8c19162480a6375a4eca"
+    },
+    {
+      "path": "docs/assets/brand/emergmesh-logo-light.svg",
+      "sha256": "c4e663e6f78455b7a1b439fd704c92862a6ca43b03c95b2d9298312abe4acc6f"
+    },
+    {
+      "path": "docs/assets/brand/emergmesh-architecture-light.svg",
+      "sha256": "73c67bf60c6b9055d106205f39c98ca94a86321f31954eef290382de57e93d61"
+    },
+    {
+      "path": "docs/assets/brand/emergmesh-social.svg",
+      "sha256": "738c7af33c6d4c1606c3d9b736217969fc4aad8bdfcc811fe74918ad4b3609e1"
+    }
+  ]
+}
