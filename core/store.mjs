@@ -154,7 +154,8 @@ function openSchema(db,initial){
    if(initial===undefined)throw Error('initial_state_required');
    const payload=canonical(initial);
    for(const ddl of TABLES.values())db.exec(ddl);
-   db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(payload);
+   const seeded=db.prepare('INSERT INTO control_state VALUES(1,0,?)').run(payload);
+   if(seeded.changes!==1)throw Error('initial_state_insert_failed');
   }else{
    if(!exactSchema(rows,version===SCHEMA_VERSION?CURRENT_TABLES:TABLES))throw Error('unexpected_schema');
    // Check storage before converting SQLite TEXT to JS: embedded NUL can truncate

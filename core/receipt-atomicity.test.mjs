@@ -106,3 +106,35 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// A silently ignored claim must not authorize a dispatch, even across WAL reopen.
+// Fault injection remains isolated to a TEMP trigger on the synthetic connection.
+test('ignored reservation survives reopen without a phantom claimant',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-reserve-reopen-'));
+ const path=join(dir,'fixture.sqlite');
+ let db;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  db.exec('CREATE TEMP TRIGGER ignore_claim BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(IGNORE); END');
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),/outbox_receipt_invariant/);
+  assert.equal(db.isTransaction,false);
+  assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,0);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+  db.close();db=undefined;db=open(path);
+  assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,0);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:false,reason:'rejected'});
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(db,verify,event,'other'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  db.close();db=undefined;db=open(path);
+  assert.deepEqual(rows(db),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ }finally{
+  try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
