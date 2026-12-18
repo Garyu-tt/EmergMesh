@@ -498,3 +498,35 @@ test('closing one gateway fences all pending request kinds without fencing its r
  assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('a lost commit response is unavailable but retries recover exactly one authorized effect',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const request=freeze('a','lost-commit-response');
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ // Inject only after SQLite successfully commits the next command. Restore
+ // the native method before inspecting the database or retrying the request.
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost commit response')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:frozen});
+ close(api);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await restored.handle(ctxA,request),denial);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:frozen});
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,freeze('a','different-id')),conflict);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
