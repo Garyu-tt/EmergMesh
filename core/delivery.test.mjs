@@ -131,3 +131,33 @@ test('receipt identity preserves the exact safe revision boundary',t=>{
  assert.deepEqual(seen.map(({id,revision})=>[id,revision]),[[b.id,limit],[a.id,limit-1],[b.id,limit]]);
  assert.deepEqual(db.prepare('SELECT delivered FROM outbox ORDER BY id').all().map(r=>r.delivered),[1,1]);
 });
+
+test('malformed consumer identities cannot touch a pending or completed receipt',t=>{
+ const db=fixture(t);
+ let reads=0,calls=0;
+ const noSQL=new Proxy({}, {get(){reads++;throw Error('unexpected SQL access')}});
+ const check=()=>{calls++;return true};
+ const boxed={toString(){reads++;return 'worker'}};
+ const invalid=[null,undefined,0,boxed,new String('worker'),'','worker\0suffix','worker\ud800','worker\udc00','x'.repeat(129),'😀'.repeat(65)];
+ for(const consumer of invalid){
+  assert.deepEqual(reserveDelivery(noSQL,check,event,consumer),rejected);
+  assert.deepEqual(finishDelivery(noSQL,check,event,consumer,digest),rejected);
+ }
+ assert.deepEqual([reads,calls],[0,0]);
+ const owner='😀'.repeat(64);
+ assert.deepEqual(reserveDelivery(db,check,event,owner),{ok:true,state:'reserved'});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ for(const completed of [false,true]){
+  const before=snapshot(),priorCalls=calls;
+  for(const consumer of invalid){
+   assert.deepEqual(reserveDelivery(db,check,event,consumer),rejected);
+   assert.deepEqual(finishDelivery(db,check,event,consumer,digest),rejected);
+  }
+  assert.deepEqual(snapshot(),before);
+  assert.equal(calls,priorCalls);
+  assert.equal(reads,0);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(finishDelivery(db,check,event,owner,digest),{ok:true,replayed:completed});
+ }
+ assert.equal(db.prepare('SELECT consumer FROM delivery_receipts').get().consumer,owner);
+});
