@@ -219,6 +219,37 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).ok,true);
   assert.equal(reopened.execute(actor,req()).replayed,true);
  });
+ for(const stage of ['reserve','finish'])for(const began of [false,true])test('delivery '+stage+' BEGIN failure (executed='+began+')',t=>{
+  const path=fixture(t),store=use(t,path),primary=Error('injected delivery BEGIN');
+  assert.equal(store.execute(actor,req()).ok,true);
+  if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  const operation=()=>stage==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt);
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   if(sql==='BEGIN IMMEDIATE'){if(began)original.call(this,sql);throw primary}
+   return original.call(this,sql);
+  });
+  try{assert.throws(operation,e=>e===primary);assert.equal(rollbacks,began?1:0)}
+  finally{mock.mock.restore()}
+  assert.equal(store.snapshot().revision,1);
+  assert.deepEqual(store.pending().map(x=>({...x})),[event]);
+  assert.equal(operation().ok,true);
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ test('nested delivery refusal does not fence or roll back outer command',t=>{
+  const path=fixture(t);let store;
+  const opts={...handlers,authorize:(...args)=>{
+   assert.throws(()=>store.reserveDelivery(event,'worker'),/delivery_transaction_active/);
+   return handlers.authorize(...args);
+  }};
+  store=new ControlStore(path,opts);cleanup.get(t).push(store);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.snapshot().revision,1);
+  assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+ });
  for(const stage of ['reserve','finish'])for(const rollbackExecuted of [false,true])test('delivery '+stage+' rollback failure (executed='+rollbackExecuted+')',t=>{
   const path=fixture(t),store=new ControlStore(path,handlers);
   const primary=Error('injected delivery commit refusal'),secondary=Error('injected delivery rollback failure');
