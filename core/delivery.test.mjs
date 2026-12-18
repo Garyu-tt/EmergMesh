@@ -88,3 +88,31 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+
+for(const phase of ['reserve','finish'])test('delivery preserves rollback failure after '+phase+' commit error',t=>{
+ const db=fixture(t);
+ if(phase==='finish')assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const before=snapshot(),primary=Error('injected commit failure'),rollback=Error('injected rollback failure');
+ const invoke=()=>phase==='reserve'?reserveDelivery(db,verify,event,'worker'):finishDelivery(db,verify,event,'worker',digest);
+ const exec=db.exec.bind(db);
+ db.exec=sql=>{if(sql==='COMMIT')throw primary;if(sql==='ROLLBACK')throw rollback;return exec(sql)};
+ try{
+  assert.throws(invoke,error=>error instanceof AggregateError&&error.cause===primary&&error.errors[0]===primary&&error.errors[1]===rollback);
+  assert.equal(db.isTransaction,true);
+  assert.notDeepEqual(snapshot(),before);
+ }finally{delete db.exec;if(db.isTransaction)exec('ROLLBACK')}
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(invoke(),phase==='reserve'?{ok:true,state:'reserved'}:{ok:true,replayed:false});
+});
+
+test('automatic SQLite rollback preserves the original delivery error',t=>{
+ const db=fixture(t);
+ db.exec("CREATE TRIGGER abort_claim BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(ROLLBACK,'automatic rollback'); END;");
+ assert.throws(()=>reserveDelivery(db,verify,event,'worker'),error=>!(error instanceof AggregateError)&&/automatic rollback/.test(error.message));
+ assert.equal(db.isTransaction,false);
+ assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,0);
+ db.exec('DROP TRIGGER abort_claim');
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+});
