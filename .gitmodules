@@ -1,0 +1,3 @@
+[submodule "exoui"]
+	path = companion/native/dependencies/exoui
+	url = https://github.com/Garyu-tt/ExoUI.git

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/Garyu-tt/ExoUI.git",
+  "version": "0.1.0",
+  "commit": "4f3e8574b35e54a92d57394614549f7d5d61830c",
+  "git_tree": "8e43aaa9443e79e3c077263cfe924efaade5b501",
+  "source_tree_sha256": "46c1a97dc910eaf9866a4bf94fc3f8633e5367118774bd2594718b054c135ed9",
+  "source_files": 120,
+  "review": "https://github.com/Garyu-tt/ExoUI/pull/18",
+  "targets": [
+    "ExoUI::Widgets",
+    "ExoUI::Win32"
+  ],
+  "source_digest_algorithm": "SHA256 of UTF-8 compact sorted JSON mapping relative paths to {bytes,sha256}; see scripts/package.py tree_manifest",
+  "update_policy": "Update this lock and the gitlink together after shared-component and consumer verification. Final visual approval belongs to the owner."
+}

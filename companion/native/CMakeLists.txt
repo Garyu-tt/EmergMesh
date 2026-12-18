@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(EmergMeshCompanion VERSION 0.4.0 LANGUAGES C CXX)
+project(EmergMeshCompanion VERSION 0.5.0 LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,14 +17,17 @@ target_link_libraries(em_demo PUBLIC em_core Threads::Threads)
 add_library(em_runtime STATIC src/runtime.cpp)
 target_include_directories(em_runtime PUBLIC include)
 target_link_libraries(em_runtime PUBLIC em_demo em_core Threads::Threads)
-add_library(em_shared STATIC src/shared_ui.cpp vendor/exoboot_ui/shared/core.c vendor/exoboot_ui/shared/theme.c)
-target_include_directories(em_shared PUBLIC include vendor)
+set(EXOUI_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/exoui" CACHE PATH "Complete pinned ExoUI source checkout")
+if(NOT EXISTS "${EXOUI_SOURCE_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR "Initialize the pinned ExoUI submodule (git submodule update --init --recursive), or set EXOUI_SOURCE_DIR to its complete source checkout.")
+endif()
+add_subdirectory("${EXOUI_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/exoui")
 
 if(BUILD_TESTING)
   add_executable(EmergMeshCoreTests tests/core_tests.cpp)
   target_link_libraries(EmergMeshCoreTests PRIVATE em_runtime Threads::Threads)
   add_executable(EmergMeshLayoutTests tests/layout_tests.cpp)
-  target_link_libraries(EmergMeshLayoutTests PRIVATE em_shared)
+  target_link_libraries(EmergMeshLayoutTests PRIVATE ExoUI::Widgets)
   add_test(NAME core COMMAND EmergMeshCoreTests)
   add_test(NAME layout COMMAND EmergMeshLayoutTests)
 endif()
@@ -32,7 +35,6 @@ endif()
 if(WIN32)
   enable_language(RC)
   add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 WINVER=0x0A00)
-  target_link_libraries(em_shared PUBLIC d2d1)
   add_library(em_platform STATIC src/platform/win32_agent.cpp)
   target_include_directories(em_platform PUBLIC include)
   target_link_libraries(em_platform PUBLIC shell32 user32 ole32 advapi32 winmm winhttp bcrypt uuid)
@@ -40,7 +42,7 @@ if(WIN32)
   set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/app.rc" PROPERTIES
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/app.ico;${CMAKE_CURRENT_SOURCE_DIR}/resources/app.manifest")
   add_executable(EmergMeshCompanion WIN32 src/app.cpp "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
-  target_link_libraries(EmergMeshCompanion PRIVATE em_runtime em_shared em_platform
+  target_link_libraries(EmergMeshCompanion PRIVATE em_runtime ExoUI::Win32 em_platform
     d2d1 dwrite dwmapi comctl32 comdlg32 shell32 user32 gdi32 ole32 advapi32 crypt32 uxtheme)
   if(BUILD_TESTING)
     add_executable(EmergMeshPlatformTests tests/platform_tests.cpp)
@@ -61,6 +63,8 @@ if(WIN32)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/prepare-installer.cmake"
       DEPENDS EmergMeshCompanion resources/installer.rc.in cmake/prepare-installer.cmake
         LICENSES/GPL-2.0-only.txt NOTICE.md LICENSES/Exoboot-artwork-LICENSES.md
+        LICENSES/ExoUI-MIT.txt LICENSES/ExoUI-THIRD_PARTY.md LICENSES/Lucide-1.31.0.txt
+        LICENSES/Historical-Exoboot-artwork-LICENSES.md
         LICENSES/LLVM-MinGW-runtime.txt resources/app.manifest
       VERBATIM)
     add_executable(EmergMeshSetup WIN32 src/installer.cpp "${EM_SETUP_RC}")
@@ -72,7 +76,7 @@ if(WIN32)
   install(FILES NOTICE.md README.md DESTINATION .)
 endif()
 
-foreach(target em_core em_demo em_runtime em_shared EmergMeshCoreTests EmergMeshLayoutTests em_platform EmergMeshCompanion EmergMeshPlatformTests EmergMeshSetup)
+foreach(target em_core em_demo em_runtime EmergMeshCoreTests EmergMeshLayoutTests em_platform EmergMeshCompanion EmergMeshPlatformTests EmergMeshSetup)
   if(TARGET ${target})
     if(MSVC)
       target_compile_options(${target} PRIVATE /utf-8 /W4 /permissive-)

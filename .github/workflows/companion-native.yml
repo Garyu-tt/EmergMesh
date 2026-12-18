@@ -1,10 +1,10 @@
 name: Companion native
 on:
   pull_request:
-    paths: ['companion/native/**', '.github/workflows/companion-native.yml']
+    paths: ['companion/native/**', '.gitmodules', '.github/workflows/companion-native.yml']
   push:
-    branches: ['companion/native-win32-20261218', main]
-    paths: ['companion/native/**', '.github/workflows/companion-native.yml']
+    branches: ['companion/native-win32-20261218', 'companion/exoui-visual-20261218', main]
+    paths: ['companion/native/**', '.gitmodules', '.github/workflows/companion-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,27 +16,70 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read exact ExoUI dependency
+        id: exoui
+        env:
+          EXOUI_READ_TOKEN: ${{ secrets.EXOUI_READ_TOKEN }}
+        run: |
+          if [ -z "$EXOUI_READ_TOKEN" ]; then
+            echo '::error::ExoUI is a private repository. Configure EXOUI_READ_TOKEN with read-only Contents access to Garyu-tt/ExoUI; no floating or vendored fallback is used.'
+            exit 1
+          fi
+          pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Missing pinned ExoUI gitlink'; exit 1; }
+          echo "sha=$pin" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: Garyu-tt/ExoUI
+          ref: ${{ steps.exoui.outputs.sha }}
+          path: companion/native/dependencies/exoui
+          token: ${{ secrets.EXOUI_READ_TOKEN }}
+          persist-credentials: false
       - name: Configure portable libraries
-        run: cmake -S companion/native -B build/native -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S companion/native -B build/native -DCMAKE_BUILD_TYPE=Release -DEXOUI_BUILD_TESTS=ON -DEXOUI_BUILD_EXAMPLES=ON -DEXOUI_WARNINGS_AS_ERRORS=ON
       - name: Build
         run: cmake --build build/native --parallel 2
-      - name: Test Core and Shared UI
+      - name: Test Core and complete ExoUI dependency
         run: ctest --test-dir build/native --output-on-failure
-      - name: Verify preferred vector and token sources
-        run: python3 companion/native/vendor/exoboot_ui/source/regenerate.py --check
+      - name: Verify shared vector source provenance
+        run: python3 companion/native/dependencies/exoui/tools/generate_icons.py --check
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read exact ExoUI dependency
+        id: exoui
+        shell: bash
+        env:
+          EXOUI_READ_TOKEN: ${{ secrets.EXOUI_READ_TOKEN }}
+        run: |
+          if [ -z "$EXOUI_READ_TOKEN" ]; then
+            echo '::error::Configure read-only EXOUI_READ_TOKEN for the private shared library before running cross-repository CI.'
+            exit 1
+          fi
+          pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Missing pinned ExoUI gitlink'; exit 1; }
+          echo "sha=$pin" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: Garyu-tt/ExoUI
+          ref: ${{ steps.exoui.outputs.sha }}
+          path: companion/native/dependencies/exoui
+          token: ${{ secrets.EXOUI_READ_TOKEN }}
+          persist-credentials: false
       - name: Configure native x64 application and installer
-        run: cmake -S companion/native -B build/native -A x64 -DBUILD_TESTING=ON
+        run: cmake -S companion/native -B build/native -A x64 -DBUILD_TESTING=ON -DEXOUI_BUILD_TESTS=ON -DEXOUI_BUILD_EXAMPLES=ON -DEXOUI_WARNINGS_AS_ERRORS=ON
       - name: Build
         run: cmake --build build/native --config Release --parallel 2
       - name: Run native library tests
         run: ctest --test-dir build/native -C Release --output-on-failure
       - name: Exercise the native window
         shell: pwsh
-        run: ./companion/native/tests/run_native_ui.ps1 -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/native-ui-results.json
+        run: ./companion/native/tests/run_native_ui.ps1 -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/native-ui-results.json -AllowSoftware
       - name: Exercise install, repair and uninstall
         shell: pwsh
         run: ./companion/native/tests/installer_smoke.ps1 -SetupPath ./build/native/Release/EmergMeshSetup.exe -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/installer-results.json

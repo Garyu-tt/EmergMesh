@@ -8,7 +8,7 @@ administrator service.
 
 ## Interactive installation
 
-Run `EmergMeshCompanionSetup.exe`. The native setup window shows the destination,
+Run `EmergMesh-Companion-0.5.0-Setup-x64.exe`. The native setup window shows the destination,
 offers Start menu and desktop shortcut checkboxes, and displays the included GPL
 license. **Install** is the explicit confirmation. Cancel exits with code 1602
 before application files or registration are written.
@@ -31,7 +31,7 @@ installation directory by the application.
 
 ```powershell
 $qa = Join-Path $env:LOCALAPPDATA 'EmergMesh-QA\native-installer-20261218'
-$setup = 'C:\absolute\path\EmergMeshCompanionSetup.exe'
+$setup = 'C:\absolute\path\EmergMesh-Companion-0.5.0-Setup-x64.exe'
 $p = Start-Process $setup -Wait -PassThru -ArgumentList @(
   '--silent', '--install-dir', ('"' + $qa + '"'),
   '--instance', 'qa-20261218', '--no-start-menu'
@@ -62,8 +62,9 @@ the user's application or an active session to unlock files.
 ## Files and ownership
 
 Resource 101 contains the built app executable. Resource 102 contains GPL-2.0;
-103 contains the distribution notice; 104 retains the original Exoboot/Lucide
-artwork notices; 105 contains `LICENSES/LLVM-MinGW-runtime.txt` for the packaged
+103 contains the distribution notice; 104 contains the complete current ExoUI
+MIT, Lucide ISC/Feather MIT and provenance notices, plus the historical Exoboot
+artwork notices under its legacy filename; 105 contains `LICENSES/LLVM-MinGW-runtime.txt` for the packaged
 toolchain runtime notices. The setup executable itself becomes `Uninstall.exe`.
 
 The destination contains these literal files:

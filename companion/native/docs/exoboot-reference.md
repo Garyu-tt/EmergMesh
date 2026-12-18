@@ -54,61 +54,17 @@ definition in this inspected tree. `src/package.cpp` validates console firmware
 overlay archives; it is not a Windows application installer. Any EmergMesh
 installer must therefore be implemented and verified as new packaging.
 
-## Files actually reused by EmergMesh
+## История повторного использования и переход 0.5.0
 
-| Local component | Upstream source below `tools/exoboot/companion` | Use |
-| --- | --- | --- |
-| `vendor/exoboot_ui/shared/core.c` and `.h` | `shared/exo_ui/core.c` and `.h` | Actual bounded C registry/router, canonical routes, per-view scroll and history. |
-| `vendor/exoboot_ui/shared/theme.c` and `.h` | `shared/exo_ui/theme.c` and `.h` | Shared validation, theme defaults, versioned owner/replica support and persistence codec. |
-| `vendor/exoboot_ui/generated/tokens.h` | `third_party/exoboot_ui/generated/tokens.h` | Exact Obsidian/Daylight palette. |
-| `vendor/exoboot_ui/generated/vectors.h` and manifest | `third_party/exoboot_ui/generated/` | Exact canonical vector command data and original provenance. |
-| `vendor/exoboot_ui/windows/vector_d2d.hpp` | `third_party/exoboot_ui/windows/vector_d2d.hpp` | Actual cached, device-independent Direct2D path painter. |
+Раздел выше фиксирует фактически изученный C++/Win32 стек Exoboot. В 0.4.0 EmergMesh использовал точные копии C registry/theme и vector painter из PR #283. Визуальная приёмка 0.4.0 пользователем была отклонена; наличие сборок и функциональных тестов не означает принятия графики.
 
-These are unchanged files, not a reconstruction from a screenshot or a web
-wrapper. `SOURCE_MANIFEST.json` records every file's origin and SHA-256.
-`shared_ui.cpp` calls the imported C registry and the original vector painter;
-the generated palette supplies its color values. The native application can
-reuse these components without Exoboot's console transports or firmware
-catalog. Mikoshi can use the same portable layout/router and a platform-specific
-renderer. The Windows icon painter remains explicitly Windows-specific.
+**Начиная с 0.5.0 эти vendor-копии и собственный Shared UI удалены.** Отрисовка и общие компоненты подключаются целым проектом из отдельного `Garyu-tt/ExoUI`, через закреплённый gitlink `dependencies/exoui`, `ExoUI::Widgets` и `ExoUI::Win32`. Здесь больше нет `vendor/exoboot_ui/source/regenerate.py`; актуальная проверка vector provenance: `python3 dependencies/exoui/tools/generate_icons.py --check`.
 
-The EmergMesh adapter registers one `emergmesh` context and exactly five roots:
-Home, Devices, Connections, Organization and Settings. Domain routes are stable
-IDs. No Switch controls, fake hardware provider, transport command or second
-settings database is created by the adapter. Scope/role authorization belongs
-to the native application service, not to the drawing helper.
+Сохранены C++20, нативное окно Win32, Direct2D/DirectWrite, CMake, LLVM-MinGW UCRT и практики portable-сборки. В ExoUI Direct2D работает поверх аппаратного D3D11/DXGI flip swap chain. Native EDIT/ListView не используются для оформления рабочих экранов. Полная библиотека, preferred icon inputs, генератор и лицензии включаются в source-архив.
 
-## Palette and geometry
+ExoUI независимо проверяет adapter с настоящим внешним C99 registry/theme выбранного Exoboot PR #283. GPL исходники не переносятся в MIT библиотеку. Эта проверка подтверждает совместимость потребителя на уровне compile/link и модели компонентов. Она **не является выполненной миграцией или новой визуальной приёмкой Exoboot**; PR #282/#283/#290 остаются отдельными разработками.
 
-| Role | Obsidian | Daylight |
-| --- | --- | --- |
-| Base | `#0A0E15` | `#F1F4F8` |
-| Chrome | `#131A24` | `#E4EBF2` |
-| Surface | `#141D29` | `#FFFFFF` |
-| Border | `#293749` | `#B7C6D6` |
-| Active | `#153D50` | `#D2E8F4` |
-| Accent | `#65CFFF` | `#14678D` |
-| Text | `#E4EAF2` | `#172536` |
-| Muted | `#9DAFC3` | `#485E76` |
-| Mint | `#8DE1D3` | `#236B60` |
-| Warning | `#F0C79F` | `#82511A` |
-| Danger | `#FFB4B4` | `#A5283E` |
-
-`compute_layout()` accepts client pixels and a DPI value; it returns DIPs and
-the corresponding scale. The full-size system bar is 48 DIPs, primary rail
-112 DIPs, navigation icons 52 DIPs, footer 28 DIPs and focus stroke 2 DIPs.
-Five equal adjoining root hit rectangles fill the rail. Small work areas use
-a narrower rail and a context overlay; content rectangles never extend beyond
-the client bounds. Zephyr occupies one third of the width after the rail, with
-360/480 DIP limits and a final clamp to the available space. This geometry is
-an EmergMesh adaptation of the source design tokens, not a claim that the
-upstream `exui_arrange()` has identical constants.
-
-Hover and arrows change focus only; click, Enter or Space perform activation.
-This deliberately follows the user's interaction requirement where historical
-Exoboot adapters previewed a root on focus/hover. `FocusModel` has separate
-`focused` and `active` state, and an explicit activation method. Native inputs
-retain their normal keyboard behavior.
+Точная версия зависимости записана в gitlink и `EXOUI.lock.json`. Общая геометрия, цвета и типографика находятся в ExoUI `docs/web030-visual-contract.md`; изменения компонента публикуются сначала там, затем обновляется pin EmergMesh. Принятый web 0.3.0 оставлен без изменений на `12a0c6f9e71be60681993207156d1d2147ea18f2`.
 
 ## Native maximize bounds correction
 
@@ -140,30 +96,7 @@ are reference build commands; no Exoboot build or Windows acceptance was
 performed by this source audit, and the upstream gate is not copied as approval
 for the new EmergMesh application.
 
-See `../NOTICE.md`, `../LICENSES/GPL-2.0-only.txt` and the preserved artwork
+See `../NOTICE.md`, `../LICENSES/GPL-2.0-only.txt` and the preserved upstream license
 notices for the source licenses. The new native component is GPL-2.0-only;
 pre-existing EmergMesh files outside it have not been relicensed.
 
-## Preferred source and header regeneration
-
-`vendor/exoboot_ui/source/` preserves 132 exact upstream files from the pinned
-`12c5ad8fd2e63def425c6a6b42ca98fda6c80d8e` commit: both unchanged generators,
-all 118 vector SVG inputs and their ordering manifest, canonical `tokens.json`,
-the original presentation generator's auxiliary inputs, and source notices.
-The additional records in `vendor/exoboot_ui/SOURCE_MANIFEST.json` include
-repository-relative source paths and SHA-256 values for every imported file.
-
-From `companion/native`, verify the full bundle without changing the checked-in
-headers:
-
-```sh
-python3 -X utf8 vendor/exoboot_ui/source/regenerate.py --check
-```
-
-To regenerate after an intentional SVG/token edit, use
-`--output build/exoboot-generated` instead. The original EmergMesh wrapper
-evaluates the unchanged upstream tools and emits only `vectors.h`,
-`vectors.manifest.json` and `tokens.h`; auxiliary Exoboot web/firmware inputs are
-not registered as application features. The bundle README contains the exact
-output hashes and provenance/update instructions. No external Python modules,
-network access or Windows compiler are required for this source verification.
