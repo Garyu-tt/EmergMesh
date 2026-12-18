@@ -268,6 +268,10 @@ export class ControlStore {
    if(operation.changes!==1)throw Error('command_journal_insert_failed');
    const outbox=this.#db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(command.id,identity.tenant,command.kind,revision);
    if(outbox.changes!==1)throw Error('command_journal_insert_failed');
+   // SQLite's row count excludes trigger effects; verify the mandatory journal
+   // postcondition within the same transaction before publishing success.
+   const journal=this.#db.prepare('SELECT 1 FROM operations op JOIN outbox ob ON ob.id=op.id WHERE op.id=? AND op.tenant=? AND op.actor=? AND op.kind=? AND op.fingerprint=? AND op.result=? AND op.revision=? AND ob.tenant=op.tenant AND ob.kind=op.kind AND ob.revision=op.revision AND ob.delivered=0').get(command.id,identity.tenant,identity.id,command.kind,fingerprint,resultJson,revision);
+   if(!journal)throw Error('command_journal_invariant');
    faultHook?.('before_commit');
    this.#db.exec('COMMIT');committed=true;
    faultHook?.('after_commit');
