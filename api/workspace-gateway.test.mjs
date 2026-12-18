@@ -651,3 +651,45 @@ test('repeated pre-release close failures keep dispatch fenced until cleanup suc
  assert.deepEqual(await next.handle(ctxB,get('b')),{ok:true,workspace:{workspaceId:'b',epoch:7,active:true}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('lost close acknowledgement cannot fence a replacement or admit stale verifications',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ let resolveA,rejectB;
+ grants.set(ctxA,new Promise(resolve=>{resolveA=resolve}));
+ grants.set(ctxB,new Promise((_,reject)=>{rejectB=reject}));
+ const pendingWrite=api.handle(ctxA,freeze());
+ const pendingRead=api.handle(ctxB,get('b'));
+ const nativeClose=DatabaseSync.prototype.close;
+ try{
+  DatabaseSync.prototype.close=function(){
+   nativeClose.call(this);
+   throw Error('fixture: lost close acknowledgement');
+  };
+  assert.throws(()=>api.close(),/fixture: lost close acknowledgement/);
+ }finally{DatabaseSync.prototype.close=nativeClose}
+ grants.set(ctxA,who('red','a'));
+ grants.set(ctxB,who('blue','b'));
+ const next=reopen();
+ const a={workspaceId:'a',epoch:8,active:false};
+ const b={workspaceId:'b',epoch:8,active:false};
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:a});
+ assert.deepEqual(await next.handle(ctxB,freeze('b')),{ok:true,replayed:false,workspace:b});
+ rejectB(Error('fixture: stale verifier rejected'));
+ resolveA(who('red','a'));
+ const unavailable={ok:false,reason:'unavailable'};
+ assert.deepEqual(await pendingRead,unavailable);
+ assert.deepEqual(await pendingWrite,unavailable);
+ api.close();
+ api.close();
+ assert.deepEqual(await api.handle(ctxA,freeze()),unavailable);
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await next.handle(ctxB,get('b')),{ok:true,workspace:b});
+ assert.deepEqual(await next.handle(ctxA,get('b')),denial);
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+ next.close();
+ const final=reopen();
+ assert.deepEqual(await final.handle(ctxB,freeze('b')),{ok:true,replayed:true,workspace:b});
+ assert.deepEqual(await final.handle(ctxA,get()),{ok:true,workspace:a});
+ assert.deepEqual(counts(),[2,2]);
+});
