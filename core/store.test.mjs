@@ -166,6 +166,48 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.execute(actor,req()).ok,true);
   assert.equal(reopened.execute(actor,req()).replayed,true);
  });
+ for(const stage of ['reserve','finish'])for(const rollbackExecuted of [false,true])test('delivery '+stage+' rollback failure (executed='+rollbackExecuted+')',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  const primary=Error('injected delivery commit refusal'),secondary=Error('injected delivery rollback failure');
+  try{
+   assert.equal(store.execute(actor,req()).ok,true);
+   if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+   const operation=()=>stage==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt);
+   const original=DatabaseSync.prototype.exec;
+   let rollbacks=0;
+   const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    if(sql==='COMMIT')throw primary;
+    if(sql==='ROLLBACK'){rollbacks++;if(rollbackExecuted)original.call(this,sql);throw secondary}
+    return original.call(this,sql);
+   });
+   try{
+    assert.throws(operation,e=>{
+     assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);assert.deepEqual(e.errors,[primary,secondary]);return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{mock.mock.restore()}
+   const db=inspect(t,path);
+   assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+   const claim=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get();
+   if(stage==='reserve')assert.equal(claim,undefined);
+   else assert.deepEqual({...claim},{consumer:'worker',receipt_digest:null});
+   if(!rollbackExecuted){
+    for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+     assert.throws(action,/store_rollback_uncertain/);
+   }else{
+    assert.equal(store.snapshot().revision,1);
+    assert.deepEqual(store.pending().map(x=>({...x})),[event]);
+    assert.equal(operation().ok,true);
+   }
+  }finally{store.close()}
+  const reopened=use(t,path);
+  if(stage==='reserve'){
+   assert.equal(reopened.reserveDelivery(event,'worker').state,rollbackExecuted?'reconcile':'reserved');
+  }else{
+   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:rollbackExecuted});
+  }
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
