@@ -228,7 +228,18 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('SELECT count(*) n FROM delivery_receipts').get().n,1);
   assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,stage==='finish'?1:0);
   assert.equal(store.snapshot().revision,1);
-  assert.deepEqual(operation(),stage==='finish'?{ok:true,replayed:true}:{ok:true,state:'reconcile'});
+  const rows=()=>['control_state','operations','outbox','delivery_receipts'].map(name=>db.prepare('SELECT * FROM '+name+' ORDER BY id').all());
+  const committed=rows();
+  assert.deepEqual({...db.prepare('SELECT * FROM delivery_receipts').get()},
+   {id:event.id,consumer:'worker',receipt_digest:stage==='finish'?receipt:null});
+  const expected=stage==='finish'?{ok:true,replayed:true}:{ok:true,state:'reconcile'};
+  assert.deepEqual(operation(),expected);
+  assert.deepEqual(rows(),committed);
+  const reopened=use(t,path);
+  assert.deepEqual(stage==='finish'?reopened.finishDelivery(event,'worker',receipt):reopened.reserveDelivery(event,'worker'),expected);
+  assert.deepEqual(reopened.finishDelivery(event,'other',receipt),{ok:false,reason:'rejected'});
+  if(stage==='finish')assert.deepEqual(reopened.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(rows(),committed);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
  test('sparse initial state is refused before schema creation',t=>{
