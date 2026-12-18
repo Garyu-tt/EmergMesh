@@ -301,5 +301,6 @@ export class ControlStore {
  }
  reserveDelivery(event,consumer){return this.#deliveryWrite(()=>reserveDelivery(this.#db,this.#verifyReceipt,event,consumer))}
  finishDelivery(event,consumer,digest){return this.#deliveryWrite(()=>finishDelivery(this.#db,this.#verifyReceipt,event,consumer,digest))}
- close(){this.#db.close()}
+ // A retry must not close an already released handle after a lost acknowledgement.
+ close(){if(this.#db.isOpen)this.#db.close()}
 }
