@@ -134,6 +134,38 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.execute(actor,req()).replayed,true);
   assert.equal(store.snapshot().revision,1);
  });
+ test('command rollback refusal fences uncertain transaction until close and reopen',t=>{
+  const path=fixture(t),store=new ControlStore(path,handlers);
+  const primary=Error('injected before commit'),secondary=Error('injected before rollback');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK'){rollbacks++;throw secondary}
+   return original.call(this,sql);
+  });
+  try{
+   try{
+    assert.throws(()=>store.execute(actor,req(),{faultHook:phase=>{if(phase==='before_commit')throw primary}}),e=>{
+     assert.ok(e instanceof AggregateError);assert.equal(e.cause,primary);assert.deepEqual(e.errors,[primary,secondary]);return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{mock.mock.restore()}
+   for(const action of [()=>store.snapshot(),()=>store.pending(),()=>store.execute(actor,req()),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+    assert.throws(action,/store_rollback_uncertain/);
+   const reader=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.equal(reader.prepare('SELECT revision FROM control_state').get().revision,0);
+    assert.equal(reader.prepare('SELECT count(*) n FROM operations').get().n,0);
+    assert.equal(reader.prepare('SELECT count(*) n FROM outbox').get().n,0);
+   }finally{reader.close()}
+  }finally{store.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(reopened.pending(),[]);
+  assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(reopened.execute(actor,req()).ok,true);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
@@ -512,6 +544,45 @@ if(process.argv[2]==='race-child'){
     assert.ok(e instanceof AggregateError);
     assert.equal(e.cause,primary);
     assert.deepEqual(e.errors,[primary,rollbackError]);
+    return true;
+   });
+   assert.equal(rollbacks,1);assert.equal(closes,1);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(before),[0,0]);
+   assert.equal(before.prepare("SELECT name FROM sqlite_schema WHERE name='delivery_receipts'").get(),undefined);
+   assert.deepEqual(JSON.parse(before.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{before.close()}
+  const reopened=use(t,path);
+  assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
+ });
+ test('migration commit, rollback and close failures retain nested causes and permit retry',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('injected migration commit failure'),rollbackError=Error('injected rollback failure'),cleanupError=Error('injected close failure');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let rollbacks=0,closes=0;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='COMMIT')throw primary;
+   if(sql==='ROLLBACK'){rollbacks++;throw rollbackError}
+   return originalExec.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   closes++;originalClose.call(this);throw cleanupError;
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>{
+    assert.ok(e instanceof AggregateError);
+    const migrationError=e.cause;
+    assert.ok(migrationError instanceof AggregateError);
+    assert.equal(migrationError.cause,primary);
+    assert.deepEqual(migrationError.errors,[primary,rollbackError]);
+    assert.deepEqual(e.errors,[migrationError,cleanupError]);
     return true;
    });
    assert.equal(rollbacks,1);assert.equal(closes,1);
