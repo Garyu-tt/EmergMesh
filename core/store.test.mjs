@@ -154,6 +154,47 @@ if(process.argv[2]==='race-child'){
   for(const name of ['operations','outbox'])assert.equal(db.prepare('SELECT count(*) n FROM '+name).get().n,1);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
+ for(const beginExecuted of [false,true])test('command BEGIN refusal (executed='+beginExecuted+') preserves recovery',t=>{
+  const path=fixture(t),store=use(t,path);
+  const primary=Error('injected BEGIN refusal');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){if(beginExecuted)original.call(this,sql);throw primary}
+   if(sql==='ROLLBACK')rollbacks++;
+   return original.call(this,sql);
+  });
+  try{
+   assert.throws(()=>store.execute(actor,req()),e=>e===primary);
+   assert.equal(rollbacks,beginExecuted?1:0);
+  }finally{mock.mock.restore()}
+  assert.deepEqual(store.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(store.pending(),[]);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,0);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(store.execute(actor,req()).replayed,true);
+ });
+ test('nested write refusal must not roll back or fence the outer command',t=>{
+  const path=fixture(t);
+  let store;
+  let nested=0;
+  store=new ControlStore(path,{...handlers,authorize:(subject,command,state)=>{
+   nested++;
+   for(const action of [()=>store.execute(actor,req('nested')),()=>store.reserveDelivery(event,'worker'),()=>store.finishDelivery(event,'worker',receipt)])
+    assert.throws(action,/store_transaction_active/);
+   return handlers.authorize(subject,command,state);
+  }});
+  cleanup.get(t).push(store);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.equal(nested,1);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n,1);
+  assert.equal(store.snapshot().revision,1);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('command rollback refusal fences uncertain transaction until close and reopen',t=>{
   const path=fixture(t),store=new ControlStore(path,handlers);
   const primary=Error('injected before commit'),secondary=Error('injected before rollback');
@@ -227,6 +268,31 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:rollbackExecuted});
   }
   assert.equal(inspect(t,path).prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
+ for(const stage of ['reserve','finish'])for(const beginExecuted of [false,true])test('delivery '+stage+' BEGIN refusal (executed='+beginExecuted+') recovers',t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  if(stage==='finish')assert.equal(store.reserveDelivery(event,'worker').state,'reserved');
+  const operation=()=>stage==='reserve'?store.reserveDelivery(event,'worker'):store.finishDelivery(event,'worker',receipt);
+  const primary=Error('injected delivery BEGIN refusal');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){if(beginExecuted)original.call(this,sql);throw primary}
+   if(sql==='ROLLBACK')rollbacks++;
+   return original.call(this,sql);
+  });
+  try{assert.throws(operation,e=>e===primary);assert.equal(rollbacks,beginExecuted?1:0)}
+  finally{mock.mock.restore()}
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT delivered FROM outbox').get().delivered,0);
+  const claim=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').get();
+  if(stage==='reserve')assert.equal(claim,undefined);
+  else assert.deepEqual({...claim},{consumer:'worker',receipt_digest:null});
+  assert.deepEqual(store.pending().map(x=>({...x})),[event]);
+  assert.deepEqual(operation(),stage==='reserve'?{ok:true,state:'reserved'}:{ok:true,replayed:false});
+  assert.deepEqual(operation(),stage==='reserve'?{ok:true,state:'reconcile'}:{ok:true,replayed:true});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
  for(const stage of ['reserve','finish'])test('delivery '+stage+' commit completed before exception remains durable',t=>{
   const path=fixture(t),store=use(t,path);
@@ -606,6 +672,39 @@ if(process.argv[2]==='race-child'){
   }finally{before.close()}
   const reopened=use(t,path);
   assert.deepEqual(reopened.snapshot(),{revision:0,state:handlers.initial});
+  assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
+ });
+ for(const executed of [false,true])test('migration BEGIN exception (executed='+executed+') releases owned transaction before close',t=>{
+  const path=fixture(t),old=new DatabaseSync(path);
+  legacy(old);
+  old.prepare('INSERT INTO control_state VALUES(1,0,?)').run(JSON.stringify(handlers.initial));
+  old.close();
+  const primary=Error('injected migration BEGIN exception');
+  const originalExec=DatabaseSync.prototype.exec,originalClose=DatabaseSync.prototype.close;
+  let rollbacks=0,closes=0,activeAtClose;
+  const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='BEGIN IMMEDIATE'){
+    if(executed)originalExec.call(this,sql);
+    throw primary;
+   }
+   if(sql==='ROLLBACK')rollbacks++;
+   return originalExec.call(this,sql);
+  });
+  const close=t.mock.method(DatabaseSync.prototype,'close',function(){
+   closes++;activeAtClose=this.isTransaction;return originalClose.call(this);
+  });
+  try{
+   assert.throws(()=>new ControlStore(path,handlers),e=>e===primary);
+   assert.equal(rollbacks,executed?1:0);assert.equal(closes,1);assert.equal(activeAtClose,false);
+  }finally{close.mock.restore();exec.mock.restore()}
+  const before=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual(meta(before),[0,0]);
+   assert.equal(before.prepare("SELECT name FROM sqlite_schema WHERE name='delivery_receipts'").get(),undefined);
+   assert.deepEqual(JSON.parse(before.prepare('SELECT payload FROM control_state').get().payload),handlers.initial);
+   assert.equal(before.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  }finally{before.close()}
+  assert.deepEqual(use(t,path).snapshot(),{revision:0,state:handlers.initial});
   assert.deepEqual(meta(inspect(t,path)),[0x454d4347,2]);
  });
  test('driver exception after durable migration COMMIT preserves primary error',t=>{
