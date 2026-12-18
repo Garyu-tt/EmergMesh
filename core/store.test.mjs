@@ -1869,7 +1869,7 @@ if(process.argv[2]==='race-child'){
   assert.equal(r.pending().length,1);
   assert.deepEqual(r.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
  });
- test('v1 mixed delivery history survives upgrade and pending receipt completion',t=>{
+ for(const rollbackAckLost of [false,true])test('v1 mixed delivery history survives upgrade and pending receipt completion'+(rollbackAckLost?' after lost rollback acknowledgement':''),t=>{
   const path=fixture(t);
   const first=req(),second={...req('move-again',1),args:{...req().args,epoch:2,target:'n3'}};
   const secondEvent={...event,id:second.id,revision:2};
@@ -1893,6 +1893,32 @@ if(process.argv[2]==='race-child'){
    }
    before=historicalRows(old);
   }finally{old.close()}
+  if(rollbackAckLost){
+   const primary=Error('migration commit refused'),ack=Error('migration rollback acknowledgement lost');
+   const original=DatabaseSync.prototype.exec;
+   let rollbacks=0;
+   const exec=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+    if(sql==='COMMIT')throw primary;
+    const result=original.call(this,sql);
+    if(sql==='ROLLBACK'){rollbacks++;throw ack}
+    return result;
+   });
+   try{
+    assert.throws(()=>new ControlStore(path,handlers),e=>{
+     assert.ok(e instanceof AggregateError);
+     assert.equal(e.cause,primary);
+     assert.deepEqual(e.errors,[primary,ack]);return true;
+    });
+    assert.equal(rollbacks,1);
+   }finally{exec.mock.restore()}
+   const db=new DatabaseSync(path,{readOnly:true});
+   try{
+    assert.deepEqual(meta(db),[0x454d4347,1]);
+    assert.deepEqual(historicalRows(db),before);
+    assert.equal(db.prepare("SELECT name FROM sqlite_schema WHERE name='delivery_receipts'").get(),undefined);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+   }finally{db.close()}
+  }
   const upgraded=new ControlStore(path,handlers);
   try{
    const db=new DatabaseSync(path,{readOnly:true});
