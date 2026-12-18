@@ -24,6 +24,12 @@ jobs:
           persist-credentials: false
       - name: Read tested gateway source from the same repository
         uses: actions/checkout@v4
+        # The source lock hashes Git blob bytes. Scope this override to this
+        # checkout so Windows does not translate reviewed LF files to CRLF.
+        env:
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
         with:
           repository: Garyu-tt/EmergMesh
           ref: 5f9598e788a25cc24ee69f9c431159de57c936ad
