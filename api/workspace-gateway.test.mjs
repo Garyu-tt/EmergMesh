@@ -615,3 +615,35 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('transaction snapshot failure releases writer lock without consuming the request',async t=>{
+ const {api,reopen,close,counts,outboxKinds}=setup(t);
+ const other=reopen();
+ const request=freeze();
+ const prepare=DatabaseSync.prototype.prepare;
+ let snapshots=0,insideTransaction=false;
+ DatabaseSync.prototype.prepare=function(sql,...args){
+  if(sql==='SELECT revision,payload FROM control_state WHERE id=1'&&++snapshots===2){
+   insideTransaction=this.isTransaction;
+   throw Error('fixture: transaction snapshot unavailable');
+  }
+  return prepare.call(this,sql,...args);
+ };
+ try{assert.deepEqual(await api.handle(ctxA,request),{ok:false,reason:'unavailable'})}
+ finally{DatabaseSync.prototype.prepare=prepare}
+ assert.equal(snapshots,2);
+ assert.equal(insideTransaction,true);
+ const active={workspaceId:'a',epoch:7,active:true};
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(await other.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(await other.handle(ctxA,request),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(api);close(other);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+});
