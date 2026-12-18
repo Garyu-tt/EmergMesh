@@ -530,3 +530,40 @@ test('a lost commit response is unavailable but retries recover exactly one auth
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('a lost commit response replays historical state after another authorized actor advances the epoch',async t=>{
+ const {api,reopen,close,counts,grants,outboxKinds}=setup(t);
+ const thawKind='workspace.thaw';
+ const request=freeze('a','lost-before-thaw');
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ const active={workspaceId:'a',epoch:9,active:true};
+ const other=Object.freeze({});
+ grants.set(other,{...who('red','a',[G,thawKind]),id:'second-operator'});
+ const exec=DatabaseSync.prototype.exec;
+ let injected=0,response;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='COMMIT'&&injected===0){injected++;throw Error('fixture: lost commit before thaw')}
+  return result;
+ };
+ try{response=await api.handle(ctxA,request)}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(injected,1);
+ assert.deepEqual(response,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[1,1]);
+ const second=reopen();
+ const thaw={...freeze('a','advance-epoch',8),kind:thawKind};
+ assert.deepEqual(await second.handle(other,thaw),{ok:true,replayed:false,workspace:active});
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:active});
+ close(api);close(second);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await restored.handle(ctxA,request),denial);
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,request),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,freeze('a','new-stale-id')),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:active});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,thawKind]);
+});
