@@ -498,3 +498,34 @@ test('closing one gateway fences all pending request kinds without fencing its r
  assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('delayed historical replay requires current verified grant without changing newer durable state',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const writer=reopen();
+ const principal=who('red','a',[G,F,'workspace.thaw']);
+ grants.set(ctxA,principal);
+ const first=freeze('a','historical-freeze');
+ const old={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await writer.handle(ctxA,first),{ok:true,replayed:false,workspace:old});
+ let releaseDenied,releaseAllowed;
+ grants.set(ctxA,new Promise(resolve=>{releaseDenied=resolve}));
+ const deniedReplay=api.handle(ctxA,first);
+ grants.set(ctxA,new Promise(resolve=>{releaseAllowed=resolve}));
+ const allowedReplay=api.handle(ctxA,first);
+ grants.set(ctxA,principal);
+ const thaw={version:1,kind:'workspace.thaw',workspaceId:'a',requestId:'newer-thaw',expectedEpoch:8};
+ const current={workspaceId:'a',epoch:9,active:true};
+ assert.deepEqual(await writer.handle(ctxA,thaw),{ok:true,replayed:false,workspace:current});
+ releaseDenied(who('red','a',[G]));
+ assert.deepEqual(await deniedReplay,denial);
+ releaseAllowed(principal);
+ assert.deepEqual(await allowedReplay,{ok:true,replayed:true,workspace:old});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:current});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,'workspace.thaw']);
+ close(api);close(writer);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,first),{ok:true,replayed:true,workspace:old});
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:current});
+ assert.deepEqual(counts(),[2,2]);
+});
