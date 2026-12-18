@@ -2090,4 +2090,33 @@ test('fresh schema cannot commit if initial state insert is ignored',t=>{
  assert.equal(reopened.execute(actor,req()).replayed,true);
 });
 
+test('retrying released store close leaves independent live peer usable',t=>{
+ const path=fixture(t),old=use(t,path),peer=use(t,path);
+ const close=DatabaseSync.prototype.close;
+ let calls=0;
+ const error=Error('fixture: lost close acknowledgement');
+ const hook=t.mock.method(DatabaseSync.prototype,'close',function(){
+  calls++;close.call(this);throw error;
+ });
+ try{assert.throws(()=>old.close(),e=>e===error)}
+ finally{hook.mock.restore()}
+ assert.equal(calls,1);
+ const retry=t.mock.method(DatabaseSync.prototype,'close',function(){
+  calls++;return close.call(this);
+ });
+ try{old.close();old.close()}
+ finally{retry.mock.restore()}
+ assert.equal(calls,1);
+ assert.throws(()=>old.snapshot());
+ assert.throws(()=>old.execute(actor,req()));
+ assert.equal(peer.snapshot().revision,0);
+ assert.equal(peer.execute(actor,req()).revision,1);
+ assert.equal(peer.execute(actor,req()).replayed,true);
+ assert.deepEqual(peer.pending().map(row=>({...row})),[event]);
+ const reopened=use(t,path);
+ assert.deepEqual(reopened.snapshot(),peer.snapshot());
+ assert.equal(reopened.execute(actor,req()).replayed,true);
+ assert.deepEqual(reopened.pending().map(row=>({...row})),[event]);
+});
+
 }
