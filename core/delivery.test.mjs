@@ -104,3 +104,30 @@ test('ignored claim insert cannot report reserved or authorize delivery',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+
+test('receipt identity preserves the exact safe revision boundary',t=>{
+ const db=fixture(t);
+ const limit=Number.MAX_SAFE_INTEGER;
+ const a={...event,revision:limit-1},b={id:'second',tenant:'t2',kind:'move',revision:limit};
+ db.prepare('UPDATE outbox SET revision=? WHERE id=?').run(a.revision,a.id);
+ db.prepare('UPDATE outbox SET revision=? WHERE id=?').run(b.revision,b.id);
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ const seen=[];
+ const verifier=e=>{seen.push(e);return true};
+ assert.deepEqual(reserveDelivery(db,verifier,a,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verifier,b,'worker'),{ok:true,state:'reserved'});
+ const before=snapshot();
+ for(const [record,revision] of [[a,limit],[b,limit-1],[a,limit+1],[b,limit+1],[a,BigInt(limit-1)],[b,String(limit)]]){
+  const changed={...record,revision};
+  assert.deepEqual(reserveDelivery(db,verifier,changed,'worker'),rejected);
+  assert.deepEqual(finishDelivery(db,verifier,changed,'worker',digest),rejected);
+ }
+ assert.deepEqual(snapshot(),before);
+ assert.deepEqual(seen,[]);
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(finishDelivery(db,verifier,b,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verifier,a,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(finishDelivery(db,verifier,b,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(seen.map(({id,revision})=>[id,revision]),[[b.id,limit],[a.id,limit-1],[b.id,limit]]);
+ assert.deepEqual(db.prepare('SELECT delivered FROM outbox ORDER BY id').all().map(r=>r.delivered),[1,1]);
+});
