@@ -1453,6 +1453,29 @@ if(process.argv[2]==='race-child'){
   assert.equal(store.execute(actor,req()).replayed,true);
   assert.equal(store.snapshot().revision,1);
  });
+ test('post-commit exception preserves durable command and never rolls back',t=>{
+  const path=fixture(t),store=use(t,path),primary=Error('injected after commit');
+  const original=DatabaseSync.prototype.exec;
+  let rollbacks=0,commits=0;
+  const mock=t.mock.method(DatabaseSync.prototype,'exec',function(sql){
+   if(sql==='ROLLBACK')rollbacks++;
+   if(sql==='COMMIT')commits++;
+   return original.call(this,sql);
+  });
+  try{
+   assert.throws(()=>store.execute(actor,req(),{faultHook:phase=>{if(phase==='after_commit')throw primary}}),e=>e===primary);
+   assert.equal(commits,1);
+   assert.equal(rollbacks,0);
+  }finally{mock.mock.restore()}
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.equal(reopened.snapshot().revision,1);
+  assert.equal(reopened.snapshot().state.workspaces.w.owner,'n2');
+  assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
+  assert.equal(reopened.execute(actor,req()).replayed,true);
+  assert.equal(reopened.snapshot().revision,1);
+  assert.deepEqual(['operations','outbox'].map(name=>db.prepare('SELECT count(*) n FROM '+name).get().n),[1,1]);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ });
  test('exception rolls back all records',t=>{
   const s=use(t,fixture(t));assert.throws(()=>s.execute(actor,{...req(),kind:'fault'}),/injected/);assert.equal(s.snapshot().state.workspaces.w.owner,'n1');assert.equal(s.snapshot().revision,0);assert.equal(s.pending().length,0);
  });
