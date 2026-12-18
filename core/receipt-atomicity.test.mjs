@@ -137,3 +137,37 @@ test('ignored receipt digest update never attempts delivery flag update',()=>{
   try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// RAISE(ROLLBACK) ends the transaction inside SQLite, unlike RAISE(ABORT).
+// Preserve its original error and the durable reservation on either write.
+for(const [table,column] of [['delivery_receipts','receipt_digest'],['outbox','delivered']])
+test('engine rollback during '+column+' update preserves durable claim',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-engine-rollback-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,reader;
+ try{
+  db=open(path);
+  assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  reader=open(path);
+  db.exec(`CREATE TEMP TRIGGER engine_rollback BEFORE UPDATE OF ${column} ON ${table}
+    BEGIN SELECT RAISE(ROLLBACK,'injected_engine_rollback'); END`);
+  assert.throws(()=>finishDelivery(db,verify,event,consumer,digest),e=>
+    !(e instanceof AggregateError)&&e.message==='injected_engine_rollback');
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(rows(db),[consumer,null,0]);
+  assert.deepEqual(rows(reader),[consumer,null,0]);
+  assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  db.close();db=undefined;
+  db=open(path);
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(reader),[consumer,digest,1]);
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:true});
+ }finally{
+  try{reader?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
