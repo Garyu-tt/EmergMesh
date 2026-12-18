@@ -615,3 +615,36 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('lost replay rollback acknowledgement does not fence a released transaction',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ const peer=reopen(),request=freeze('a','replay-rollback-ack');
+ const workspace={workspaceId:'a',epoch:8,active:false};
+ const replay={ok:true,replayed:true,workspace};
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace});
+ const exec=DatabaseSync.prototype.exec;
+ let released=0;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  if(sql==='ROLLBACK'){
+   assert.equal(this.isTransaction,true);
+   exec.call(this,sql,...args);
+   assert.equal(this.isTransaction,false);
+   released++;
+   throw Error('fixture: replay rollback acknowledgement lost');
+  }
+  return exec.call(this,sql,...args);
+ };
+ try{assert.deepEqual(await api.handle(ctxA,request),{ok:false,reason:'unavailable'})}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(released,1);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ assert.deepEqual(await peer.handle(ctxA,request),replay);
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await api.handle(ctxA,request),denial);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace});
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await api.handle(ctxA,request),replay);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
