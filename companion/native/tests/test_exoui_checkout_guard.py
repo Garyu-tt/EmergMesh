@@ -95,17 +95,42 @@ class CheckoutGuards(unittest.TestCase):
 
 
 class PublicArtifacts(unittest.TestCase):
+    ALLOWED = [
+        "dist/native/EmergMeshCompanion.exe",
+        "dist/native/EmergMesh-Companion-*-Windows-x64-Portable.zip",
+        "dist/native/EmergMesh-Companion-*-Setup-x64.exe",
+        "dist/native/EmergMesh-Companion-*-Windows-x64-Tests.zip",
+        "dist/native/SHA256SUMS.txt",
+    ]
+
+    def check_upload_paths(self, workflow):
+        # Match any action version and fail closed on changes to the upload
+        # shape, rather than accepting arbitrary paths without banned words.
+        uploads = re.findall(r"^      - uses: actions/upload-artifact@[^\n]+\n(?:        .*\n)+",
+                             workflow, re.MULTILINE)
+        self.assertEqual(len(uploads), 1)
+        block = uploads[0]
+        self.assertEqual(block.count("          path: |\n"), 1)
+        paths = [line.strip() for line in block.splitlines()
+                 if line.startswith("            ")]
+        self.assertCountEqual(paths, self.ALLOWED)
+
     def test_upload_lists_no_private_exoui_source(self):
+        self.check_upload_paths(WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_upload_guard_rejects_extra_missing_and_duplicate_paths(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        uploads = re.findall(r"uses: actions/upload-artifact@v4\n(?:        .*\n)+", workflow)
-        self.assertTrue(uploads)
-        for block in uploads:
-            paths = [line.strip() for line in block.splitlines() if line.startswith("            ")]
-            self.assertTrue(paths, block)
-            for path in paths:
-                self.assertNotIn("*", Path(path).name.replace("EmergMesh-Companion-*-", ""), path)
-                self.assertNotIn("Source", path)
-                self.assertNotIn("build-artifacts.json", path)
+        line = "            " + self.ALLOWED[-1] + "\n"
+        self.assertIn(line, workflow)
+        for replacement in (
+            line + "            companion/native/dependencies/exoui/private.hpp\n",
+            line + "            dist/native/unapproved.zip\n",
+            "",
+            line + line,
+        ):
+            with self.subTest(replacement=replacement):
+                with self.assertRaises(AssertionError):
+                    self.check_upload_paths(workflow.replace(line, replacement))
 
 
 if __name__ == "__main__":
