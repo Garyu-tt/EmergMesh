@@ -117,16 +117,22 @@ jobs:
         shell: bash
         run: |
           cd dist/native
+          scratch=$(mktemp -d .public-checksums.XXXXXXXX)
+          trap 'rm -rf -- "$scratch"' EXIT
           sha256sum EmergMeshCompanion.exe EmergMesh-Companion-*-Windows-x64-Portable.zip \
             EmergMesh-Companion-*-Setup-x64.exe EmergMesh-Companion-*-Windows-x64-Tests.zip \
-            | sed 's/^\([0-9a-f]\{64\}\) \*/\1  /' > SHA256SUMS-public.txt
-          [ "$(wc -l < SHA256SUMS-public.txt)" -eq 4 ] || { echo '::error::Expected exactly four public artifacts'; exit 1; }
-          if [ ! -f SHA256SUMS.txt ] || ! diff -q <(LC_ALL=C sort SHA256SUMS-public.txt) <(tr -d '\r' < SHA256SUMS.txt | LC_ALL=C sort) >/dev/null; then
+            | sed 's/^\([0-9a-f]\{64\}\) \*/\1  /' > "$scratch/public"
+          [ "$(wc -l < "$scratch/public")" -eq 4 ] || { echo '::error::Expected exactly four public artifacts'; exit 1; }
+          [ -f SHA256SUMS.txt ] || { echo '::error::Missing package manifest'; exit 1; }
+          LC_ALL=C sort "$scratch/public" > "$scratch/actual"
+          tr -d '\r' < SHA256SUMS.txt | LC_ALL=C sort > "$scratch/expected"
+          if ! diff -q "$scratch/actual" "$scratch/expected" >/dev/null; then
             echo '::error::Public artifact checksums do not match package manifest'; exit 1
           fi
-          if grep -q -e 'Source' SHA256SUMS-public.txt SHA256SUMS.txt || ls *-Source.zip >/dev/null 2>&1; then
+          if grep -q -e 'Source' "$scratch/public" SHA256SUMS.txt || ls *-Source.zip >/dev/null 2>&1; then
             echo '::error::Public CI must not build or list the private Source package'; exit 1
           fi
+          mv -- "$scratch/public" SHA256SUMS-public.txt
       # EmergMesh is public, so its run artifacts are readable outside the team.
       # Upload only an explicit list of binary outputs. package.py --public does
       # not build the Source package (the private ExoUI tree); the full package

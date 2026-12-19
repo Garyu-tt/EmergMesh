@@ -137,7 +137,7 @@ class PublicArtifacts(unittest.TestCase):
         real = subprocess.check_output(["bash", "-c", "command -v sha256sum"], text=True).strip()
         for mode in ("valid", "crlf", "binary_marker", "missing_manifest", "wrong_hash",
                      "duplicate_record", "missing_artifact", "duplicate_artifact",
-                     "stale_source"):
+                     "stale_source", "sort_failure"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 out = root / "dist/native"
@@ -168,9 +168,22 @@ class PublicArtifacts(unittest.TestCase):
                         f"#!/bin/bash\n{real} \"$@\" | sed 's/  / */'\n")
                     (shim / "sha256sum").chmod(0o755)
                     env["PATH"] = f"{shim}:{os.environ['PATH']}"
+                if mode == "sort_failure":
+                    # A process substitution can return complete bytes but fail;
+                    # diff cannot observe the producer's nonzero exit status.
+                    sort = subprocess.check_output(["bash", "-c", "command -v sort"],
+                                                   text=True).strip()
+                    shim = root / "bin"
+                    shim.mkdir()
+                    (shim / "sort").write_text(f'#!/bin/bash\n{sort} "$@"\nexit 7\n')
+                    (shim / "sort").chmod(0o755)
+                    env["PATH"] = f"{shim}:{os.environ['PATH']}"
                 result = run_script(root, checks[0], **env)
                 self.assertEqual(result.returncode == 0, mode in ("valid", "crlf", "binary_marker"),
                                  result.stdout + result.stderr)
+                self.assertEqual((out / "SHA256SUMS-public.txt").exists(),
+                                 mode in ("valid", "crlf", "binary_marker"))
+                self.assertEqual(list(out.glob(".public-checksums.*")), [])
 
 
 
