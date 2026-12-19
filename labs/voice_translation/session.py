@@ -242,7 +242,7 @@ class DirectionSession:
                 self._stats["duplicate_inputs"] += 1
                 return False
             self._last_capture_sequence = frame.sequence
-            if self.mode == "Mixed":
+            if self.mode in ("Translated", "Mixed"):
                 now = self.clock()
                 self._reclaim_expired(now)
                 self._reclaim_expired_playback(now)

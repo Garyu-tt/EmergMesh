@@ -26,6 +26,35 @@ class SessionTests(unittest.TestCase):
         session.set_mode("Translated")
         return session
 
+    def test_raw_translated_capture_reclaims_expired_tickets_at_boundary(self):
+        session = self.translated(capacity=2)
+        idle = session.submit(frame())
+        active = session.submit(frame(1, capture=100.0))
+        self.assertTrue(session.accept_output(active, frame()))
+        self.assertIsNotNone(session.pop_playback())
+        self.now[0] = 103.0
+        self.assertTrue(session.route_capture(frame(2, capture=103.0), epoch=session.epoch))
+        self.assertTrue(session.is_current(idle))
+        self.now[0] = 103.01
+        self.assertTrue(session.route_capture(frame(3, capture=103.01), epoch=session.epoch))
+        self.assertFalse(session.is_current(idle))
+        self.assertTrue(session.is_current(active))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        self.assertTrue(session.route_capture(frame(4, capture=103.01), epoch=session.epoch))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+
+    def test_raw_translated_capture_drops_missed_onset_before_worker_reply(self):
+        session = self.translated(capacity=1)
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame()))
+        self.assertTrue(session.accept_output(request, frame(1)))
+        self.now[0] = 103.01
+        self.assertTrue(session.route_capture(frame(2, capture=103.01), epoch=session.epoch))
+        self.assertFalse(session.is_current(request))
+        self.assertEqual(session.snapshot()["playback_chunks"], 0)
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertFalse(session.accept_output(request, frame(2)))
+
     def test_translated_output_reclaims_completed_expired_playback(self):
         session = self.translated(playback_capacity=1)
         old = session.submit(frame())
