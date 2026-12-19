@@ -226,6 +226,29 @@ class QualityGateTests(unittest.TestCase):
             with self.assertRaisesRegex(gate.GateError, "Packaged source differs"):
                 gate.evaluate(*args, version="0.6.0", mode="stable", packaged_sources=sources)
 
+    def test_inventory_replaced_after_evidence_hash_is_rejected(self):
+        # A valid, same-sized JSON replacement cannot be substituted between
+        # the streaming evidence hash and the bounded receipt snapshot.
+        path = self.manifest.parent / "source_inventory.json"
+        original = path.read_bytes()
+        replacement = original.replace(b'"schema": 2', b'"schema":\t2')
+        self.assertEqual(json.loads(original), json.loads(replacement))
+        self.assertNotEqual(original, replacement)
+        self.assertEqual(len(original), len(replacement))
+        digest = gate.sha
+        def replace_after_hash(candidate):
+            result = digest(candidate)
+            if candidate == path:
+                path.write_bytes(replacement)
+            return result
+        for mode in ("candidate", "stable"):
+            path.write_bytes(original)
+            with self.subTest(mode=mode), patch.object(gate, "sha", side_effect=replace_after_hash):
+                with self.assertRaisesRegex(gate.GateError, "source_inventory changed after evidence verification"):
+                    self.evaluate(mode=mode)
+        path.write_bytes(original)
+        self.assertTrue(self.evaluate(mode="stable")["stable_eligible"])
+
     def test_json_decisions_are_bound_to_the_same_read_bytes(self):
         original = self.manifest.read_bytes()
         parse = gate.parse_json
