@@ -101,7 +101,7 @@ class DirectionSession:
         return self.epoch
 
     def set_mode(self, mode: str) -> int:
-        if mode not in MODES:
+        if type(mode) is not str or mode not in MODES:
             raise ValueError("invalid audio mode")
         with self._lock:
             if self.closed:
@@ -276,6 +276,8 @@ class DirectionSession:
     def accept_output(self, request: Request, frame: PCMFrame, *, final: bool = False) -> bool:
         if not isinstance(frame, PCMFrame):
             raise TypeError("expected PCMFrame")
+        if type(final) is not bool:
+            raise ValueError("invalid final output flag")
         with self._lock:
             if not self.is_current(request):
                 self._stats["stale_outputs"] += 1

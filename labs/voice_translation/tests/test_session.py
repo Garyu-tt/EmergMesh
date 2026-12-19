@@ -36,6 +36,24 @@ class SessionTests(unittest.TestCase):
                 with self.subTest(name=name, valid=valid):
                     self.session(**{name: valid})
 
+    def test_malformed_controls_leave_session_unchanged(self):
+        session = self.translated()
+        request = session.submit(frame())
+        before = session.snapshot()
+        for mode in ([], {}, None, True, 1, "unknown"):
+            with self.subTest(mode=mode):
+                with self.assertRaises(ValueError):
+                    session.set_mode(mode)
+                self.assertEqual(session.snapshot(), before)
+        for final in (None, 0, 1, "false", [], {}):
+            with self.subTest(final=final):
+                with self.assertRaises(ValueError):
+                    session.accept_output(request, frame(), final=final)
+                self.assertEqual(session.snapshot(), before)
+                self.assertTrue(session.is_current(request))
+        self.assertTrue(session.accept_output(request, frame(), final=True))
+        self.assertFalse(session.is_current(request))
+
     def test_original_is_bit_exact_48khz_without_connection(self):
         session = self.session()
         session.set_mode("Original")
