@@ -550,15 +550,20 @@ class Endpoint:
                 self.report("worker_error", code=str(value.get("code", "unknown"))[:80])
             return
         route = self.routes[name]
+        epoch = value.get("epoch")
+        # Epochs identify authority, not numeric quantities: JSON floats and
+        # booleans must never match an integer epoch by Python coercion.
+        if type(epoch) is not int or not 0 <= epoch < 2**63:
+            return
         if kind == "voice_status" and value.get("state") == "revoked":
             with self._voice_lock:
                 key = (name, value.get("speaker_id"))
                 pending = self._voice_revocations.get(key)
-                if pending is not None and value.get("epoch") == pending["epoch"]:
+                if pending is not None and epoch == pending["epoch"]:
                     self._voice_revocations.pop(key)
                     self.report("voice_permission_withdrawal_acknowledged", direction=name)
         with route.lock:
-            if value.get("epoch") != route.session.epoch or route.session.mode != "Translated":
+            if epoch != route.session.epoch or route.session.mode != "Translated":
                 return
             if kind == "voice_status":
                 state = value.get("state")
