@@ -52,6 +52,27 @@ try {
     await assert.rejects(invalidController.tick());assert.equal(await readFile(credentialPath,'utf8'),before);
     checks.push('refuse_'+kind+'_without_authority_change');
   }
+  // An existing acknowledgement or staging file is an invalid QA run.
+  // Reject before changing the persisted or in-memory authority.
+  for(const kind of ['ack','ack.pending','credential-stage']) {
+    const conflict=join(temporary,'conflict-'+kind);await mkdir(conflict);
+    const isolatedPath=join(conflict,'credential.json');
+    const original={...credential,revoked:false,principal:{...credential.principal,
+      grants:[{kind:'workspace.get',workspaceId:'lab-workspace-a'}]}};
+    await writeFile(isolatedPath,JSON.stringify(original),{flag:'wx',mode:0o600});
+    const before=await readFile(isolatedPath,'utf8');
+    const controller=await createVisualPhaseController({directory:conflict,credentialPath:isolatedPath,credential:original});
+    const stem=phaseStem(0,visualPhases[0]);
+    await writeFile(join(conflict,stem+'.request'),'empty\n',{flag:'wx'});
+    const blocker=kind==='credential-stage'?isolatedPath+'.phase-0':join(conflict,stem+'.'+kind);
+    await writeFile(blocker,'conflict\n',{flag:'wx'});
+    await assert.rejects(controller.tick());
+    assert.equal(await readFile(isolatedPath,'utf8'),before);
+    assert.equal(JSON.stringify(original),before);
+    assert.equal(controller.history.length,0);
+    assert.equal(await readFile(blocker,'utf8'),'conflict\n');
+    checks.push('refuse_'+kind+'_before_authority_change');
+  }
   await lab.close();const database=new DatabaseSync(lab.database,{readOnly:true});
   try {
     assert.equal(database.prepare('SELECT revision FROM control_state').get().revision,0);

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -226,6 +227,14 @@ class PackageTests(unittest.TestCase):
         for name in ("../outside", "/absolute", "safe/../../outside", "unsafe\\path"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unsafe"):
                 package.archive(self.directory / "unsafe.zip", {name: b"content"})
+
+    def test_standalone_instructions_cover_packaged_tests(self):
+        instructions = (SCRIPTS.parent / "tests" / "windows-test-bundle.md").read_text(encoding="utf-8")
+        standalone = instructions.split("## Standalone tests", 1)[1].split("## Real application", 1)[0]
+        expected = set(package.TEST_NAMES) - {"EmergMeshLiveHttpTests.exe"}
+        loop = standalone.split("$tests = @(", 1)[1].split(")", 1)[0]
+        names = re.findall(r"'([^']+\.exe)'", loop)
+        self.assertCountEqual(names, expected)
 
     def test_fixture_release_includes_all_harness_dependencies(self):
         self.release_fixture()

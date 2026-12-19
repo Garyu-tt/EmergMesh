@@ -46,13 +46,18 @@ export async function createVisualPhaseController({directory, credentialPath, cr
       }
       assert(info.isFile()&&!info.isSymbolicLink()&&info.size<=64,'Invalid visual phase request.');
       assert.equal(await readFile(request,'utf8'),phase.name+'\n','The application cannot supply grants or endpoints.');
-      credential.revoked=phase.revoked===true;
-      credential.principal.grants=phase.ids.map(workspaceId=>({kind:'workspace.get',workspaceId}));
+      // Reject stale acknowledgement artifacts before changing server authority.
+      const ack=join(directory,stem+'.ack');
+      assert.equal(await exists(ack),null,'QA acknowledgement already exists.');
+      assert.equal(await exists(ack+'.pending'),null,'QA acknowledgement staging file already exists.');
+      const candidate={...credential,revoked:phase.revoked===true,
+        principal:{...credential.principal,grants:phase.ids.map(workspaceId=>({kind:'workspace.get',workspaceId}))}};
       const temporary=credentialPath+'.phase-'+next;
-      await writeFile(temporary,JSON.stringify(credential),{flag:'wx',mode:0o600});
+      await writeFile(temporary,JSON.stringify(candidate),{flag:'wx',mode:0o600});
       await rename(temporary,credentialPath);
+      Object.assign(credential,candidate);
       const appliedAt=Date.now();
-      await newAtomicFile(join(directory,stem+'.ack'),phase.name+'\n');
+      await newAtomicFile(ack,phase.name+'\n');
       history.push({sequence:next+1,phase:phase.name,appliedAt,status:phase.status,
         expectedIds:[...phase.ids],revoked:credential.revoked});
       ++next;return true;
