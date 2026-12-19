@@ -67,6 +67,9 @@ export function createSharedInputFence({releaseHeld,deliverInput,clock}) {
     }
     if (!reincarnated && s.authorityRevision === e.generation) return !e.blocked && !e.recovery;
     const previousRecovery = e.recovery;
+    // A latched fault can only be cleared by trusted local authority. A
+    // newer remote snapshot alone must not undo a local stop or host failure.
+    if (previousRecovery && recover && c.kind !== 'local') return false;
     e.incarnationId = s.incarnationId;
     e.generation = s.authorityRevision;
     e.signature = signature;

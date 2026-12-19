@@ -156,3 +156,18 @@ test('native delivery receives its deadline and a late or clock-regressing compl
     assert.equal(released.at(-1),'input_host_failure');
   }
 });
+
+test('a faulted fence cannot recover directly into remote authority at a newer generation',() => {
+  let delivered = 0;
+  const fence = createSharedInputFence({clock:() => 10,releaseHeld:() => true,
+    deliverInput:() => {delivered++; return true;}});
+  assert.equal(fence.dispatch(state(),principal,packet(),bytes,10),true);
+  assert.equal(fence.stop(state(),'local_stop'),true);
+  assert.equal(fence.synchronize(state(2),{recover:true}),false);
+  assert.equal(fence.blocked('desk'),true);
+  assert.equal(fence.dispatch(state(2),principal,packet(2),bytes,10),false);
+  assert.equal(delivered,1);
+  assert.equal(fence.synchronize(state(3,'local'),{recover:true}),true);
+  assert.equal(fence.dispatch(state(4),principal,packet(4),bytes,10),true);
+  assert.equal(delivered,2);
+});
