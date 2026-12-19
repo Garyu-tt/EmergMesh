@@ -196,3 +196,19 @@ test('a faulted fence cannot recover directly into remote authority at a newer g
   assert.equal(fence.dispatch(state(4),principal,packet(4),bytes,10),true);
   assert.equal(delivered,2);
 });
+
+
+test('a newer remote generation cannot clear a latched fault even with the recovery flag',() => {
+  let deliver = false, calls = 0;
+  const fence = createSharedInputFence({clock:() => 10,releaseHeld:() => true,
+    deliverInput:() => {calls++; return deliver;}});
+  assert.equal(fence.dispatch(state(),principal,packet(),bytes,10),false);
+  deliver = true;
+  assert.equal(fence.synchronize(state(2),{recover:true}),false);
+  assert.equal(fence.blocked('desk'),true);
+  assert.equal(fence.dispatch(state(2),principal,packet(2),bytes,10),false);
+  assert.equal(calls,1);
+  assert.equal(fence.synchronize(state(3,'local'),{recover:true}),true);
+  assert.equal(fence.dispatch(state(4),principal,packet(4),bytes,10),true);
+  assert.equal(calls,2);
+});
