@@ -5,7 +5,7 @@ import unittest
 from aiohttp import ClientSession, WSMsgType, web
 from aiohttp.test_utils import TestServer
 
-from labs.voice_translation.control_broker import install_control_routes
+from labs.voice_translation.control_broker import MAX_BODY, install_control_routes
 
 
 class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
@@ -110,3 +110,17 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                                         headers + b"\r\nX-EmergMesh-CSRF: " + csrf.encode())
         self.assertEqual(status, 200)
         self.assertNotIn(cookie, self.broker.sessions)
+
+    async def test_http_control_body_limit_is_inclusive(self):
+        headers = {"Origin": "https://control.invalid",
+                   "Content-Type": "application/json"}
+        payload = ('{"access_code":"' + "B" * 40 + '"}').encode("ascii")
+        exact = payload.ljust(MAX_BODY, b" ")
+        async with self.client.post(self.server.make_url("/r02/api/login"),
+                                    headers=headers, data=exact + b" ") as response:
+            self.assertEqual(response.status, 413)
+        self.assertFalse(self.broker.sessions)
+        async with self.client.post(self.server.make_url("/r02/api/login"),
+                                    headers=headers, data=exact) as response:
+            self.assertEqual(response.status, 200)
+        self.assertEqual(len(self.broker.sessions), 1)
