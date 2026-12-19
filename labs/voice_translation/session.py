@@ -141,7 +141,7 @@ class DirectionSession:
     def _prune_expired_playback(self) -> set[int]:
         # An expired queued first chunk invalidates the whole translation,
         # even if the worker has not finished. Reclaim it before admission.
-        expired_first = set()
+        expired = set()
         if self._playback:
             now = self.clock()
             expired_first = {
@@ -150,24 +150,37 @@ class DirectionSession:
                 and item.expires_monotonic is not None
                 and now > item.expires_monotonic
             }
-            for request_id in expired_first:
+            # A first chunk may already have been consumed while queued
+            # continuations outlive their stream deadline. Retire those too
+            # before admitting fresh original audio or translated output.
+            expired_started = {
+                item.request_id for item in self._playback
+                if item.translated and not item.first_output
+                and item.request_id in self._requests
+                and item.expires_monotonic is not None
+                and now > item.expires_monotonic
+            } - expired_first
+            expired = expired_first | expired_started
+            for request_id in expired:
                 request = self._requests.get(request_id)
                 if request is not None:
                     self.finish(request)
+                    if request_id in expired_started:
+                        self._stats["expired_started_requests"] += 1
             retained = deque(
                 item for item in self._playback
                 if not (item.translated
-                        and (item.request_id in expired_first
+                        and (item.request_id in expired
                              or (item.request_id not in self._requests
                                  and item.expires_monotonic is not None
                                  and now > item.expires_monotonic))))
             self._stats["playback_drops"] += len(self._playback) - len(retained)
             self._playback = retained
-        return expired_first
+        return expired
 
     def _enqueue(self, playback: Playback) -> bool:
-        expired_first = self._prune_expired_playback()
-        if playback.translated and playback.request_id in expired_first:
+        expired = self._prune_expired_playback()
+        if playback.translated and playback.request_id in expired:
             self._stats["playback_drops"] += 1
             return False
         if (len(self._playback) >= self.playback_capacity

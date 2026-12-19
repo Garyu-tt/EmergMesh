@@ -253,6 +253,28 @@ class SessionTests(unittest.TestCase):
         self.assertIs(second.frame, fresh)
         self.assertIsNone(session.pop_playback())
 
+    def test_mixed_capture_reclaims_expired_active_continuations(self):
+        session = self.translated(capacity=1, playback_capacity=2, max_output_s=5)
+        session.set_mode("Mixed")
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertFalse(session.pop_playback().translated)
+        self.assertTrue(session.pop_playback().first_output)
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.assertTrue(session.accept_output(old, frame(2)))
+        self.now[0] = 105.11
+        fresh = frame(1, capture=105.1)
+        self.assertTrue(session.route_capture(fresh, epoch=session.epoch))
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["expired_started_requests"], 1)
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        playback = session.pop_playback()
+        self.assertIsNotNone(playback)
+        self.assertFalse(playback.translated)
+        self.assertIs(playback.frame, fresh)
+        self.assertIsNone(session.pop_playback())
+        self.assertFalse(session.accept_output(old, frame(3)))
+
     def test_expired_first_chunk_of_active_stream_releases_playback_capacity(self):
         session = self.translated(capacity=1, playback_capacity=2)
         old = session.submit(frame())
