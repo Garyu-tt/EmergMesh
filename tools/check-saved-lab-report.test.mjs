@@ -117,3 +117,37 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
  }
 });
+
+test('CLI rejects replacement of checked report with symlink or FIFO before open',{skip:process.platform!=='linux'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-open-race-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'report.json'), replacement=join(dir,'replacement'), preload=join(dir,'swap.mjs');
+ const valid=JSON.stringify(record());
+ writeFileSync(replacement,valid);
+ writeFileSync(preload,`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const original=fs.lstatSync;
+fs.lstatSync=function(path,...args){
+ const checked=original.call(this,path,...args);
+ if(path===process.env.REPORT_RACE){
+  fs.unlinkSync(path);
+  fs.renameSync(process.env.REPORT_REPLACEMENT,path);
+ }
+ return checked;
+};
+syncBuiltinESMExports();`);
+ for(const kind of ['symlink','fifo']){
+  writeFileSync(file,valid);
+  const staged=join(dir,kind);
+  const made=spawnSync(kind==='symlink'?'ln':'mkfifo',kind==='symlink'?['-s',replacement,staged]:[staged]);
+  assert.equal(made.status,0,made.stderr?.toString());
+  const result=spawnSync(process.execPath,['--import',preload,cli,file],{
+   encoding:'utf8',timeout:2000,env:{...process.env,REPORT_RACE:file,REPORT_REPLACEMENT:staged}
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status,1,result.stderr);
+  assert.equal(result.stdout,'');
+  assert.equal(readFileSync(replacement,'utf8'),valid);
+  rmSync(file);
+ }
+});
