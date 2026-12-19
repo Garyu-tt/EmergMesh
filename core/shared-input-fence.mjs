@@ -21,11 +21,15 @@ export function createSharedInputFence({releaseHeld,deliverInput,clock}) {
   let busy = false, interrupted = false;
 
   function readTime() {
+    // The trusted clock is a host callback too. Do not permit it to inject or
+    // change authority between snapshot validation and native admission.
+    busy = true; interrupted = false;
     try {
       const value = clock();
       if (isPromise(value)) {Promise.prototype.then.call(value,undefined,()=>{}); return null;}
-      return Number.isSafeInteger(value) && value >= 0 ? value : null;
+      return !interrupted && Number.isSafeInteger(value) && value >= 0 ? value : null;
     } catch {return null;}
+    finally { busy = false; }
   }
 
   function entry(s) {
@@ -57,6 +61,7 @@ export function createSharedInputFence({releaseHeld,deliverInput,clock}) {
   }
   function synchronize(s,{recover = false} = {}) {
     const e = entry(s);
+    if (busy) { e.blocked = true; e.recovery = true; interrupted = true; return false; }
     const c = s.controller;
     const signature = JSON.stringify([s.tenant,s.targetId,s.incarnationId,s.authorityRevision,c.kind,
       c.kind === 'remote' ? c.participantId : null,c.kind === 'remote' ? c.connectionId : null]);
@@ -67,6 +72,9 @@ export function createSharedInputFence({releaseHeld,deliverInput,clock}) {
     }
     if (!reincarnated && s.authorityRevision === e.generation) return !e.blocked && !e.recovery;
     const previousRecovery = e.recovery;
+    // A latched fault can only be cleared by trusted local authority. A
+    // newer remote snapshot alone must not undo a local stop or host failure.
+    if (previousRecovery && recover && c.kind !== 'local') return false;
     e.incarnationId = s.incarnationId;
     e.generation = s.authorityRevision;
     e.signature = signature;
@@ -106,8 +114,9 @@ export function createSharedInputFence({releaseHeld,deliverInput,clock}) {
         sequence:envelope.sequence,source:envelope.source,admittedAt:now,validUntil,
         leaseUntil:c.leaseUntil,authorizationExpiresAt:p.expiresAt}),payload)); } catch {}
       finally { busy = false; }
+      const deliveryInterrupted = interrupted;
       const finishedAt = readTime();
-      if (!ok || interrupted || e.blocked || e.recovery || finishedAt === null || finishedAt < now || finishedAt >= validUntil) {
+      if (!ok || deliveryInterrupted || interrupted || e.blocked || e.recovery || finishedAt === null || finishedAt < now || finishedAt >= validUntil) {
         stop(s,'input_host_failure'); return false;
       }
       return true;
