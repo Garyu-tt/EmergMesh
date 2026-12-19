@@ -11,6 +11,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import hmac
 import json
+import math
 from pathlib import Path
 import re
 import secrets
@@ -58,6 +59,22 @@ def _unique_json_object(pairs):
             raise ValueError("duplicate control JSON key")
         result[key] = value
     return result
+
+
+def _reject_json_constant(value):
+    raise ValueError("nonfinite control JSON number")
+
+
+def _finite_json_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("nonfinite control JSON number")
+    return number
+
+
+def _control_json_loads(data):
+    return json.loads(data, object_pairs_hook=_unique_json_object,
+                      parse_constant=_reject_json_constant, parse_float=_finite_json_float)
 
 
 def _identifier(value):
@@ -168,7 +185,7 @@ class ControlBroker:
             if len(data) > MAX_BODY:
                 raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY, actual_size=len(data))
         try:
-            value = json.loads(data, object_pairs_hook=_unique_json_object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+            value = _control_json_loads(data)
             if type(value) is not dict:
                 raise ValueError()
             return value
@@ -281,7 +298,7 @@ class ControlBroker:
                 if message.type != WSMsgType.TEXT:
                     break
                 try:
-                    value = json.loads(message.data, object_pairs_hook=_unique_json_object)
+                    value = _control_json_loads(message.data)
                     if type(value) is not dict:
                         raise ValueError()
                     if value.get("type") == "state" and set(value) == {"type", "state"}:

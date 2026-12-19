@@ -29,6 +29,9 @@ class AgentJsonTests(unittest.IsolatedAsyncioTestCase):
                     raw = json.dumps(command).replace('"mode": "Original"',
                                                      '"mode": "Muted", "mode": "Original"')
                     await socket.send_str('{"type":"command","command":' + raw + '}')
+                elif invalid == "nonfinite":
+                    command["expected_epoch"] = float("inf")
+                    await socket.send_str(json.dumps({"type": "command", "command": command}))
                 else:
                     command["command_id"] = "z" * 32
                     await socket.send_json({"type": "command", "command": command})
@@ -65,3 +68,6 @@ class AgentJsonTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_non_hex_command_id_closes_channel(self):
         await self.exercise("id")
+
+    async def test_nonfinite_number_closes_channel(self):
+        await self.exercise("nonfinite")

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientSession, ClientTimeout, ClientWSTimeout, WSMsgType
 
-from .control_broker import MAX_MESSAGE, PREFIX, _credential, _identifier, _unique_json_object
+from .control_broker import MAX_MESSAGE, PREFIX, _credential, _identifier, _control_json_loads
 from .endpoint_control import ControlError, EndpointController
 
 
@@ -92,7 +92,7 @@ class ControlAgent:
                 if message.type != WSMsgType.TEXT:
                     break
                 try:
-                    value = json.loads(message.data, object_pairs_hook=_unique_json_object)
+                    value = _control_json_loads(message.data)
                     if type(value) is not dict or set(value) != {"type", "command"} or value["type"] != "command":
                         raise ValueError()
                     command = value["command"]

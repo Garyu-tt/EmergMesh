@@ -47,3 +47,14 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
             message = await socket.receive(timeout=1)
             self.assertEqual(message.type, WSMsgType.CLOSE)
             self.assertEqual(message.data, 1008)
+
+    async def test_nonfinite_json_number_is_rejected_at_http_boundary(self):
+        headers = {"Origin": "https://control.invalid", "Content-Type": "application/json"}
+        for number in ("NaN", "Infinity", "-Infinity", "1e999", "-1e999"):
+            with self.subTest(number=number):
+                body = '{"access_code":"' + "B" * 40 + '","extra":' + number + '}'
+                async with self.client.post(self.server.make_url("/r02/api/login"),
+                                            headers=headers, data=body) as response:
+                    self.assertEqual(response.status, 400)
+                    self.assertEqual(await response.text(), "invalid_json")
+                self.assertFalse(self.broker.sessions)
