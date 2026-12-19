@@ -125,5 +125,63 @@ class PublicArtifacts(unittest.TestCase):
             self.assert_public_uploads(altered)
 
 
+class PublicPackage(unittest.TestCase):
+    def test_public_archive_and_stale_full_package(self):
+        import sys
+        import importlib
+        import hashlib
+        import zipfile
+        from unittest import mock
+
+        scripts_dir = WORKFLOW.parents[2] / "companion/native/scripts"
+        sys.path.insert(0, str(scripts_dir))
+        self.addCleanup(sys.path.remove, str(scripts_dir))
+        pack = importlib.import_module("package")
+        private = b"synthetic-private-source-marker-9237"
+        provenance = {"repository": "fixture", "locked_commit": "a" * 40,
+                      "source_tree_sha256": "b" * 64,
+                      "files": {"private.cpp": {}}}
+        with tempfile.TemporaryDirectory() as temp, mock.patch.multiple(
+                pack, verify_native_pe=mock.DEFAULT, verify_release=mock.DEFAULT,
+                dependency=mock.DEFAULT, validate_notices=mock.DEFAULT,
+                source_bundle=mock.DEFAULT) as stubs:
+            root = Path(temp)
+            build, out, full = root / "build", root / "public", root / "full"
+            build.mkdir()
+            for name in ("EmergMeshCompanion.exe", "EmergMeshSetup.exe", *pack.TEST_NAMES):
+                (build / name).write_bytes(name.encode())
+            stubs["dependency"].return_value = (root, {"private.cpp": private}, provenance)
+            stubs["verify_release"].return_value = {}
+            stubs["source_bundle"].return_value = {"private.cpp": private}
+            result = pack.package(build, out, include_source=False)
+            stubs["source_bundle"].assert_not_called()
+            self.assertFalse(result["source_complete_without_private_clone"])
+            self.assertNotIn("files", result["exoui"])
+            names = {r["file"] for r in result["artifacts"]}
+            self.assertEqual(len(names), 4)
+            self.assertEqual({p.name for p in out.iterdir()},
+                             names | {"SHA256SUMS.txt", "build-artifacts.json"})
+            expected = {name: hashlib.sha256((out / name).read_bytes()).hexdigest()
+                        for name in names}
+            actual = {name: digest for digest, name in
+                      (line.split("  ", 1) for line in
+                       (out / "SHA256SUMS.txt").read_text().splitlines())}
+            self.assertEqual(actual, expected)
+            for name in names:
+                if name.endswith(".zip"):
+                    with zipfile.ZipFile(out / name) as archive:
+                        self.assertNotIn("private.cpp", archive.namelist())
+                        for member in archive.namelist():
+                            self.assertNotIn(private, archive.read(member))
+            pack.package(build, full, include_source=True)
+            stubs["source_bundle"].assert_called_once()
+            before = {p.name: p.read_bytes() for p in full.iterdir()}
+            self.assertTrue(any(n.endswith("-Source.zip") for n in before))
+            with self.assertRaisesRegex(ValueError, "unexpected entries"):
+                pack.package(build, full, include_source=False)
+            stubs["source_bundle"].assert_called_once()
+            self.assertEqual({p.name: p.read_bytes() for p in full.iterdir()}, before)
+
+
 if __name__ == "__main__":
     unittest.main()
