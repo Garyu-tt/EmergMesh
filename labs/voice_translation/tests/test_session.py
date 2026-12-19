@@ -175,6 +175,28 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_reaping_retains_completed_playback_and_other_direction(self):
+        incoming = self.translated(capacity=2, max_output_s=10)
+        outgoing = self.translated(direction="outgoing", capacity=1)
+        idle = incoming.submit(frame())
+        completed = incoming.submit(frame(1))
+        remote = outgoing.submit(frame())
+        self.now[0] = 102.0
+        self.assertTrue(incoming.accept_output(completed, frame()))
+        self.assertEqual(incoming.pop_playback().request_id, completed.request_id)
+        self.assertTrue(incoming.accept_output(completed, frame(1), final=True))
+        self.now[0] = 103.01
+        fresh = incoming.submit(frame(2, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertEqual(incoming.snapshot()["expired_unstarted_requests"], 1)
+        self.assertFalse(incoming.accept_output(idle, frame(), final=True))
+        self.assertTrue(outgoing.is_current(remote))
+        self.assertEqual(outgoing.snapshot()["expired_unstarted_requests"], 0)
+        self.assertEqual(incoming.pop_playback().request_id, completed.request_id)
+        self.assertTrue(incoming.accept_output(fresh, frame(), final=True))
+        self.assertEqual(incoming.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(incoming.pop_playback())
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
