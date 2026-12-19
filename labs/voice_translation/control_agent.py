@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientSession, ClientTimeout, ClientWSTimeout, WSMsgType
 
-from .control_broker import MAX_MESSAGE, PREFIX, _credential
+from .control_broker import MAX_MESSAGE, PREFIX, _credential, _identifier, _unique_json_object
 from .endpoint_control import ControlError, EndpointController
 
 
@@ -92,16 +92,16 @@ class ControlAgent:
                 if message.type != WSMsgType.TEXT:
                     break
                 try:
-                    value = json.loads(message.data)
+                    value = json.loads(message.data, object_pairs_hook=_unique_json_object)
                     if type(value) is not dict or set(value) != {"type", "command"} or value["type"] != "command":
                         raise ValueError()
                     command = value["command"]
                     if type(command) is not dict:
                         raise ValueError()
                     command_id = command.get("command_id")
-                    if not isinstance(command_id, str) or len(command_id) != 32:
+                    if not _identifier(command_id):
                         raise ValueError()
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, RecursionError):
                     await socket.close(code=1008, message=b"invalid control protocol")
                     return
                 async with operation_lock:
