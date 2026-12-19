@@ -266,6 +266,12 @@ class DirectionSession:
                 self._stats["stale_outputs"] += 1
                 return False
             now = self.clock()
+            # A previous unplayed result may have expired while this worker
+            # was running. Reclaim before checking playback capacity.
+            self._reclaim_expired_playback(now)
+            if not self.is_current(request):
+                self._stats["stale_outputs"] += 1
+                return False
             age = now - request.frame.onset_monotonic
             total = self._output_seconds[request.request_id] + frame.duration_s
             started = self._output_started.get(request.request_id)

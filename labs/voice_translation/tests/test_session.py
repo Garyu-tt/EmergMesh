@@ -26,6 +26,26 @@ class SessionTests(unittest.TestCase):
         session.set_mode("Translated")
         return session
 
+    def test_translated_output_reclaims_completed_expired_playback(self):
+        session = self.translated(playback_capacity=1)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame(), final=True))
+        self.now[0] = 102.99
+        fresh = session.submit(frame(1, capture=102.99))
+        self.now[0] = 103.01
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.snapshot()["playback_drops"], 1)
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
+    def test_expired_unplayed_first_chunk_fences_late_followup(self):
+        session = self.translated(playback_capacity=2)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.now[0] = 103.01
+        self.assertFalse(session.accept_output(old, frame(1), final=True))
+        self.assertFalse(session.is_current(old))
+        self.assertIsNone(session.pop_playback())
+
     def test_original_is_bit_exact_48khz_without_connection(self):
         session = self.session()
         session.set_mode("Original")
