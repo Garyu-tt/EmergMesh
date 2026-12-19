@@ -291,5 +291,21 @@ class QualityGateTests(unittest.TestCase):
                 gate.parse_json(b"[]")
         self.assertEqual(gate.parse_json(b'{"n":123}'), {"n": 123})
 
+
+    def test_unreviewed_application_requires_regular_nonsymlink_file(self):
+        for kind in ("directory", "missing", "symlink"):
+            with self.subTest(kind=kind):
+                path = self.root / kind
+                if kind == "directory":
+                    path.mkdir()
+                elif kind == "symlink":
+                    try:
+                        path.symlink_to(self.application)
+                    except (OSError, NotImplementedError):
+                        continue
+                with self.assertRaisesRegex(gate.GateError, "regular non-symlink"):
+                    gate.unreviewed(path, self.lock)
+        self.assertEqual(gate.unreviewed(self.application, self.lock)["status"], "NOT_RUN")
+
 if __name__ == "__main__":
     unittest.main()
