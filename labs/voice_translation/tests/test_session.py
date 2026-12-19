@@ -527,5 +527,70 @@ class SessionTests(unittest.TestCase):
         self.assertIs(session.pop_playback().frame, source)
         self.assertEqual(session.snapshot()["playback_drops"], 0)
 
+
+    def test_unrepresentable_playback_timestamp_is_refused_without_ack(self):
+        session = self.translated()
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame(), final=True))
+        playback = session.pop_playback()
+        self.now[0] = 100.5
+        for timestamp in (10**1000, -(10**1000), float("inf"), float("nan"), True):
+            with self.subTest(timestamp_type=type(timestamp)):
+                with self.assertRaisesRegex(ValueError, "invalid playback timestamp"):
+                    session.acknowledge_playback(playback, played_monotonic=timestamp,
+                                                 evidence="synthetic")
+            self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+        receipt = session.acknowledge_playback(playback, played_monotonic=100.4,
+                                               evidence="synthetic")
+        self.assertAlmostEqual(receipt["onset_to_playback_ms"], 400)
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
+    def test_reaping_retains_completed_playback_and_other_direction(self):
+        incoming = self.translated(capacity=2, max_output_s=10)
+        outgoing = self.translated(direction="outgoing", capacity=1)
+        idle = incoming.submit(frame())
+        completed = incoming.submit(frame(1))
+        remote = outgoing.submit(frame())
+        self.now[0] = 102.0
+        self.assertTrue(incoming.accept_output(completed, frame()))
+        self.assertEqual(incoming.pop_playback().request_id, completed.request_id)
+        self.assertTrue(incoming.accept_output(completed, frame(1), final=True))
+        self.now[0] = 103.01
+        fresh = incoming.submit(frame(2, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertEqual(incoming.snapshot()["expired_unstarted_requests"], 1)
+        self.assertFalse(incoming.accept_output(idle, frame(), final=True))
+        self.assertTrue(outgoing.is_current(remote))
+        self.assertEqual(outgoing.snapshot()["expired_unstarted_requests"], 0)
+        self.assertEqual(incoming.pop_playback().request_id, completed.request_id)
+        self.assertTrue(incoming.accept_output(fresh, frame(), final=True))
+        self.assertEqual(incoming.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(incoming.pop_playback())
+
+    def test_playback_acknowledgement_preserves_deadline_and_epoch(self):
+        session = self.translated()
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame()))
+        self.assertTrue(session.accept_output(request, frame(1), final=True))
+        first, continuation = session.pop_playback(), session.pop_playback()
+        self.now[0] = 104.0
+        for playback, stamp in ((first, 99.99), (first, 103.001),
+                                (first, 104.001), (continuation, 102.0)):
+            with self.subTest(stamp=stamp, first=playback.first_output):
+                with self.assertRaises(ValueError):
+                    session.acknowledge_playback(
+                        playback, played_monotonic=stamp, evidence="synthetic")
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+        receipt = session.acknowledge_playback(
+            first, played_monotonic=103.0, evidence="synthetic exact boundary")
+        self.assertEqual(receipt["onset_to_playback_ms"], 3000.0)
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+        session.disconnect()
+        session.reconnect()
+        with self.assertRaises(ValueError):
+            session.acknowledge_playback(
+                first, played_monotonic=102.0, evidence="stale epoch")
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
 if __name__ == "__main__":
     unittest.main()

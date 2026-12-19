@@ -358,7 +358,13 @@ class DirectionSession:
         """
         if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 160:
             raise ValueError("playback evidence is required")
-        if type(played_monotonic) not in (int, float) or not math.isfinite(played_monotonic):
+        if type(played_monotonic) not in (int, float):
+            raise ValueError("invalid playback timestamp")
+        try:
+            finite = math.isfinite(played_monotonic)
+        except OverflowError as exc:
+            raise ValueError("invalid playback timestamp") from exc
+        if not finite:
             raise ValueError("invalid playback timestamp")
         with self._lock:
             if (self.closed or playback.epoch != self.epoch or playback.direction != self.direction
