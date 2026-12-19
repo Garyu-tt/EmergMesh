@@ -85,8 +85,14 @@ def decode_control(text: str) -> dict:
                 raise ValueError("duplicate control key")
             result[key] = value
         return result
+    def finite_float(token):
+        result = float(token)
+        if not math.isfinite(result):
+            raise ValueError("nonfinite JSON")
+        return result
     try:
         value = json.loads(text, object_pairs_hook=unique,
+                           parse_float=finite_float,
                            parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
     except RecursionError as exc:
         raise ValueError("control nesting exceeds limit") from exc

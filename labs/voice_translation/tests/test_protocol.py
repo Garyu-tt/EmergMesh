@@ -30,6 +30,13 @@ class ProtocolTests(unittest.TestCase):
             decode_control('{"nested":' + '[' * 64 + '0' + ']' * 64 + '}')
         self.assertEqual(decode_control('{"text":"' + '[' * 100 + '"}')["text"], '[' * 100)
 
+    def test_control_rejects_float_overflow_at_any_depth(self):
+        for raw in ('{"x":1e999}', '{"x":-1e999}', '{"x":[{"y":1e999}]}'):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "nonfinite JSON"):
+                decode_control(raw)
+        self.assertEqual(decode_control('{"x":1e308,"y":-1.25,"z":0.0}'),
+                         {"x":1e308,"y":-1.25,"z":0.0})
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
