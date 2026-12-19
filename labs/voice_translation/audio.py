@@ -39,10 +39,16 @@ def decode_pcm(pcm: bytes, sample_rate: int, channels: int = 1) -> np.ndarray:
 def encode_pcm(samples: np.ndarray) -> bytes:
     """Quantize once at the transport edge; never normalize the input level."""
     x = np.asarray(samples)
+    if np.iscomplexobj(x):
+        raise ValueError("PCM samples must be real-valued")
     if x.ndim not in (1, 2) or not x.size or (x.ndim == 2 and x.shape[1] not in (1, 2)):
         raise ValueError("expected mono or stereo samples")
     if x.size > MAX_PCM_BYTES // 2 or not np.isfinite(x).all():
         raise ValueError("invalid or oversized samples")
+    # Binary16 rounds the positive PCM rail (32767/32768) up to 1.0,
+    # which would quantize to 32768 and wrap to negative full scale.
+    if x.dtype.kind == "f" and x.dtype.itemsize < 4:
+        x = x.astype(np.float32)
     return np.rint(np.clip(x, -1.0, 32767 / 32768) * 32768).astype("<i2").tobytes()
 
 
