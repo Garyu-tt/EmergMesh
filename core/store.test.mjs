@@ -1956,6 +1956,45 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.finishDelivery({id:'freeze-next',tenant:'t1',kind:'freeze',revision:2},'second',receipt),{ok:true,replayed:true});
   assert.equal(reopened.snapshot().revision,2);
  });
+ test('completed receipt replay requires current verification without reopening delivery',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  try{
+   assert.equal(s.execute(actor,req()).revision,1);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  }finally{s.close()}
+  const db=inspect(t,path);
+  const durable=()=>[
+   db.prepare('SELECT * FROM operations').all(),
+   db.prepare('SELECT * FROM outbox').all(),
+   db.prepare('SELECT * FROM delivery_receipts').all()
+  ];
+  const before=durable(),seen=[],failure=Error('verification temporarily unavailable');
+  let mode='deny';
+  const reopened=new ControlStore(path,{...handlers,verifyReceipt:e=>{
+   seen.push({...e});
+   if(mode==='throw')throw failure;
+   return mode==='allow';
+  }});
+  try{
+   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:false,reason:'unverified'});
+   assert.deepEqual(durable(),before);
+   mode='throw';
+   assert.throws(()=>reopened.finishDelivery(event,'worker',receipt),e=>e===failure);
+   assert.deepEqual(durable(),before);
+   assert.deepEqual(reopened.pending(),[]);
+   assert.deepEqual(reopened.reserveDelivery(event,'other'),{ok:true,state:'delivered'});
+   mode='allow';
+   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(seen,Array.from({length:3},()=>({...event,consumer:'worker',digest:receipt})));
+   assert.deepEqual(durable(),before);
+  }finally{reopened.close()}
+  const final=use(t,path);
+  assert.deepEqual(final.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(final.pending(),[]);
+  assert.equal(final.snapshot().revision,1);
+  assert.deepEqual(durable(),before);
+ });
  test('SIGKILL after reservation leaves ambiguous outcome for reconciliation',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());s.close();
   const c=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reserve-child',path],{timeout:10000});
