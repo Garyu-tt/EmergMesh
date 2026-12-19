@@ -2,6 +2,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 
 function runCommand(command,args,options={}){
  return spawnSync(command,args,{
@@ -34,6 +35,14 @@ function checkGit(){
    const format=runCommand('git',['rev-parse','--show-object-format'],options);
    if(format.error||format.status!==0)return fail('sha256-format-'+failureReason(format));
    if(format.stdout.trim()!=='sha256')return fail('sha256-format-mismatch');
+   const payload='EmergMesh preflight';
+   const expected=createHash('sha256').update('blob '+Buffer.byteLength(payload)+'\0').update(payload).digest('hex');
+   const write=runCommand('git',['hash-object','-w','--stdin'],{...options,input:payload});
+   if(write.error||write.status!==0)return fail('sha256-write-'+failureReason(write));
+   if(write.stdout.trim()!==expected)return fail('sha256-object-mismatch');
+   const read=runCommand('git',['cat-file','blob',expected],options);
+   if(read.error||read.status!==0)return fail('sha256-read-'+failureReason(read));
+   if(read.stdout!==payload)return fail('sha256-content-mismatch');
    return version;
   }finally{rmSync(dir,{recursive:true,force:true})}
  }catch(error){
