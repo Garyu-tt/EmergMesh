@@ -85,7 +85,7 @@ class DirectionSession:
         self._stats = dict(submitted=0, request_drops=0, playback_drops=0,
                            stale_outputs=0, duplicate_inputs=0, expired_outputs=0,
                            stale_inputs=0, controls=0, playback_acknowledgements=0,
-                           expired_unstarted_requests=0)
+                           expired_unstarted_requests=0, expired_started_requests=0)
 
     def _invalidate(self) -> int:
         self.epoch += 1
@@ -173,13 +173,15 @@ class DirectionSession:
                 return None
             now = self.clock()
             # A stalled worker may never send a first chunk or segment_end.
-            # Reclaim only tickets with no accepted output and an expired
-            # local onset deadline; active streams retain their existing budget.
+            # Reclaim tickets only beyond the same deadlines as accept_output.
             for old in tuple(self._requests.values()):
-                if (old.request_id not in self._output_started
-                        and now - old.frame.onset_monotonic > self.max_age_s):
+                started = self._output_started.get(old.request_id)
+                if started is None and now - old.frame.onset_monotonic > self.max_age_s:
                     self.finish(old)
                     self._stats["expired_unstarted_requests"] += 1
+                elif started is not None and now > started + self.max_output_s:
+                    self.finish(old)
+                    self._stats["expired_started_requests"] += 1
             age = now - frame.onset_monotonic
             if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
                 self._stats["request_drops"] += 1
