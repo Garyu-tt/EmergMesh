@@ -230,6 +230,12 @@ class QualityGateTests(unittest.TestCase):
             with self.assertRaisesRegex(gate.GateError, "Invalid JSON"):
                 gate.parse_json(b"1")
 
+    def test_overflowing_json_numbers_are_refused(self):
+        for token in (b"1e999", b"-1e999", b"NaN", b"Infinity", b"-Infinity"):
+            with self.subTest(token=token), self.assertRaisesRegex(gate.GateError, "Invalid JSON number"):
+                gate.parse_json(b'{"extra":' + token + b'}')
+        self.assertEqual(gate.parse_json(b'{"extra":1.25e2}'), {"extra": 125.0})
+
     def test_duplicate_json_keys_and_unknown_fields_refused(self):
         self.manifest.write_text('{"schema":1,"schema":1}', encoding="utf-8")
         with self.assertRaisesRegex(gate.GateError, "Duplicate JSON"):
