@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {constants,statSync,openSync,fstatSync,readSync,closeSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -58,7 +58,23 @@ function checkNodeVersion(){
  const actual=process.versions.node;
  let required;
  try{
-  required=readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim();
+  const path=new URL('../.node-version',import.meta.url);
+  if(!statSync(path).isFile())return {ok:false,actual,reason:'pin-unreadable'};
+  const fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0));
+  try{
+   const opened=fstatSync(fd);
+   if(!opened.isFile())return {ok:false,actual,reason:'pin-unreadable'};
+   if(opened.size>128)return {ok:false,actual,reason:'pin-invalid'};
+   const bytes=Buffer.alloc(129);
+   let count=0;
+   while(count<bytes.length){
+    const n=readSync(fd,bytes,count,bytes.length-count,null);
+    if(n===0)break;
+    count+=n;
+   }
+   if(count>128||count!==opened.size)return {ok:false,actual,reason:'pin-invalid'};
+   required=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,count)).trim();
+  }finally{closeSync(fd)}
  }catch{
   return {ok:false,actual,reason:'pin-unreadable'};
  }

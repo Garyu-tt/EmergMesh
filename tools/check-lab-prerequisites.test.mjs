@@ -13,7 +13,8 @@ function fixture(t,pin){
  mkdirSync(tools);mkdirSync(cwd);
  const script=join(tools,'check-lab-prerequisites.mjs');
  copyFileSync(new URL('./check-lab-prerequisites.mjs',import.meta.url),script);
- if(pin!==undefined)writeFileSync(join(root,'.node-version'),pin);
+ if(typeof pin==='function')pin(join(root,'.node-version'));
+ else if(pin!==undefined)writeFileSync(join(root,'.node-version'),pin);
  return (args=[],env=process.env)=>{
   const result=spawnSync(process.execPath,[script,...args],{cwd,env,encoding:'utf8',timeout:30_000,windowsHide:true});
   assert.ifError(result.error);
@@ -143,5 +144,21 @@ test('preflight requires actual Git SHA-256 capability and cleans up isolated pr
   assert.equal(checks.sqlite.ok,true);
   assert.deepEqual(readdirSync(scratch),[]);
   assert.equal(existsSync(env.GIT_DIR),false);
+ }
+});
+
+test('preflight bounds pin bytes and rejects malformed UTF-8 and nonregular files',t=>{
+ const version=process.versions.node;
+ const exact=version+' '.repeat(128-Buffer.byteLength(version));
+ assert.equal(report(fixture(t,exact)(),0).node.ok,true);
+ assert.equal(report(fixture(t,exact+' ')(),1).node.reason,'pin-invalid');
+ assert.equal(report(fixture(t,Buffer.concat([Buffer.from(version),Buffer.from([255])]))(),1).node.reason,'pin-unreadable');
+ assert.equal(report(fixture(t,path=>mkdirSync(path))(),1).node.reason,'pin-unreadable');
+ if(process.platform==='linux'){
+  const run=fixture(t,path=>{
+   const created=spawnSync('mkfifo',[path],{encoding:'utf8',timeout:5000});
+   assert.ifError(created.error);assert.equal(created.status,0,created.stderr);
+  });
+  assert.equal(report(run(),1).node.reason,'pin-unreadable');
  }
 });
