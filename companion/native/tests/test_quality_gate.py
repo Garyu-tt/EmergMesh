@@ -237,7 +237,9 @@ class QualityGateTests(unittest.TestCase):
             result = self.evaluate(mode="stable")
         self.assertEqual(result["manifest_sha256"], hashlib.sha256(original).hexdigest())
         self.manifest.write_bytes(original)
-        receipt = self.manifest.parent / "build_receipt.json"
+        # evaluate() resolves EvidenceRoot before hashing; the temporary
+        # directory can be reached through a symlink (e.g. TMPDIR).
+        receipt = (self.manifest.parent / "build_receipt.json").resolve()
         digest = gate.sha
         def mutate_receipt_after_hash(path):
             value = digest(path)
