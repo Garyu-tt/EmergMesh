@@ -196,3 +196,42 @@ test('a faulted fence cannot recover directly into remote authority at a newer g
   assert.equal(fence.dispatch(state(4),principal,packet(4),bytes,10),true);
   assert.equal(delivered,2);
 });
+
+// Local emergency stop is stronger than a successful clock read, at either
+// admission or completion. A later remote generation cannot clear it.
+test('local stop during either clock read stays latched until newer local recovery',() => {
+  for (const phase of [1,2]) {
+    let reads = 0,delivered = 0,nested;
+    const reasons = [], current = state();
+    const fence = createSharedInputFence({clock:() => {
+      if (++reads === phase) nested = fence.stop(current,'local_stop');
+      return 10;
+    },releaseHeld:meta => {reasons.push(meta.reason); return true;},
+    deliverInput:() => {delivered++; return true;}});
+    assert.equal(fence.dispatch(current,principal,packet(),bytes,10),false);
+    assert.equal(nested,false);
+    assert.equal(delivered,phase - 1);
+    assert.equal(fence.blocked('desk'),true);
+    assert.equal(reasons.at(-1),phase === 1 ? 'clock_rollback' : 'input_host_failure');
+    assert.equal(fence.synchronize(state(2),{recover:true}),false);
+    assert.equal(fence.synchronize(state(3,'local'),{recover:true}),true);
+    assert.equal(fence.dispatch(state(4),principal,packet(4),bytes,10),true);
+    assert.equal(delivered,phase);
+  }
+});
+
+test('invalid or asynchronous clock never admits or acknowledges input',() => {
+  for (const phase of [1,2]) {
+    for (const invalid of [() => NaN,() => -1,() => 10.5,() => Promise.resolve(10),
+      () => Promise.reject(Error('clock rejected')),() => {throw Error('clock failed');}]) {
+      let reads = 0,delivered = 0;
+      const fence = createSharedInputFence({clock:() => ++reads === phase ? invalid() : 10,
+        releaseHeld:() => true,deliverInput:() => {delivered++; return true;}});
+      assert.equal(fence.dispatch(state(),principal,packet(),bytes,10),false);
+      assert.equal(delivered,phase - 1);
+      assert.equal(fence.blocked('desk'),true);
+      assert.equal(fence.dispatch(state(2),principal,packet(2),bytes,10),false);
+      assert.equal(delivered,phase - 1);
+    }
+  }
+});
