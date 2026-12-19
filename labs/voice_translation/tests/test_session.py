@@ -211,6 +211,21 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.is_current(other))
         self.assertTrue(session.is_current(fresh))
 
+    def test_late_output_releases_expired_playback_capacity(self):
+        session = self.translated(capacity=1, playback_capacity=2, max_output_s=5)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertIsNotNone(session.pop_playback())
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.assertTrue(session.accept_output(old, frame(2)))
+        self.now[0] = 105.11
+        self.assertFalse(session.accept_output(old, frame(3)))
+        fresh = session.submit(frame(1, capture=105.1))
+        self.assertIsNotNone(fresh)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
