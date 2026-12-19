@@ -236,7 +236,8 @@ def source_bundle(exoui_files: dict[str, bytes], provenance: dict,
 
 
 def package(build: Path, out: Path) -> dict:
-    application, setup = build / "EmergMeshCompanion.exe", build / "EmergMeshSetup.exe"
+    application = built_binary(build, "EmergMeshCompanion.exe")
+    setup = built_binary(build, "EmergMeshSetup.exe")
     names = (
         application.name,
         f"EmergMesh-Companion-{VERSION}-Windows-x64-Portable.zip",

@@ -251,6 +251,28 @@ class PackageTests(unittest.TestCase):
         for artifact in manifest["artifacts"]:
             self.assertEqual(package.sha(output / artifact["file"]), artifact["sha256"])
 
+    def test_release_executables_refuse_symbolic_links(self):
+        self.release_fixture()
+        for name in ("EmergMeshCompanion.exe", "EmergMeshSetup.exe"):
+            with self.subTest(name=name):
+                link = self.build / name
+                original = link.read_bytes()
+                target = self.write(self.directory / name, original)
+                link.unlink()
+                try:
+                    link.symlink_to(target)
+                except OSError as error:
+                    self.skipTest(f"Symlinks unavailable on this host: {error}")
+                try:
+                    output = self.directory / "release"
+                    with patch.object(package, "verify_native_pe"), patch.object(package, "verify_release", return_value={}), self.assertRaisesRegex(ValueError, "symbolic link"):
+                        package.package(self.build, output)
+                    self.assertFalse(output.exists())
+                    self.assertEqual(target.read_bytes(), original)
+                finally:
+                    link.unlink()
+                    link.write_bytes(original)
+
     def test_failed_release_does_not_replace_published_files(self):
         self.release_fixture()
         (self.root / "tests" / "r05_visual_integration.mjs").unlink()
