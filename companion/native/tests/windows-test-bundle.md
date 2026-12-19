@@ -15,7 +15,8 @@ or windows. They do not operate production EmergMesh infrastructure.
 $tests = @(
   'EmergMeshCoreTests.exe', 'EmergMeshLayoutTests.exe',
   'EmergMeshPlatformTests.exe', 'EmergMeshLiveTests.exe',
-  'EmergMeshTopologyTests.exe', 'exoui_widget_tests.exe',
+  'EmergMeshTopologyTests.exe', 'EmergMeshPersonalWorkspaceTests.exe',
+  'exoui_widget_tests.exe',
   'exoui_layout_tests.exe', 'exoui_polish_tests.exe',
   'exoui_graph_tests.exe', 'exoui_win32_input_tests.exe',
   'exoui_win32_dialog_tests.exe', 'exoui_consumer_example.exe'

@@ -227,6 +227,15 @@ class PackageTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unsafe"):
                 package.archive(self.directory / "unsafe.zip", {name: b"content"})
 
+    def test_standalone_instructions_cover_packaged_tests(self):
+        instructions = (SCRIPTS.parent / "tests" / "windows-test-bundle.md").read_text(encoding="utf-8")
+        standalone = instructions.split("## Standalone tests", 1)[1].split("## Real application", 1)[0]
+        expected = set(package.TEST_NAMES) - {"EmergMeshLiveHttpTests.exe"}
+        for name in sorted(expected):
+            with self.subTest(name=name):
+                self.assertIn("'" + name + "'", standalone)
+        self.assertNotIn("'EmergMeshLiveHttpTests.exe'", standalone)
+
     def test_fixture_release_includes_all_harness_dependencies(self):
         self.release_fixture()
         output = self.directory / "release"
