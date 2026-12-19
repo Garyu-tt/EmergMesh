@@ -202,6 +202,24 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "symlink"):
             self.evaluate(self.document)
 
+    def test_evidence_hardlink_alias_refused(self):
+        # A different path and ID must not let one physical file stand in
+        # for multiple pieces of evidence. Equal contents alone are allowed.
+        path = self.manifest.parent / "test_report.json"
+        alias = self.manifest.parent / "alias-report.json"
+        try:
+            alias.hardlink_to(path)
+        except OSError as error:
+            self.skipTest(f"Hardlinks not available: {error}")
+        document = copy.deepcopy(self.document)
+        entry = next(item for item in document["evidence"] if item["id"] == "test_report")
+        document["evidence"].append(dict(entry, id="alias-report", path=alias.name))
+        with self.assertRaisesRegex(gate.GateError, "Duplicate evidence file"):
+            self.evaluate(document, mode="stable")
+        alias.unlink()
+        alias.write_bytes(path.read_bytes())
+        self.assertTrue(self.evaluate(document, mode="stable")["stable_eligible"])
+
     def test_duplicate_json_keys_and_unknown_fields_refused(self):
         self.manifest.write_text('{"schema":1,"schema":1}', encoding="utf-8")
         with self.assertRaisesRegex(gate.GateError, "Duplicate JSON"):
