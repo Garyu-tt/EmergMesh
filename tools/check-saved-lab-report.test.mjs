@@ -1331,3 +1331,42 @@ test('CLI refuses process-exit sidecar read and close faults without publishing 
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
  }
 });
+
+
+test('CLI closes sidecar after metadata faults and never publishes partial success',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-sidecar-metadata-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ const invoke=mode=>{
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const side='+JSON.stringify(side)+',mode='+JSON.stringify(mode)+';',
+   'const {lstatSync,openSync,fstatSync,closeSync}=fs;let fd,lookups=0,stats=0;',
+   "fs.lstatSync=(path,...args)=>{if(path===side){lookups++;process.stderr.write('lookup '+lookups+'\\n');if(mode==='lookup'+lookups)throw Error('sidecar lookup fault');}return lstatSync(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(path===side&&mode==='open')throw Error('sidecar open fault');const opened=openSync(path,...args);if(path===side){fd=opened;process.stderr.write('opened\\n');}return opened;};",
+   "fs.fstatSync=(handle,...args)=>{if(handle===fd){stats++;process.stderr.write('stat '+stats+'\\n');if(mode==='stat'+stats)throw Error('sidecar stat fault');}return fstatSync(handle,...args);};",
+   "fs.closeSync=handle=>{const result=closeSync(handle);if(handle===fd){fd=undefined;process.stderr.write('closed\\n');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  return spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ };
+ const trace='lookup 1\nopened\nstat 1\nlookup 2\nstat 2\nclosed\n';
+ for(const [mode,message,events] of [
+  ['lookup1','lookup','lookup 1\n'],
+  ['open','open','lookup 1\n'],
+  ['stat1','stat','lookup 1\nopened\nstat 1\nclosed\n'],
+  ['lookup2','lookup','lookup 1\nopened\nstat 1\nlookup 2\nclosed\n'],
+  ['stat2','stat',trace],
+ ]){
+  const refused=invoke(mode);
+  assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),events+'Saved lab report not accepted: sidecar '+message+' fault\n');
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+  const retry=invoke('none');assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(retry.stderr.replace(/\r\n/g,'\n'),trace);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
