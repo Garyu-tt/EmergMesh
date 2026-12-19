@@ -1264,3 +1264,40 @@ test('CLI prioritizes decoded duplicate keys over header and stage timing litera
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),'0\n');
  }
 });
+
+
+test('CLI keeps numeric diagnostics scoped and refuses earlier nested duplicates',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-early-duplicate-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt');
+ writeFileSync(side,'0\n');
+ const invoke=()=>spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const r=record();r.stages[0].durationMs=123456789;
+ // The same names in different diagnostic objects are not duplicates or evidence fields.
+ const diagnostics='{"schemaVersion":1.0,"exitCode":1e-999,"items":[{"durationMs":-0,"timeoutMs":1e999},{"durationMs":1.0,"timeoutMs":-0}]}';
+ const valid='{"diagnostic":'+diagnostics+','+JSON.stringify(r).slice(1);
+ const invalid=[
+  [valid.replace('"schemaVersion":1,','"schemaVersion":1e0,'),'invalid report header literal'],
+  [valid.replace('"durationMs":123456789','"durationMs":1e0'),'invalid stage timing literal'],
+ ];
+ for(const [source,reason] of invalid){
+  assert.notEqual(source,valid);
+  for(const duplicate of [false,true]){
+   const candidate=duplicate?source.replace('"durationMs":-0','"durationMs":-0,"duration\\u004ds":0'):source;
+   assert.ok(!duplicate||candidate!==source);
+   writeFileSync(file,candidate);
+   const result=invoke();
+   assert.ifError(result.error);assert.equal(result.status,1,result.stderr);
+   assert.equal(result.stdout,'');
+   assert.ok(result.stderr.includes(duplicate?'duplicate report key':reason),result.stderr);
+   assert.equal(readFileSync(file,'utf8'),candidate);
+   assert.equal(readFileSync(side,'utf8'),'0\n');
+  }
+ }
+ writeFileSync(file,valid);
+ const accepted=invoke();
+ assert.ifError(accepted.error);assert.equal(accepted.status,0,accepted.stderr);
+ assert.deepEqual(JSON.parse(accepted.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ assert.equal(readFileSync(file,'utf8'),valid);
+ assert.equal(readFileSync(side,'utf8'),'0\n');
+});
