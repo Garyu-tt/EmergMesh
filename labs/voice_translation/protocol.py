@@ -40,6 +40,8 @@ class AudioPacket:
 def encode_packet(packet: AudioPacket) -> bytes:
     if packet.direction not in DIRECTIONS:
         raise ValueError("invalid direction")
+    if type(packet.rendered) is not bool:
+        raise ValueError("invalid rendered flag")
     f = packet.frame
     integer(packet.epoch, "epoch")
     integer(f.sequence, "sequence")
@@ -84,7 +86,12 @@ def decode_control(text: str) -> dict:
                 raise ValueError("duplicate control key")
             result[key] = value
         return result
-    value = json.loads(text, object_pairs_hook=unique,
+    def finite_float(raw):
+        value = float(raw)
+        if not math.isfinite(value):
+            raise ValueError("nonfinite JSON")
+        return value
+    value = json.loads(text, object_pairs_hook=unique, parse_float=finite_float,
                        parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
     if not isinstance(value, dict):
         raise ValueError("control must be an object")
