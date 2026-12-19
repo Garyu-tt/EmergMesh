@@ -175,7 +175,7 @@ class DirectionSession:
         for old in tuple(self._requests.values()):
             started = self._output_started.get(old.request_id)
             if started is None:
-                if now - old.frame.onset_monotonic > self.max_age_s:
+                if now > old.frame.onset_monotonic + self.max_age_s:
                     self.finish(old)
                     self._stats["expired_unstarted_requests"] += 1
             elif now > started + self.max_output_s:
@@ -235,8 +235,9 @@ class DirectionSession:
                                        _owner=self._playback_owner))
             if self.mode == "Original":
                 return None
-            age = now - frame.onset_monotonic
-            if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
+            onset = frame.onset_monotonic
+            if (not self.connected or len(self._requests) >= self.capacity
+                    or not onset <= now <= onset + self.max_age_s):
                 self._stats["request_drops"] += 1
                 return None
             request = Request(self._next_request, self.epoch, self.direction, frame)
@@ -295,11 +296,13 @@ class DirectionSession:
             if not self.is_current(request):
                 self._stats["stale_outputs"] += 1
                 return False
-            age = now - request.frame.onset_monotonic
+            onset = request.frame.onset_monotonic
             total = (self._output_ticks[request.request_id] + frame.frames
                      * (_OUTPUT_TICKS_PER_SECOND // frame.sample_rate))
             started = self._output_started.get(request.request_id)
-            if (age < 0 or (started is None and age > self.max_age_s)
+            # Use the same absolute deadline as playback and reclamation;
+            # subtraction can round an exact boundary to an overrun.
+            if (now < onset or (started is None and now > onset + self.max_age_s)
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
                 self._abort(request)

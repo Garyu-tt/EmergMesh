@@ -1,3 +1,4 @@
+import math
 import threading
 import unittest
 
@@ -25,6 +26,38 @@ class SessionTests(unittest.TestCase):
         session.reconnect()
         session.set_mode("Translated")
         return session
+
+    def test_fractional_onset_deadline_admission(self):
+        session = self.translated(max_age_s=0.1)
+        self.now[0] = 1.1
+        request = session.submit(frame(capture=1.0))
+        self.assertIsNotNone(request)
+        self.now[0] = math.nextafter(1.1, math.inf)
+        self.assertIsNone(session.submit(frame(1, capture=1.0)))
+
+    def test_fractional_onset_deadline_reclaim(self):
+        session = self.translated(max_age_s=0.1)
+        self.now[0] = 1.0
+        request = session.submit(frame(capture=1.0))
+        self.now[0] = 1.1
+        self.assertTrue(session.route_capture(frame(1, capture=1.1), epoch=session.epoch))
+        self.assertTrue(session.is_current(request))
+        self.now[0] = math.nextafter(1.1, math.inf)
+        self.assertTrue(session.route_capture(frame(2, capture=self.now[0]), epoch=session.epoch))
+        self.assertFalse(session.is_current(request))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+
+    def test_fractional_onset_deadline_output(self):
+        session = self.translated(max_age_s=0.1)
+        self.now[0] = 1.0
+        request = session.submit(frame(capture=1.0))
+        self.now[0] = 1.1
+        self.assertTrue(session.accept_output(request, frame(), final=True))
+        playback = session.pop_playback()
+        self.assertIsNotNone(playback)
+        self.assertTrue(session.permit_playback(playback))
+        self.now[0] = math.nextafter(1.1, math.inf)
+        self.assertFalse(session.permit_playback(playback))
 
     def test_late_worker_output_discards_unplayed_expired_stream(self):
         session = self.translated(capacity=2, max_output_s=0.05)
