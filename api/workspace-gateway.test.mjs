@@ -433,3 +433,36 @@ test('a delayed thaw does not activate a workspace after a different thaw and re
  assert.deepEqual(counts(),[4,4]);
  assert.deepEqual(outboxKinds(),[F,T,F,T]);
 });
+
+test('a delayed cross-workspace reuse of an actor request ID cannot retarget a committed operation',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const other=reopen();
+ const principal={...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]};
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ grants.set(viewer,principal);
+ const delayed=freeze('c','cross-target',7);
+ const first=freeze('a','cross-target',7);
+ const pending=api.handle(ctxA,delayed);
+ const a={workspaceId:'a',epoch:8,active:false};
+ const c={workspaceId:'c',epoch:7,active:true};
+ try{
+  assert.deepEqual(await other.handle(viewer,first),{ok:true,replayed:false,workspace:a});
+ }finally{release(principal)}
+ assert.deepEqual(await pending,conflict);
+ assert.deepEqual(counts(),[1,1]);
+ close(other);close(api);
+ const restored=reopen();
+ grants.set(ctxA,principal);
+ assert.deepEqual(await restored.handle(ctxA,first),{ok:true,replayed:true,workspace:a});
+ assert.deepEqual(await restored.handle(ctxA,delayed),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get('c')),{ok:true,workspace:c});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ const fresh={...delayed,requestId:'fresh-target'};
+ const frozen={...c,epoch:8,active:false};
+ assert.deepEqual(await restored.handle(ctxA,fresh),{ok:true,replayed:false,workspace:frozen});
+ assert.deepEqual(await restored.handle(ctxA,fresh),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[2,2]);
+ assert.deepEqual(outboxKinds(),[F,F]);
+});
