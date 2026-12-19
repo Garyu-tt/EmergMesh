@@ -4,6 +4,12 @@ Run from the repository with Python 3 and Git Bash (no credentials required):
     python3 companion/native/tests/test_exoui_checkout_guard.py
 """
 import os
+import hashlib
+import importlib.util
+import json
+import sys
+import zipfile
+from unittest import mock
 from pathlib import Path
 import re
 import subprocess
@@ -123,6 +129,90 @@ class PublicArtifacts(unittest.TestCase):
         self.assertNotEqual(altered, workflow)
         with self.assertRaises(AssertionError):
             self.assert_public_uploads(altered)
+
+
+class PackagePublicMode(unittest.TestCase):
+    """Execute the real packager; only PE and dependency qualification are mocked."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        scripts_dir = WORKFLOW.parents[2] / "companion/native/scripts"
+        # Import by file so this cannot accidentally test an unrelated package module.
+        spec = importlib.util.spec_from_file_location("companion_packager", scripts_dir / "package.py")
+        self.pkg = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", [str(scripts_dir), *sys.path]):
+            spec.loader.exec_module(self.pkg)
+        self.native = self.root / "companion/native"
+        self.native.mkdir(parents=True)
+        (self.native / "LICENSES").mkdir()
+        (self.native / "NOTICE.md").write_text("notice")
+        (self.native / "README.md").write_text("native readme")
+        (self.native / "LICENSES/LICENSE.txt").write_text("license")
+        self.build = self.root / "build"
+        self.build.mkdir()
+        for name in ("EmergMeshCompanion.exe", "EmergMeshSetup.exe", *self.pkg.TEST_NAMES):
+            (self.build / name).write_bytes(name.encode())
+        self.out = self.root / "output"
+        self.provenance = {
+            "repository": "https://github.com/Garyu-tt/ExoUI",
+            "locked_commit": "1" * 40,
+            "source_tree_sha256": "2" * 64,
+            "files": {"include/exoui/private-fixture.hpp": {"bytes": 7}},
+            "source_selection": "private fixture",
+        }
+        for name, replacement in (
+            ("ROOT", self.native), ("REPOSITORY", self.root),
+            ("verify_native_pe", mock.Mock()), ("verify_release", mock.Mock(return_value={})),
+            ("dependency", mock.Mock(return_value=(self.root / "exo", {"private-fixture.hpp": b"private"}, self.provenance))),
+            ("validate_notices", mock.Mock()),
+        ):
+            patcher = mock.patch.object(self.pkg, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_public_packaging_does_not_construct_source_bundle(self):
+        with mock.patch.object(self.pkg, "source_bundle", side_effect=AssertionError("source bundle called")):
+            result = self.pkg.package(self.build, self.out, include_source=False)
+        self.pkg.dependency.assert_called_once_with(self.build, require_lock=True)
+        version = self.pkg.VERSION
+        public = {
+            "EmergMeshCompanion.exe",
+            f"EmergMesh-Companion-{version}-Windows-x64-Portable.zip",
+            f"EmergMesh-Companion-{version}-Setup-x64.exe",
+            f"EmergMesh-Companion-{version}-Windows-x64-Tests.zip",
+        }
+        self.assertEqual({p.name for p in self.out.iterdir()}, public | {"SHA256SUMS.txt", "build-artifacts.json"})
+        self.assertFalse(result["source_complete_without_private_clone"])
+        self.assertEqual(set(result["exoui"]), {"repository", "locked_commit", "source_tree_sha256"})
+        self.assertEqual(json.loads((self.out / "build-artifacts.json").read_text()), result)
+        self.assertEqual({record["file"] for record in result["artifacts"]}, public)
+        self.assertCountEqual((self.out / "SHA256SUMS.txt").read_text().splitlines(),
+                              [f"{hashlib.sha256((self.out / name).read_bytes()).hexdigest()}  {name}" for name in public])
+        for path in self.out.glob("*.zip"):
+            with zipfile.ZipFile(path) as archive:
+                self.assertIsNone(archive.testzip())
+                self.assertFalse(any("private-fixture" in name for name in archive.namelist()))
+
+    def test_public_packaging_rejects_stale_private_archive(self):
+        self.out.mkdir()
+        stale = self.out / f"EmergMesh-Companion-{self.pkg.VERSION}-Source.zip"
+        stale.write_bytes(b"existing private archive")
+        with mock.patch.object(self.pkg, "source_bundle", side_effect=AssertionError("source bundle called")):
+            with self.assertRaisesRegex(ValueError, "unexpected entries"):
+                self.pkg.package(self.build, self.out, include_source=False)
+        self.assertEqual(list(self.out.iterdir()), [stale])
+        self.assertEqual(stale.read_bytes(), b"existing private archive")
+
+    def test_private_packaging_retains_source_bundle(self):
+        with mock.patch.object(self.pkg, "source_bundle", return_value={"fixture/private.hpp": b"private"}) as bundle:
+            result = self.pkg.package(self.build, self.out)
+        bundle.assert_called_once()
+        self.assertTrue(result["source_complete_without_private_clone"])
+        self.assertEqual(result["exoui"], self.provenance)
+        with zipfile.ZipFile(self.out / f"EmergMesh-Companion-{self.pkg.VERSION}-Source.zip") as archive:
+            self.assertEqual(archive.read("fixture/private.hpp"), b"private")
 
 
 if __name__ == "__main__":
