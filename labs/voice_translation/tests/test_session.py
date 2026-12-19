@@ -202,6 +202,27 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(session.accept_output(request, frame(2)))
         self.assertIsNone(session.pop_playback())
 
+    def test_output_gap_does_not_cancel_other_request_or_original(self):
+        session = self.translated(capacity=2)
+        session.set_mode("Mixed")
+        a = session.submit(frame(0))
+        b = session.submit(frame(1))
+        self.assertIsNotNone(a)
+        self.assertIsNotNone(b)
+        self.assertTrue(session.accept_output(a, frame(0)))
+        self.assertTrue(session.accept_output(b, frame(0)))
+        self.assertFalse(session.accept_output(a, frame(2)))
+        self.assertFalse(session.is_current(a))
+        self.assertTrue(session.is_current(b))
+        self.assertTrue(session.accept_output(b, frame(1), final=True))
+        queued = [session.pop_playback() for _ in range(4)]
+        self.assertEqual([p.translated for p in queued], [False, False, True, True])
+        self.assertEqual([p.frame.sequence for p in queued], [0, 1, 0, 1])
+        self.assertEqual([p.request_id for p in queued], [None, None, b.request_id, b.request_id])
+        self.assertIsNone(session.pop_playback())
+        self.assertEqual(session.snapshot()["pending_requests"], 0)
+        self.assertIsNotNone(session.submit(frame(2)))
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
