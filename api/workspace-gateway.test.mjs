@@ -615,3 +615,37 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('repeated failed close fences pending reads, lists and rejected verification',async t=>{
+ const {api,reopen,counts,grants}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const before={workspaceId:'a',epoch:7,active:true};
+ const unavailable={ok:false,reason:'unavailable'};
+ let resolveRead,rejectList;
+ grants.set(ctxA,new Promise(resolve=>{resolveRead=resolve}));
+ grants.set(ctxB,new Promise((_,reject)=>{rejectList=reject}));
+ const pending=[api.handle(ctxA,get()),api.handle(ctxA,list),api.handle(ctxB,list)];
+ const close=DatabaseSync.prototype.close;
+ let failures=0;
+ DatabaseSync.prototype.close=function(){failures++;throw Error('fixture: close refused')};
+ try{
+  assert.throws(()=>api.close(),/fixture: close refused/);
+  assert.throws(()=>api.close(),/fixture: close refused/);
+ }finally{DatabaseSync.prototype.close=close}
+ assert.equal(failures,2);
+ grants.set(ctxA,who('red','a'));
+ grants.set(ctxB,who('blue','b'));
+ resolveRead(who('red','a'));
+ rejectList(Error('fixture: verifier rejected'));
+ assert.deepEqual(await Promise.all(pending),[unavailable,unavailable,unavailable]);
+ assert.deepEqual(await api.handle(ctxA,get()),unavailable);
+ assert.deepEqual(await api.handle(ctxA,list),unavailable);
+ assert.deepEqual(counts(),[0,0]);
+ api.close();
+ api.close();
+ const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:before});
+ assert.deepEqual(await next.handle(ctxA,list),{ok:true,workspaces:[before]});
+ assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(counts(),[1,1]);
+});
