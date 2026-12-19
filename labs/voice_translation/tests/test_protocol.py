@@ -18,6 +18,18 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(size=len(bad)), self.assertRaises(ValueError):
                 decode_packet(bad)
 
+    def test_deeply_nested_control_is_protocol_error(self):
+        # Within the wire byte limit, but above the JSON parser recursion limit.
+        raw = '{"nested":' + '[' * 2000 + '0' + ']' * 2000 + '}'
+        with self.assertRaises(ValueError):
+            decode_control(raw)
+        self.assertEqual(decode_control('{"nested":[[0]]}'), {"nested": [[0]]})
+        # Count containers, not scalar values or bracket characters in strings.
+        self.assertIn("nested", decode_control('{"nested":' + '[' * 63 + '0' + ']' * 63 + '}'))
+        with self.assertRaisesRegex(ValueError, "nesting"):
+            decode_control('{"nested":' + '[' * 64 + '0' + ']' * 64 + '}')
+        self.assertEqual(decode_control('{"text":"' + '[' * 100 + '"}')["text"], '[' * 100)
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
