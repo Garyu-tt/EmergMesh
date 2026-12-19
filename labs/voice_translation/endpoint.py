@@ -612,6 +612,11 @@ class Endpoint:
                 route.last_segment_start = start
                 route.segment_sequence += 1
                 request = route.session.submit(frame, epoch=route.session.epoch)
+                # Admission may reclaim expired tickets without a server end event.
+                # Remove those source mappings immediately, including on refusal.
+                for old_start, old_request in list(route.requests.items()):
+                    if not route.session.is_current(old_request):
+                        route.requests.pop(old_start, None)
                 if request is not None:
                     route.requests[start] = request
                 else:

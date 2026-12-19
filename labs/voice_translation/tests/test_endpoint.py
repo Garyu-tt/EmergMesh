@@ -148,6 +148,25 @@ class EndpointTests(unittest.TestCase):
         self.segment(epoch)
         self.assertEqual(route.requests[0].frame.capture_monotonic, 100.0)
 
+    def test_reaped_ticket_is_removed_from_source_index_on_admission(self):
+        self.endpoint.network_ready()
+        epoch = self.capture(20)
+        route = self.endpoint.routes["incoming"]
+        self.segment(epoch)
+        old = route.requests[0]
+        self.now[0] = 103.01
+        self.segment(epoch, start=9600)
+        self.assertFalse(route.session.is_current(old))
+        self.assertEqual(set(route.requests), {9600})
+        self.assertEqual(route.session.snapshot()["pending_requests"], 1)
+        # A late chunk for the retired source is ignored before span validation.
+        packet = self.output(epoch)
+        self.assertFalse(self.endpoint.receive_audio(
+            AudioPacket("incoming", epoch, packet.frame, True, 9599)))
+        self.endpoint.receive_control(dict(type="segment_end", direction="incoming",
+                                          epoch=epoch, source_start_frame=0))
+        self.assertTrue(route.session.is_current(route.requests[9600]))
+
     def test_segment_ticket_uses_retained_source_and_native_tts_rate(self):
         self.endpoint.network_ready()
         epoch = self.capture()
