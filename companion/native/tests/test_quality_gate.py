@@ -276,5 +276,20 @@ class QualityGateTests(unittest.TestCase):
         self.assertTrue(self.evaluate(self.document, mode="stable")["stable_eligible"])
 
 
+    def test_json_decoder_resource_errors_use_gate_error(self):
+        # The public parser must expose its documented validation exception.
+        import sys
+        limit = sys.get_int_max_str_digits()
+        try:
+            sys.set_int_max_str_digits(640)
+            with self.assertRaisesRegex(gate.GateError, "Invalid JSON"):
+                gate.parse_json(b"1" * 641)
+        finally:
+            sys.set_int_max_str_digits(limit)
+        with patch.object(gate.json, "loads", side_effect=RecursionError("decoder limit")):
+            with self.assertRaisesRegex(gate.GateError, "Invalid JSON"):
+                gate.parse_json(b"[]")
+        self.assertEqual(gate.parse_json(b'{"n":123}'), {"n": 123})
+
 if __name__ == "__main__":
     unittest.main()
