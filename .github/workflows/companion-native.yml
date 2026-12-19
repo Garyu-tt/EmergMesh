@@ -121,6 +121,9 @@ jobs:
             EmergMesh-Companion-*-Setup-x64.exe EmergMesh-Companion-*-Windows-x64-Tests.zip \
             > SHA256SUMS-public.txt
           [ "$(wc -l < SHA256SUMS-public.txt)" -eq 4 ] || { echo '::error::Expected exactly four public artifacts'; exit 1; }
+          if [ ! -f SHA256SUMS.txt ] || ! diff -q <(LC_ALL=C sort SHA256SUMS-public.txt) <(tr -d '\r' < SHA256SUMS.txt | LC_ALL=C sort) >/dev/null; then
+            echo '::error::Public artifact checksums do not match package manifest'; exit 1
+          fi
           if grep -q -e 'Source' SHA256SUMS-public.txt SHA256SUMS.txt || ls *-Source.zip >/dev/null 2>&1; then
             echo '::error::Public CI must not build or list the private Source package'; exit 1
           fi

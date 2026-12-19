@@ -125,6 +125,45 @@ class PublicArtifacts(unittest.TestCase):
             self.assert_public_uploads(altered)
 
 
+    def test_checksum_manifest_matches_current_public_files(self):
+        import hashlib
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        checks = scripts(workflow, "Write checksums for the public artifact only")
+        self.assertEqual(len(checks), 1)
+        names = ["EmergMeshCompanion.exe",
+                 "EmergMesh-Companion-0.5.0-Windows-x64-Portable.zip",
+                 "EmergMesh-Companion-0.5.0-Setup-x64.exe",
+                 "EmergMesh-Companion-0.5.0-Windows-x64-Tests.zip"]
+        for mode in ("valid", "crlf", "missing_manifest", "wrong_hash",
+                     "duplicate_record", "missing_artifact", "duplicate_artifact",
+                     "stale_source"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                out = root / "dist/native"
+                out.mkdir(parents=True)
+                for name in names:
+                    (out / name).write_bytes(name.encode())
+                lines = [f"{hashlib.sha256((out / n).read_bytes()).hexdigest()}  {n}"
+                         for n in sorted(names)]
+                if mode == "wrong_hash":
+                    lines[0] = "0" * 64 + lines[0][64:]
+                if mode == "duplicate_record":
+                    lines.append(lines[0])
+                if mode != "missing_manifest":
+                    sep = "\r\n" if mode == "crlf" else "\n"
+                    (out / "SHA256SUMS.txt").write_bytes((sep.join(lines) + sep).encode())
+                if mode == "missing_artifact":
+                    (out / names[0]).unlink()
+                if mode == "duplicate_artifact":
+                    (out / names[1].replace("0.5.0", "0.4.0")).write_bytes(b"stale")
+                if mode == "stale_source":
+                    (out / "EmergMesh-Companion-0.5.0-Source.zip").write_bytes(b"synthetic")
+                result = run_script(root, checks[0])
+                self.assertEqual(result.returncode == 0, mode in ("valid", "crlf"),
+                                 result.stdout + result.stderr)
+
+
+
 class PublicPackage(unittest.TestCase):
     def test_public_archive_and_stale_full_package(self):
         import sys
