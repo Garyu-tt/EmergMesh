@@ -18,6 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test ExoUI checkout guards offline
+        run: python3 companion/native/tests/test_exoui_checkout_guard.py
       - name: Read exact ExoUI dependency
         id: exoui
         env:
