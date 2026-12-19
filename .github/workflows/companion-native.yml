@@ -18,13 +18,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test ExoUI checkout guards offline
+        run: python3 companion/native/tests/test_exoui_checkout_guard.py
       - name: Read exact ExoUI dependency
         id: exoui
         env:
-          EXOUI_READ_TOKEN: ${{ secrets.EXOUI_READ_TOKEN }}
+          HAS_EXOUI_KEY: ${{ secrets.EXOUI_DEPLOY_KEY != '' }}
         run: |
-          if [ -z "$EXOUI_READ_TOKEN" ]; then
-            echo '::error::ExoUI is a private repository. Configure EXOUI_READ_TOKEN with read-only Contents access to Garyu-tt/ExoUI; no floating or vendored fallback is used.'
+          if [ "$HAS_EXOUI_KEY" != "true" ]; then
+            echo '::error::ExoUI is a private repository. Configure the EXOUI_DEPLOY_KEY Actions secret with the private half of a read-only deploy key of Garyu-tt/ExoUI; no floating or vendored fallback is used.'
             exit 1
           fi
           pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
@@ -35,8 +37,21 @@ jobs:
           repository: Garyu-tt/ExoUI
           ref: ${{ steps.exoui.outputs.sha }}
           path: companion/native/dependencies/exoui
-          token: ${{ secrets.EXOUI_READ_TOKEN }}
+          ssh-key: ${{ secrets.EXOUI_DEPLOY_KEY }}
+          ssh-strict: true
           persist-credentials: false
+      - name: Verify checked out ExoUI identity
+        shell: bash
+        env:
+          EXPECTED_EXOUI_SHA: ${{ steps.exoui.outputs.sha }}
+        run: |
+          dep=companion/native/dependencies/exoui
+          prefix=$(git -C "$dep" rev-parse --show-prefix) || exit 1
+          actual=$(git -C "$dep" rev-parse --verify HEAD) || exit 1
+          if [[ -n "$prefix" || ! "$EXPECTED_EXOUI_SHA" =~ ^[0-9a-f]{40}$ || "$actual" != "$EXPECTED_EXOUI_SHA" ]]; then
+            echo '::error::ExoUI checkout does not match the pinned gitlink'
+            exit 1
+          fi
       - name: Configure portable libraries
         run: cmake -S companion/native -B build/native -DCMAKE_BUILD_TYPE=Release -DEXOUI_BUILD_TESTS=ON -DEXOUI_BUILD_EXAMPLES=ON -DEXOUI_WARNINGS_AS_ERRORS=ON
       - name: Build
@@ -55,10 +70,10 @@ jobs:
         id: exoui
         shell: bash
         env:
-          EXOUI_READ_TOKEN: ${{ secrets.EXOUI_READ_TOKEN }}
+          HAS_EXOUI_KEY: ${{ secrets.EXOUI_DEPLOY_KEY != '' }}
         run: |
-          if [ -z "$EXOUI_READ_TOKEN" ]; then
-            echo '::error::Configure read-only EXOUI_READ_TOKEN for the private shared library before running cross-repository CI.'
+          if [ "$HAS_EXOUI_KEY" != "true" ]; then
+            echo '::error::Configure the EXOUI_DEPLOY_KEY Actions secret (read-only deploy key of Garyu-tt/ExoUI) before running cross-repository CI.'
             exit 1
           fi
           pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
@@ -69,8 +84,21 @@ jobs:
           repository: Garyu-tt/ExoUI
           ref: ${{ steps.exoui.outputs.sha }}
           path: companion/native/dependencies/exoui
-          token: ${{ secrets.EXOUI_READ_TOKEN }}
+          ssh-key: ${{ secrets.EXOUI_DEPLOY_KEY }}
+          ssh-strict: true
           persist-credentials: false
+      - name: Verify checked out ExoUI identity
+        shell: bash
+        env:
+          EXPECTED_EXOUI_SHA: ${{ steps.exoui.outputs.sha }}
+        run: |
+          dep=companion/native/dependencies/exoui
+          prefix=$(git -C "$dep" rev-parse --show-prefix) || exit 1
+          actual=$(git -C "$dep" rev-parse --verify HEAD) || exit 1
+          if [[ -n "$prefix" || ! "$EXPECTED_EXOUI_SHA" =~ ^[0-9a-f]{40}$ || "$actual" != "$EXPECTED_EXOUI_SHA" ]]; then
+            echo '::error::ExoUI checkout does not match the pinned gitlink'
+            exit 1
+          fi
       - name: Configure native x64 application and installer
         run: cmake -S companion/native -B build/native -A x64 -DBUILD_TESTING=ON -DEXOUI_BUILD_TESTS=ON -DEXOUI_BUILD_EXAMPLES=ON -DEXOUI_WARNINGS_AS_ERRORS=ON
       - name: Build
@@ -84,9 +112,38 @@ jobs:
         shell: pwsh
         run: ./companion/native/tests/installer_smoke.ps1 -SetupPath ./build/native/Release/EmergMeshSetup.exe -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/installer-results.json
       - name: Package native artifacts
-        run: python companion/native/scripts/package.py build/native/Release dist/native
+        run: python companion/native/scripts/package.py --public build/native/Release dist/native
+      - name: Write checksums for the public artifact only
+        shell: bash
+        run: |
+          cd dist/native
+          scratch=$(mktemp -d .public-checksums.XXXXXXXX)
+          trap 'rm -rf -- "$scratch"' EXIT
+          sha256sum EmergMeshCompanion.exe EmergMesh-Companion-*-Windows-x64-Portable.zip \
+            EmergMesh-Companion-*-Setup-x64.exe EmergMesh-Companion-*-Windows-x64-Tests.zip \
+            | sed 's/^\([0-9a-f]\{64\}\) \*/\1  /' > "$scratch/public"
+          [ "$(wc -l < "$scratch/public")" -eq 4 ] || { echo '::error::Expected exactly four public artifacts'; exit 1; }
+          [ -f SHA256SUMS.txt ] || { echo '::error::Missing package manifest'; exit 1; }
+          LC_ALL=C sort "$scratch/public" > "$scratch/actual"
+          tr -d '\r' < SHA256SUMS.txt | LC_ALL=C sort > "$scratch/expected"
+          if ! diff -q "$scratch/actual" "$scratch/expected" >/dev/null; then
+            echo '::error::Public artifact checksums do not match package manifest'; exit 1
+          fi
+          if grep -q -e 'Source' "$scratch/public" SHA256SUMS.txt || ls *-Source.zip >/dev/null 2>&1; then
+            echo '::error::Public CI must not build or list the private Source package'; exit 1
+          fi
+          mv -- "$scratch/public" SHA256SUMS-public.txt
+      # EmergMesh is public, so its run artifacts are readable outside the team.
+      # Upload only an explicit list of binary outputs. package.py --public does
+      # not build the Source package (the private ExoUI tree); the full package
+      # belongs to the private pipeline. build-artifacts.json stays out too.
       - uses: actions/upload-artifact@v4
         with:
           name: EmergMesh-Companion-Windows-x64
-          path: dist/native/*
+          path: |
+            dist/native/EmergMeshCompanion.exe
+            dist/native/EmergMesh-Companion-*-Windows-x64-Portable.zip
+            dist/native/EmergMesh-Companion-*-Setup-x64.exe
+            dist/native/EmergMesh-Companion-*-Windows-x64-Tests.zip
+            dist/native/SHA256SUMS-public.txt
           if-no-files-found: error
