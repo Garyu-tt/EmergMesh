@@ -147,6 +147,13 @@ class DirectionSession:
         self._playback.append(playback)
         return True
 
+    def _discard_request_playback(self, request_id: int | None) -> None:
+        # Only translated chunks owned by the cancelled stream are removed.
+        before = len(self._playback)
+        self._playback = deque(p for p in self._playback
+                               if not p.translated or p.request_id != request_id)
+        self._stats["playback_drops"] += before - len(self._playback)
+
     def _discard_unplayable_translated(self) -> None:
         # Called under the session lock before admitting Mixed original PCM.
         # Completed requests can still own queued playback. Use the playback
@@ -196,8 +203,7 @@ class DirectionSession:
                     self._stats["expired_started_requests"] += 1
                     # All remaining chunks from this stream are past their
                     # playback deadline. Do not consume another stream's buffer.
-                    self._playback = deque(p for p in self._playback
-                                           if p.request_id != old.request_id)
+                    self._discard_request_playback(old.request_id)
             if self.mode == "Mixed":
                 self._discard_unplayable_translated()
                 self._enqueue(Playback(self.epoch, self.direction, frame, False, gain=0.18))
@@ -267,7 +273,7 @@ class DirectionSession:
             if previous >= 0 and frame.sequence != previous + 1:
                 self._stats["stale_outputs"] += 1
                 self.finish(request)
-                self._playback = deque(p for p in self._playback if p.request_id != request.request_id)
+                self._discard_request_playback(request.request_id)
                 return False
             self._output_seconds[request.request_id] = total
             self._last_output_sequence[request.request_id] = frame.sequence
@@ -278,7 +284,7 @@ class DirectionSession:
                                               request.frame.onset_monotonic, expiry, started is None))
             if not accepted:
                 self.finish(request)
-                self._playback = deque(p for p in self._playback if p.request_id != request.request_id)
+                self._discard_request_playback(request.request_id)
                 return False
             if started is None:
                 self._output_started[request.request_id] = now
@@ -313,9 +319,7 @@ class DirectionSession:
                     request = self._requests.get(playback.request_id)
                     if request is not None:
                         self.finish(request)
-                    before = len(self._playback)
-                    self._playback = deque(p for p in self._playback if p.request_id != playback.request_id)
-                    self._stats["playback_drops"] += before - len(self._playback)
+                    self._discard_request_playback(playback.request_id)
                 return valid
             return self.mode in ("Original", "Mixed")
 

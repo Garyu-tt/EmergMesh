@@ -119,7 +119,30 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.snapshot()["pending_requests"], 0)
         self.assertIsNone(session.pop_playback())
         self.assertEqual(session.snapshot()["request_drops"], 1)
-        self.assertEqual(session.snapshot()["playback_drops"], 1)
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+
+    def test_cancelled_stream_counts_queued_drops_without_touching_peer(self):
+        for cause in ("gap", "overflow", "expiry"):
+            with self.subTest(cause=cause):
+                self.now[0] = 100.1
+                session = self.translated(capacity=3, playback_capacity=3,
+                                          max_output_s=5)
+                old = session.submit(frame())
+                self.assertTrue(session.accept_output(old, frame()))
+                self.assertTrue(session.accept_output(old, frame(1)))
+                self.now[0] = 104.9
+                peer = session.submit(frame(1, capture=104.8))
+                self.assertTrue(session.accept_output(peer, frame(), final=True))
+                if cause == "expiry":
+                    self.now[0] = 105.2
+                    self.assertIsNotNone(session.submit(frame(2, capture=105.1)))
+                else:
+                    self.assertFalse(session.accept_output(old, frame(3 if cause == "gap" else 2)))
+                self.assertFalse(session.is_current(old))
+                self.assertEqual(session.snapshot()["playback_drops"],
+                                 3 if cause == "overflow" else 2)
+                self.assertEqual(session.pop_playback().request_id, peer.request_id)
+                self.assertIsNone(session.pop_playback())
 
     def test_playback_duration_is_bounded_even_for_large_packets(self):
         session = self.session(playback_capacity=256, max_playback_s=0.1)
