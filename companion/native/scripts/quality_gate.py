@@ -178,6 +178,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
     entries = document["evidence"]
     need(type(entries) is list and 0 < len(entries) <= 256, "Expected 1..256 evidence records")
     evidence, files, seen_paths = {}, {}, set()
+    seen_file_ids, seen_resolved_paths = set(), set()
     total = 0
     for entry in entries:
         exact(entry, ("id", "path", "sha256", "bytes", "kind"), "Evidence")
@@ -192,7 +193,17 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         total += entry["bytes"]
         need(total <= MAX_TOTAL, "Evidence exceeds 512 MiB total")
         path = evidence_path(root, entry["path"])
-        need(path.stat().st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
+        # Distinct manifest paths may still name one file (hardlinks,
+        # case aliases on Windows). Do not count that file twice.
+        stat = path.stat()
+        file_id = (stat.st_dev, stat.st_ino) if stat.st_ino else None
+        resolved = path.resolve()
+        need(resolved not in seen_resolved_paths and
+             (file_id is None or file_id not in seen_file_ids), f"Duplicate evidence file: {identity}")
+        seen_resolved_paths.add(resolved)
+        if file_id is not None:
+            seen_file_ids.add(file_id)
+        need(stat.st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
         evidence[identity], files[identity] = entry, path
     def verified_json(field: str, kind: str):
         identity = document[field]
