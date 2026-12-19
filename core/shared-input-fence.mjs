@@ -66,6 +66,8 @@ export function createSharedInputFence({releaseHeld,deliverInput,clock}) {
       stop(s,'authority_regression'); return false;
     }
     if (!reincarnated && s.authorityRevision === e.generation) return !e.blocked && !e.recovery;
+    // An explicit recovery is a local authority transition, never a remote grant.
+    if (recover && c.kind !== 'local') return false;
     const previousRecovery = e.recovery;
     e.incarnationId = s.incarnationId;
     e.generation = s.authorityRevision;
