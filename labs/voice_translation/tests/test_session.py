@@ -412,6 +412,47 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.is_current(fresh))
         self.assertEqual(session.snapshot()["expired_started_requests"], 1)
 
+    def test_mixed_capture_reclaims_expired_completed_audio(self):
+        for raw_capture in (False, True):
+            with self.subTest(raw_capture=raw_capture):
+                self.now[0] = 100.1
+                session = self.translated(playback_capacity=2)
+                session.set_mode("Mixed")
+                old = session.submit(frame())
+                self.assertFalse(session.pop_playback().translated)
+                self.assertTrue(session.accept_output(old, frame()))
+                self.assertTrue(session.accept_output(old, frame(1), final=True))
+                self.assertFalse(session.is_current(old))
+                self.now[0] = 103.0
+                # Exact deadline still permits the first translated chunk.
+                self.assertEqual(session.snapshot()["playback_chunks"], 2)
+                self.now[0] = 103.01
+                source = frame(2, capture=103.01)
+                if raw_capture:
+                    self.assertTrue(session.route_capture(source, epoch=session.epoch))
+                else:
+                    self.assertIsNotNone(session.submit(source))
+                playback = session.pop_playback()
+                self.assertIsNotNone(playback)
+                self.assertIs(playback.frame, source)
+                self.assertFalse(playback.translated)
+                self.assertIsNone(session.pop_playback())
+
+    def test_mixed_capture_retains_valid_completed_audio_at_deadline(self):
+        session = self.translated(playback_capacity=2)
+        session.set_mode("Mixed")
+        old = session.submit(frame())
+        self.assertFalse(session.pop_playback().translated)
+        self.assertTrue(session.accept_output(old, frame(), final=True))
+        self.now[0] = 103.0
+        source = frame(1, capture=103.0)
+        self.assertTrue(session.route_capture(source, epoch=session.epoch))
+        playback = session.pop_playback()
+        self.assertTrue(playback.translated)
+        self.assertEqual(playback.request_id, old.request_id)
+        self.assertIs(session.pop_playback().frame, source)
+        self.assertEqual(session.snapshot()["playback_drops"], 0)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())

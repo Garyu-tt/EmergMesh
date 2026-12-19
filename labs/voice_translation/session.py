@@ -147,6 +147,17 @@ class DirectionSession:
         self._playback.append(playback)
         return True
 
+    def _discard_unplayable_translated(self) -> None:
+        # Called under the session lock before admitting Mixed original PCM.
+        # Completed requests can still own queued playback. Use the playback
+        # fence itself, including its first-chunk cancellation semantics.
+        before = len(self._playback)
+        for playback in tuple(self._playback):
+            if playback.translated and not self.permit_playback(playback):
+                self._playback = deque(item for item in self._playback
+                                       if item is not playback)
+        self._stats["playback_drops"] += before - len(self._playback)
+
     def submit(self, frame: PCMFrame, *, epoch: int | None = None) -> Request | None:
         """Use epoch captured before blocking capture or parsed from transport.
 
@@ -186,6 +197,7 @@ class DirectionSession:
                     self._playback = deque(p for p in self._playback
                                            if p.request_id != old.request_id)
             if self.mode == "Mixed":
+                self._discard_unplayable_translated()
                 self._enqueue(Playback(self.epoch, self.direction, frame, False, gain=0.18))
             age = now - frame.onset_monotonic
             if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
@@ -217,6 +229,8 @@ class DirectionSession:
                 self._stats["duplicate_inputs"] += 1
                 return False
             self._last_capture_sequence = frame.sequence
+            if self.mode == "Mixed":
+                self._discard_unplayable_translated()
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
                                        gain=0.18 if self.mode == "Mixed" else 1.0))
