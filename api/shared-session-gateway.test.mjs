@@ -1013,3 +1013,22 @@ test('persisted remote authority requires membership and request revisions befor
     assert.deepEqual(f.raw(),before);
   }
 });
+
+test('a thrown clock read during viewer admission fences an already active controller',async t => {
+  const f = fixture(t), {generation} = await f.control();
+  await f.joinActors('viewer');
+  assert.equal((await f.api.input(f.contexts.bob,f.envelope(generation),Buffer.from([1]))).ok,true);
+  f.controls.authorize = who => {
+    if (who.id === 'viewer') {
+      f.controls.clock = () => {f.controls.clock = null; throw Error('clock source unavailable');};
+    }
+    return f.grants.get(f.key(who));
+  };
+  assert.equal((await f.api.authorizeMedia(f.contexts.viewer,{version:1,sessionId:binding.sessionId})).ok,false);
+  f.controls.authorize = null;
+  assert.equal(f.state().controller.kind,'local');
+  assert.ok(f.releases.some(r => r.reason === 'clock_rollback'));
+  assert.equal((await f.api.input(f.contexts.bob,f.envelope(generation,2),Buffer.from([1]))).ok,false);
+  assert.equal(f.deliveries.length,1);
+  assert.equal(f.api.registerLocal(binding).ok,true);
+});
