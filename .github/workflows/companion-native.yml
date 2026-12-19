@@ -29,6 +29,7 @@ jobs:
           fi
           pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
           [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Missing pinned ExoUI gitlink'; exit 1; }
+          python -c 'import json, sys; lock = json.load(open("companion/native/EXOUI.lock.json", encoding="utf-8")); sys.exit(0 if lock.get("commit") == sys.argv[1] else "ExoUI gitlink differs from EXOUI.lock.json")' "$pin"
           echo "sha=$pin" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
@@ -63,6 +64,7 @@ jobs:
           fi
           pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
           [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Missing pinned ExoUI gitlink'; exit 1; }
+          python -c 'import json, sys; lock = json.load(open("companion/native/EXOUI.lock.json", encoding="utf-8")); sys.exit(0 if lock.get("commit") == sys.argv[1] else "ExoUI gitlink differs from EXOUI.lock.json")' "$pin"
           echo "sha=$pin" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
