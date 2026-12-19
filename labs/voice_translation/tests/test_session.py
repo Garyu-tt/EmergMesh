@@ -26,6 +26,18 @@ class SessionTests(unittest.TestCase):
         session.set_mode("Translated")
         return session
 
+    def test_output_budget_accepts_exact_duration_across_rates(self):
+        for rate_a, rate_b in ((48000, 48000), (44100, 16000)):
+            with self.subTest(rate_a=rate_a, rate_b=rate_b):
+                session = self.translated(max_output_s=0.3)
+                request = session.submit(frame())
+                self.assertTrue(session.accept_output(request, frame(duration=0.1, rate=rate_a)))
+                self.assertTrue(session.accept_output(request, frame(1, duration=0.2, rate=rate_b)))
+                self.assertTrue(session.is_current(request))
+                self.assertFalse(session.accept_output(request, frame(2, duration=1/rate_b, rate=rate_b)))
+                self.assertEqual(session.snapshot()["expired_outputs"], 1)
+                self.assertFalse(session.is_current(request))
+
     def test_duplicate_output_does_not_consume_duration_budget(self):
         session = self.translated(max_output_s=0.05)
         request = session.submit(frame())
