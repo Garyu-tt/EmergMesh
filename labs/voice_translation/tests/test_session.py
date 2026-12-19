@@ -423,5 +423,23 @@ class SessionTests(unittest.TestCase):
         self.assertIsNotNone(session.submit(frame(2)))
         self.assertTrue(other.is_current(foreign))
 
+
+    def test_unrepresentable_playback_timestamp_is_refused_without_ack(self):
+        session = self.translated()
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame(), final=True))
+        playback = session.pop_playback()
+        self.now[0] = 100.5
+        for timestamp in (10**1000, -(10**1000), float("inf"), float("nan"), True):
+            with self.subTest(timestamp_type=type(timestamp)):
+                with self.assertRaisesRegex(ValueError, "invalid playback timestamp"):
+                    session.acknowledge_playback(playback, played_monotonic=timestamp,
+                                                 evidence="synthetic")
+            self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+        receipt = session.acknowledge_playback(playback, played_monotonic=100.4,
+                                               evidence="synthetic")
+        self.assertAlmostEqual(receipt["onset_to_playback_ms"], 400)
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
 if __name__ == "__main__":
     unittest.main()
