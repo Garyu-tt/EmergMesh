@@ -92,16 +92,21 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
  const store=new ControlStore(path,{initial,
   authorize:(p,r,state)=>isWrite(r.kind)&&allowed(p,r.kind,r.args.workspaceId,state),
   transition:trustedTransition});
+ let closed=false;
+ const unavailable=()=>({ok:false,reason:'unavailable'});
  return Object.freeze({
   async handle(context,input){
+   if(closed)return unavailable();
    let request;
    try{request=decode(input)}catch{return invalid()}
    if(!request)return invalid();
    let principal;
    try{
-    principal=boundedPrincipal(await verifyPrincipal(context));
+    const verified=await verifyPrincipal(context);
+    if(closed)return unavailable();
+    principal=boundedPrincipal(verified);
     if(!principal)return denied();
-   }catch{return denied()}
+   }catch{return closed?unavailable():denied()}
    const {kind,workspaceId,expectedEpoch}=request;
    try{
     const snapshot=store.snapshot();
@@ -119,6 +124,6 @@ export function openWorkspaceGateway(path,{initial,verifyPrincipal}={}){
     return {ok:true,replayed:r.replayed===true,workspace:r.result.workspace};
    }catch{return {ok:false,reason:'unavailable'}}
   },
-  close(){store.close()}
+  close(){if(!closed){store.close();closed=true}}
  });
 }

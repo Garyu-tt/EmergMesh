@@ -430,3 +430,108 @@ test('a delayed workspace list reads the committed view under the verified grant
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+test('closed gateway refuses new requests before calling the identity verifier',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-api-closed-'));const path=join(dir,'db');
+ let calls=0;
+ const cfg={initial:{workspaces:{a:{tenant:'red',active:true,epoch:7}}},
+  verifyPrincipal:()=>{calls++;return who('red','a')}};
+ const api=openWorkspaceGateway(path,cfg);
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+ api.close();
+ for(const request of [get(),freeze(),{version:1,kind:'workspace.list'}])
+  assert.deepEqual(await api.handle(ctxA,request),{ok:false,reason:'unavailable'});
+ assert.equal(calls,1);
+ assert.deepEqual(await api.handle(ctxA,null),{ok:false,reason:'unavailable'});
+ api.close();
+ const reopened=openWorkspaceGateway(path,cfg);
+ try{
+  assert.deepEqual(await reopened.handle(ctxA,get()),{ok:true,workspace:{workspaceId:'a',epoch:7,active:true}});
+  assert.deepEqual(await reopened.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ }finally{reopened.close()}
+});
+
+test('verification rejected after close remains unavailable and never writes',async t=>{
+ const {api,reopen,close,grants,counts}=setup(t);
+ let reject;
+ grants.set(ctxA,new Promise((resolve,fail)=>{reject=fail}));
+ const pending=api.handle(ctxA,freeze());
+ close(api);
+ reject(Error('verifier stopped'));
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[0,0]);
+ const restored=reopen();
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await restored.handle(ctxA,freeze()),
+  {ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
+ assert.deepEqual(counts(),[1,1]);
+});
+
+test('closing one gateway fences all pending request kinds without fencing its replacement',async t=>{
+ const {api,close,reopen,counts,grants,outboxKinds}=setup(t);
+ const list={version:1,kind:'workspace.list'};
+ const thaw={version:1,kind:'workspace.thaw',workspaceId:'a',requestId:'late-thaw',expectedEpoch:8};
+ const requests=[get(),list,freeze('a','late-freeze'),thaw];
+ const principal=who('red','a',[G,F,'workspace.thaw']);
+ const releases=[],pending=[];
+ for(const request of requests){
+  grants.set(ctxA,new Promise(resolve=>releases.push(resolve)));
+  pending.push(api.handle(ctxA,request));
+ }
+ close(api);
+ const replacement=reopen();
+ grants.set(ctxA,principal);
+ const winner=freeze('a','replacement-freeze');
+ const frozen={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await replacement.handle(ctxA,winner),{ok:true,replayed:false,workspace:frozen});
+ // The stale thaw would be authorized at epoch 8 if it reached the new store.
+ for(const release of releases.reverse())release(principal);
+ assert.deepEqual(await Promise.all(pending),requests.map(()=>({ok:false,reason:'unavailable'})));
+ assert.deepEqual(await replacement.handle(ctxA,get()),{ok:true,workspace:frozen});
+ assert.deepEqual(await replacement.handle(ctxA,list),{ok:true,workspaces:[frozen]});
+ assert.deepEqual(await replacement.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+ close(replacement);
+ const restored=reopen();
+ assert.deepEqual(await restored.handle(ctxA,winner),{ok:true,replayed:true,workspace:frozen});
+ assert.deepEqual(counts(),[1,1]);
+});
+
+test('a delayed thaw does not activate a workspace after a different thaw and refreeze',async t=>{
+ const {api,reopen,close,grants,counts,outboxKinds}=setup(t);
+ const second=reopen();
+ const T='workspace.thaw';
+ const thaw=(id,epoch)=>({...freeze('a',id,epoch),kind:T});
+ const state=(epoch,active)=>({workspaceId:'a',epoch,active});
+ const applied=(epoch,active,replayed=false)=>({ok:true,replayed,workspace:state(epoch,active)});
+ const operator=who('red','a',[G,F,T]);
+ grants.set(ctxA,operator);
+ grants.set(viewer,{...operator,id:'second-operator'});
+ assert.deepEqual(await second.handle(viewer,freeze('a','initial-freeze',7)),applied(8,false));
+ let resolveIdentity;
+ grants.set(ctxA,new Promise(resolve=>{resolveIdentity=resolve}));
+ const stale=thaw('delayed-thaw',8);
+ const pending=api.handle(ctxA,stale);
+ try{
+  assert.deepEqual(await second.handle(viewer,thaw('other-thaw',8)),applied(9,true));
+  assert.deepEqual(await second.handle(viewer,freeze('a','refreeze',9)),applied(10,false));
+ }finally{resolveIdentity(operator)}
+ assert.deepEqual(await pending,conflict);
+ assert.deepEqual(counts(),[3,3]);
+ assert.deepEqual(outboxKinds(),[F,T,F]);
+ close(second);close(api);
+ const restored=reopen();
+ grants.set(ctxA,operator);
+ assert.deepEqual(await restored.handle(ctxA,stale),conflict);
+ assert.deepEqual(await restored.handle(ctxA,get()),{ok:true,workspace:state(10,false)});
+ assert.deepEqual(await restored.handle(ctxB,get('a')),denial);
+ assert.deepEqual(counts(),[3,3]);
+ const fresh={...stale,expectedEpoch:10};
+ assert.deepEqual(await restored.handle(ctxA,fresh),applied(11,true));
+ assert.deepEqual(await restored.handle(ctxA,fresh),applied(11,true,true));
+ assert.deepEqual(await restored.handle(ctxA,stale),conflict);
+ assert.deepEqual(counts(),[4,4]);
+ assert.deepEqual(outboxKinds(),[F,T,F,T]);
+});
