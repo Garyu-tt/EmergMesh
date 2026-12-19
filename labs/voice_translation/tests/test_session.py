@@ -200,7 +200,9 @@ class SessionTests(unittest.TestCase):
         old = session.submit(frame())
         self.now[0] = 102.0
         self.assertTrue(session.accept_output(old, frame()))
+        self.assertIsNotNone(session.pop_playback())
         self.assertTrue(session.accept_output(old, frame(1)))
+        self.assertTrue(session.accept_output(old, frame(2)))
         self.now[0] = 107.0
         self.assertIsNone(session.submit(frame(1, capture=107.0)))
         self.assertTrue(session.is_current(old))
@@ -208,7 +210,7 @@ class SessionTests(unittest.TestCase):
         fresh = session.submit(frame(2, capture=107.0))
         self.assertIsNotNone(fresh)
         self.assertFalse(session.is_current(old))
-        self.assertFalse(session.accept_output(old, frame(2), final=True))
+        self.assertFalse(session.accept_output(old, frame(3), final=True))
         session.finish(old)
         snapshot = session.snapshot()
         self.assertEqual(snapshot["pending_requests"], 1)
@@ -290,6 +292,25 @@ class SessionTests(unittest.TestCase):
                 self.assertIs(playback.frame, fresh)
                 self.assertFalse(playback.translated)
                 self.assertIsNone(session.pop_playback())
+
+    def test_translated_reclaims_missed_onset_before_admission(self):
+        session = self.translated(capacity=1)
+        old = session.submit(frame())
+        self.now[0] = 102.0
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.now[0] = 103.0
+        self.assertIsNone(session.submit(frame(1, capture=103.0)))
+        self.assertTrue(session.is_current(old))
+        self.now[0] = 103.01
+        fresh = session.submit(frame(2, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        self.assertFalse(session.accept_output(old, frame(2)))
+        self.assertEqual(session.snapshot()["playback_chunks"], 0)
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
 
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()

@@ -206,8 +206,7 @@ class DirectionSession:
             if self.mode != "Original":
                 now = self.clock()
                 self._reclaim_expired(now)
-                if self.mode == "Mixed":
-                    self._reclaim_expired_playback(now)
+                self._reclaim_expired_playback(now)
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
                                        gain=0.18 if self.mode == "Mixed" else 1.0))
