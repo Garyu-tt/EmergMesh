@@ -182,6 +182,16 @@ class DirectionSession:
                 elif started is not None and now > started + self.max_output_s:
                     self.finish(old)
                     self._stats["expired_started_requests"] += 1
+                    # Expired queued chunks must not occupy the playback
+                    # budget of the replacement request. Preserve other
+                    # streams and the local original layer.
+                    before = len(self._playback)
+                    self._playback = deque(
+                        p for p in self._playback
+                        if (p.request_id != old.request_id
+                            or p.expires_monotonic is None
+                            or now <= p.expires_monotonic))
+                    self._stats["playback_drops"] += before - len(self._playback)
             age = now - frame.onset_monotonic
             if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
                 self._stats["request_drops"] += 1
