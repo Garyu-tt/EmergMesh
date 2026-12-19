@@ -415,6 +415,33 @@ test('authorization is refreshed inside SQLite after a delayed BEGIN: '+change,a
   assert.deepEqual(f.raw(),before);
 });
 
+for (const trigger of ['preflight','authorize','transition'])
+test('local stop during '+trigger+' cannot commit a new remote controller',async t => {
+  const f = fixture(t);
+  await f.joinActors('owner','bob');
+  const request = f.command('session.request-control');
+  assert.equal((await f.api.handle(f.contexts.bob,request)).ok,true);
+  const consent = f.command('session.consent',{participantId:'bob',controlRequestId:request.requestId});
+  const before = f.raw();
+  let ownerReads = 0, stopped = false;
+  const threshold = {preflight:1,authorize:2,transition:3}[trigger];
+  f.controls.authorize = who => {
+    if (who.id === 'owner' && ++ownerReads === threshold) {
+      stopped = true;
+      assert.equal(f.api.stopLocal(binding.sessionId).heldInputReleased,true);
+    }
+    return f.grants.get(f.key(who));
+  };
+  assert.equal((await f.api.handle(f.contexts.owner,consent)).ok,false);
+  assert.equal(stopped,true);
+  assert.deepEqual(f.raw(),before);
+  assert.equal(f.state().controller.kind,'local');
+  assert.equal(f.deliveries.length,0);
+  assert.equal((await f.api.handle(f.contexts.owner,get())).ok,false);
+  assert.equal(f.api.registerLocal(binding).ok,true);
+  assert.equal(f.state().controller.kind,'local');
+});
+
 test('idempotent replay rechecks current policy after acquiring the SQLite transaction',async t => {
   const f = fixture(t), {consent} = await f.control();
   const before = f.raw(), original = DatabaseSync.prototype.exec;

@@ -111,6 +111,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
   }
   function principalForCommand(p,kind,args,state) {
     if (p.host === true) return p; // Physical stop never depends on policy/clock.
+    if (closed || faulted.has(args.sessionId)) return null;
     const current = authFor({id:p.id,tenant:p.tenant,connectionId:p.connectionId},args.sessionId,now());
     if (!current) return null;
     if (kind === 'session.consent') {
@@ -122,7 +123,9 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
     const checkedAt = now();
     current.now = checkedAt;
     if (current.targetAuthorization) current.targetAuthorization.now = checkedAt;
-    return current.expiresAt > checkedAt ? current : null;
+    // Policy and clock callbacks may synchronously latch a local stop.
+    // Recheck inside both transaction hooks before admitting a public write.
+    return !closed && !faulted.has(args.sessionId) && current.expiresAt > checkedAt ? current : null;
   }
   function audit(id,cause,heldInputReleased,durable) {
     const binding = registered.get(id);
@@ -207,6 +210,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
       const view = inspect(r.sessionId);
       if (!view) return faulted.has(r.sessionId) ? unavailable() : denied();
       const s = view.session, p = authFor(who,r.sessionId,view.now);
+      if (closed || faulted.has(r.sessionId)) return unavailable();
       if (!allowedView(s,p)) return denied();
       if (r.kind === 'session.get') {
         const fresh = inspect(r.sessionId);
