@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path, PurePosixPath
 import re
 
@@ -75,9 +76,15 @@ def json_bytes(path: Path) -> bytes:
     return content
 
 
+def finite_float(value: str) -> float:
+    result = float(value)
+    need(math.isfinite(result), "Invalid JSON number: non-finite float")
+    return result
+
+
 def parse_json(content: bytes):
     try:
-        return json.loads(content.decode("utf-8-sig"), object_pairs_hook=unique_object,
+        return json.loads(content.decode("utf-8-sig"), object_pairs_hook=unique_object, parse_float=finite_float,
                           parse_constant=lambda value: (_ for _ in ()).throw(GateError(f"Invalid JSON number: {value}")))
     except (UnicodeError, json.JSONDecodeError) as error:
         raise GateError(f"Invalid JSON: {error}") from error

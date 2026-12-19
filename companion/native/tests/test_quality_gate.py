@@ -77,6 +77,19 @@ class QualityGateTests(unittest.TestCase):
         return gate.evaluate(self.manifest, self.manifest.parent, self.application, self.lock, version="0.6.0", mode=mode,
                              packaged_sources=SYNTHETIC_SOURCES)
 
+    def test_nonfinite_exponents_are_rejected_in_json(self):
+        for value in (b"1e999", b"-1e999", b"NaN", b"Infinity", b"-Infinity"):
+            with self.subTest(value=value):
+                with self.assertRaises(gate.GateError):
+                    gate.parse_json(b'{"nested": [' + value + b']}')
+
+        self.assertEqual(gate.parse_json(b'{"value": 1e2}'), {"value": 100.0})
+        # The lock hash must never serialize a parsed infinity as non-JSON.
+        content = self.lock.read_bytes()
+        with self.assertRaises(gate.GateError):
+            gate.lock_bytes_identity(content[:-1] + b', "extra": 1e999}')
+
+
     def test_complete_positive_control_and_default_candidate(self):
         result = self.evaluate(mode="stable")
         self.assertTrue(result["stable_eligible"])
