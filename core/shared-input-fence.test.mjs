@@ -196,3 +196,21 @@ test('a faulted fence cannot recover directly into remote authority at a newer g
   assert.equal(fence.dispatch(state(4),principal,packet(4),bytes,10),true);
   assert.equal(delivered,2);
 });
+
+test('sequence exhaustion is fail-closed without rollover and a newer authority restarts the sequence',() => {
+  const delivered = [];
+  const fence = createSharedInputFence({clock:() => 10,releaseHeld:() => true,
+    deliverInput:meta => {delivered.push(meta.sequence); return true;}});
+  const max = Number.MAX_SAFE_INTEGER;
+  const current = state(1);
+  assert.equal(fence.dispatch(current,principal,packet(1,max-1),bytes,10),true);
+  assert.equal(fence.dispatch(current,principal,packet(1,max,'pointer'),bytes,10),true);
+  for (const sequence of [max,max+1,0,-1,1,NaN,Infinity,1.5])
+    assert.equal(fence.dispatch(current,principal,packet(1,sequence,'gamepad'),bytes,10),false);
+  assert.deepEqual(delivered,[max-1,max]);
+  assert.equal(fence.synchronize(state(2,'local')),true);
+  assert.equal(fence.dispatch(state(3),principal,packet(1,max),bytes,10),false);
+  assert.equal(fence.dispatch(state(3),principal,packet(3,1),bytes,10),true);
+  assert.equal(fence.dispatch(state(3),principal,packet(3,1,'touch'),bytes,10),false);
+  assert.deepEqual(delivered,[max-1,max,1]);
+});
