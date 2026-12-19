@@ -7,7 +7,7 @@ does not retract samples already submitted to an operating-system audio driver.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import threading
 import time
@@ -21,12 +21,20 @@ _OUTPUT_TICKS_PER_SECOND = math.lcm(*SAMPLE_RATES)
 MODES = frozenset(("Original", "Translated", "Mixed", "Muted"))
 
 
+@dataclass(slots=True)
+class _PlaybackFence:
+    # Accessed only under the owning session lock. The lifetime follows
+    # the request and its playback chunks; no unbounded tombstone table.
+    revoked: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class Request:
     request_id: int
     epoch: int
     direction: str
     frame: PCMFrame
+    _fence: _PlaybackFence = field(default_factory=_PlaybackFence, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +48,7 @@ class Playback:
     source_onset_monotonic: float | None = None
     expires_monotonic: float | None = None
     first_output: bool = False
+    _fence: _PlaybackFence | None = field(default=None, compare=False, repr=False)
 
 
 class DirectionSession:
@@ -165,12 +174,8 @@ class DirectionSession:
                     self.finish(old)
                     self._stats["expired_unstarted_requests"] += 1
             elif now > started + self.max_output_s:
-                self.finish(old)
+                self._abort(old)
                 self._stats["expired_started_requests"] += 1
-                before = len(self._playback)
-                self._playback = deque(
-                    p for p in self._playback if p.request_id != old.request_id)
-                self._stats["playback_drops"] += before - len(self._playback)
 
     def _reclaim_expired_playback(self, now: float) -> None:
         # Finished requests can still have queued audio. If their first
@@ -179,11 +184,16 @@ class DirectionSession:
             return (p.translated and p.expires_monotonic is not None
                     and now > p.expires_monotonic)
 
-        missed = {p.request_id for p in self._playback
-                  if p.first_output and expired(p)}
+        missed = set()
+        for p in self._playback:
+            if p.first_output and expired(p):
+                missed.add(p.request_id)
+                if p._fence is not None:
+                    p._fence.revoked = True
         for request_id in missed:
             request = self._requests.get(request_id)
             if request is not None:
+                request._fence.revoked = True
                 self.finish(request)
         before = len(self._playback)
         self._playback = deque(
@@ -285,13 +295,7 @@ class DirectionSession:
             if (age < 0 or (started is None and age > self.max_age_s)
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
-                self.finish(request)
-                # Match capture-side expiry: no queued audio from an
-                # expired active stream may survive a late worker callback.
-                before = len(self._playback)
-                self._playback = deque(p for p in self._playback
-                                       if p.request_id != request.request_id)
-                self._stats["playback_drops"] += before - len(self._playback)
+                self._abort(request)
                 return False
             previous = self._last_output_sequence[request.request_id]
             if previous >= 0 and frame.sequence <= previous:
@@ -299,19 +303,11 @@ class DirectionSession:
                 return False
             if total / _OUTPUT_TICKS_PER_SECOND > self.max_output_s:
                 self._stats["expired_outputs"] += 1
-                self.finish(request)
-                # A rejected tail cannot leave a truncated translation queued.
-                before = len(self._playback)
-                self._playback = deque(p for p in self._playback
-                                       if p.request_id != request.request_id)
-                self._stats["playback_drops"] += before - len(self._playback)
+                self._abort(request)
                 return False
             if previous >= 0 and frame.sequence != previous + 1:
                 self._stats["stale_outputs"] += 1
-                self.finish(request)
-                before = len(self._playback)
-                self._playback = deque(p for p in self._playback if p.request_id != request.request_id)
-                self._stats["playback_drops"] += before - len(self._playback)
+                self._abort(request)
                 return False
             self._output_ticks[request.request_id] = total
             self._last_output_sequence[request.request_id] = frame.sequence
@@ -319,18 +315,25 @@ class DirectionSession:
                       else started + self.max_output_s)
             accepted = self._enqueue(Playback(self.epoch, self.direction, frame, True,
                                               request.request_id, 0.82 if self.mode == "Mixed" else 1.0,
-                                              request.frame.onset_monotonic, expiry, started is None))
+                                              request.frame.onset_monotonic, expiry, started is None,
+                                              request._fence))
             if not accepted:
-                self.finish(request)
-                before = len(self._playback)
-                self._playback = deque(p for p in self._playback if p.request_id != request.request_id)
-                self._stats["playback_drops"] += before - len(self._playback)
+                self._abort(request)
                 return False
             if started is None:
                 self._output_started[request.request_id] = now
             if final:
                 self.finish(request)
             return accepted
+
+    def _abort(self, request: Request) -> None:
+        # Also revoke chunks already handed out by pop_playback but not
+        # yet submitted to the sink. Normal finish must not revoke them.
+        request._fence.revoked = True
+        self.finish(request)
+        before = len(self._playback)
+        self._playback = deque(p for p in self._playback if p.request_id != request.request_id)
+        self._stats["playback_drops"] += before - len(self._playback)
 
     def finish(self, request: Request) -> None:
         with self._lock:
@@ -350,12 +353,16 @@ class DirectionSession:
             if self.closed or playback.epoch != self.epoch or playback.direction != self.direction:
                 return False
             if playback.translated:
+                if playback._fence is not None and playback._fence.revoked:
+                    return False
                 if playback.source_onset_monotonic is None or playback.expires_monotonic is None:
                     return False
                 now = self.clock()
                 valid = (self.connected and self.mode in ("Translated", "Mixed")
                          and playback.source_onset_monotonic <= now <= playback.expires_monotonic)
                 if not valid and playback.first_output:
+                    if playback._fence is not None:
+                        playback._fence.revoked = True
                     request = self._requests.get(playback.request_id)
                     if request is not None:
                         self.finish(request)

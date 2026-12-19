@@ -81,6 +81,28 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.pop_playback().request_id, fresh.request_id)
         self.assertIsNone(session.pop_playback())
 
+    def test_aborted_stream_revokes_already_popped_chunk(self):
+        for failure in ("duration", "sequence", "capacity"):
+            with self.subTest(failure=failure):
+                session = self.translated(capacity=2, playback_capacity=2,
+                                          max_output_s=0.05)
+                old = session.submit(frame())
+                fresh = session.submit(frame(1))
+                self.assertTrue(session.accept_output(old, frame()))
+                popped = session.pop_playback()
+                self.assertTrue(session.permit_playback(popped))
+                self.assertTrue(session.accept_output(old, frame(1)))
+                self.assertTrue(session.accept_output(fresh, frame(), final=True))
+                tail = (frame(2, duration=0.04) if failure == "duration" else
+                        frame(3) if failure == "sequence" else
+                        frame(2, duration=0.01))
+                self.assertFalse(session.accept_output(old, tail))
+                self.assertFalse(session.permit_playback(popped))
+                other = session.pop_playback()
+                self.assertEqual(other.request_id, fresh.request_id)
+                self.assertTrue(session.permit_playback(other))
+                self.assertIsNone(session.pop_playback())
+
     def test_distinct_output_still_enforces_duration_budget(self):
         session = self.translated(max_output_s=0.05)
         request = session.submit(frame())
