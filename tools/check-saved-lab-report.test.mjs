@@ -1301,3 +1301,33 @@ test('CLI keeps numeric diagnostics scoped and refuses earlier nested duplicates
  assert.equal(readFileSync(file,'utf8'),valid);
  assert.equal(readFileSync(side,'utf8'),'0\n');
 });
+
+test('CLI refuses process-exit sidecar read and close faults without publishing success',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-sidecar-close-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ const invoke=mode=>{
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const file='+JSON.stringify(file)+',side='+JSON.stringify(side)+',mode='+JSON.stringify(mode)+';',
+   'const {openSync,readSync,closeSync}=fs;let report,watched;',
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===file)report=fd;if(path===side){if(report!==undefined)throw Error('report still open');watched=fd;process.stderr.write('sidecar opened\\n');}return fd;};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched&&(mode==='read'||mode==='both'))throw Error('sidecar read fault');return readSync(fd,...args);};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===report){report=undefined;process.stderr.write('report closed\\n');}if(fd===watched){watched=undefined;process.stderr.write('sidecar closed\\n');if(mode==='close'||mode==='both')throw Error('sidecar close fault');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  return spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ };
+ const trace='report closed\nsidecar opened\nsidecar closed\n';
+ for(const [mode,message] of [['read','sidecar read fault'],['close','sidecar close fault'],['both','sidecar read fault; evidence descriptor cleanup failed: sidecar close fault']]){
+  const refusal=invoke(mode);assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+  assert.equal(refusal.stdout,'');assert.equal(refusal.stderr.replace(/\r\n/g,'\n'),trace+'Saved lab report not accepted: '+message+'\n');
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+  const recovery=invoke('none');assert.ifError(recovery.error);assert.equal(recovery.status,0,recovery.stderr);
+  assert.equal(recovery.stderr.replace(/\r\n/g,'\n'),trace);
+  assert.deepEqual(JSON.parse(recovery.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ }
+});
