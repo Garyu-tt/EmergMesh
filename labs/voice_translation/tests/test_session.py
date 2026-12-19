@@ -130,9 +130,12 @@ class SessionTests(unittest.TestCase):
                 old = session.submit(frame())
                 self.assertTrue(session.accept_output(old, frame()))
                 self.assertTrue(session.accept_output(old, frame(1)))
-                self.now[0] = 104.9
-                peer = session.submit(frame(1, capture=104.8))
+                # Keep the old first chunk playable until the intended
+                # cancellation trigger; admission now reaps expired audio.
+                self.now[0] = 102.9
+                peer = session.submit(frame(1, capture=102.8))
                 self.assertTrue(session.accept_output(peer, frame(), final=True))
+                self.assertTrue(session.is_current(old))
                 if cause == "expiry":
                     self.now[0] = 105.2
                     self.assertIsNotNone(session.submit(frame(2, capture=105.1)))
@@ -437,6 +440,29 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(session.accept_output(old, frame(4)))
         self.assertEqual(session.snapshot()["playback_drops"], 2)
         self.assertEqual(session.pop_playback().request_id, other.request_id)
+
+    def test_translated_output_reclaims_expired_completed_stream(self):
+        session = self.translated(playback_capacity=2)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertTrue(session.accept_output(old, frame(1), final=True))
+        self.now[0] = 102.9
+        fresh = session.submit(frame(1, capture=102.9))
+        self.now[0] = 103.01
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+
+    def test_translated_output_cannot_revive_own_expired_first_chunk(self):
+        session = self.translated(playback_capacity=4)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.now[0] = 103.01
+        self.assertFalse(session.accept_output(old, frame(1)))
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["playback_drops"], 1)
+        self.assertIsNone(session.pop_playback())
 
     def test_mixed_admission_reaps_expired_output_before_original_enqueue(self):
         session = self.translated(capacity=1, playback_capacity=1, max_output_s=5)

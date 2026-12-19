@@ -155,7 +155,7 @@ class DirectionSession:
         self._stats["playback_drops"] += before - len(self._playback)
 
     def _discard_unplayable_translated(self) -> None:
-        # Called under the session lock before admitting Mixed original PCM.
+        # Called under the session lock before admitting new playback.
         # Completed requests can still own queued playback. Use the playback
         # fence itself, including its first-chunk cancellation semantics.
         for playback in tuple(self._playback):
@@ -278,6 +278,12 @@ class DirectionSession:
                 self._stats["stale_outputs"] += 1
                 self.finish(request)
                 self._discard_request_playback(request.request_id)
+                return False
+            # Expired queued audio must not crowd out a current result.
+            # Reaping an expired first chunk may cancel this very request.
+            self._discard_unplayable_translated()
+            if not self.is_current(request):
+                self._stats["expired_outputs"] += 1
                 return False
             self._output_seconds[request.request_id] = total
             self._last_output_sequence[request.request_id] = frame.sequence
