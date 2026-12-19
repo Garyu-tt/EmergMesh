@@ -615,3 +615,32 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('old close retry cannot disturb a replacement with committed cross-tenant requests',async t=>{
+ const {api,reopen,counts,grants}=setup(t);
+ const red={workspaceId:'a',epoch:8,active:false};
+ const blue={workspaceId:'b',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:red});
+ let resolve;
+ grants.set(ctxB,new Promise(r=>{resolve=r}));
+ const pending=api.handle(ctxB,freeze('b'));
+ const nativeClose=DatabaseSync.prototype.close;
+ const lost=Error('fixture: close completed but acknowledgement lost');
+ DatabaseSync.prototype.close=function(){nativeClose.call(this);throw lost};
+ try{assert.throws(()=>api.close(),e=>e===lost)}
+ finally{DatabaseSync.prototype.close=nativeClose}
+ grants.set(ctxB,who('blue','b'));
+ const replacement=reopen();
+ assert.deepEqual(await replacement.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:red});
+ assert.deepEqual(await replacement.handle(ctxB,freeze('b')),{ok:true,replayed:false,workspace:blue});
+ assert.deepEqual(counts(),[2,2]);
+ // Retry the old object's cleanup while the new connection is still open.
+ api.close();
+ api.close();
+ resolve(who('blue','b'));
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:false,reason:'unavailable'});
+ assert.deepEqual(await replacement.handle(ctxA,get()),{ok:true,workspace:red});
+ assert.deepEqual(await replacement.handle(ctxB,freeze('b')),{ok:true,replayed:true,workspace:blue});
+ assert.deepEqual(counts(),[2,2]);
+});
