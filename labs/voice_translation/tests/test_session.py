@@ -222,6 +222,7 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(old, frame()))
         self.assertTrue(session.pop_playback().translated)
         self.assertTrue(session.accept_output(old, frame(1)))
+        self.assertTrue(session.accept_output(old, frame(2)))
         self.now[0] = 105.01
         original = frame(1, capture=105.0)
         fresh = session.submit(original)
@@ -235,7 +236,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(translated.request_id, fresh.request_id)
         self.assertEqual(translated.gain, 0.82)
         self.assertIsNone(session.pop_playback())
-        self.assertEqual(session.snapshot()["playback_drops"], 1)
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
 
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()

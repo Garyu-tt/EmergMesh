@@ -166,32 +166,33 @@ class DirectionSession:
                 return None
             self._last_sequence = frame.sequence
             self._stats["submitted"] += 1
+            if self.mode != "Original":
+                now = self.clock()
+                # A stalled worker may never send a first chunk or segment_end.
+                # Reclaim tickets only beyond the same deadlines as accept_output.
+                for old in tuple(self._requests.values()):
+                    started = self._output_started.get(old.request_id)
+                    if started is None and now - old.frame.onset_monotonic > self.max_age_s:
+                        self.finish(old)
+                        self._stats["expired_unstarted_requests"] += 1
+                    elif started is not None and now > started + self.max_output_s:
+                        self.finish(old)
+                        self._stats["expired_started_requests"] += 1
+                        # Expired queued chunks must not occupy the playback
+                        # budget of the replacement request. Preserve other
+                        # streams and the local original layer.
+                        before = len(self._playback)
+                        self._playback = deque(
+                            p for p in self._playback
+                            if (p.request_id != old.request_id
+                                or p.expires_monotonic is None
+                                or now <= p.expires_monotonic))
+                        self._stats["playback_drops"] += before - len(self._playback)
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
                                        gain=0.18 if self.mode == "Mixed" else 1.0))
             if self.mode == "Original":
                 return None
-            now = self.clock()
-            # A stalled worker may never send a first chunk or segment_end.
-            # Reclaim tickets only beyond the same deadlines as accept_output.
-            for old in tuple(self._requests.values()):
-                started = self._output_started.get(old.request_id)
-                if started is None and now - old.frame.onset_monotonic > self.max_age_s:
-                    self.finish(old)
-                    self._stats["expired_unstarted_requests"] += 1
-                elif started is not None and now > started + self.max_output_s:
-                    self.finish(old)
-                    self._stats["expired_started_requests"] += 1
-                    # Expired queued chunks must not occupy the playback
-                    # budget of the replacement request. Preserve other
-                    # streams and the local original layer.
-                    before = len(self._playback)
-                    self._playback = deque(
-                        p for p in self._playback
-                        if (p.request_id != old.request_id
-                            or p.expires_monotonic is None
-                            or now <= p.expires_monotonic))
-                    self._stats["playback_drops"] += before - len(self._playback)
             age = now - frame.onset_monotonic
             if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
                 self._stats["request_drops"] += 1
