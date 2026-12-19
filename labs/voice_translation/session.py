@@ -222,6 +222,8 @@ class DirectionSession:
                     and self._requests.get(request.request_id) is request)
 
     def accept_output(self, request: Request, frame: PCMFrame, *, final: bool = False) -> bool:
+        if type(final) is not bool:
+            raise TypeError("final must be a boolean")
         if not isinstance(frame, PCMFrame):
             raise TypeError("expected PCMFrame")
         with self._lock:
