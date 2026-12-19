@@ -217,6 +217,33 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             session.acknowledge_playback(playback, played_monotonic=100.4, evidence="duplicate")
 
+    def test_invalid_playback_evidence_does_not_consume_first_sample_ack(self):
+        session = self.translated()
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame()))
+        self.assertTrue(session.accept_output(request, frame(1), final=True))
+        first, continuation = session.pop_playback(), session.pop_playback()
+        self.now[0] = 104.0
+        for invalid in (99.99, 103.0001, 104.01, float("nan"), float("inf")):
+            with self.subTest(timestamp=invalid):
+                with self.assertRaises(ValueError):
+                    session.acknowledge_playback(first, played_monotonic=invalid,
+                                                 evidence="synthetic clock")
+        with self.assertRaises(ValueError):
+            session.acknowledge_playback(continuation, played_monotonic=102.0,
+                                         evidence="not the onset")
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+        result = session.acknowledge_playback(first, played_monotonic=103.0,
+                                             evidence="synthetic exact deadline")
+        self.assertEqual(result["onset_to_playback_ms"], 3000)
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+        session.disconnect()
+        session.reconnect()
+        with self.assertRaises(ValueError):
+            session.acknowledge_playback(first, played_monotonic=103.0,
+                                         evidence="old generation")
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
     def test_queued_output_without_ack_is_not_an_end_to_end_measurement(self):
         session = self.translated()
         request = session.submit(frame())
