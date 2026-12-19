@@ -175,6 +175,31 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_expired_first_chunk_does_not_revoke_newer_mixed_stream(self):
+        session = self.translated(capacity=2)
+        session.set_mode("Mixed")
+        older = session.submit(frame())
+        self.assertFalse(session.pop_playback().translated)
+        self.now[0] = 102.0
+        self.assertTrue(session.accept_output(older, frame()))
+        self.assertTrue(session.accept_output(older, frame(1)))
+        newer = session.submit(frame(2, capture=102.0))
+        self.assertIsNotNone(newer)
+        self.assertTrue(session.accept_output(newer, frame(), final=True))
+        self.now[0] = 103.01
+        original = session.pop_playback()
+        self.assertFalse(original.translated)
+        self.assertEqual(original.gain, 0.18)
+        self.assertEqual(original.frame.sequence, 2)
+        output = session.pop_playback()
+        self.assertTrue(output.translated)
+        self.assertEqual(output.request_id, newer.request_id)
+        self.assertEqual(output.gain, 0.82)
+        self.assertFalse(session.is_current(older))
+        self.assertFalse(session.accept_output(older, frame(2)))
+        self.assertIsNone(session.pop_playback())
+        self.assertEqual(session.snapshot()["pending_requests"], 0)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
