@@ -188,7 +188,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
       // Controller policy and clock callbacks can interrupt the inspection.
       // Never publish a stale successful view or reconcile after local stop.
       if (closed || faulted.has(id)) return null;
-      const cause = c.leaseUntil <= time ? 'lease_expired' : !has(current,'observe') || !has(current,'control') ? 'authorization_lost' : null;
+      const cause = c.leaseUntil <= time ? 'lease_expired' : !has(current,'observe') || !has(current,'control') || current.expiresAt <= time ? 'authorization_lost' : null;
       if (cause) {
         const heldInputReleased = fence.stop(s,cause);
         if (!heldInputReleased) { failClosed(id,'input_host_failure'); return null; }

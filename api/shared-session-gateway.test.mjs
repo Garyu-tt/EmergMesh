@@ -1032,3 +1032,22 @@ test('a thrown clock read during viewer admission fences an already active contr
   assert.equal(f.deliveries.length,1);
   assert.equal(f.api.registerLocal(binding).ok,true);
 });
+
+test('watchdog releases controller when policy expires at final inspection clock read',async t => {
+  const f = fixture(t);
+  await f.control();
+  const expiry = f.controls.time + 1;
+  let reads = 0;
+  f.controls.authorize = who => {
+    const grant = f.grants.get(f.key(who));
+    if (who.id !== 'bob') return grant;
+    f.controls.clock = () => ++reads === 1 ? expiry - 1 : expiry;
+    return {...grant,expiresAt:expiry};
+  };
+  assert.deepEqual(f.api.sweep(),{ok:true});
+  f.controls.authorize = null;
+  f.controls.clock = null;
+  f.controls.time = expiry;
+  assert.equal(f.state().controller.kind,'local');
+  assert.ok(f.releases.some(r => r.reason === 'authorization_lost'));
+});
