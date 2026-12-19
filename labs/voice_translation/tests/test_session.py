@@ -26,6 +26,27 @@ class SessionTests(unittest.TestCase):
         session.set_mode("Translated")
         return session
 
+    def test_duplicate_output_does_not_consume_duration_budget(self):
+        session = self.translated(max_output_s=0.05)
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame()))
+        self.assertFalse(session.accept_output(request, frame(duration=0.04), final=True))
+        self.assertTrue(session.is_current(request))
+        self.assertEqual(session.snapshot()["expired_outputs"], 0)
+        self.assertEqual(session.snapshot()["stale_outputs"], 1)
+        self.assertTrue(session.accept_output(request, frame(1), final=True))
+        self.assertEqual(session.pop_playback().frame.sequence, 0)
+        self.assertEqual(session.pop_playback().frame.sequence, 1)
+        self.assertIsNone(session.pop_playback())
+
+    def test_distinct_output_still_enforces_duration_budget(self):
+        session = self.translated(max_output_s=0.05)
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame()))
+        self.assertFalse(session.accept_output(request, frame(1, duration=0.04)))
+        self.assertFalse(session.is_current(request))
+        self.assertEqual(session.snapshot()["expired_outputs"], 1)
+
     def test_raw_translated_capture_reclaims_expired_tickets_at_boundary(self):
         session = self.translated(capacity=2)
         idle = session.submit(frame())
