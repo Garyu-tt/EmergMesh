@@ -49,3 +49,18 @@ class ControlEpochTests(unittest.TestCase):
         self.status("revoked", self.epoch)
         self.assertEqual(self.endpoint.pending_voice_revocations(), ())
         self.assertTrue(self.route.permission_revoked)
+
+    def test_unhashable_control_identity_is_ignored(self):
+        self.endpoint.revoke_voice("incoming")
+        pending = self.endpoint.pending_voice_revocations()
+        for bad in ([], {}, ["incoming"]):
+            with self.subTest(direction=bad):
+                self.endpoint.receive_control(dict(type="voice_status", direction=bad,
+                    state="revoked", epoch=self.epoch, speaker_id="participant-a"))
+                self.assertEqual(self.endpoint.pending_voice_revocations(), pending)
+            with self.subTest(speaker=bad):
+                self.endpoint.receive_control(dict(type="voice_status", direction="incoming",
+                    state="revoked", epoch=self.epoch, speaker_id=bad))
+                self.assertEqual(self.endpoint.pending_voice_revocations(), pending)
+        self.status("revoked", self.epoch)
+        self.assertEqual(self.endpoint.pending_voice_revocations(), ())

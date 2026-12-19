@@ -545,7 +545,7 @@ class Endpoint:
         if kind == "configured":
             return
         name = value.get("direction")
-        if name not in self.routes:
+        if not isinstance(name, str) or name not in self.routes:
             if kind == "error":
                 self.report("worker_error", code=str(value.get("code", "unknown"))[:80])
             return
@@ -556,8 +556,11 @@ class Endpoint:
         if type(epoch) is not int or not 0 <= epoch < 2**63:
             return
         if kind == "voice_status" and value.get("state") == "revoked":
+            speaker = value.get("speaker_id")
+            if not isinstance(speaker, str):
+                return
             with self._voice_lock:
-                key = (name, value.get("speaker_id"))
+                key = (name, speaker)
                 pending = self._voice_revocations.get(key)
                 if pending is not None and epoch == pending["epoch"]:
                     self._voice_revocations.pop(key)
