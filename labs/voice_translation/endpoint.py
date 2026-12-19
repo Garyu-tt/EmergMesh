@@ -637,6 +637,11 @@ class Endpoint:
             request = route.requests.get(packet.frame.source_start_frame)
             if request is None:
                 return False
+            # Admission may have reaped this ticket after the index was pruned.
+            # A late packet for revoked authority is not a live protocol fault.
+            if not route.session.is_current(request):
+                route.requests.pop(packet.frame.source_start_frame, None)
+                return False
             if (packet.source_frames != request.frame.frames
                     or abs(packet.frame.capture_monotonic - request.frame.capture_monotonic) > TIMESTAMP_ROUNDING_S):
                 raise ValueError("rendered audio source span differs from authorized local segment")
