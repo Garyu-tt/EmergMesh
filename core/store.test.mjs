@@ -966,6 +966,26 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(r.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
   assert.deepEqual(r.pending(),[]);
  });
+ test('durable receipt replay still requires current verification and original consumer',t=>{
+  const path=fixture(t),s=use(t,path);
+  assert.equal(s.execute(actor,req()).ok,true);
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  let calls=0,allowed=false;
+  const reopened=new ControlStore(path,{...handlers,verifyReceipt:e=>{calls++;return allowed&&handlers.verifyReceipt(e)}});
+  cleanup.get(t).push(reopened);
+  assert.equal(reopened.finishDelivery(event,'stranger',receipt).ok,false);
+  assert.equal(calls,0);
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:false,reason:'unverified'});
+  assert.equal(calls,1);
+  assert.deepEqual(reopened.pending(),[]);
+  const db=inspect(t,path);
+  assert.deepEqual({...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id)},{consumer:'worker',receipt_digest:receipt});
+  assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+  allowed=true;
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.equal(calls,2);
+ });
  test('wrong scope, unverified, no claim and wrong worker cannot mark delivered',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());
   assert.equal(s.finishDelivery(event,'worker',receipt).ok,false);
