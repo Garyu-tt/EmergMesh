@@ -87,11 +87,16 @@ public:
         // JSON numeric formatting must not depend on the caller or global locale.
         std::ostringstream out;
         out.imbue(std::locale::classic());
+        const auto elapsed=elapsedMs();
+        // Include completed and partial idle seconds without installing a timer.
+        const auto covered=elapsed/1000+(elapsed%1000!=0);
+        const auto bounded=covered>MaxSeconds?MaxSeconds:static_cast<std::size_t>(covered);
+        const auto exportedSeconds=bounded>used_?bounded:used_;
         out<<"{\"enabled\":"<<(active_?"true":"false")<<",\"timeline_limit_seconds\":"<<MaxSeconds
-           <<",\"timeline_overflow_events\":"<<overflow_<<",\"elapsed_ms\":"<<elapsedMs()
+           <<",\"timeline_overflow_events\":"<<overflow_<<",\"elapsed_ms\":"<<elapsed
            <<",\"timing_unit\":\"elapsed_microseconds\",\"timings_overlap\":true,\"totals\":";
         writeBucket(out,total_);out<<",\"seconds\":[";
-        for(std::size_t i=0;i<used_;++i){if(i)out<<',';out<<"{\"second\":"<<i<<",\"values\":";writeBucket(out,timeline_[i]);out<<'}';}
+        for(std::size_t i=0;i<exportedSeconds;++i){if(i)out<<',';out<<"{\"second\":"<<i<<",\"values\":";writeBucket(out,timeline_[i]);out<<'}';}
         out<<"]}";
         const auto bytes=out.str();
         destination.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));

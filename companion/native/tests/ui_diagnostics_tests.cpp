@@ -104,5 +104,12 @@ int main(){
     check(dense.secondsUsed()==Recorder::MaxSeconds&&dense.overflowEvents()==0,"full timeline without overflow");
     std::ostringstream denseJson;dense.write(denseJson);
     check(denseJson.str().size()<2*1024*1024,"dense timeline with maximum-width timings respects output cap");
+    Recorder quiet;
+    quiet.start(Recorder::Clock::now()-std::chrono::seconds(3)-std::chrono::milliseconds(500));
+    quiet.countAt(Counter::PaintMessage,0);
+    std::ostringstream quietJson;quiet.write(quietJson);
+    check(quietJson.str().find("\"second\":3,")!=std::string::npos,
+          "trailing idle seconds are serialized as zero-event buckets");
+    check(quiet.secondsUsed()==1,"export does not mutate collected high-water mark");
     std::cout<<checks<<" diagnostics checks PASS; state="<<sizeof(Recorder)<<" bytes; output="<<data.size()<<" bytes\n";
 }
