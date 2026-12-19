@@ -175,6 +175,27 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_stale_and_duplicate_admission_cannot_reap_or_consume_sequence(self):
+        session = self.translated(capacity=1)
+        old = session.submit(frame())
+        self.assertIsNotNone(old)
+        self.now[0] = 103.01
+        fresh_frame = frame(1, capture=103.0)
+        self.assertIsNone(session.submit(fresh_frame, epoch=session.epoch - 1))
+        self.assertIsNone(session.submit(frame(0, capture=103.0), epoch=session.epoch))
+        self.assertTrue(session.is_current(old))
+        stats = session.snapshot()
+        self.assertEqual(stats["expired_unstarted_requests"], 0)
+        self.assertEqual(stats["stale_inputs"], 1)
+        self.assertEqual(stats["duplicate_inputs"], 1)
+        fresh = session.submit(fresh_frame, epoch=session.epoch)
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        self.assertFalse(session.accept_output(old, frame()))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
