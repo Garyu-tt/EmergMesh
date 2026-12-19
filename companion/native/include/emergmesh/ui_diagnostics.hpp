@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <limits>
 #include <ostream>
+#include <locale>
+#include <sstream>
 
 namespace emergmesh::ui_diagnostics {
 // App-level categories only. No input values, coordinates, identifiers or text.
@@ -82,12 +84,17 @@ public:
     std::size_t secondsUsed() const noexcept { return used_; }
     std::uint64_t overflowEvents() const noexcept { return overflow_; }
     void write(std::ostream& out) const {
-        out<<"{\"enabled\":"<<(active_?"true":"false")<<",\"timeline_limit_seconds\":"<<MaxSeconds
+        // Serialize after collection using invariant decimal JSON formatting.
+        std::ostringstream json;
+        json.imbue(std::locale::classic());
+        json<<"{\"enabled\":"<<(active_?"true":"false")<<",\"timeline_limit_seconds\":"<<MaxSeconds
            <<",\"timeline_overflow_events\":"<<overflow_<<",\"elapsed_ms\":"<<elapsedMs()
            <<",\"timing_unit\":\"elapsed_microseconds\",\"timings_overlap\":true,\"totals\":";
-        writeBucket(out,total_);out<<",\"seconds\":[";
-        for(std::size_t i=0;i<used_;++i){if(i)out<<',';out<<"{\"second\":"<<i<<",\"values\":";writeBucket(out,timeline_[i]);out<<'}';}
-        out<<"]}";
+        writeBucket(json,total_);json<<",\"seconds\":[";
+        for(std::size_t i=0;i<used_;++i){if(i)json<<',';json<<"{\"second\":"<<i<<",\"values\":";writeBucket(json,timeline_[i]);json<<'}';}
+        json<<"]}";
+        const auto bytes=json.str();
+        out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
     }
 private:
     static void increment(std::uint64_t& value,std::uint64_t delta) noexcept {

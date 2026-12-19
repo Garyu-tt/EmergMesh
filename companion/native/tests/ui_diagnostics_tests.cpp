@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "emergmesh/ui_diagnostics.hpp"
 #include <iostream>
+#include <locale>
+#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 using namespace emergmesh::ui_diagnostics;
@@ -39,5 +41,19 @@ int main(){
     check(data.find("\"timings_overlap\":true")!=std::string::npos,"nested timer boundary disclosed");
     check(data.size()<2*1024*1024,"worst bucket count serializes within fixed output limit");
     check(sizeof(Recorder)<=256*1024&&sizeof(Bucket)<=512,"storage budget");
+    struct Grouped : std::numpunct<char> {
+        char do_thousands_sep() const override { return ','; }
+        std::string do_grouping() const override { return "\3"; }
+    };
+    std::ostringstream hostile;
+    hostile.imbue(std::locale(std::locale::classic(),new Grouped));
+    hostile<<std::hex<<std::showbase<<std::setw(20);
+    const auto flags=hostile.flags();
+    r.write(hostile);
+    const auto portable=hostile.str();
+    check(portable.starts_with("{\"enabled\":true,\"timeline_limit_seconds\":300,"),"JSON independent of stream base and width");
+    check(portable.find("\"sum_us\":18446744073709551615")!=std::string::npos,"JSON integer not grouped or hexadecimal");
+    check(hostile.flags()==flags&&hostile.width()==20,"caller stream formatting preserved");
+
     std::cout<<checks<<" diagnostics checks PASS; state="<<sizeof(Recorder)<<" bytes; output="<<data.size()<<" bytes\n";
 }
