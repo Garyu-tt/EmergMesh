@@ -321,6 +321,33 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(session.pop_playback())
         self.assertFalse(session.accept_output(request, frame(2)))
 
+    def test_missed_onset_pop_accounts_for_every_discarded_chunk(self):
+        session = self.translated()
+        old = session.submit(frame())
+        for seq in range(3):
+            self.assertTrue(session.accept_output(old, frame(seq)))
+        self.now[0] = 102.9
+        fresh = session.submit(frame(1, capture=102.9))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.now[0] = 103.01
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["playback_drops"], 3)
+
+    def test_expired_popped_onset_counts_discarded_queued_tail_once(self):
+        session = self.translated()
+        request = session.submit(frame())
+        for seq in range(3):
+            self.assertTrue(session.accept_output(request, frame(seq)))
+        first = session.pop_playback()
+        self.now[0] = 103.01
+        self.assertFalse(session.permit_playback(first))
+        self.assertFalse(session.permit_playback(first))
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertIsNone(session.pop_playback())
+        self.assertFalse(session.is_current(request))
+
     def test_stream_can_finish_after_first_sample_latency_deadline(self):
         session = self.translated()
         request = session.submit(frame())

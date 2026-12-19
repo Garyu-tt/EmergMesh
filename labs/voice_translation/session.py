@@ -332,7 +332,9 @@ class DirectionSession:
                     request = self._requests.get(playback.request_id)
                     if request is not None:
                         self.finish(request)
+                    before = len(self._playback)
                     self._playback = deque(p for p in self._playback if p.request_id != playback.request_id)
+                    self._stats["playback_drops"] += before - len(self._playback)
                 return valid
             return self.mode in ("Original", "Mixed")
 
