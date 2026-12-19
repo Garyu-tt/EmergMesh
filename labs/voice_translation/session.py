@@ -166,10 +166,8 @@ class DirectionSession:
                 return None
             self._last_sequence = frame.sequence
             self._stats["submitted"] += 1
-            if self.mode in ("Original", "Mixed"):
-                self._enqueue(Playback(self.epoch, self.direction, frame, False,
-                                       gain=0.18 if self.mode == "Mixed" else 1.0))
             if self.mode == "Original":
+                self._enqueue(Playback(self.epoch, self.direction, frame, False, gain=1.0))
                 return None
             now = self.clock()
             # A stalled worker may never send a first chunk or segment_end.
@@ -187,6 +185,8 @@ class DirectionSession:
                     # playback deadline. Do not consume another stream's buffer.
                     self._playback = deque(p for p in self._playback
                                            if p.request_id != old.request_id)
+            if self.mode == "Mixed":
+                self._enqueue(Playback(self.epoch, self.direction, frame, False, gain=0.18))
             age = now - frame.onset_monotonic
             if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
                 self._stats["request_drops"] += 1
