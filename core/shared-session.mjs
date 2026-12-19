@@ -44,9 +44,12 @@ export function validateSharedSessionState(state) {
         throw Error('invalid_shared_session_state');
       actors.add(m.id); connections.add(m.connectionId);
     }
+    const nonAuthorityRevisions = s.revision - s.authorityRevision;
+    const membershipRevisions = s.members.length + s.members.filter(m => m.request !== null).length;
+    if (nonAuthorityRevisions < membershipRevisions) throw Error('invalid_shared_session_state');
     if (keys(s.controller,['kind']) && s.controller.kind === 'local') continue;
     if (!keys(s.controller,['kind','participantId','connectionId','leaseUntil']) || !remote(s)
-        || s.authorityRevision < 2 || s.revision - s.authorityRevision < 2 || !positive(s.controller.leaseUntil) || !s.members.some(m => m.id === s.controller.participantId
+        || s.authorityRevision < 2 || nonAuthorityRevisions < membershipRevisions + 1 || !positive(s.controller.leaseUntil) || !s.members.some(m => m.id === s.controller.participantId
           && m.connectionId === s.controller.connectionId && m.request === null)) throw Error('invalid_shared_session_state');
   }
 }

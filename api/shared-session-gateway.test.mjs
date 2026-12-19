@@ -1013,3 +1013,28 @@ test('persisted remote authority requires membership and request revisions befor
     assert.deepEqual(f.raw(),before);
   }
 });
+
+test('persisted membership and requests require distinct non-authority revisions',async t => {
+  const f = fixture(t);
+  await f.joinActors('owner','bob');
+  assert.equal((await f.handle('bob','session.request-control')).ok,true);
+  const local = f.raw().state;
+  await f.control('owner');
+  const remote = f.raw().state;
+  assert.equal(local.sharedSessionsV1.sessions[0].revision-local.sharedSessionsV1.sessions[0].authorityRevision,3);
+  assert.equal(remote.sharedSessionsV1.sessions[0].revision-remote.sharedSessionsV1.sessions[0].authorityRevision,4);
+  for (const valid of [local,remote]) assert.doesNotThrow(() => validateSharedSessionState(valid));
+  f.close(f.api);
+  for (const valid of [local,remote]) {
+    const corrupt = structuredClone(valid);
+    const s = corrupt.sharedSessionsV1.sessions[0];
+    s.authorityRevision++;
+    const db = new DatabaseSync(f.path);
+    try { db.prepare('UPDATE control_state SET payload=?').run(JSON.stringify(corrupt)); }
+    finally { db.close(); }
+    const before = f.raw();
+    assert.throws(() => validateSharedSessionState(corrupt),/invalid_shared_session_state/);
+    assert.throws(() => f.open(),/invalid_shared_session_state/);
+    assert.deepEqual(f.raw(),before);
+  }
+});
