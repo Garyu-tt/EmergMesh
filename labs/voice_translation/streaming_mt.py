@@ -51,6 +51,14 @@ class AlreadyClaimed(MTContextError):
     pass
 
 
+def _utf8_size(text):
+    """Reject non-scalar Unicode at the text boundary with a typed MT error."""
+    try:
+        return len(text.encode('utf-8'))
+    except UnicodeEncodeError as exc:
+        raise MTContextError('invalid Unicode in MT text') from exc
+
+
 def _identifier(value):
     return isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', value) is not None
 
@@ -306,7 +314,7 @@ class SentenceMTContext:
     def push(self, delta, *, expected_scope=None):
         if (not isinstance(delta, ASRDelta) or type(delta.sequence) is not int or not 0 <= delta.sequence < 2**63
                 or not isinstance(delta.text, str) or not delta.text.strip() or len(delta.text) > 4096
-                or len(delta.text.encode('utf-8')) > 16384 or delta.joiner not in ('', ' ')
+                or _utf8_size(delta.text) > 16384 or delta.joiner not in ('', ' ')
                 or type(delta.utterance_end) is not bool or type(delta.mixed_language) is not bool
                 or (delta.source_span is not None and not isinstance(delta.source_span, SourceSpan))
                 or any(ord(c) < 32 and c not in '\t\n\r' for c in delta.text)):
@@ -376,6 +384,7 @@ class SentenceMTContext:
         output = translate(text, scope.source_language, scope.target_language)
         if not isinstance(output, str) or not output.strip() or len(output) > 16000:
             raise MTContextError('empty/oversized MT result; source unit remains unclaimed')
+        _utf8_size(output)
         return output.strip()
 
     def preview(self, translate):

@@ -184,6 +184,26 @@ class StreamingMTTests(unittest.TestCase):
         other=SentenceMTContext(scope(session='session-b'))
         with self.assertRaises(AlreadyClaimed): other.claim_for_tts(prepared, expected_scope=other.scope)
 
+    def test_invalid_unicode_never_consumes_source_or_prepared_unit(self):
+        context = SentenceMTContext(scope())
+        for bad in ('bad\ud800', 'bad\udfff', '\ud83d\ude00'):
+            with self.subTest(bad=repr(bad)):
+                with self.assertRaises(MTContextError):
+                    context.push(ASRDelta(0, bad, 'en', utterance_end=True))
+                self.assertEqual(context.status()['ready_units'], 0)
+        valid = ASRDelta(0, 'Hello \U0001f30d!', 'en', utterance_end=True)
+        self.assertEqual(context.push(valid)['new_units'], 1)
+        for bad in ('bad\ud800', 'bad\udfff', '\ud83d\ude00'):
+            with self.subTest(output=repr(bad)):
+                with self.assertRaises(MTContextError):
+                    context.prepare_next(lambda *args: bad)
+                self.assertEqual(context.status()['ready_units'], 1)
+                self.assertFalse(context.status()['native_busy'])
+        prepared = context.prepare_next(lambda *args: 'Valid \U0001f30d!')
+        self.assertEqual(context.claim_for_tts(prepared, expected_scope=context.scope).prepared.translated_text,
+                         'Valid \U0001f30d!')
+        self.assertEqual(context.status()['ready_units'], 0)
+
     def test_trailing_whitespace_cannot_expire_a_completed_utterance(self):
         clock=Clock(); context=SentenceMTContext(scope(), clock=clock)
         context.push(ASRDelta(0, 'Hello.  ', 'en', utterance_end=True)); drain(context, FakeMT())
