@@ -225,3 +225,35 @@ test('CLI rejects evidence replaced between path inspection and open',t=>{
   {encoding:'utf8',windowsHide:true,timeout:5000});
  assert.equal(accepted.status,0,accepted.stderr);
 });
+
+test('CLI rejects report or sidecar modified after the first descriptor read',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-read-mutation-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const side=join(dir,'exit-code.txt');
+ const hook=join(dir,'mutate.cjs');
+ const valid=JSON.stringify(record());
+ for(const [target,initial] of [[file,valid],[side,'0']]){
+  writeFileSync(file,valid);
+  writeFileSync(side,'0');
+  // Both the original and the newline-appended bytes are valid evidence.
+  // Force the edit after the first successful read, before final fstat.
+  writeFileSync(hook,
+   "const fs=require('node:fs');const {syncBuiltinESMExports}=require('node:module');"+
+   "const open=fs.openSync,read=fs.readSync;let watched;let mutated=false;"+
+   "fs.openSync=function(path,...args){const fd=open.call(this,path,...args);"+
+   "if(path==="+JSON.stringify(target)+")watched=fd;return fd;};"+
+   "fs.readSync=function(fd,...args){const n=read.call(this,fd,...args);"+
+   "if(fd===watched&&n>0&&!mutated){mutated=true;fs.appendFileSync("+JSON.stringify(target)+",'\\n');}return n;};"+
+   "syncBuiltinESMExports();");
+  const refused=spawnSync(process.execPath,['--require',hook,cli,file,side],
+   {encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(refused.status,1,refused.stderr||refused.stdout);
+  assert.equal(refused.stdout,'');
+  assert.match(refused.stderr,/evidence file changed during read/);
+  assert.equal(readFileSync(target,'utf8'),initial+'\n');
+  const accepted=spawnSync(process.execPath,[cli,file,side],
+   {encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.equal(accepted.status,0,accepted.stderr);
+ }
+});
