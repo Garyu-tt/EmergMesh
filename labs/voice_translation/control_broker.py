@@ -51,6 +51,15 @@ def validate_origin(value):
     return value
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate control JSON key")
+        result[key] = value
+    return result
+
+
 def _identifier(value):
     return isinstance(value, str) and HEX_ID.fullmatch(value) is not None
 
@@ -159,7 +168,7 @@ class ControlBroker:
             if len(data) > MAX_BODY:
                 raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY, actual_size=len(data))
         try:
-            value = json.loads(data, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+            value = json.loads(data, object_pairs_hook=_unique_json_object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
             if type(value) is not dict:
                 raise ValueError()
             return value
@@ -272,7 +281,7 @@ class ControlBroker:
                 if message.type != WSMsgType.TEXT:
                     break
                 try:
-                    value = json.loads(message.data)
+                    value = json.loads(message.data, object_pairs_hook=_unique_json_object)
                     if type(value) is not dict:
                         raise ValueError()
                     if value.get("type") == "state" and set(value) == {"type", "state"}:
