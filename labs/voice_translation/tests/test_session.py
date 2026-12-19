@@ -244,6 +244,31 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(outgoing.accept_output(b, frame(), final=True))
         self.assertTrue(outgoing.pop_playback().translated)
 
+    def test_playback_cannot_cross_same_direction_session_instances(self):
+        for mode in ("Original", "Translated", "Mixed"):
+            with self.subTest(mode=mode):
+                first = self.translated()
+                second = self.translated()
+                first.set_mode(mode)
+                second.set_mode(mode)
+                for session in (first, second):
+                    request = session.submit(frame())
+                    if request is not None:
+                        self.assertTrue(session.accept_output(request, frame(), final=True))
+                self.assertEqual(first.epoch, second.epoch)
+                for _ in range(2 if mode == "Mixed" else 1):
+                    old = first.pop_playback()
+                    own = second.pop_playback()
+                    self.assertIsNotNone(old)
+                    self.assertIsNotNone(own)
+                    self.assertFalse(second.permit_playback(old))
+                    with self.assertRaises(ValueError):
+                        second.acknowledge_playback(old, played_monotonic=100.0,
+                                                    evidence="synthetic-clock")
+                    self.assertTrue(second.permit_playback(own))
+                    second.acknowledge_playback(own, played_monotonic=100.0,
+                                                evidence="synthetic-clock")
+
     def test_inference_and_playback_bounds(self):
         session = self.translated(capacity=1, playback_capacity=1)
         request = session.submit(frame())

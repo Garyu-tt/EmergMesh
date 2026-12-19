@@ -49,6 +49,7 @@ class Playback:
     expires_monotonic: float | None = None
     first_output: bool = False
     _fence: _PlaybackFence | None = field(default=None, compare=False, repr=False)
+    _owner: object | None = field(default=None, compare=False, repr=False)
 
 
 class DirectionSession:
@@ -85,6 +86,8 @@ class DirectionSession:
         self.connected = False
         self.closed = False
         self._lock = threading.RLock()
+        # Epochs are local to one instance, not globally unique.
+        self._playback_owner = object()
         self._next_request = 0
         self._requests: dict[int, Request] = {}
         self._output_ticks: dict[int, int] = {}
@@ -226,7 +229,8 @@ class DirectionSession:
                 self._reclaim_expired_playback(now)
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
-                                       gain=0.18 if self.mode == "Mixed" else 1.0))
+                                       gain=0.18 if self.mode == "Mixed" else 1.0,
+                                       _owner=self._playback_owner))
             if self.mode == "Original":
                 return None
             age = now - frame.onset_monotonic
@@ -265,7 +269,8 @@ class DirectionSession:
                 self._reclaim_expired_playback(now)
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
-                                       gain=0.18 if self.mode == "Mixed" else 1.0))
+                                       gain=0.18 if self.mode == "Mixed" else 1.0,
+                                       _owner=self._playback_owner))
             return self.connected and self.mode in ("Translated", "Mixed")
 
     def is_current(self, request: Request) -> bool:
@@ -316,7 +321,7 @@ class DirectionSession:
             accepted = self._enqueue(Playback(self.epoch, self.direction, frame, True,
                                               request.request_id, 0.82 if self.mode == "Mixed" else 1.0,
                                               request.frame.onset_monotonic, expiry, started is None,
-                                              request._fence))
+                                              request._fence, self._playback_owner))
             if not accepted:
                 self._abort(request)
                 return False
@@ -350,7 +355,8 @@ class DirectionSession:
         must stop/flush its own buffer when the local epoch changes.
         """
         with self._lock:
-            if self.closed or playback.epoch != self.epoch or playback.direction != self.direction:
+            if (playback._owner is not self._playback_owner or self.closed
+                    or playback.epoch != self.epoch or playback.direction != self.direction):
                 return False
             if playback.translated:
                 if playback._fence is not None and playback._fence.revoked:
@@ -393,7 +399,8 @@ class DirectionSession:
         if type(played_monotonic) not in (int, float) or not math.isfinite(played_monotonic):
             raise ValueError("invalid playback timestamp")
         with self._lock:
-            if (self.closed or playback.epoch != self.epoch or playback.direction != self.direction
+            if (playback._owner is not self._playback_owner or self.closed
+                    or playback.epoch != self.epoch or playback.direction != self.direction
                     or (playback.translated and self.mode not in ("Translated", "Mixed"))
                     or (not playback.translated and self.mode not in ("Original", "Mixed"))):
                 raise ValueError("stale playback acknowledgement")
