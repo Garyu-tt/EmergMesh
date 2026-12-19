@@ -214,3 +214,37 @@ test('sequence exhaustion is fail-closed without rollover and a newer authority 
   assert.equal(fence.dispatch(state(3),principal,packet(3,1,'touch'),bytes,10),false);
   assert.deepEqual(delivered,[max-1,max,1]);
 });
+test('a newer remote generation cannot clear a latched fault even with the recovery flag',() => {
+  let deliver = false, calls = 0;
+  const fence = createSharedInputFence({clock:() => 10,releaseHeld:() => true,
+    deliverInput:() => {calls++; return deliver;}});
+  assert.equal(fence.dispatch(state(),principal,packet(),bytes,10),false);
+  deliver = true;
+  assert.equal(fence.synchronize(state(2),{recover:true}),false);
+  assert.equal(fence.blocked('desk'),true);
+  assert.equal(fence.dispatch(state(2),principal,packet(2),bytes,10),false);
+  assert.equal(calls,1);
+  assert.equal(fence.synchronize(state(3,'local'),{recover:true}),true);
+  assert.equal(fence.dispatch(state(4),principal,packet(4),bytes,10),true);
+  assert.equal(calls,2);
+});
+
+test('clock reentry against another session cannot acknowledge the interrupted input',() => {
+  for (const phase of ['before','after']) {
+    let reads = 0, nested, deliveries = 0;
+    const current = state(), other = {...state(),sessionId:'desk-other',targetId:'other-desktop'};
+    const fence = createSharedInputFence({clock:() => {
+      if (++reads === (phase === 'before' ? 1 : 2))
+        nested = fence.dispatch(other,principal,packet(),bytes,10);
+      return 10;
+    },releaseHeld:() => true,deliverInput:() => {deliveries++; return true;}});
+    assert.equal(fence.dispatch(current,principal,packet(),bytes,10),false);
+    assert.equal(nested,false);
+    assert.equal(deliveries,phase === 'before' ? 0 : 1);
+    assert.equal(fence.blocked('desk'),true);
+    assert.equal(fence.blocked('desk-other'),true);
+    assert.equal(fence.synchronize(state(2,'local'),{recover:true}),true);
+    assert.equal(fence.dispatch(state(3),principal,packet(3),bytes,10),true);
+    assert.equal(fence.blocked('desk-other'),true);
+  }
+});
