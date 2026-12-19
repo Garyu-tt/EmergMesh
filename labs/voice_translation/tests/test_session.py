@@ -175,6 +175,29 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_duplicate_admission_cannot_reap_or_replace_ticket(self):
+        session = self.translated(capacity=1)
+        old = session.submit(frame(4))
+        self.assertIsNotNone(old)
+        self.now[0] = 103.01
+        # A duplicate or older sequence is not an admission, even if its
+        # timestamp is fresh. Only a new sequence may reclaim the capacity.
+        for sequence in (4, 3, 4):
+            self.assertIsNone(session.submit(frame(sequence, capture=103.0)))
+            self.assertTrue(session.is_current(old))
+            self.assertEqual(session.snapshot()["expired_unstarted_requests"], 0)
+        self.assertEqual(session.snapshot()["duplicate_inputs"], 3)
+        fresh = session.submit(frame(5, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        session.finish(old)
+        self.assertFalse(session.accept_output(old, frame(6)))
+        self.assertTrue(session.is_current(fresh))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
