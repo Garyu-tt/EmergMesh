@@ -32,6 +32,17 @@ class ProtocolTests(unittest.TestCase):
             packet = AudioPacket("incoming", 0, self.frame(), flag)
             self.assertEqual(decode_packet(encode_packet(packet)), packet)
 
+    def test_control_depth_and_unicode_are_bounded(self):
+        self.assertIn("nested", decode_control('{"nested":' + '[' * 63 + '0' + ']' * 63 + '}'))
+        for count in (64, 2000):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "nesting"):
+                decode_control('{"nested":' + '[' * count + '0' + ']' * count + '}')
+        for raw in (r'{"x":"\ud800"}', r'{"x":["\udfff"]}', r'{"\ud800":1}', r'{"x":{"\udfff":null}}'):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "Unicode"):
+                decode_control(raw)
+        self.assertEqual(decode_control(r'{"x":"\ud83d\ude00","y":"Привіт"}'), {"x": "😀", "y": "Привіт"})
+        self.assertEqual(decode_control('{"text":"' + '[' * 100 + '"}')["text"], '[' * 100)
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
