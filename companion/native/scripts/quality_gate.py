@@ -151,6 +151,7 @@ def checkpoint(value, label: str, evidence: dict, required_kind: str | None = No
 
 def unreviewed(application: Path, exoui_lock: Path, mode: str = "candidate") -> dict:
     need(mode == "candidate", "Stable packaging requires --quality-gate and --evidence-root")
+    need(application.is_file() and not application.is_symlink(), "Application must be a regular non-symlink file")
     return {"schema": 1, "release_mode": "candidate", "status": "NOT_RUN", "stable_eligible": False,
             "application_sha256": sha(application), "exoui": lock_identity(exoui_lock),
             "categories": {name: "NOT_RUN" for name in CHECKS}, "known_issues": None,
