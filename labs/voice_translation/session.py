@@ -138,6 +138,25 @@ class DirectionSession:
             self.mode, self.connected, self.closed = "Muted", False, True
             self._invalidate()
 
+    def _prune_expired_playback(self, now: float) -> None:
+        # Finished workers can leave an unplayed first chunk in the queue.
+        # If it expires, discard the entire result, not just its first chunk.
+        expired_first = {
+            p.request_id for p in self._playback
+            if p.translated and p.first_output and p.expires_monotonic is not None
+            and now > p.expires_monotonic
+        }
+        for request_id in expired_first:
+            request = self._requests.get(request_id)
+            if request is not None:
+                self.finish(request)
+        before = len(self._playback)
+        self._playback = deque(
+            p for p in self._playback
+            if not p.translated or (p.request_id not in expired_first and
+                (p.expires_monotonic is None or now <= p.expires_monotonic)))
+        self._stats["playback_drops"] += before - len(self._playback)
+
     def _enqueue(self, playback: Playback) -> bool:
         if (len(self._playback) >= self.playback_capacity
                 or sum(item.frame.duration_s for item in self._playback) + playback.frame.duration_s
@@ -168,6 +187,7 @@ class DirectionSession:
             self._stats["submitted"] += 1
             if self.mode != "Original":
                 now = self.clock()
+                self._prune_expired_playback(now)
                 # A stalled worker may never send a first chunk or segment_end.
                 # Reclaim tickets only beyond the same deadlines as accept_output.
                 for old in tuple(self._requests.values()):
@@ -223,6 +243,8 @@ class DirectionSession:
                 self._stats["duplicate_inputs"] += 1
                 return False
             self._last_capture_sequence = frame.sequence
+            if self.mode == "Mixed":
+                self._prune_expired_playback(self.clock())
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
                                        gain=0.18 if self.mode == "Mixed" else 1.0))
@@ -242,6 +264,10 @@ class DirectionSession:
                 self._stats["stale_outputs"] += 1
                 return False
             now = self.clock()
+            self._prune_expired_playback(now)
+            if not self.is_current(request):
+                self._stats["stale_outputs"] += 1
+                return False
             age = now - request.frame.onset_monotonic
             total = self._output_seconds[request.request_id] + frame.duration_s
             started = self._output_started.get(request.request_id)

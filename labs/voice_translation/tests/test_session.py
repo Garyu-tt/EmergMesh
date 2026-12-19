@@ -238,6 +238,38 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(session.pop_playback())
         self.assertEqual(session.snapshot()["playback_drops"], 2)
 
+    def test_expired_finished_stream_cannot_block_replacement(self):
+        for mode in ("Translated", "Mixed"):
+            with self.subTest(mode=mode):
+                self.now[0] = 100.1
+                session = self.translated(capacity=1, playback_capacity=2)
+                session.set_mode(mode)
+                old = session.submit(frame())
+                if mode == "Mixed":
+                    self.assertFalse(session.pop_playback().translated)
+                self.assertTrue(session.accept_output(old, frame()))
+                self.assertTrue(session.accept_output(old, frame(1), final=True))
+                self.now[0] = 103.01
+                fresh = session.submit(frame(1, capture=103.0))
+                self.assertIsNotNone(fresh)
+                self.assertTrue(session.accept_output(fresh, frame(), final=True))
+                if mode == "Mixed":
+                    self.assertFalse(session.pop_playback().translated)
+                self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+                self.assertIsNone(session.pop_playback())
+
+    def test_raw_capture_prunes_expired_finished_stream(self):
+        session = self.translated(playback_capacity=1)
+        session.set_mode("Mixed")
+        old = session.submit(frame())
+        self.assertFalse(session.pop_playback().translated)
+        self.assertTrue(session.accept_output(old, frame(), final=True))
+        self.now[0] = 103.01
+        fresh = frame(1, capture=103.0)
+        self.assertTrue(session.route_capture(fresh, epoch=session.epoch))
+        self.assertIs(session.pop_playback().frame, fresh)
+        self.assertIsNone(session.pop_playback())
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
