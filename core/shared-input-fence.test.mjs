@@ -156,3 +156,28 @@ test('native delivery receives its deadline and a late or clock-regressing compl
     assert.equal(released.at(-1),'input_host_failure');
   }
 });
+
+// The trusted clock is also a callback boundary. It must not change authority
+// or recursively inject between the checked snapshot and the native call.
+test('clock callback reentry cannot inject stale authority or acknowledge an interrupted packet',() => {
+  for (const phase of ['before','after']) {
+    for (const operation of ['dispatch','synchronize']) {
+      let reads = 0, delivered = 0, nested;
+      const current = state(), newer = state(2,'local');
+      const fence = createSharedInputFence({releaseHeld:() => true,deliverInput:() => {delivered++; return true;},clock:() => {
+        if (++reads === (phase === 'before' ? 1 : 2)) {
+          nested = operation === 'dispatch' ? fence.dispatch(current,principal,packet(1,2),bytes,10)
+            : fence.synchronize(newer,{recover:true});
+        }
+        return 10;
+      }});
+      assert.equal(fence.dispatch(current,principal,packet(),bytes,10),false);
+      assert.equal(nested,false);
+      assert.equal(delivered,phase === 'before' ? 0 : 1);
+      assert.equal(fence.blocked('desk'),true);
+      assert.equal(fence.dispatch(current,principal,packet(1,3),bytes,10),false);
+      assert.equal(fence.synchronize(state(3,'local'),{recover:true}),true);
+      assert.equal(fence.dispatch(state(4),principal,packet(4),bytes,10),true);
+    }
+  }
+});
