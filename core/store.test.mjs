@@ -1223,22 +1223,50 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending().length,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
+ const receiptRows=db=>['control_state','operations','outbox','delivery_receipts']
+  .map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all());
+ const completedRows=(before,digest)=>[before[0],before[1],
+  before[2].map(r=>Object.assign(Object.create(null),r,{delivered:1})),
+  before[3].map(r=>Object.assign(Object.create(null),r,{receipt_digest:digest}))];
  for(const secondDigest of [receipt,'b'.repeat(64)]){
   const identical=secondDigest===receipt;
   test('independent receipt completions '+(identical?'replay the same digest':'reject a conflicting digest'),async t=>{
    const path=fixture(t),s=use(t,path);
    assert.equal(s.execute(actor,req()).ok,true);
    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const db=inspect(t,path);
+   const before=receiptRows(db);
    const digests=[receipt,secondDigest];
    const results=await race(path,'finish',digests);
    const winner=results.findIndex(r=>r.ok&&r.replayed===false);
    assert.notEqual(winner,-1);
    assert.deepEqual(results[1-winner],identical?{ok:true,replayed:true}:{ok:false,reason:'receipt_conflict'});
+   const expected=completedRows(before,digests[winner]);
+   assert.deepEqual(receiptRows(db),expected);
    const restored=use(t,path);
    assert.deepEqual(restored.pending(),[]);
    assert.deepEqual(restored.finishDelivery(event,'worker',digests[winner]),{ok:true,replayed:true});
-   const rows=inspect(t,path).prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all();
-   assert.deepEqual(rows.map(r=>[r.consumer,r.receipt_digest]),[['worker',digests[winner]]]);
+   assert.deepEqual(receiptRows(db),expected);
+  });
+ }
+ for(const digests of [[receipt,'c'.repeat(64)],['c'.repeat(64),receipt],['c'.repeat(64),'c'.repeat(64)]]){
+  test('independent receipt completions refuse unverified digests '+digests.map(d=>d[0]).join(''),async t=>{
+   const path=fixture(t),s=new ControlStore(path,handlers);
+   try{
+    assert.equal(s.execute(actor,req()).ok,true);
+    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   }finally{s.close()}
+   const db=inspect(t,path),before=receiptRows(db);
+   const results=await race(path,'finish',digests);
+   assert.deepEqual(results,digests.map(d=>d===receipt?{ok:true,replayed:false}:{ok:false,reason:'unverified'}));
+   const committed=digests.includes(receipt);
+   const completed=completedRows(before,receipt);
+   assert.deepEqual(receiptRows(db),committed?completed:before);
+   const restored=use(t,path);
+   assert.equal(restored.pending().length,committed?0:1);
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
+   assert.deepEqual(restored.pending(),[]);
+   assert.deepEqual(receiptRows(db),completed);
   });
  }
  for(const consumers of [['worker','other'],['other','worker'],['other','third']]){
