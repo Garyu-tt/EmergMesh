@@ -175,6 +175,53 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_expired_started_request_releases_capacity_and_queued_tail(self):
+        session = self.translated(capacity=1, max_output_s=5.0)
+        old = session.submit(frame())
+        self.now[0] = 101.0
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertIsNotNone(session.pop_playback())
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.now[0] = 106.0
+        self.assertIsNone(session.submit(frame(2, capture=106.0)))
+        self.assertTrue(session.is_current(old))
+        self.assertEqual(session.snapshot()["playback_chunks"], 1)
+        self.now[0] = 106.01
+        fresh = session.submit(frame(3, capture=106.0))
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        self.assertFalse(session.accept_output(old, frame(2)))
+        session.finish(old)
+        self.assertEqual(session.snapshot()["expired_started_requests"], 1)
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 0)
+        self.assertEqual(session.snapshot()["pending_requests"], 1)
+        self.assertEqual(session.snapshot()["playback_chunks"], 0)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
+    def test_reaping_expired_started_stream_preserves_other_active_output(self):
+        session = self.translated(capacity=2, max_output_s=5.0)
+        older = session.submit(frame())
+        newer = session.submit(frame(1))
+        self.now[0] = 101.0
+        self.assertTrue(session.accept_output(older, frame()))
+        self.assertIsNotNone(session.pop_playback())
+        self.assertTrue(session.accept_output(older, frame(1)))
+        self.now[0] = 102.0
+        self.assertTrue(session.accept_output(newer, frame()))
+        self.assertIsNotNone(session.pop_playback())
+        self.assertIsNotNone(session.pop_playback())
+        self.assertTrue(session.accept_output(newer, frame(1)))
+        self.now[0] = 106.01
+        fresh = session.submit(frame(2, capture=106.0))
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(older))
+        self.assertTrue(session.is_current(newer))
+        self.assertEqual(session.snapshot()["expired_started_requests"], 1)
+        self.assertEqual(session.pop_playback().request_id, newer.request_id)
+        self.assertTrue(session.accept_output(newer, frame(2), final=True))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
