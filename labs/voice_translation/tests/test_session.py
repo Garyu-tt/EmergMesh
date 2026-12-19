@@ -184,6 +184,33 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(session.pop_playback())
         self.assertFalse(session.accept_output(request, frame(2)))
 
+    def test_expired_first_chunk_preserves_other_mixed_playback(self):
+        session = self.translated(capacity=2)
+        session.set_mode("Mixed")
+        old = session.submit(frame(0))
+        self.assertTrue(session.accept_output(old, frame(0)))
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.now[0] = 102.9
+        fresh = session.submit(frame(1, capture=102.8))
+        self.assertIsNotNone(fresh)
+        self.assertTrue(session.accept_output(fresh, frame(0)))
+        self.now[0] = 103.01
+        original_old = session.pop_playback()
+        self.assertFalse(original_old.translated)
+        self.assertIs(original_old.frame, old.frame)
+        original_fresh = session.pop_playback()
+        self.assertFalse(original_fresh.translated)
+        self.assertIs(original_fresh.frame, fresh.frame)
+        translated_fresh = session.pop_playback()
+        self.assertTrue(translated_fresh.translated)
+        self.assertEqual(translated_fresh.request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+        self.assertFalse(session.is_current(old))
+        self.assertTrue(session.is_current(fresh))
+        self.assertFalse(session.accept_output(old, frame(2)))
+        self.assertTrue(session.accept_output(fresh, frame(1), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
     def test_stream_can_finish_after_first_sample_latency_deadline(self):
         session = self.translated()
         request = session.submit(frame())
