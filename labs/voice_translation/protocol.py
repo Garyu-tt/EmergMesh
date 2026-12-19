@@ -78,9 +78,18 @@ def decode_packet(data: bytes) -> AudioPacket:
 def decode_control(text: str) -> dict:
     if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_JSON:
         raise ValueError("oversized control")
+    def scalar_text(value):
+        # JSON escape sequences can otherwise introduce lone UTF-16 surrogates
+        # even though the original WebSocket text was valid UTF-8.
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("invalid Unicode in control") from exc
+
     def unique(pairs):
         result = {}
         for key, value in pairs:
+            scalar_text(key)
             if key in result:
                 raise ValueError("duplicate control key")
             result[key] = value
@@ -103,7 +112,9 @@ def decode_control(text: str) -> dict:
     stack = [(value, 1)]
     while stack:
         node, depth = stack.pop()
-        if isinstance(node, (dict, list)):
+        if isinstance(node, str):
+            scalar_text(node)
+        elif isinstance(node, (dict, list)):
             if depth > MAX_CONTROL_DEPTH:
                 raise ValueError("control nesting exceeds limit")
             children = node.values() if isinstance(node, dict) else node
