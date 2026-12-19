@@ -49,8 +49,7 @@ class EndpointController:
     Enrollment is additionally fenced by the view's original route epoch.
     """
     def __init__(self, endpoint, *, clock=time.monotonic, view_lifetime_s=3.):
-        if (type(view_lifetime_s) not in (int, float) or not math.isfinite(view_lifetime_s)
-                or not .1 <= view_lifetime_s <= 5.):
+        if (type(view_lifetime_s) not in (int, float) or not .1 <= view_lifetime_s <= 5.):
             raise ValueError("bounded controller view lifetime required")
         if not endpoint.routes or set(endpoint.routes) - DIRECTIONS:
             raise ValueError("existing bounded Endpoint routes required")
@@ -70,9 +69,15 @@ class EndpointController:
 
     def _time(self):
         value = self.clock()
-        if type(value) not in (int, float) or not math.isfinite(value):
+        if type(value) not in (int, float):
             raise ControlError("control_clock_unavailable")
-        return float(value)
+        try:
+            value = float(value)
+        except OverflowError:
+            raise ControlError("control_clock_unavailable") from None
+        if not math.isfinite(value):
+            raise ControlError("control_clock_unavailable")
+        return value
 
     def _prune_views(self, now):
         for key, value in tuple(self._views.items()):
@@ -125,7 +130,7 @@ class EndpointController:
 
     @staticmethod
     def _seconds(value):
-        return float(value) if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 15 else None
+        return float(value) if type(value) in (int, float) and 0 <= value <= 15 else None
 
     def _parse(self, command):
         if not self._active:
