@@ -34,6 +34,24 @@ int main(){
     check(r.secondsUsed()==used&&r.overflowEvents()==2,"invalid enum does not index storage");
     r.durationAt(Phase::Resize,std::numeric_limits<std::uint64_t>::max(),0);r.durationAt(Phase::Resize,5,0);
     check(r.totals().phases[index(Phase::Resize)].totalUs==std::numeric_limits<std::uint64_t>::max(),"duration saturation avoids rollover");
+    Recorder late;
+    { Timer ignored(late,Phase::Paint); late.start(); }
+    check(late.totals().phases[index(Phase::Paint)].count==0,
+          "timer begun disabled stays disabled");
+    late.durationAt(Phase::Graphics,7,std::numeric_limits<std::uint64_t>::max());
+    check(late.secondsUsed()==0&&late.overflowEvents()==1,
+          "overflow before first in-range event creates no buckets");
+    late.countAt(Counter::PaintMessage,2000);
+    late.countAt(Counter::PointerMessage,0);
+    check(late.secondsUsed()==3&&late.second(1).counters[index(Counter::PaintMessage)]==0,
+          "late backfill preserves empty gaps");
+    check(late.second(0).counters[index(Counter::PointerMessage)]==1&&
+          late.second(2).counters[index(Counter::PaintMessage)]==1,
+          "backfill and high-water buckets independent");
+    { Timer outer(late,Phase::Paint); { Timer inner(late,Phase::Graphics); } }
+    check(late.totals().phases[index(Phase::Paint)].count==1&&
+          late.totals().phases[index(Phase::Graphics)].count==2,
+          "nested timers count once per scope");
     std::ostringstream json;r.write(json);const auto data=json.str();
     check(data.find("\"timeline_overflow_events\":2")!=std::string::npos,"overflow is exported");
     check(data.find("\"timings_overlap\":true")!=std::string::npos,"nested timer boundary disclosed");
