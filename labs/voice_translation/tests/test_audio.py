@@ -27,6 +27,16 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             f.sequence = 4
 
+    def test_float16_pcm_saturation_matches_float32_reference(self):
+        # Exhaust all finite binary16 values, including both signs of zero,
+        # subnormals, rounding ties and values outside the normalized range.
+        values = np.arange(65536, dtype=np.uint16).view(np.float16)
+        values = values[np.isfinite(values)]
+        self.assertEqual(encode_pcm(values), encode_pcm(values.astype(np.float32)))
+        rails = np.array([-2, -1, 0, 1, 2], dtype=np.float16)
+        self.assertEqual(np.frombuffer(encode_pcm(rails), dtype="<i2").tolist(),
+                         [-32768, -32768, 0, 32767, 32767])
+
     def test_format_and_resource_refusals(self):
         for pcm, rate, channels in ((b"", 48000, 1), (b"x", 48000, 1),
                                      (b"xxxx", 96000, 1), (b"xxxx", 48000, 3),

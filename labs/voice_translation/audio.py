@@ -43,6 +43,10 @@ def encode_pcm(samples: np.ndarray) -> bytes:
         raise ValueError("expected mono or stereo samples")
     if x.size > MAX_PCM_BYTES // 2 or not np.isfinite(x).all():
         raise ValueError("invalid or oversized samples")
+    # Binary16 rounds the positive PCM rail (32767/32768) up to 1.0,
+    # which would quantize to 32768 and wrap to negative full scale.
+    if x.dtype.kind == "f" and x.dtype.itemsize < 4:
+        x = x.astype(np.float32)
     return np.rint(np.clip(x, -1.0, 32767 / 32768) * 32768).astype("<i2").tobytes()
 
 
