@@ -29,7 +29,7 @@ export function validateSharedSessionState(state) {
   for (const s of ns.sessions) {
     if (!keys(s,['sessionId','tenant','targetId','ownerId','incarnationId','revision','authorityRevision','controller','members','revoked'])
         || ![s.sessionId,s.tenant,s.targetId,s.ownerId,s.incarnationId].every(sessionId) || names.has(s.sessionId)
-        || !positive(s.revision) || !positive(s.authorityRevision)
+        || !positive(s.revision) || !positive(s.authorityRevision) || s.authorityRevision > s.revision
         || !Array.isArray(s.members) || s.members.length > SESSION_LIMITS.members
         || !Array.isArray(s.revoked) || s.revoked.length > SESSION_LIMITS.revoked
         || !s.revoked.every(sessionId) || new Set(s.revoked).size !== s.revoked.length || s.revoked.includes(s.ownerId))

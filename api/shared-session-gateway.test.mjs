@@ -931,3 +931,20 @@ test('reentrant local stop fences a public join at policy read '+phase,async t =
   assert.equal(f.api.registerLocal(binding).ok,true);
   assert.equal((await f.handle('bob','session.join')).ok,true);
 });
+
+test('persisted authority generation cannot exceed the session revision',t => {
+  const f = fixture(t);
+  const valid = f.raw().state;
+  assert.doesNotThrow(() => validateSharedSessionState(valid));
+  f.close(f.api);
+  const corrupt = structuredClone(valid);
+  const session = corrupt.sharedSessionsV1.sessions[0];
+  session.authorityRevision = session.revision + 1;
+  const db = new DatabaseSync(f.path);
+  try { db.prepare('UPDATE control_state SET payload=?').run(JSON.stringify(corrupt)); }
+  finally { db.close(); }
+  const before = f.raw();
+  assert.throws(() => validateSharedSessionState(corrupt),/invalid_shared_session_state/);
+  assert.throws(() => f.open(),/invalid_shared_session_state/);
+  assert.deepEqual(f.raw(),before);
+});
