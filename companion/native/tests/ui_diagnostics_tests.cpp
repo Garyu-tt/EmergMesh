@@ -111,5 +111,24 @@ int main(){
     check(quietJson.str().find("\"second\":3,")!=std::string::npos,
           "trailing idle seconds are serialized as zero-event buckets");
     check(quiet.secondsUsed()==1,"export does not mutate collected high-water mark");
+    // A quiet measurement longer than the retention horizon must export the
+    // entire bounded timeline without inventing overflow events or mutating it.
+    Recorder silent;
+    silent.start(Recorder::Clock::now()-std::chrono::seconds(301));
+    std::ostringstream silentJson;silent.write(silentJson);
+    const auto silentText=silentJson.str();
+    std::size_t pos=0, bucketCount=0;
+    while((pos=silentText.find("\"second\":",pos))!=std::string::npos){++bucketCount;++pos;}
+    check(bucketCount==Recorder::MaxSeconds &&
+          silentText.find("\"second\":299,")!=std::string::npos &&
+          silentText.find("\"second\":300,")==std::string::npos,
+          "eventless long measurement retains exactly the bounded idle timeline");
+    check(silent.secondsUsed()==0&&silent.overflowEvents()==0&&
+          silentText.find("\"timeline_overflow_events\":0")!=std::string::npos,
+          "idle elapsed time is not an overflow event");
+    std::ostringstream disabledJson;Recorder disabled;disabled.write(disabledJson);
+    check(disabledJson.str().find("\"seconds\":[]")!=std::string::npos &&
+          disabledJson.str().find("\"enabled\":false")!=std::string::npos,
+          "disabled measurement exports no timeline");
     std::cout<<checks<<" diagnostics checks PASS; state="<<sizeof(Recorder)<<" bytes; output="<<data.size()<<" bytes\n";
 }
