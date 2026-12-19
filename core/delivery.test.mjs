@@ -104,3 +104,36 @@ test('ignored claim insert cannot report reserved or authorize delivery',t=>{
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:true});
  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+
+test('verifier cannot retarget reserved delivery by mutating caller or frozen evidence',t=>{
+ const db=fixture(t);
+ const second={id:'second',tenant:'t2',kind:'move',revision:2};
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ assert.deepEqual(reserveDelivery(db,verify,second,'worker'),{ok:true,state:'reserved'});
+ const input={...event};
+ const expected={...event,consumer:'worker',digest};
+ const check=e=>{
+  assert.deepEqual(e,expected);
+  assert.equal(Object.isFrozen(e),true);
+  assert.throws(()=>{e.id=second.id},TypeError);
+  assert.throws(()=>{e.digest='b'.repeat(64)},TypeError);
+  Object.assign(input,second);
+  assert.deepEqual(e,expected);
+  return true;
+ };
+ assert.deepEqual(finishDelivery(db,check,input,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(input,second);
+ const rows=()=>db.prepare('SELECT id,delivered FROM outbox ORDER BY id').all().map(r=>({...r}));
+ const claims=()=>db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts ORDER BY id').all().map(r=>({...r}));
+ assert.deepEqual(rows(),[{id:'first',delivered:1},{id:'second',delivered:0}]);
+ assert.deepEqual(claims(),[{id:'first',consumer:'worker',receipt_digest:digest},
+  {id:'second',consumer:'worker',receipt_digest:null}]);
+ Object.assign(input,event);
+ assert.deepEqual(finishDelivery(db,check,input,'worker',digest),{ok:true,replayed:true});
+ assert.deepEqual(rows(),[{id:'first',delivered:1},{id:'second',delivered:0}]);
+ assert.deepEqual(claims(),[{id:'first',consumer:'worker',receipt_digest:digest},
+  {id:'second',consumer:'worker',receipt_digest:null}]);
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(finishDelivery(db,verify,second,'worker',digest),{ok:true,replayed:false});
+ assert.deepEqual(rows(),[{id:'first',delivered:1},{id:'second',delivered:1}]);
+});
