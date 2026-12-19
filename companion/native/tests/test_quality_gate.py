@@ -151,6 +151,29 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "revision/dependency binding"):
             self.evaluate(self.document)
 
+    def test_resealed_build_receipt_requires_exact_json_types(self):
+        path = self.manifest.parent / "build_receipt.json"
+        original = json.loads(path.read_bytes())
+        for field, value in (("completed", 1), ("completed", "true"),
+                             ("completed", False), ("bytes", float(self.application.stat().st_size)),
+                             ("bytes", str(self.application.stat().st_size))):
+            with self.subTest(field=field, value=value):
+                build = copy.deepcopy(original)
+                if field == "completed":
+                    build[field] = value
+                else:
+                    build["binaries"]["EmergMeshCompanion.exe"][field] = value
+                path.write_text(json.dumps(build), encoding="utf-8")
+                document = copy.deepcopy(self.document)
+                for entry in document["evidence"]:
+                    if entry["id"] == "build_receipt":
+                        entry.update(bytes=path.stat().st_size, sha256=gate.sha(path))
+                error = "confirm completion" if field == "completed" else "EXE hash/size differs"
+                with self.assertRaisesRegex(gate.GateError, error):
+                    self.evaluate(document, mode="stable")
+        path.write_text(json.dumps(original), encoding="utf-8")
+        self.assertTrue(self.evaluate(self.document, mode="stable")["stable_eligible"])
+
     def test_rehashed_inventory_still_must_match_build_receipt(self):
         path = self.manifest.parent / "source_inventory.json"
         inventory = json.loads(path.read_bytes())
