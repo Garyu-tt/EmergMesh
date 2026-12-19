@@ -5,7 +5,9 @@ import unittest
 from aiohttp import ClientSession, WSMsgType, web
 from aiohttp.test_utils import TestServer
 
-from labs.voice_translation.control_broker import MAX_BODY, install_control_routes
+from labs.voice_translation.control_broker import (
+    COOKIE, MAX_BODY, MAX_SESSIONS, SESSION_SECONDS, install_control_routes,
+)
 
 
 class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
@@ -143,3 +145,26 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                                     headers=headers, data=chunks(exact)) as response:
             self.assertEqual(response.status, 200)
         self.assertEqual(len(self.broker.sessions), 1)
+
+    async def test_session_capacity_and_exact_expiry(self):
+        now = [self.broker.clock()]
+        self.broker.clock = lambda: now[0]
+        headers = {"Origin": "https://control.invalid"}
+        cookies = []
+        for _ in range(MAX_SESSIONS + 1):
+            async with self.client.post(self.server.make_url("/r02/api/login"),
+                                        headers=headers, json={"access_code": "B" * 40}) as response:
+                self.assertEqual(response.status, 200)
+                cookies.append(response.cookies[COOKIE].value)
+        self.assertEqual(list(self.broker.sessions), cookies[1:])
+        url = self.server.make_url("/r02/api/session")
+        async def status(cookie):
+            async with self.client.get(url, headers={"Cookie": COOKIE + "=" + cookie}) as response:
+                return response.status
+        self.assertEqual(await status(cookies[0]), 401)
+        now[0] += SESSION_SECONDS - 1
+        self.assertEqual(await status(cookies[-1]), 200)
+        now[0] += 1
+        self.assertEqual(await status(cookies[-1]), 401)
+        self.assertFalse(self.broker.sessions)
+        self.assertIsNone(self.broker.agent)
