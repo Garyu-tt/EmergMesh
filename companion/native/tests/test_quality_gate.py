@@ -202,6 +202,61 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "symlink"):
             self.evaluate(self.document)
 
+    def test_evidence_replaced_by_symlink_after_path_validation(self):
+        path = self.manifest.parent / "test_report.json"
+        outside = self.root / "outside-identical.json"
+        outside.write_bytes(path.read_bytes())
+        probe = self.root / "symlink-probe"
+        try:
+            probe.symlink_to(outside)
+        except OSError as error:
+            self.skipTest(f"Symlinks not available: {error}")
+        probe.unlink()
+        original = gate.evidence_path
+
+        def swap_after_check(root, value):
+            checked = original(root, value)
+            if checked == path:
+                path.unlink()
+                path.symlink_to(outside)
+            return checked
+
+        with patch.object(gate, "evidence_path", side_effect=swap_after_check):
+            with self.assertRaises(gate.GateError):
+                self.evaluate(mode="stable")
+
+    @unittest.skipUnless(hasattr(gate.os, "mkfifo") and hasattr(gate.os, "O_NONBLOCK"),
+                         "POSIX FIFO control")
+    def test_evidence_replaced_by_fifo_after_path_validation(self):
+        path = self.manifest.parent / "test_report.json"
+        original = gate.evidence_path
+
+        def swap_after_check(root, value):
+            checked = original(root, value)
+            if checked == path:
+                path.unlink()
+                gate.os.mkfifo(path)
+            return checked
+
+        with patch.object(gate, "evidence_path", side_effect=swap_after_check):
+            with self.assertRaisesRegex(gate.GateError, "regular file"):
+                self.evaluate()
+
+    def test_evidence_growth_after_fstat_is_rejected(self):
+        path = self.manifest.parent / "test_report.json"
+        size = path.stat().st_size
+        original = gate.os.fstat
+
+        def grow_after_fstat(fd):
+            info = original(fd)
+            with path.open("ab") as stream:
+                stream.write(b"x")
+            return info
+
+        with patch.object(gate.os, "fstat", side_effect=grow_after_fstat):
+            with self.assertRaisesRegex(gate.GateError, "hash/size mismatch"):
+                gate.evidence_sha(path, size)
+
     def test_duplicate_json_keys_and_unknown_fields_refused(self):
         self.manifest.write_text('{"schema":1,"schema":1}', encoding="utf-8")
         with self.assertRaisesRegex(gate.GateError, "Duplicate JSON"):
@@ -238,13 +293,13 @@ class QualityGateTests(unittest.TestCase):
         self.assertEqual(result["manifest_sha256"], hashlib.sha256(original).hexdigest())
         self.manifest.write_bytes(original)
         receipt = self.manifest.parent / "build_receipt.json"
-        digest = gate.sha
-        def mutate_receipt_after_hash(path):
-            value = digest(path)
+        digest = gate.evidence_sha
+        def mutate_receipt_after_hash(path, expected_size):
+            value = digest(path, expected_size)
             if path == receipt:
                 path.write_bytes(b"different receipt after evidence hash")
             return value
-        with patch.object(gate, "sha", side_effect=mutate_receipt_after_hash), self.assertRaisesRegex(gate.GateError, "changed after evidence"):
+        with patch.object(gate, "evidence_sha", side_effect=mutate_receipt_after_hash), self.assertRaisesRegex(gate.GateError, "changed after evidence"):
             self.evaluate(mode="stable")
 
 

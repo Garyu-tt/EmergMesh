@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path, PurePosixPath
 import re
 
@@ -57,6 +59,32 @@ def digest(value, length: int, label: str) -> str:
 def sha(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def evidence_sha(path: Path, expected_size: int) -> str:
+    """Check the opened file, hashing at most its declared size plus one byte."""
+    need(not path.is_symlink(), f"Evidence symlink refused: {path}")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+        try:
+            info = os.fstat(fd)
+            need(stat.S_ISREG(info.st_mode), f"Evidence must be a regular file: {path}")
+            need(info.st_size == expected_size, f"Evidence hash/size mismatch: {path}")
+            digest = hashlib.sha256()
+            remaining = expected_size
+            while remaining:
+                chunk = os.read(fd, min(remaining, 1024 * 1024))
+                need(bool(chunk), f"Evidence hash/size mismatch: {path}")
+                digest.update(chunk)
+                remaining -= len(chunk)
+            need(not os.read(fd, 1), f"Evidence hash/size mismatch: {path}")
+            return digest.hexdigest()
+        finally:
+            os.close(fd)
+    except OSError as error:
+        raise GateError(f"Cannot open/read evidence: {path}: {error}") from error
 
 
 def unique_object(pairs):
@@ -192,7 +220,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         total += entry["bytes"]
         need(total <= MAX_TOTAL, "Evidence exceeds 512 MiB total")
         path = evidence_path(root, entry["path"])
-        need(path.stat().st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
+        need(evidence_sha(path, entry["bytes"]) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
         evidence[identity], files[identity] = entry, path
     def verified_json(field: str, kind: str):
         identity = document[field]
