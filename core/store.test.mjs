@@ -1235,6 +1235,27 @@ if(process.argv[2]==='race-child'){
    assert.deepEqual(rows.map(r=>[r.consumer,r.receipt_digest]),[['worker',digests[winner]]]);
   });
  }
+ test('unverified independent completions cannot consume a durable claim',async t=>{
+  const path=fixture(t),s=use(t,path);
+  const invalid='c'.repeat(64);
+  assert.equal(s.execute(actor,req()).ok,true);
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(await race(path,'finish',[invalid,invalid]),[
+   {ok:false,reason:'unverified'},{ok:false,reason:'unverified'}]);
+  const pending=use(t,path);
+  assert.deepEqual(pending.pending().map(e=>({...e})),[event]);
+  const db=inspect(t,path);
+  const rows=()=>db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all()
+   .map(r=>[r.consumer,r.receipt_digest]);
+  assert.deepEqual(rows(),[['worker',null]]);
+  assert.deepEqual(await race(path,'finish',[invalid,receipt]),[
+   {ok:false,reason:'unverified'},{ok:true,replayed:false}]);
+  const restored=use(t,path);
+  assert.deepEqual(restored.pending(),[]);
+  assert.deepEqual(rows(),[['worker',receipt]]);
+  assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(restored.finishDelivery(event,'worker',invalid),{ok:false,reason:'unverified'});
+ });
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
   assert.equal(s.execute(actor,req()).ok,true);
