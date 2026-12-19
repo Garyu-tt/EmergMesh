@@ -366,6 +366,38 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(fresh, frame(), final=True))
         self.assertEqual(session.pop_playback().request_id, fresh.request_id)
 
+    def test_full_translated_admission_reaps_unplayed_expired_first_chunk(self):
+        session = self.translated(capacity=1)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.now[0] = 103.0
+        self.assertIsNone(session.submit(frame(1, capture=103.0)))
+        self.assertTrue(session.is_current(old))
+        self.assertEqual(session.snapshot()["playback_chunks"], 2)
+        self.now[0] = 103.01
+        fresh = session.submit(frame(2, capture=103.01))
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 0)
+        self.assertFalse(session.accept_output(old, frame(2)))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+
+    def test_full_translated_admission_preserves_already_popped_first_chunk(self):
+        session = self.translated(capacity=1)
+        active = session.submit(frame())
+        self.assertTrue(session.accept_output(active, frame()))
+        self.assertIsNotNone(session.pop_playback())
+        self.assertTrue(session.accept_output(active, frame(1)))
+        self.now[0] = 103.01
+        self.assertIsNone(session.submit(frame(1, capture=103.01)))
+        self.assertTrue(session.is_current(active))
+        self.assertEqual(session.snapshot()["playback_drops"], 0)
+        self.assertEqual(session.pop_playback().request_id, active.request_id)
+
     def test_reaping_uses_each_onset_not_request_id_order(self):
         session = self.translated(capacity=2, max_age_s=2.0)
         recent = session.submit(frame(0, capture=100.0))

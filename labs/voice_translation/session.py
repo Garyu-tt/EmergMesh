@@ -207,6 +207,12 @@ class DirectionSession:
             if self.mode == "Mixed":
                 self._discard_unplayable_translated()
                 self._enqueue(Playback(self.epoch, self.direction, frame, False, gain=0.18))
+            elif len(self._requests) >= self.capacity:
+                # A queued first chunk that missed its playback deadline
+                # cannot justify refusing a new inference ticket. Use the
+                # same playback fence as Mixed; already popped audio is
+                # still owned by the device adapter.
+                self._discard_unplayable_translated()
             age = now - frame.onset_monotonic
             if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
                 self._stats["request_drops"] += 1
