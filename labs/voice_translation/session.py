@@ -153,11 +153,13 @@ class DirectionSession:
             self.mode, self.connected, self.closed = "Muted", False, True
             self._invalidate()
 
+    def _playback_ticks(self) -> int:
+        return sum(item.frame.frames * (_OUTPUT_TICKS_PER_SECOND // item.frame.sample_rate)
+                   for item in self._playback)
+
     def _enqueue(self, playback: Playback) -> bool:
-        # Accumulate exact sample periods before converting to seconds.
-        # The configured duration is a hard bound, not an epsilon window.
-        total = sum(item.frame.frames * (_OUTPUT_TICKS_PER_SECOND // item.frame.sample_rate)
-                    for item in self._playback)
+        # Admission and telemetry use the same exact sample-period total.
+        total = self._playback_ticks()
         total += playback.frame.frames * (_OUTPUT_TICKS_PER_SECOND // playback.frame.sample_rate)
         if (len(self._playback) >= self.playback_capacity
                 or total / _OUTPUT_TICKS_PER_SECOND > self.max_playback_s):
@@ -428,5 +430,5 @@ class DirectionSession:
             return dict(direction=self.direction, epoch=self.epoch, mode=self.mode,
                         connected=self.connected, closed=self.closed,
                         pending_requests=len(self._requests), playback_chunks=len(self._playback),
-                        playback_seconds=sum(item.frame.duration_s for item in self._playback),
+                        playback_seconds=self._playback_ticks() / _OUTPUT_TICKS_PER_SECOND,
                         **self._stats)

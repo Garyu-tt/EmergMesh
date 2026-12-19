@@ -321,6 +321,17 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.snapshot()["playback_chunks"], 2)
         self.assertEqual(session.snapshot()["playback_drops"], 1)
 
+    def test_snapshot_reports_exact_mixed_rate_playback_duration(self):
+        session = self.session(max_playback_s=0.3)
+        session.set_mode("Original")
+        session.submit(frame(duration=0.1, rate=44100))
+        session.submit(frame(1, duration=0.2, rate=16000))
+        self.assertEqual(session.snapshot()["playback_seconds"], 0.3)
+        self.assertIsNotNone(session.pop_playback())
+        self.assertEqual(session.snapshot()["playback_seconds"], 0.2)
+        self.assertIsNotNone(session.pop_playback())
+        self.assertEqual(session.snapshot()["playback_seconds"], 0.0)
+
     def test_playback_duration_is_bounded_even_for_large_packets(self):
         session = self.session(playback_capacity=256, max_playback_s=0.1)
         session.set_mode("Original")
