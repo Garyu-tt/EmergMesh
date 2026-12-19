@@ -279,6 +279,25 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             self.evaluate(document)
 
+    def test_source_inventory_requires_both_packaged_roots(self):
+        for root in ("repository/", "exoui/"):
+            sources = {name: data for name, data in SYNTHETIC_SOURCES.items()
+                       if name.startswith(root)}
+            dependency = {name[len("exoui/"):]: {"bytes": len(data),
+                          "sha256": hashlib.sha256(data).hexdigest()}
+                          for name, data in sources.items() if name.startswith("exoui/")}
+            tree = hashlib.sha256(json.dumps(dependency, sort_keys=True,
+                                  separators=(",", ":")).encode()).hexdigest()
+            self.lock.write_text(json.dumps({"commit": "a" * 40,
+                                "source_tree_sha256": tree}), encoding="utf-8")
+            manifest, _ = manifest_fixture(self.root / ("only-" + root[:-1]),
+                                           self.application, self.lock, sources)
+            for mode in ("candidate", "stable"):
+                with self.subTest(root=root, mode=mode):
+                    with self.assertRaisesRegex(gate.GateError, "both repository and ExoUI"):
+                        gate.evaluate(manifest, manifest.parent, self.application, self.lock,
+                                      version="0.6.0", mode=mode, packaged_sources=sources)
+
     def test_source_comparison_required_for_stable_and_added_removed_changed_files_refused(self):
         args = (self.manifest, self.manifest.parent, self.application, self.lock)
         result = gate.evaluate(*args, version="0.6.0")

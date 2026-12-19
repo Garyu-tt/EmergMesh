@@ -259,6 +259,10 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         digest(record["sha256"], 64, "Source inventory file hash")
         source_total += record["bytes"]
     need(source_total <= MAX_TOTAL, "Source inventory exceeds 512 MiB")
+    need(any(name.startswith("repository/") for name in records) and
+         any(name.startswith("exoui/") for name in records),
+         "Source inventory must include both repository and ExoUI files")
+
     records_digest = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
     inventory_sha = records_digest(records)
     need(inventory.get("source_tree_sha256") == inventory_sha and source.get("source_tree_sha256") == inventory_sha,
