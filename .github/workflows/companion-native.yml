@@ -21,10 +21,10 @@ jobs:
       - name: Read exact ExoUI dependency
         id: exoui
         env:
-          EXOUI_READ_TOKEN: ${{ secrets.EXOUI_READ_TOKEN }}
+          HAS_EXOUI_KEY: ${{ secrets.EXOUI_DEPLOY_KEY != '' }}
         run: |
-          if [ -z "$EXOUI_READ_TOKEN" ]; then
-            echo '::error::ExoUI is a private repository. Configure EXOUI_READ_TOKEN with read-only Contents access to Garyu-tt/ExoUI; no floating or vendored fallback is used.'
+          if [ "$HAS_EXOUI_KEY" != "true" ]; then
+            echo '::error::ExoUI is a private repository. Configure the EXOUI_DEPLOY_KEY Actions secret with the private half of a read-only deploy key of Garyu-tt/ExoUI; no floating or vendored fallback is used.'
             exit 1
           fi
           pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
@@ -35,7 +35,8 @@ jobs:
           repository: Garyu-tt/ExoUI
           ref: ${{ steps.exoui.outputs.sha }}
           path: companion/native/dependencies/exoui
-          token: ${{ secrets.EXOUI_READ_TOKEN }}
+          ssh-key: ${{ secrets.EXOUI_DEPLOY_KEY }}
+          ssh-strict: true
           persist-credentials: false
       - name: Configure portable libraries
         run: cmake -S companion/native -B build/native -DCMAKE_BUILD_TYPE=Release -DEXOUI_BUILD_TESTS=ON -DEXOUI_BUILD_EXAMPLES=ON -DEXOUI_WARNINGS_AS_ERRORS=ON
@@ -55,10 +56,10 @@ jobs:
         id: exoui
         shell: bash
         env:
-          EXOUI_READ_TOKEN: ${{ secrets.EXOUI_READ_TOKEN }}
+          HAS_EXOUI_KEY: ${{ secrets.EXOUI_DEPLOY_KEY != '' }}
         run: |
-          if [ -z "$EXOUI_READ_TOKEN" ]; then
-            echo '::error::Configure read-only EXOUI_READ_TOKEN for the private shared library before running cross-repository CI.'
+          if [ "$HAS_EXOUI_KEY" != "true" ]; then
+            echo '::error::Configure the EXOUI_DEPLOY_KEY Actions secret (read-only deploy key of Garyu-tt/ExoUI) before running cross-repository CI.'
             exit 1
           fi
           pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
@@ -69,7 +70,8 @@ jobs:
           repository: Garyu-tt/ExoUI
           ref: ${{ steps.exoui.outputs.sha }}
           path: companion/native/dependencies/exoui
-          token: ${{ secrets.EXOUI_READ_TOKEN }}
+          ssh-key: ${{ secrets.EXOUI_DEPLOY_KEY }}
+          ssh-strict: true
           persist-credentials: false
       - name: Configure native x64 application and installer
         run: cmake -S companion/native -B build/native -A x64 -DBUILD_TESTING=ON -DEXOUI_BUILD_TESTS=ON -DEXOUI_BUILD_EXAMPLES=ON -DEXOUI_WARNINGS_AS_ERRORS=ON
