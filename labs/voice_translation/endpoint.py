@@ -517,11 +517,20 @@ class Endpoint:
         with route.lock:
             if epoch != route.session.epoch:
                 return False
-            if route.capture_anchor is None:
-                route.capture_anchor = captured_at
-            captured_at = route.capture_anchor + route.source_position / RATE
+            anchor = route.capture_anchor
+            if anchor is None:
+                # Commit the initial clock origin only with a valid PCM frame.
+                # A malformed first callback must not poison this route.
+                if type(captured_at) not in (int, float):
+                    raise ValueError("invalid initial capture timestamp")
+                try:
+                    anchor = float(captured_at)
+                except OverflowError as exc:
+                    raise ValueError("invalid initial capture timestamp") from exc
+            captured_at = anchor + route.source_position / RATE
             frame = PCMFrame(encode_pcm(samples), RATE, 2, route.capture_sequence,
                              captured_at, route.source_position)
+            route.capture_anchor = anchor
             route.capture_sequence += 1
             route.source_position += frame.frames
             forward = route.session.route_capture(frame, epoch=epoch)

@@ -136,6 +136,27 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(snapshot["request_drops"], 0)
         self.assertEqual(self.endpoint.outbound.qsize(), 40)
 
+    def test_invalid_initial_capture_does_not_poison_clock_anchor(self):
+        self.endpoint.network_ready()
+        route = self.endpoint.routes["incoming"]
+        epoch = route.session.epoch
+        for invalid in (float("nan"), float("inf"), -1.0, True, None, 10**400):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    self.endpoint.captured("incoming", raw_samples(), invalid, epoch)
+                self.assertIsNone(route.capture_anchor)
+                self.assertEqual(route.capture_sequence, 0)
+                self.assertEqual(route.source_position, 0)
+                self.assertTrue(self.endpoint.outbound.empty())
+        self.assertTrue(self.endpoint.captured("incoming", raw_samples(), 100.0, epoch))
+        first = self.endpoint.outbound.get_nowait().frame
+        self.assertEqual((first.sequence, first.source_start_frame, first.capture_monotonic),
+                         (0, 0, 100.0))
+        self.assertTrue(self.endpoint.captured("incoming", raw_samples(), 101.0, epoch))
+        second = self.endpoint.outbound.get_nowait().frame
+        self.assertEqual((second.sequence, second.source_start_frame, second.capture_monotonic),
+                         (1, 960, 100.02))
+
     def test_capture_clock_anchors_once_and_uses_sample_counter(self):
         self.endpoint.network_ready()
         route = self.endpoint.routes["incoming"]
