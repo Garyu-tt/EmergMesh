@@ -177,7 +177,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
     root = evidence_root.resolve()
     entries = document["evidence"]
     need(type(entries) is list and 0 < len(entries) <= 256, "Expected 1..256 evidence records")
-    evidence, files, seen_paths = {}, {}, set()
+    evidence, files, seen_paths, seen_files = {}, {}, set(), set()
     total = 0
     for entry in entries:
         exact(entry, ("id", "path", "sha256", "bytes", "kind"), "Evidence")
@@ -192,7 +192,14 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         total += entry["bytes"]
         need(total <= MAX_TOTAL, "Evidence exceeds 512 MiB total")
         path = evidence_path(root, entry["path"])
-        need(path.stat().st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
+        file_stat = path.stat()
+        # Different paths (including hard links and case aliases on Windows)
+        # must not promote one physical file into multiple evidence records.
+        file_id = (file_stat.st_dev, file_stat.st_ino)
+        need(file_stat.st_ino != 0, f"Evidence file identity unavailable: {identity}")
+        need(file_id not in seen_files, f"Duplicate evidence file: {identity}")
+        seen_files.add(file_id)
+        need(file_stat.st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
         evidence[identity], files[identity] = entry, path
     def verified_json(field: str, kind: str):
         identity = document[field]

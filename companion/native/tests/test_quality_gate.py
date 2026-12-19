@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -122,6 +123,20 @@ class QualityGateTests(unittest.TestCase):
         self.assertEqual(self.evaluate(document)["categories"]["Performance"], "FAIL")
         with self.assertRaises(gate.StableBlocked):
             self.evaluate(mode="stable")
+
+    def test_distinct_evidence_ids_cannot_alias_same_file(self):
+        entries = self.document["evidence"]
+        original = next(e for e in entries if e["id"] == "test_report")
+        alias = next(e for e in entries if e["id"] == "security_report")
+        alias_path = self.manifest.parent / alias["path"]
+        alias_path.unlink()
+        try:
+            os.link(self.manifest.parent / original["path"], alias_path)
+        except OSError as error:
+            self.skipTest(f"Hard links not available: {error}")
+        alias.update(bytes=original["bytes"], sha256=original["sha256"])
+        with self.assertRaisesRegex(gate.GateError, "Duplicate evidence file"):
+            self.evaluate(mode="stable", document=self.document)
 
     def test_mutated_evidence_refused_even_for_candidate(self):
         (self.manifest.parent / "test_report.json").write_bytes(b"changed evidence")
