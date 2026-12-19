@@ -1038,3 +1038,25 @@ test('persisted membership and requests require distinct non-authority revisions
     assert.deepEqual(f.raw(),before);
   }
 });
+
+test('persisted revocations require distinct historical revisions',async t => {
+  const f = fixture(t);
+  await f.joinActors('owner');
+  for (const participantId of ['bob','carol'])
+    assert.equal((await f.handle('owner','session.revoke',{participantId})).ok,true);
+  const valid = f.raw().state;
+  const session = valid.sharedSessionsV1.sessions[0];
+  assert.equal(session.revision-session.authorityRevision,3);
+  assert.doesNotThrow(() => validateSharedSessionState(valid));
+  f.close(f.api);
+  const corrupt = structuredClone(valid);
+  const s = corrupt.sharedSessionsV1.sessions[0];
+  s.authorityRevision++;
+  const db = new DatabaseSync(f.path);
+  try { db.prepare('UPDATE control_state SET payload=?').run(JSON.stringify(corrupt)); }
+  finally { db.close(); }
+  const before = f.raw();
+  assert.throws(() => validateSharedSessionState(corrupt),/invalid_shared_session_state/);
+  assert.throws(() => f.open(),/invalid_shared_session_state/);
+  assert.deepEqual(f.raw(),before);
+});

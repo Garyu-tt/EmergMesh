@@ -45,7 +45,10 @@ export function validateSharedSessionState(state) {
       actors.add(m.id); connections.add(m.connectionId);
     }
     const nonAuthorityRevisions = s.revision - s.authorityRevision;
-    const membershipRevisions = s.members.length + s.members.filter(m => m.request !== null).length;
+    // A revoked actor is disjoint from current members. Its revoke either
+    // consumed a non-authority revision directly or removed a controller
+    // whose earlier join consumed one. Neither can cover current membership.
+    const membershipRevisions = s.members.length + s.members.filter(m => m.request !== null).length + s.revoked.length;
     if (nonAuthorityRevisions < membershipRevisions) throw Error('invalid_shared_session_state');
     if (keys(s.controller,['kind']) && s.controller.kind === 'local') continue;
     if (!keys(s.controller,['kind','participantId','connectionId','leaseUntil']) || !remote(s)

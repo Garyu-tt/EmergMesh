@@ -72,4 +72,4 @@ The persisted remote controller requires authority generation at least two: regi
 
 A remote controller also requires at least two non-authority session revisions: a membership join and a control request precede the first grant (even when the owner grants control to itself). The revision gap cannot subsequently decrease. A persisted remote controller with a smaller gap is refused without repair.
 
-The revision gap also bounds current membership and pending requests: every current member needs a join and every pending request needs a separate request revision. Remote authority consumes a further request before grant. A smaller gap is unreachable and is rejected during persisted-state validation.
+The revision gap also bounds current membership and pending requests: every current member needs a join and every pending request needs a separate request revision. Each currently revoked actor also requires a distinct non-authority revision: either its revocation or, if it was the controller, its earlier join. Remote authority consumes a further request before grant. A smaller gap is unreachable and is rejected during persisted-state validation.
