@@ -39,6 +39,8 @@ def decode_pcm(pcm: bytes, sample_rate: int, channels: int = 1) -> np.ndarray:
 def encode_pcm(samples: np.ndarray) -> bytes:
     """Quantize once at the transport edge; never normalize the input level."""
     x = np.asarray(samples)
+    if np.iscomplexobj(x):
+        raise ValueError("PCM samples must be real-valued")
     if x.ndim not in (1, 2) or not x.size or (x.ndim == 2 and x.shape[1] not in (1, 2)):
         raise ValueError("expected mono or stereo samples")
     if x.size > MAX_PCM_BYTES // 2 or not np.isfinite(x).all():

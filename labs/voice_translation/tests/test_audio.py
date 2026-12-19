@@ -45,6 +45,14 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_pcm(b"xx", 48000, 2)
 
+    def test_complex_pcm_is_refused_instead_of_discarding_quadrature(self):
+        for values in (np.array([0.1 + 0.2j]), np.array([0.1 + 0j]),
+                       np.array([[0.1 + 0.2j, -0.1 + 0.3j]])):
+            with self.subTest(shape=values.shape):
+                with self.assertRaises(ValueError):
+                    encode_pcm(values)
+        self.assertEqual(encode_pcm(np.array([0.5, -0.5])), bytes((0, 64, 0, 192)))
+
     def test_high_quality_whole_segment_resampling_preserves_source(self):
         t = np.arange(48000) / 48000
         source = frame(0.2 * np.sin(2 * np.pi * 1000 * t) + 0.2 * np.sin(2 * np.pi * 12000 * t))
