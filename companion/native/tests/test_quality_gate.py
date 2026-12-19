@@ -247,6 +247,18 @@ class QualityGateTests(unittest.TestCase):
         with patch.object(gate, "sha", side_effect=mutate_receipt_after_hash), self.assertRaisesRegex(gate.GateError, "changed after evidence"):
             self.evaluate(mode="stable")
 
+    def test_nonfinite_exponent_is_rejected_in_all_json_inputs(self):
+        for literal in (b"1e999", b"-1e999", b"NaN", b"Infinity"):
+            with self.subTest(literal=literal), self.assertRaises(gate.GateError):
+                gate.parse_json(b'{"extra":' + literal + b'}')
+        self.assertEqual(gate.parse_json(b'{"extra":1.25}'), {"extra": 1.25})
+
+        # Extra lock fields are allowed, but must still be valid finite JSON.
+        lock = self.lock.read_bytes()
+        self.lock.write_bytes(lock[:-1] + b', "extra": 1e999}')
+        with self.assertRaises(gate.GateError):
+            gate.lock_identity(self.lock)
+
 
 if __name__ == "__main__":
     unittest.main()
