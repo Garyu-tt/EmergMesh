@@ -175,6 +175,33 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_mixed_reaping_does_not_retract_original_audio(self):
+        session = self.session(capacity=1)
+        session.reconnect()
+        session.set_mode("Mixed")
+        original = frame()
+        old = session.submit(original)
+        self.assertIsNotNone(old)
+        self.now[0] = 103.01
+        fresh_source = frame(1, capture=103.0)
+        fresh = session.submit(fresh_source)
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.accept_output(old, frame()))
+        session.finish(old)
+        self.assertTrue(session.is_current(fresh))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        for source in (original, fresh_source):
+            playback = session.pop_playback()
+            self.assertIs(playback.frame, source)
+            self.assertFalse(playback.translated)
+            self.assertEqual(playback.gain, 0.18)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        translated = session.pop_playback()
+        self.assertTrue(translated.translated)
+        self.assertEqual(translated.request_id, fresh.request_id)
+        self.assertEqual(translated.gain, 0.82)
+        self.assertIsNone(session.pop_playback())
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
