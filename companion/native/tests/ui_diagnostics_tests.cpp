@@ -39,5 +39,34 @@ int main(){
     check(data.find("\"timings_overlap\":true")!=std::string::npos,"nested timer boundary disclosed");
     check(data.size()<2*1024*1024,"worst bucket count serializes within fixed output limit");
     check(sizeof(Recorder)<=256*1024&&sizeof(Bucket)<=512,"storage budget");
+    // Exercise every enum slot throughout all 300 buckets, not just sparse samples.
+    Recorder dense;
+    dense.start();
+    constexpr auto largest=std::numeric_limits<std::uint64_t>::max();
+    for(std::size_t sec=0;sec<Recorder::MaxSeconds;++sec){
+        for(std::size_t i=0;i<CounterNames.size();++i)
+            dense.countAt(static_cast<Counter>(i),sec*1000+999);
+        for(std::size_t i=0;i<PhaseNames.size();++i)
+            dense.durationAt(static_cast<Phase>(i),largest-i,sec*1000+999);
+    }
+    bool allBuckets=true,allTotals=true;
+    for(std::size_t sec=0;sec<Recorder::MaxSeconds;++sec){
+        const auto& bucket=dense.second(sec);
+        for(auto n:bucket.counters)allBuckets=allBuckets&&n==1;
+        for(std::size_t i=0;i<PhaseNames.size();++i){
+            const auto& p=bucket.phases[i];
+            allBuckets=allBuckets&&p.count==1&&p.totalUs==largest-i&&p.maximumUs==largest-i;
+        }
+    }
+    for(auto n:dense.totals().counters)allTotals=allTotals&&n==Recorder::MaxSeconds;
+    for(std::size_t i=0;i<PhaseNames.size();++i){
+        const auto& p=dense.totals().phases[i];
+        allTotals=allTotals&&p.count==Recorder::MaxSeconds&&p.totalUs==largest&&p.maximumUs==largest-i;
+    }
+    check(allBuckets,"every counter and phase stays isolated in every bucket");
+    check(allTotals,"all phase totals saturate independently across full timeline");
+    check(dense.secondsUsed()==Recorder::MaxSeconds&&dense.overflowEvents()==0,"full timeline without overflow");
+    std::ostringstream denseJson;dense.write(denseJson);
+    check(denseJson.str().size()<2*1024*1024,"dense timeline with maximum-width timings respects output cap");
     std::cout<<checks<<" diagnostics checks PASS; state="<<sizeof(Recorder)<<" bytes; output="<<data.size()<<" bytes\n";
 }
