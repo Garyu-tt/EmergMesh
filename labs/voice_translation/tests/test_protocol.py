@@ -18,6 +18,20 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(size=len(bad)), self.assertRaises(ValueError):
                 decode_packet(bad)
 
+    def test_control_excessive_nesting_is_protocol_error(self):
+        for wrapper in (("[", "]"), ('{"x":', "}")):
+            raw = '{"root":' + wrapper[0] * 1100 + '0' + wrapper[1] * 1100 + '}'
+            with self.subTest(wrapper=wrapper), self.assertRaises(ValueError):
+                decode_control(raw)
+        self.assertEqual(decode_control('{"root":[{"x":0}]}'), {"root": [{"x": 0}]})
+        for depth in (63, 64):
+            raw = '{"root":' + '[' * depth + '0' + ']' * depth + '}'
+            if depth == 63:
+                self.assertIn("root", decode_control(raw))
+            else:
+                with self.assertRaises(ValueError):
+                    decode_control(raw)
+
     def test_control_rejects_exponent_overflow_at_any_depth(self):
         for raw in ('{"x":1e999}', '{"x":[-1e999]}', '{"x":{"nested":1e309}}'):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
