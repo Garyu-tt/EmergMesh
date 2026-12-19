@@ -295,6 +295,7 @@ class DirectionSession:
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
                 self.finish(request)
+                self._discard_request_playback(request.request_id)
                 return False
             previous = self._last_output_sequence[request.request_id]
             if previous >= 0 and frame.sequence <= previous:

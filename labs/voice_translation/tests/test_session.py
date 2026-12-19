@@ -438,6 +438,24 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(request, frame(1), final=True))
         self.assertIsNotNone(session.pop_playback())
 
+    def test_output_budget_failure_discards_only_failed_stream(self):
+        for limit, advance, duration in ((0.05, 0, 0.04), (0.5, 0.51, 0.02)):
+            with self.subTest(limit=limit, advance=advance):
+                self.now[0] = 100.1
+                session = self.translated(capacity=2, max_output_s=limit)
+                failed = session.submit(frame())
+                other = session.submit(frame(1))
+                self.assertTrue(session.accept_output(failed, frame()))
+                self.assertTrue(session.accept_output(other, frame(), final=True))
+                self.now[0] += advance
+                self.assertFalse(session.accept_output(failed, frame(1, duration=duration)))
+                self.assertFalse(session.is_current(failed))
+                self.assertEqual(session.snapshot()["expired_outputs"], 1)
+                self.assertEqual(session.snapshot()["playback_drops"], 1)
+                self.assertEqual(session.snapshot()["playback_chunks"], 1)
+                self.assertEqual(session.pop_playback().request_id, other.request_id)
+                self.assertIsNone(session.pop_playback())
+
     def test_duplicate_and_missing_output_chunks(self):
         session = self.translated()
         request = session.submit(frame())
