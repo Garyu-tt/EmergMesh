@@ -175,6 +175,24 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_reaping_uses_each_onset_not_request_id_order(self):
+        session = self.translated(capacity=2, max_age_s=2.0)
+        recent = session.submit(frame(0, capture=100.0))
+        older = session.submit(frame(1, capture=99.0))
+        self.assertIsNotNone(recent)
+        self.assertIsNotNone(older)
+        self.now[0] = 101.01
+        fresh = session.submit(frame(2, capture=101.0))
+        self.assertIsNotNone(fresh)
+        self.assertTrue(session.is_current(recent))
+        self.assertFalse(session.is_current(older))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        self.assertEqual(session.snapshot()["pending_requests"], 2)
+        self.assertTrue(session.accept_output(recent, frame(), final=True))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, recent.request_id)
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
