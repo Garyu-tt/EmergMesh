@@ -85,7 +85,9 @@ def parse_json(content: bytes):
     try:
         return json.loads(content.decode("utf-8-sig"), object_pairs_hook=unique_object, parse_float=finite_float,
                           parse_constant=lambda value: (_ for _ in ()).throw(GateError(f"Invalid JSON number: {value}")))
-    except (UnicodeError, json.JSONDecodeError) as error:
+    except GateError:
+        raise
+    except (ValueError, RecursionError) as error:
         raise GateError(f"Invalid JSON: {error}") from error
 
 
