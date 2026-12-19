@@ -128,6 +128,50 @@ test('media admission cannot outlive a reentrant '+action+' from the policy call
   assert.equal(f.deliveries.length,0);
 });
 
+for (const path of ['get','sweep'])
+test('controller policy callback cannot report successful '+path+' after local stop',async t => {
+  const f = fixture(t);
+  await f.control();
+  let controllerReads = 0, stopped = false;
+  f.controls.authorize = who => {
+    if (who.id === 'bob' && ++controllerReads === (path === 'get' ? 2 : 1)) {
+      stopped = true;
+      assert.equal(f.api.stopLocal(binding.sessionId).heldInputReleased,true);
+    }
+    return f.grants.get(f.key(who));
+  };
+  const result = path === 'get' ? await f.api.handle(f.contexts.owner,get()) : f.api.sweep();
+  assert.equal(stopped,true);
+  assert.equal(result.ok,false);
+  assert.equal((await f.api.handle(f.contexts.owner,get())).ok,false);
+  assert.equal(f.deliveries.length,0);
+  assert.equal(f.api.registerLocal(binding).ok,true);
+  assert.equal(f.state().controller.kind,'local');
+});
+
+test('clock-triggered local stop during sweep prevents subsequent controller policy calls',async t => {
+  const f = fixture(t);
+  await f.control();
+  let stopped = false, policyReads = 0;
+  f.controls.clock = () => {
+    if (!stopped) {
+      stopped = true;
+      assert.equal(f.api.stopLocal(binding.sessionId).heldInputReleased,true);
+    }
+    return f.controls.time;
+  };
+  f.controls.authorize = who => {
+    ++policyReads;
+    return f.grants.get(f.key(who));
+  };
+  assert.deepEqual(f.api.sweep(),{ok:false});
+  assert.equal(stopped,true);
+  assert.equal(policyReads,0);
+  f.controls.clock = null;
+  assert.equal(f.api.registerLocal(binding).ok,true);
+  assert.equal(f.state().controller.kind,'local');
+});
+
 test('every join is observer-only for all input sources and permissions alone cannot take control',async t => {
   const f = fixture(t);
   await f.joinActors('owner','bob','viewer');

@@ -175,12 +175,16 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
   function inspect(id) {
     if (!registered.has(id) || faulted.has(id)) return null;
     let view = snapshot(id), s = view.session;
-    if (synchronize(s)) return null;
+    if (synchronize(s) || closed || faulted.has(id)) return null;
     let time = now();
+    if (closed || faulted.has(id)) return null;
     if (s.controller.kind === 'remote') {
       const c = s.controller;
       const current = authFor({id:c.participantId,tenant:s.tenant,connectionId:c.connectionId},id,time);
       time = now();
+      // Controller policy and clock callbacks can interrupt the inspection.
+      // Never publish a stale successful view or reconcile after local stop.
+      if (closed || faulted.has(id)) return null;
       const cause = c.leaseUntil <= time ? 'lease_expired' : !has(current,'observe') || !has(current,'control') ? 'authorization_lost' : null;
       if (cause) {
         const heldInputReleased = fence.stop(s,cause);
@@ -191,7 +195,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
         if (synchronize(s,{recover:true})) return null;
       }
     }
-    return {...view,now:time};
+    return closed || faulted.has(id) ? null : {...view,now:time};
   }
   function critical(fn) {
     if (inCritical || closed) return unavailable();
