@@ -70,6 +70,11 @@ if(process.argv[2]==='race-child'){
     const job=JSON.parse(identity);
     result=s.finishDelivery(job.event,job.consumer,job.digest);
    }
+   else if(mode==='delivery-mixed'){
+    const job=JSON.parse(identity);
+    result=job.reserve?s.reserveDelivery(job.event,job.consumer):
+     s.finishDelivery(job.event,job.consumer,job.digest);
+   }
    else if(mode==='claim')result=s.reserveDelivery(event,identity);
    else result=s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
@@ -1261,6 +1266,27 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts ORDER BY id').all().map(r=>[r.id,r.consumer,r.receipt_digest]),
    jobs.map(j=>[j.event.id,j.consumer,j.digest]));
  });
+ for(const consumer of ['worker','other-worker']){
+  test('reservation racing completion preserves original claimant: '+consumer,async t=>{
+   const path=fixture(t),s=use(t,path);
+   assert.equal(s.execute(actor,req()).ok,true);
+   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   const jobs=[{event,consumer,reserve:true},{event,consumer:'worker',digest:receipt}];
+   const [reservation,completion]=await race(path,'delivery-mixed',jobs.map(j=>JSON.stringify(j)));
+   assert.ok(reservation.ok);
+   assert.ok(['reconcile','delivered'].includes(reservation.state));
+   assert.deepEqual(completion,{ok:true,replayed:false});
+   const db=inspect(t,path);
+   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(r=>[r.id,r.consumer,r.receipt_digest]),
+    [[event.id,'worker',receipt]]);
+   assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+   const restored=use(t,path);
+   assert.deepEqual(restored.pending(),[]);
+   assert.deepEqual(restored.reserveDelivery(event,consumer),{ok:true,state:'delivered'});
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(restored.finishDelivery(event,'other-worker',receipt),{ok:false,reason:'rejected'});
+  });
+ }
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
   assert.equal(s.execute(actor,req()).ok,true);
