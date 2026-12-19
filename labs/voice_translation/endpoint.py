@@ -291,8 +291,7 @@ class CaptureHistory:
             position = right
         if position != end or captured is None:
             raise ValueError("incomplete source history")
-        if (type(onset) not in (int, float) or not math.isfinite(onset)
-                or not captured - TIMESTAMP_ROUNDING_S <= onset <= captured + count / RATE + 0.04):
+        if (type(onset) not in (int, float) or not captured - TIMESTAMP_ROUNDING_S <= onset <= captured + count / RATE + 0.04):
             raise ValueError("server onset is outside the original capture span")
         return PCMFrame(b"".join(chunks), RATE, 2, sequence, captured, start, max(captured, float(onset)))
 
@@ -600,7 +599,8 @@ class Endpoint:
                         route.requests.pop(old_start, None)
                 start, count = value.get("source_start_frame"), value.get("source_frames")
                 if (type(start) is not int or start <= route.last_segment_start
-                        or value.get("source_rate") != RATE or value.get("source_channels") != 2):
+                        or type(value.get("source_rate")) is not int or value["source_rate"] != RATE
+                        or type(value.get("source_channels")) is not int or value["source_channels"] != 2):
                     raise ValueError("invalid or duplicate source segment metadata")
                 try:
                     frame = route.history.extract(start, count, epoch=route.session.epoch,
@@ -614,8 +614,13 @@ class Endpoint:
                     self.report("segment_rejected", direction=name, reason="source_history_expired")
                     return
                 remote_capture = value.get("capture_monotonic")
-                if (type(remote_capture) not in (int, float) or not math.isfinite(remote_capture)
-                        or abs(remote_capture - frame.capture_monotonic) > TIMESTAMP_ROUNDING_S):
+                try:
+                    valid_capture = (type(remote_capture) in (int, float)
+                                     and math.isfinite(remote_capture)
+                                     and abs(remote_capture - frame.capture_monotonic) <= TIMESTAMP_ROUNDING_S)
+                except OverflowError:
+                    valid_capture = False
+                if not valid_capture:
                     raise ValueError("server capture metadata differs from retained local samples")
                 route.last_segment_start = start
                 route.segment_sequence += 1

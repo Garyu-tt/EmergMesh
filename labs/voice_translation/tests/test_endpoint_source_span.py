@@ -76,6 +76,16 @@ class EndpointSourceSpanTests(unittest.TestCase):
             self.assertEqual(other.session.mode, "Original")
             self.assertFalse(endpoint.network.force_reconnect.is_set())
             self.assertEqual(route.session.snapshot()["pending_requests"], 0)
+            for field, bad in (("capture_monotonic", 10**400),
+                               ("speech_onset_monotonic", -(10**400)),
+                               ("source_rate", 48000.0), ("source_channels", 2.0)):
+                with self.subTest(field=field):
+                    message = control(350400, 24000)
+                    message[field] = bad
+                    with self.assertRaises(ValueError):
+                        endpoint.receive_control(message)
+                    self.assertEqual(route.session.snapshot()["pending_requests"], 0)
+                    self.assertNotIn(350400, route.requests)
             endpoint.receive_control(control(350400, 24000))
             self.assertEqual(route.session.snapshot()["pending_requests"], 1)
             self.assertIn(350400, route.requests)
