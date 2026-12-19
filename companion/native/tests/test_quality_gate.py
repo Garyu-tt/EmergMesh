@@ -260,5 +260,21 @@ class QualityGateTests(unittest.TestCase):
             gate.lock_identity(self.lock)
 
 
+    def test_nonfinite_evidence_is_rejected_after_rehashing(self):
+        for kind in ("build_receipt", "source_inventory"):
+            path = self.manifest.parent / (kind + ".json")
+            original = path.read_bytes()
+            for literal in (b"1e999", b"-1e999"):
+                with self.subTest(kind=kind, literal=literal):
+                    path.write_bytes(original[:-1] + b', "extra": ' + literal + b'}')
+                    document = copy.deepcopy(self.document)
+                    entry = next(e for e in document["evidence"] if e["id"] == kind)
+                    entry.update(bytes=path.stat().st_size, sha256=gate.sha(path))
+                    with self.assertRaisesRegex(gate.GateError, "Invalid JSON number"):
+                        self.evaluate(document, mode="stable")
+                    path.write_bytes(original)
+        self.assertTrue(self.evaluate(self.document, mode="stable")["stable_eligible"])
+
+
 if __name__ == "__main__":
     unittest.main()
