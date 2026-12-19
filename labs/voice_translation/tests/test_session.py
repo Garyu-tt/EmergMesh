@@ -175,6 +175,27 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_reaping_distinguishes_queued_output_from_unstarted_ticket(self):
+        session = self.translated(capacity=2)
+        active = session.submit(frame())
+        idle = session.submit(frame(1))
+        self.now[0] = 102.9
+        self.assertTrue(session.accept_output(active, frame()))
+        self.now[0] = 103.01
+        fresh = session.submit(frame(2, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertTrue(session.is_current(active))
+        self.assertFalse(session.is_current(idle))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        # First output was accepted but missed the playback deadline. Only
+        # playback validation, not admission, should retire this stream.
+        self.assertIsNone(session.pop_playback())
+        self.assertFalse(session.is_current(active))
+        self.assertTrue(session.is_current(fresh))
+        self.assertEqual(session.snapshot()["pending_requests"], 1)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
