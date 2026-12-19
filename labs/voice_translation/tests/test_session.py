@@ -253,6 +253,34 @@ class SessionTests(unittest.TestCase):
         self.assertIs(second.frame, fresh)
         self.assertIsNone(session.pop_playback())
 
+    def test_expired_first_chunk_of_active_stream_releases_playback_capacity(self):
+        session = self.translated(capacity=1, playback_capacity=2)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.now[0] = 103.01
+        fresh = session.submit(frame(1, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertFalse(session.is_current(old))
+        self.assertFalse(session.accept_output(old, frame(2)))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+
+    def test_late_continuation_cannot_resurrect_expired_first_chunk(self):
+        session = self.translated(capacity=1, playback_capacity=3)
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame()))
+        self.now[0] = 103.0
+        self.assertTrue(session.accept_output(request, frame(1)))
+        self.now[0] = 103.01
+        self.assertFalse(session.accept_output(request, frame(2)))
+        self.assertFalse(session.is_current(request))
+        self.assertIsNone(session.pop_playback())
+        fresh = session.submit(frame(1, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())

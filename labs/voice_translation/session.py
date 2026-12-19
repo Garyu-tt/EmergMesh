@@ -138,27 +138,38 @@ class DirectionSession:
             self.mode, self.connected, self.closed = "Muted", False, True
             self._invalidate()
 
-    def _enqueue(self, playback: Playback) -> bool:
-        # Finished requests no longer participate in ticket reaping, but their
-        # queued chunks still consume the playback budget. Expire those chunks
-        # before admission, preserving original audio and active streams.
+    def _prune_expired_playback(self) -> set[int]:
+        # An expired queued first chunk invalidates the whole translation,
+        # even if the worker has not finished. Reclaim it before admission.
+        expired_first = set()
         if self._playback:
             now = self.clock()
             expired_first = {
                 item.request_id for item in self._playback
                 if item.translated and item.first_output
-                and item.request_id not in self._requests
                 and item.expires_monotonic is not None
                 and now > item.expires_monotonic
             }
+            for request_id in expired_first:
+                request = self._requests.get(request_id)
+                if request is not None:
+                    self.finish(request)
             retained = deque(
                 item for item in self._playback
-                if not (item.translated and item.request_id not in self._requests
+                if not (item.translated
                         and (item.request_id in expired_first
-                             or (item.expires_monotonic is not None
+                             or (item.request_id not in self._requests
+                                 and item.expires_monotonic is not None
                                  and now > item.expires_monotonic))))
             self._stats["playback_drops"] += len(self._playback) - len(retained)
             self._playback = retained
+        return expired_first
+
+    def _enqueue(self, playback: Playback) -> bool:
+        expired_first = self._prune_expired_playback()
+        if playback.translated and playback.request_id in expired_first:
+            self._stats["playback_drops"] += 1
+            return False
         if (len(self._playback) >= self.playback_capacity
                 or sum(item.frame.duration_s for item in self._playback) + playback.frame.duration_s
                 > self.max_playback_s + 1e-9):
@@ -191,6 +202,7 @@ class DirectionSession:
                                        gain=0.18 if self.mode == "Mixed" else 1.0))
             if self.mode == "Original":
                 return None
+            self._prune_expired_playback()
             now = self.clock()
             # A stalled worker may never send a first chunk or segment_end.
             # Unstarted tickets use the onset deadline; started streams retain
