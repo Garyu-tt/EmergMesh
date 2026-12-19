@@ -217,6 +217,31 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             session.acknowledge_playback(playback, played_monotonic=100.4, evidence="duplicate")
 
+    def test_playback_acknowledgement_preserves_deadline_and_epoch(self):
+        session = self.translated()
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame()))
+        self.assertTrue(session.accept_output(request, frame(1), final=True))
+        first, continuation = session.pop_playback(), session.pop_playback()
+        self.now[0] = 104.0
+        for playback, stamp in ((first, 99.99), (first, 103.001),
+                                (first, 104.001), (continuation, 102.0)):
+            with self.subTest(stamp=stamp, first=playback.first_output):
+                with self.assertRaises(ValueError):
+                    session.acknowledge_playback(
+                        playback, played_monotonic=stamp, evidence="synthetic")
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+        receipt = session.acknowledge_playback(
+            first, played_monotonic=103.0, evidence="synthetic exact boundary")
+        self.assertEqual(receipt["onset_to_playback_ms"], 3000.0)
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+        session.disconnect()
+        session.reconnect()
+        with self.assertRaises(ValueError):
+            session.acknowledge_playback(
+                first, played_monotonic=102.0, evidence="stale epoch")
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
     def test_queued_output_without_ack_is_not_an_end_to_end_measurement(self):
         session = self.translated()
         request = session.submit(frame())
