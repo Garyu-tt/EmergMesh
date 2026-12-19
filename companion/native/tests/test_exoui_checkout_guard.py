@@ -3,6 +3,7 @@
 Run from the repository with Python 3 and Git Bash (no credentials required):
     python3 companion/native/tests/test_exoui_checkout_guard.py
 """
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -123,6 +124,54 @@ class PublicArtifacts(unittest.TestCase):
         self.assertNotEqual(altered, workflow)
         with self.assertRaises(AssertionError):
             self.assert_public_uploads(altered)
+
+
+    def public_checksum_script(self):
+        matches = scripts(WORKFLOW.read_text(encoding="utf-8"),
+                          "Write checksums for the public artifact only")
+        self.assertEqual(len(matches), 1)
+        return matches[0]
+
+    def checksum_fixture(self, root):
+        dist = root / "dist/native"
+        dist.mkdir(parents=True)
+        public = {
+            "EmergMeshCompanion.exe": b"exe",
+            "EmergMesh-Companion-0.6.0-Windows-x64-Portable.zip": b"portable",
+            "EmergMesh-Companion-0.6.0-Setup-x64.exe": b"setup",
+            "EmergMesh-Companion-0.6.0-Windows-x64-Tests.zip": b"tests",
+        }
+        private = {
+            "EmergMesh-Companion-0.6.0-Source.zip": b"private source",
+            "build-artifacts.json": b"private paths",
+            "SHA256SUMS.txt": b"private checksums",
+        }
+        for name, payload in {**public, **private}.items():
+            (dist / name).write_bytes(payload)
+        return dist, public
+
+    def test_public_checksum_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dist, public = self.checksum_fixture(root)
+            result = run_script(root, self.public_checksum_script())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            actual = (dist / "SHA256SUMS-public.txt").read_text().splitlines()
+            expected = [f"{hashlib.sha256(data).hexdigest()}  {name}"
+                        for name, data in public.items()]
+            self.assertCountEqual(actual, expected)
+
+    def test_public_checksums_fail_on_missing_or_duplicate_artifact(self):
+        for fault in ("missing", "duplicate"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                dist, public = self.checksum_fixture(root)
+                if fault == "missing":
+                    (dist / next(iter(public))).unlink()
+                else:
+                    (dist / "EmergMesh-Companion-0.5.0-Windows-x64-Portable.zip").write_bytes(b"extra")
+                result = run_script(root, self.public_checksum_script())
+                self.assertNotEqual(result.returncode, 0, result.stdout)
 
 
 if __name__ == "__main__":
