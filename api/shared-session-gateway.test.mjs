@@ -969,3 +969,23 @@ test('persisted active controller cannot simultaneously hold a pending control r
   assert.throws(() => f.open(),/invalid_shared_session_state/);
   assert.deepEqual(f.raw(),before);
 });
+
+test('initial authority generation cannot represent a persisted remote controller',async t => {
+  const f = fixture(t);
+  assert.equal(f.state().authorityRevision,1);
+  assert.doesNotThrow(() => validateSharedSessionState(f.raw().state));
+  await f.control();
+  const valid = f.raw().state;
+  assert.equal(f.state().authorityRevision,2);
+  assert.doesNotThrow(() => validateSharedSessionState(valid));
+  f.close(f.api);
+  const corrupt = structuredClone(valid);
+  corrupt.sharedSessionsV1.sessions[0].authorityRevision = 1;
+  const db = new DatabaseSync(f.path);
+  try { db.prepare('UPDATE control_state SET payload=?').run(JSON.stringify(corrupt)); }
+  finally { db.close(); }
+  const before = f.raw();
+  assert.throws(() => validateSharedSessionState(corrupt),/invalid_shared_session_state/);
+  assert.throws(() => f.open(),/invalid_shared_session_state/);
+  assert.deepEqual(f.raw(),before);
+});
