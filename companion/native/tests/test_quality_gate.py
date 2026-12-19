@@ -220,6 +220,16 @@ class QualityGateTests(unittest.TestCase):
         alias.write_bytes(path.read_bytes())
         self.assertTrue(self.evaluate(document, mode="stable")["stable_eligible"])
 
+    def test_parser_limits_are_reported_as_gate_errors(self):
+        # Recursion limits differ between Python versions/platforms.
+        # Simulate the decoder's limit error without risking a C stack crash.
+        with patch.object(gate.json, "loads", side_effect=RecursionError("decoder depth")):
+            with self.assertRaisesRegex(gate.GateError, "Invalid JSON"):
+                gate.parse_json(b"[]")
+        with patch.object(gate.json, "loads", side_effect=ValueError("integer conversion limit")):
+            with self.assertRaisesRegex(gate.GateError, "Invalid JSON"):
+                gate.parse_json(b"1")
+
     def test_duplicate_json_keys_and_unknown_fields_refused(self):
         self.manifest.write_text('{"schema":1,"schema":1}', encoding="utf-8")
         with self.assertRaisesRegex(gate.GateError, "Duplicate JSON"):
