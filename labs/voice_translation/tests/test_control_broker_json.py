@@ -124,3 +124,22 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                                     headers=headers, data=exact) as response:
             self.assertEqual(response.status, 200)
         self.assertEqual(len(self.broker.sessions), 1)
+
+    async def test_chunked_http_control_body_limit_is_inclusive(self):
+        headers = {"Origin": "https://control.invalid",
+                   "Content-Type": "application/json"}
+        payload = ('{"access_code":"' + "B" * 40 + '"}').encode("ascii")
+        exact = payload.ljust(MAX_BODY, b" ")
+
+        async def chunks(data):
+            for offset in range(0, len(data), 137):
+                yield data[offset:offset + 137]
+
+        async with self.client.post(self.server.make_url("/r02/api/login"),
+                                    headers=headers, data=chunks(exact + b" ")) as response:
+            self.assertEqual(response.status, 413)
+        self.assertFalse(self.broker.sessions)
+        async with self.client.post(self.server.make_url("/r02/api/login"),
+                                    headers=headers, data=chunks(exact)) as response:
+            self.assertEqual(response.status, 200)
+        self.assertEqual(len(self.broker.sessions), 1)
