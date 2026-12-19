@@ -300,6 +300,11 @@ class DirectionSession:
             if total / _OUTPUT_TICKS_PER_SECOND > self.max_output_s:
                 self._stats["expired_outputs"] += 1
                 self.finish(request)
+                # A rejected tail cannot leave a truncated translation queued.
+                before = len(self._playback)
+                self._playback = deque(p for p in self._playback
+                                       if p.request_id != request.request_id)
+                self._stats["playback_drops"] += before - len(self._playback)
                 return False
             if previous >= 0 and frame.sequence != previous + 1:
                 self._stats["stale_outputs"] += 1

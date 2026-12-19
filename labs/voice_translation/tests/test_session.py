@@ -65,6 +65,22 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.pop_playback().frame.sequence, 1)
         self.assertIsNone(session.pop_playback())
 
+    def test_output_overrun_discards_only_offending_queued_stream(self):
+        session = self.translated(capacity=2, max_output_s=0.05)
+        old = session.submit(frame())
+        fresh = session.submit(frame(1))
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertFalse(session.accept_output(old, frame(2)))
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["expired_outputs"], 1)
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertFalse(session.accept_output(old, frame(3)))
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+
     def test_distinct_output_still_enforces_duration_budget(self):
         session = self.translated(max_output_s=0.05)
         request = session.submit(frame())
