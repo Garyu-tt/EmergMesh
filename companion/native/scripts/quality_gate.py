@@ -6,6 +6,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
+import os
+import stat
 from pathlib import Path, PurePosixPath
 import re
 
@@ -75,9 +78,16 @@ def json_bytes(path: Path) -> bytes:
     return content
 
 
+def finite_float(value: str) -> float:
+    number = float(value)
+    need(math.isfinite(number), f"Invalid JSON number: {value}")
+    return number
+
+
 def parse_json(content: bytes):
     try:
         return json.loads(content.decode("utf-8-sig"), object_pairs_hook=unique_object,
+                          parse_float=finite_float,
                           parse_constant=lambda value: (_ for _ in ()).throw(GateError(f"Invalid JSON number: {value}")))
     except (UnicodeError, json.JSONDecodeError) as error:
         raise GateError(f"Invalid JSON: {error}") from error
@@ -177,7 +187,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
     root = evidence_root.resolve()
     entries = document["evidence"]
     need(type(entries) is list and 0 < len(entries) <= 256, "Expected 1..256 evidence records")
-    evidence, files, seen_paths = {}, {}, set()
+    evidence, files, seen_paths, seen_files = {}, {}, set(), set()
     total = 0
     for entry in entries:
         exact(entry, ("id", "path", "sha256", "bytes", "kind"), "Evidence")
@@ -192,7 +202,25 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         total += entry["bytes"]
         need(total <= MAX_TOTAL, "Evidence exceeds 512 MiB total")
         path = evidence_path(root, entry["path"])
-        need(path.stat().st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
+        mismatch = f"Evidence hash/size mismatch: {identity}"
+        # Size, identity and hash refer to the same open file. Never hash
+        # beyond the declared size, even if the file grows during validation.
+        with path.open("rb") as stream:
+            file_stat = os.fstat(stream.fileno())
+            need(stat.S_ISREG(file_stat.st_mode) and file_stat.st_size == entry["bytes"], mismatch)
+            file_id = (file_stat.st_dev, file_stat.st_ino)
+            need(file_stat.st_ino != 0, f"Evidence file identity unavailable: {identity}")
+            need(file_id not in seen_files, f"Duplicate evidence file: {identity}")
+            hasher = hashlib.sha256()
+            remaining = entry["bytes"]
+            while remaining:
+                chunk = stream.read(min(remaining, 64 * 1024))
+                need(bool(chunk), mismatch)
+                hasher.update(chunk)
+                remaining -= len(chunk)
+            need(not stream.read(1) and os.fstat(stream.fileno()).st_size == entry["bytes"]
+                 and hasher.hexdigest() == entry["sha256"], mismatch)
+        seen_files.add(file_id)
         evidence[identity], files[identity] = entry, path
     def verified_json(field: str, kind: str):
         identity = document[field]

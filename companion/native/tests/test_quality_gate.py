@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -123,6 +124,41 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaises(gate.StableBlocked):
             self.evaluate(mode="stable")
 
+    def test_distinct_evidence_ids_cannot_alias_same_file(self):
+        entries = self.document["evidence"]
+        original = next(e for e in entries if e["id"] == "test_report")
+        alias = next(e for e in entries if e["id"] == "security_report")
+        alias_path = self.manifest.parent / alias["path"]
+        alias_path.unlink()
+        try:
+            os.link(self.manifest.parent / original["path"], alias_path)
+        except OSError as error:
+            self.skipTest(f"Hard links not available: {error}")
+        alias.update(bytes=original["bytes"], sha256=original["sha256"])
+        with self.assertRaisesRegex(gate.GateError, "Duplicate evidence file"):
+            self.evaluate(mode="stable", document=self.document)
+
+    def test_evidence_size_change_after_path_check_refused(self):
+        entry = next(e for e in self.document["evidence"] if e["id"] == "test_report")
+        target = self.manifest.parent / entry["path"]
+        expanded = target.read_bytes() + b" "
+        entry["sha256"] = hashlib.sha256(expanded).hexdigest()
+        original_open = Path.open
+        changed = False
+
+        def grow_on_open(path, *args, **kwargs):
+            nonlocal changed
+            if path == target and args and args[0] == "rb" and not changed:
+                changed = True
+                with original_open(path, "ab") as stream:
+                    stream.write(b" ")
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", grow_on_open):
+            with self.assertRaisesRegex(gate.GateError, "Evidence hash/size mismatch"):
+                self.evaluate(self.document)
+        self.assertTrue(changed)
+
     def test_mutated_evidence_refused_even_for_candidate(self):
         (self.manifest.parent / "test_report.json").write_bytes(b"changed evidence")
         with self.assertRaisesRegex(gate.GateError, "hash/size mismatch"):
@@ -163,6 +199,32 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "Source inventory digest differs from the build receipt"):
             self.evaluate(self.document)
 
+    def test_resealed_dependency_inventory_cannot_replace_pinned_exoui(self):
+        # Both receipts and the supplied bytes agree with the replacement;
+        # the independently pinned ExoUI tree must still reject it.
+        sources = dict(SYNTHETIC_SOURCES)
+        sources["exoui/src/graph.cpp"] += b"// substitute dependency\n"
+        root = self.manifest.parent
+        inventory_path = root / "source_inventory.json"
+        build_path = root / "build_receipt.json"
+        inventory = json.loads(inventory_path.read_bytes())
+        build = json.loads(build_path.read_bytes())
+        inventory["files"] = {name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                              for name, data in sources.items()}
+        tree = hashlib.sha256(json.dumps(inventory["files"], sort_keys=True,
+                                        separators=(",", ":")).encode()).hexdigest()
+        inventory["source_tree_sha256"] = tree
+        build["source"]["source_tree_sha256"] = tree
+        for path, value in ((inventory_path, inventory), (build_path, build)):
+            path.write_text(json.dumps(value), encoding="utf-8")
+            entry = next(e for e in self.document["evidence"] if e["path"] == path.name)
+            entry.update(bytes=path.stat().st_size, sha256=gate.sha(path))
+        self.manifest.write_text(json.dumps(self.document), encoding="utf-8")
+        for mode in ("candidate", "stable"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(gate.GateError, "ExoUI content differs from lock"):
+                gate.evaluate(self.manifest, root, self.application, self.lock,
+                              version="0.6.0", mode=mode, packaged_sources=sources)
+
     def test_independent_review_and_recorded_baseline_policy_required(self):
         document = copy.deepcopy(self.document)
         document["review"]["reviewer"] = "FIXTURE-AUTHOR"
@@ -202,6 +264,12 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "symlink"):
             self.evaluate(self.document)
 
+    def test_json_nonfinite_numbers_refused_including_exponent_overflow(self):
+        for token in ("NaN", "Infinity", "-Infinity", "1e999", "-1e999"):
+            with self.subTest(token=token), self.assertRaisesRegex(gate.GateError, "Invalid JSON number"):
+                gate.parse_json(("{\"value\":" + token + "}").encode())
+        self.assertEqual(gate.parse_json(b'{"value":1.25e2}'), {"value": 125.0})
+
     def test_duplicate_json_keys_and_unknown_fields_refused(self):
         self.manifest.write_text('{"schema":1,"schema":1}', encoding="utf-8")
         with self.assertRaisesRegex(gate.GateError, "Duplicate JSON"):
@@ -238,13 +306,12 @@ class QualityGateTests(unittest.TestCase):
         self.assertEqual(result["manifest_sha256"], hashlib.sha256(original).hexdigest())
         self.manifest.write_bytes(original)
         receipt = self.manifest.parent / "build_receipt.json"
-        digest = gate.sha
-        def mutate_receipt_after_hash(path):
-            value = digest(path)
+        read_json_bytes = gate.json_bytes
+        def mutate_receipt_before_parse_snapshot(path):
             if path == receipt:
                 path.write_bytes(b"different receipt after evidence hash")
-            return value
-        with patch.object(gate, "sha", side_effect=mutate_receipt_after_hash), self.assertRaisesRegex(gate.GateError, "changed after evidence"):
+            return read_json_bytes(path)
+        with patch.object(gate, "json_bytes", side_effect=mutate_receipt_before_parse_snapshot), self.assertRaisesRegex(gate.GateError, "changed after evidence"):
             self.evaluate(mode="stable")
 
 
