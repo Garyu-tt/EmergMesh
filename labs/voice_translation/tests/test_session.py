@@ -194,6 +194,23 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(request, frame(1), final=True))
         self.assertIsNotNone(session.pop_playback())
 
+    def test_final_requires_boolean_before_changing_stream_state(self):
+        session = self.translated()
+        request = session.submit(frame())
+        before = session.snapshot()
+        for invalid in (0, 1, None, "false", "", [], object()):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(TypeError, "final must be a boolean"):
+                    session.accept_output(request, frame(), final=invalid)
+                self.assertEqual(session.snapshot(), before)
+                self.assertTrue(session.is_current(request))
+        self.assertTrue(session.accept_output(request, frame(), final=False))
+        self.assertTrue(session.is_current(request))
+        self.assertTrue(session.accept_output(request, frame(1), final=True))
+        self.assertFalse(session.is_current(request))
+        self.assertEqual(session.pop_playback().frame.sequence, 0)
+        self.assertEqual(session.pop_playback().frame.sequence, 1)
+
     def test_duplicate_and_missing_output_chunks(self):
         session = self.translated()
         request = session.submit(frame())
