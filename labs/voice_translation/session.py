@@ -345,6 +345,18 @@ class DirectionSession:
         self._playback = deque(p for p in self._playback if p.request_id != request.request_id)
         self._stats["playback_drops"] += before - len(self._playback)
 
+    def cancel(self, request: Request) -> bool:
+        """Revoke an explicitly dropped current stream, including detached PCM.
+
+        Unlike normal finish, cancellation must not leave partial speech queued.
+        A stale or foreign ticket cannot cancel another request with the same ID.
+        """
+        with self._lock:
+            if not self.is_current(request):
+                return False
+            self._abort(request)
+            return True
+
     def finish(self, request: Request) -> None:
         with self._lock:
             if self._requests.get(request.request_id) is request:

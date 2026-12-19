@@ -27,6 +27,35 @@ class SessionTests(unittest.TestCase):
         session.set_mode("Translated")
         return session
 
+    def test_cancel_revokes_queued_and_detached_chunks_only_for_current_request(self):
+        session = self.translated()
+        old = session.submit(frame())
+        fresh = session.submit(frame(1))
+        self.assertTrue(session.accept_output(old, frame()))
+        detached = session.pop_playback()
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertTrue(session.cancel(old))
+        self.assertFalse(session.cancel(old))
+        self.assertFalse(session.is_current(old))
+        self.assertFalse(session.permit_playback(detached))
+        self.assertEqual(session.snapshot()["playback_drops"], 1)
+        self.assertFalse(session.cancel(fresh))
+        playback = session.pop_playback()
+        self.assertEqual(playback.request_id, fresh.request_id)
+        self.assertTrue(session.permit_playback(playback))
+        self.assertIsNone(session.pop_playback())
+
+    def test_cancel_foreign_request_cannot_revoke_local_audio(self):
+        session = self.translated()
+        other = self.translated()
+        local = session.submit(frame())
+        foreign = other.submit(frame())
+        self.assertTrue(session.accept_output(local, frame()))
+        self.assertFalse(session.cancel(foreign))
+        self.assertTrue(session.is_current(local))
+        self.assertTrue(session.permit_playback(session.pop_playback()))
+
     def test_fractional_onset_deadline_admission(self):
         session = self.translated(max_age_s=0.1)
         self.now[0] = 1.1
