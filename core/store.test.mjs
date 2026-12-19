@@ -80,6 +80,14 @@ if(process.argv[2]==='race-child'){
   const finish=s.finishDelivery(event,'other-worker',receipt);
   console.log(JSON.stringify({claim,finish,pending:s.pending()}));
  }finally{s.close()}
+}else if(process.argv[2]==='restored-replay-child'){
+ const s=new ControlStore(process.argv[3],handlers);
+ try{
+  const result=s.execute(actor,req());
+  const replay=s.finishDelivery(event,'worker',receipt);
+  const conflict=s.finishDelivery(event,'worker','b'.repeat(64));
+  console.log(JSON.stringify({result,replay,conflict,pending:s.pending(),snapshot:s.snapshot()}));
+ }finally{s.close()}
 }else if(process.argv[2]==='open-child'){
  const s=new ControlStore(process.argv[3],handlers);
  console.log(s.snapshot().revision);
@@ -546,6 +554,26 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
   checkImage(receipt,1);
+  // A separate process must recover the committed operation and receipt
+  // without changing any durable fields in either image.
+  const rows=conn=>['control_state','operations','outbox','delivery_receipts'].map(table=>
+   conn.prepare('SELECT * FROM '+table+' ORDER BY id').all().map(row=>({...row})));
+  const before=rows(image),sourceBefore=rows(db);
+  const replayChild=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'restored-replay-child',recoveryPath],{
+   encoding:'utf8',timeout:10000,windowsHide:true,
+  });
+  assert.ifError(replayChild.error);
+  assert.equal(replayChild.status,0,replayChild.stderr);
+  const replayed=JSON.parse(replayChild.stdout);
+  assert.equal(replayed.result.replayed,true);
+  assert.deepEqual(replayed.replay,{ok:true,replayed:true});
+  assert.deepEqual(replayed.conflict,{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(replayed.pending,[]);
+  assert.deepEqual(replayed.snapshot,snapshot);
+  assert.deepEqual(rows(image),before);
+  assert.deepEqual(rows(db),sourceBefore);
+  assert.deepEqual(before,sourceBefore);
+  assert.deepEqual(image.prepare('PRAGMA foreign_key_check').all(),[]);
   assert.equal(image.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
  });
