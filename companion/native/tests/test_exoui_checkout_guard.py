@@ -100,7 +100,7 @@ class PublicArtifacts(unittest.TestCase):
         "dist/native/EmergMesh-Companion-*-Windows-x64-Portable.zip",
         "dist/native/EmergMesh-Companion-*-Setup-x64.exe",
         "dist/native/EmergMesh-Companion-*-Windows-x64-Tests.zip",
-        "dist/native/SHA256SUMS.txt",
+        "dist/native/SHA256SUMS-public.txt",
     }
 
     def assert_public_uploads(self, workflow):
@@ -117,8 +117,8 @@ class PublicArtifacts(unittest.TestCase):
 
     def test_guard_rejects_unexpected_literal_private_path(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        altered = workflow.replace("            dist/native/SHA256SUMS.txt\n",
-                                   "            dist/native/SHA256SUMS.txt\n"
+        altered = workflow.replace("            dist/native/SHA256SUMS-public.txt\n",
+                                   "            dist/native/SHA256SUMS-public.txt\n"
                                    "            companion/native/dependencies/exoui/CMakeLists.txt\n")
         self.assertNotEqual(altered, workflow)
         with self.assertRaises(AssertionError):
