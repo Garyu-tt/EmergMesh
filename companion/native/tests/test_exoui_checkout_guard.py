@@ -134,7 +134,8 @@ class PublicArtifacts(unittest.TestCase):
                  "EmergMesh-Companion-0.5.0-Windows-x64-Portable.zip",
                  "EmergMesh-Companion-0.5.0-Setup-x64.exe",
                  "EmergMesh-Companion-0.5.0-Windows-x64-Tests.zip"]
-        for mode in ("valid", "crlf", "missing_manifest", "wrong_hash",
+        real = subprocess.check_output(["bash", "-c", "command -v sha256sum"], text=True).strip()
+        for mode in ("valid", "crlf", "binary_marker", "missing_manifest", "wrong_hash",
                      "duplicate_record", "missing_artifact", "duplicate_artifact",
                      "stale_source"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
@@ -158,8 +159,17 @@ class PublicArtifacts(unittest.TestCase):
                     (out / names[1].replace("0.5.0", "0.4.0")).write_bytes(b"stale")
                 if mode == "stale_source":
                     (out / "EmergMesh-Companion-0.5.0-Source.zip").write_bytes(b"synthetic")
-                result = run_script(root, checks[0])
-                self.assertEqual(result.returncode == 0, mode in ("valid", "crlf"),
+                env = {}
+                if mode == "binary_marker":
+                    # Git Bash on Windows prints "<digest> *<name>" (binary mode).
+                    shim = root / "bin"
+                    shim.mkdir()
+                    (shim / "sha256sum").write_text(
+                        f"#!/bin/bash\n{real} \"$@\" | sed 's/  / */'\n")
+                    (shim / "sha256sum").chmod(0o755)
+                    env["PATH"] = f"{shim}:{os.environ['PATH']}"
+                result = run_script(root, checks[0], **env)
+                self.assertEqual(result.returncode == 0, mode in ("valid", "crlf", "binary_marker"),
                                  result.stdout + result.stderr)
 
 
