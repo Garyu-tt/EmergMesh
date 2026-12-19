@@ -147,6 +147,24 @@ class DirectionSession:
         self._playback.append(playback)
         return True
 
+    def _reclaim_expired(self, now: float) -> None:
+        # A stalled worker may never send a first chunk or segment_end.
+        # Reclaim tickets only after their existing local deadline.
+        # A stream that started also has a bounded output lifetime.
+        for old in tuple(self._requests.values()):
+            started = self._output_started.get(old.request_id)
+            if started is None:
+                if now - old.frame.onset_monotonic > self.max_age_s:
+                    self.finish(old)
+                    self._stats["expired_unstarted_requests"] += 1
+            elif now > started + self.max_output_s:
+                self.finish(old)
+                self._stats["expired_started_requests"] += 1
+                before = len(self._playback)
+                self._playback = deque(
+                    p for p in self._playback if p.request_id != old.request_id)
+                self._stats["playback_drops"] += before - len(self._playback)
+
     def submit(self, frame: PCMFrame, *, epoch: int | None = None) -> Request | None:
         """Use epoch captured before blocking capture or parsed from transport.
 
@@ -166,28 +184,14 @@ class DirectionSession:
                 return None
             self._last_sequence = frame.sequence
             self._stats["submitted"] += 1
+            if self.mode != "Original":
+                now = self.clock()
+                self._reclaim_expired(now)
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
                                        gain=0.18 if self.mode == "Mixed" else 1.0))
             if self.mode == "Original":
                 return None
-            now = self.clock()
-            # A stalled worker may never send a first chunk or segment_end.
-            # Reclaim tickets only after their existing local deadline.
-            # A stream that started also has a bounded output lifetime.
-            for old in tuple(self._requests.values()):
-                started = self._output_started.get(old.request_id)
-                if started is None:
-                    if now - old.frame.onset_monotonic > self.max_age_s:
-                        self.finish(old)
-                        self._stats["expired_unstarted_requests"] += 1
-                elif now > started + self.max_output_s:
-                    self.finish(old)
-                    self._stats["expired_started_requests"] += 1
-                    before = len(self._playback)
-                    self._playback = deque(
-                        p for p in self._playback if p.request_id != old.request_id)
-                    self._stats["playback_drops"] += before - len(self._playback)
             age = now - frame.onset_monotonic
             if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
                 self._stats["request_drops"] += 1
@@ -218,6 +222,8 @@ class DirectionSession:
                 self._stats["duplicate_inputs"] += 1
                 return False
             self._last_capture_sequence = frame.sequence
+            if self.mode == "Mixed":
+                self._reclaim_expired(self.clock())
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
                                        gain=0.18 if self.mode == "Mixed" else 1.0))

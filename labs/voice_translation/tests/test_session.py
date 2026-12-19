@@ -223,6 +223,31 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(fresh, frame(), final=True))
         self.assertEqual(session.pop_playback().request_id, fresh.request_id)
 
+    def test_mixed_reclaims_expired_audio_before_admitting_fresh_original(self):
+        for route in ("submit", "capture"):
+            with self.subTest(route=route):
+                self.now[0] = 100.1
+                session = self.translated(capacity=1, playback_capacity=1, max_output_s=5.0)
+                session.set_mode("Mixed")
+                old = session.submit(frame())
+                self.assertFalse(session.pop_playback().translated)
+                self.now[0] = 102.0
+                self.assertTrue(session.accept_output(old, frame()))
+                self.now[0] = 107.01
+                fresh = frame(1, capture=107.0)
+                if route == "submit":
+                    self.assertIsNotNone(session.submit(fresh))
+                else:
+                    self.assertTrue(session.route_capture(fresh, epoch=session.epoch))
+                self.assertFalse(session.is_current(old))
+                playback = session.pop_playback()
+                self.assertIsNotNone(playback)
+                self.assertFalse(playback.translated)
+                self.assertIs(playback.frame, fresh)
+                self.assertEqual(session.snapshot()["playback_drops"], 1)
+                self.assertEqual(session.snapshot()["expired_started_requests"], 1)
+                self.now[0] = 100.1
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
