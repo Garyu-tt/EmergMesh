@@ -82,6 +82,44 @@ class EndpointSourceSpanTests(unittest.TestCase):
         finally:
             endpoint.stop()
 
+    def test_completion_rejects_noninteger_source_positions_without_retiring_ticket(self):
+        config = EndpointConfig.from_dict({"url": "ws://127.0.0.1:8766/v2/stream", "routes": [
+            {"direction": "incoming", "source_id": "synthetic-in-a", "sink_id": "synthetic-out-a",
+             "mode": "Translated"},
+            {"direction": "outgoing", "source_id": "synthetic-in-b", "sink_id": "synthetic-out-b",
+             "mode": "Original"}]})
+        endpoint = Endpoint(config, backend=InventoryOnly(), clock=lambda: 100.02)
+        try:
+            endpoint.network_ready()
+            route = endpoint.routes["incoming"]
+            epoch = route.session.epoch
+            endpoint.captured("incoming", np.zeros((960, 2), dtype=np.float32), 100., epoch)
+            endpoint.outbound.get_nowait()
+            endpoint.receive_control(dict(type="segment", direction="incoming", epoch=epoch,
+                source_start_frame=0, source_frames=960, source_rate=48000, source_channels=2,
+                capture_monotonic=100., speech_onset_monotonic=100.))
+            request = route.requests[0]
+            for kind in ("segment_end", "dropped"):
+                for bad in (False, 0.0, [], {}, -1, 2**63) + ((None,) if kind == "segment_end" else ()):
+                    with self.subTest(kind=kind, bad=bad):
+                        with self.assertRaises(ValueError):
+                            endpoint.receive_control(dict(type=kind, direction="incoming",
+                                epoch=epoch, source_start_frame=bad))
+                        self.assertIs(route.requests[0], request)
+                        self.assertTrue(route.session.is_current(request))
+            endpoint.receive_control(dict(type="dropped", direction="incoming",
+                epoch=epoch, source_start_frame=None))
+            self.assertTrue(route.session.is_current(request))
+            endpoint.receive_control(dict(type="segment_end", direction="incoming",
+                epoch=epoch, source_start_frame=960))
+            self.assertTrue(route.session.is_current(request))
+            endpoint.receive_control(dict(type="segment_end", direction="incoming",
+                epoch=epoch, source_start_frame=0))
+            self.assertNotIn(0, route.requests)
+            self.assertFalse(route.session.is_current(request))
+        finally:
+            endpoint.stop()
+
     def test_future_or_invalid_long_span_remains_protocol_error(self):
         value = history()
         invalid = ((0, 374401, 4), (86400, 288001, 4), (0, 48000*30+1, 4),

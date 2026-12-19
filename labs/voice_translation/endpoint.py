@@ -617,7 +617,15 @@ class Endpoint:
                 else:
                     self.report("segment_rejected", direction=name, reason="local_capacity_or_start_deadline")
             elif kind in ("segment_end", "dropped"):
-                request = route.requests.pop(value.get("source_start_frame"), None)
+                start = value.get("source_start_frame")
+                # A worker may report a drop before any source span is known.
+                # All ticket-specific completions require an exact sample index.
+                if start is None and kind == "dropped":
+                    request = None
+                else:
+                    if type(start) is not int or not 0 <= start < 2**63:
+                        raise ValueError("invalid completion source position")
+                    request = route.requests.pop(start, None)
                 if request is not None:
                     route.session.finish(request)
                 self.report(kind, direction=name, code=str(value.get("code", ""))[:80])
