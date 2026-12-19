@@ -265,6 +265,10 @@ class DirectionSession:
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
                 self.finish(request)
+                # All queued chunks of a stream past its output deadline
+                # are unplayable. Reclaim them without waiting for admission.
+                if started is not None and now > started + self.max_output_s:
+                    self._discard_request_playback(request.request_id)
                 return False
             previous = self._last_output_sequence[request.request_id]
             if previous >= 0 and frame.sequence <= previous:

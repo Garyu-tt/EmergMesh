@@ -417,6 +417,27 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.is_current(other))
         self.assertTrue(session.is_current(fresh))
 
+    def test_late_output_reaps_expired_chunks_without_dropping_other_stream(self):
+        session = self.translated(capacity=2, max_output_s=5)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertIsNotNone(session.pop_playback())
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.assertTrue(session.accept_output(old, frame(2)))
+        self.now[0] = 104.9
+        other = session.submit(frame(1, capture=104.8))
+        self.assertTrue(session.accept_output(other, frame()))
+        self.now[0] = 105.11
+        self.assertFalse(session.accept_output(old, frame(3)))
+        self.assertFalse(session.is_current(old))
+        self.assertTrue(session.is_current(other))
+        self.assertEqual(session.snapshot()["playback_chunks"], 1)
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertEqual(session.snapshot()["expired_outputs"], 1)
+        self.assertFalse(session.accept_output(old, frame(4)))
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertEqual(session.pop_playback().request_id, other.request_id)
+
     def test_mixed_admission_reaps_expired_output_before_original_enqueue(self):
         session = self.translated(capacity=1, playback_capacity=1, max_output_s=5)
         session.set_mode("Mixed")
