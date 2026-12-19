@@ -178,7 +178,9 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
       const c = s.controller;
       const current = authFor({id:c.participantId,tenant:s.tenant,connectionId:c.connectionId},id,time);
       time = now();
-      const cause = c.leaseUntil <= time ? 'lease_expired' : !has(current,'observe') || !has(current,'control') ? 'authorization_lost' : null;
+      // Policy may expire between authFor's final clock read and reconciliation.
+      const cause = c.leaseUntil <= time ? 'lease_expired' : !current || current.expiresAt <= time
+        || !has(current,'observe') || !has(current,'control') ? 'authorization_lost' : null;
       if (cause) {
         const heldInputReleased = fence.stop(s,cause);
         if (!heldInputReleased) { failClosed(id,'input_host_failure'); return null; }

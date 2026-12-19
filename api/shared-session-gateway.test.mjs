@@ -866,3 +866,22 @@ test('a retained failed registration keeps its tenant, target and owner binding 
   assert.equal(f.api.registerLocal(binding).ok,true);
   for (const field of ['tenant','targetId','ownerId']) assert.equal(f.state()[field],binding[field]);
 });
+
+test('watchdog invalidates controller authorization expiring between policy read and reconciliation',async t => {
+  const f = fixture(t);
+  const {generation} = await f.control('bob');
+  const deadline = f.controls.time+2;
+  let reads = 0;
+  f.controls.authorize = who => {
+    if (who.id === 'bob') {
+      f.controls.clock = () => deadline-1+Math.min(reads++,1);
+      return {permissions:['observe','control'],expiresAt:deadline};
+    }
+    return f.grants.get(f.key(who));
+  };
+  assert.equal(f.api.sweep().ok,true);
+  assert.equal(f.state().controller.kind,'local');
+  assert.ok(f.state().authorityRevision > generation);
+  assert.ok(f.releases.some(r => r.reason === 'authorization_lost'));
+  assert.equal(f.deliveries.length,0);
+});
