@@ -264,5 +264,72 @@ class SessionTests(unittest.TestCase):
             session.reconnect()
 
 
+    def test_expired_unstarted_reaping_keeps_mixed_original_audio(self):
+        session = self.translated(capacity=1)
+        session.set_mode("Mixed")
+        original = frame()
+        old = session.submit(original)
+        self.assertIsNotNone(old)
+        self.now[0] = 103.01
+        next_original = frame(1, capture=103.0)
+        fresh = session.submit(next_original)
+        self.assertIsNotNone(fresh)
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        self.assertFalse(session.accept_output(old, frame()))
+        session.finish(old)
+        self.assertTrue(session.is_current(fresh))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        for expected in (original, next_original):
+            playback = session.pop_playback()
+            self.assertIsNotNone(playback)
+            self.assertFalse(playback.translated)
+            self.assertIs(playback.frame, expected)
+            self.assertEqual(playback.gain, 0.18)
+        translated = session.pop_playback()
+        self.assertIsNotNone(translated)
+        self.assertTrue(translated.translated)
+        self.assertEqual(translated.request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+
+
+    def test_stale_epoch_and_duplicate_input_do_not_reap_tickets(self):
+        session = self.translated(capacity=1)
+        old = session.submit(frame())
+        self.assertIsNotNone(old)
+        self.now[0] = 103.01
+        self.assertIsNone(session.submit(frame(1, capture=103.0),
+                                         epoch=session.epoch - 1))
+        self.assertIsNone(session.submit(frame(0, capture=103.0),
+                                         epoch=session.epoch))
+        self.assertTrue(session.is_current(old))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 0)
+        fresh = session.submit(frame(1, capture=103.0), epoch=session.epoch)
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+
+
+    def test_foreign_and_value_equal_tickets_cannot_finish_current_request(self):
+        from dataclasses import replace
+        session = self.translated(capacity=1)
+        other = self.translated(capacity=1)
+        current = session.submit(frame())
+        foreign = other.submit(frame())
+        clone = replace(current)
+        self.assertEqual(current, clone)
+        self.assertEqual(current, foreign)
+        self.assertIsNot(current, clone)
+        self.assertTrue(session.accept_output(current, frame()))
+        for impostor in (foreign, clone):
+            session.finish(impostor)
+            self.assertFalse(session.accept_output(impostor, frame(1), final=True))
+            self.assertTrue(session.is_current(current))
+        self.assertIsNone(session.submit(frame(1)))
+        self.assertEqual(session.snapshot()["pending_requests"], 1)
+        self.assertEqual(session.pop_playback().request_id, current.request_id)
+        self.assertTrue(session.accept_output(current, frame(1), final=True))
+        self.assertIsNotNone(session.submit(frame(2)))
+        self.assertTrue(other.is_current(foreign))
+
 if __name__ == "__main__":
     unittest.main()
