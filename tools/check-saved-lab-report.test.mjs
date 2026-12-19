@@ -157,3 +157,29 @@ test('CLI requires exact root version and exit-code literals',t=>{
   const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
  }
 });
+
+
+test('CLI scopes canonical numeric tokens to decoded contract keys',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-escaped-header-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const valid=JSON.stringify(record());
+ const escaped=valid.replace('"schemaVersion":1','"schema\\u0056ersion":1').replace('"exitCode":0','"exit\\u0043ode":0');
+ assert.notEqual(escaped,valid);
+ const nested=escaped.replace(/}$/,',"future":[{"exitCode":1e-999,"schemaVersion":1.0}]}');
+ for(const source of [escaped,nested]){
+  writeFileSync(file,source);
+  const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
+ }
+ for(const source of [
+  escaped.replace('"schema\\u0056ersion":1','"schema\\u0056ersion":1.0000000000000001'),
+  escaped.replace('"exit\\u0043ode":0','"exit\\u0043ode":1e-999'),
+  escaped.replace('"exit\\u0043ode":0','"exitCode":0,"exit\\u0043ode":0'),
+ ]){
+  assert.notEqual(source,escaped);
+  writeFileSync(file,source);
+  const refused=invoke();assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.equal(readFileSync(file,'utf8'),source);
+ }
+});
