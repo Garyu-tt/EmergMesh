@@ -1,4 +1,5 @@
 """Exercise raw control JSON over actual loopback HTTP and WebSocket."""
+import asyncio
 import unittest
 
 from aiohttp import ClientSession, WSMsgType, web
@@ -73,3 +74,39 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                                     headers=headers, data=body.encode("utf-8")) as response:
             self.assertEqual(response.status, 200)
         self.assertEqual(len(self.broker.sessions), 1)
+
+    async def _raw_status(self, method, path, headers):
+        reader, writer = await asyncio.open_connection(self.server.host, self.server.port)
+        try:
+            writer.write(method + b" " + path + b" HTTP/1.1\r\nHost: localhost\r\n"
+                         + b"Connection: close\r\nContent-Length: 0\r\n"
+                         + headers + b"\r\n\r\n")
+            await writer.drain()
+            line = await asyncio.wait_for(reader.readline(), timeout=2)
+            return int(line.split()[1])
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async def test_invalid_native_authorization_octets_are_unauthorized(self):
+        status = await self._raw_status(b"GET", b"/r02/agent",
+                                        b"Authorization: Bearer " + b"A" * 39 + b"\xff")
+        self.assertEqual(status, 401)
+        self.assertIsNone(self.broker.agent)
+
+    async def test_invalid_csrf_octets_do_not_logout_operator(self):
+        async with self.client.post(self.server.make_url("/r02/api/login"),
+                                    headers={"Origin": "https://control.invalid"},
+                                    json={"access_code": "B" * 40}) as response:
+            self.assertEqual(response.status, 200)
+            cookie = response.cookies["__Host-emergmesh_control"].value
+            csrf = (await response.json())["csrf"]
+        headers = b"Origin: https://control.invalid\r\nCookie: __Host-emergmesh_control=" + cookie.encode()
+        status = await self._raw_status(b"POST", b"/r02/api/logout",
+                                        headers + b"\r\nX-EmergMesh-CSRF: " + b"\xff")
+        self.assertEqual(status, 403)
+        self.assertIn(cookie, self.broker.sessions)
+        status = await self._raw_status(b"POST", b"/r02/api/logout",
+                                        headers + b"\r\nX-EmergMesh-CSRF: " + csrf.encode())
+        self.assertEqual(status, 200)
+        self.assertNotIn(cookie, self.broker.sessions)

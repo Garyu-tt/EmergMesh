@@ -34,6 +34,12 @@ HEX_ID = re.compile(r"[0-9a-f]{32}")
 SPEAKER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 
 
+def _header_matches(supplied: str, expected: str) -> bool:
+    # aiohttp may expose malformed header octets as surrogate-escaped text.
+    # All control credentials are ASCII; reject before constant-time comparison.
+    return supplied.isascii() and hmac.compare_digest(supplied, expected)
+
+
 def _credential(value):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", value):
         raise ValueError("a separate 32-256 character control credential is required")
@@ -171,7 +177,7 @@ class ControlBroker:
         if change:
             self._origin(request)
             supplied = request.headers.get("X-EmergMesh-CSRF", "")
-            if not hmac.compare_digest(supplied.encode(), session.csrf.encode()):
+            if not _header_matches(supplied, session.csrf):
                 raise web.HTTPForbidden(text="csrf_required")
         return session
 
@@ -284,7 +290,7 @@ class ControlBroker:
 
     async def native(self, request):
         supplied = request.headers.get("Authorization", "")
-        if not hmac.compare_digest(supplied.encode(), ("Bearer " + self.agent_token).encode()):
+        if not _header_matches(supplied, "Bearer " + self.agent_token):
             raise web.HTTPUnauthorized()
         if request.headers.get("Origin") or request.headers.get("Cookie"):
             raise web.HTTPForbidden(text="native_channel_only")
