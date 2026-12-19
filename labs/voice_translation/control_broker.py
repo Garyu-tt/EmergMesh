@@ -185,7 +185,8 @@ class ControlBroker:
             if len(data) > MAX_BODY:
                 raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY, actual_size=len(data))
         try:
-            value = _control_json_loads(data)
+            # Network JSON is UTF-8; json.loads(bytes) also accepts UTF-16/32.
+            value = _control_json_loads(data.decode("utf-8"))
             if type(value) is not dict:
                 raise ValueError()
             return value

@@ -58,3 +58,18 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.status, 400)
                     self.assertEqual(await response.text(), "invalid_json")
                 self.assertFalse(self.broker.sessions)
+
+    async def test_http_control_requires_utf8(self):
+        headers = {"Origin": "https://control.invalid", "Content-Type": "application/json"}
+        body = '{"access_code":"' + "B" * 40 + '"}'
+        for encoding in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+            with self.subTest(encoding=encoding):
+                async with self.client.post(self.server.make_url("/r02/api/login"),
+                                            headers=headers, data=body.encode(encoding)) as response:
+                    self.assertEqual(response.status, 400)
+                    self.assertEqual(await response.text(), "invalid_json")
+                self.assertFalse(self.broker.sessions)
+        async with self.client.post(self.server.make_url("/r02/api/login"),
+                                    headers=headers, data=body.encode("utf-8")) as response:
+            self.assertEqual(response.status, 200)
+        self.assertEqual(len(self.broker.sessions), 1)
