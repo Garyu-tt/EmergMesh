@@ -462,6 +462,42 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(session.pop_playback())
         self.assertFalse(session.accept_output(request, frame(2)))
 
+    def test_expired_first_playback_counts_all_discarded_chunks(self):
+        for mode in ("Translated", "Mixed"):
+            with self.subTest(mode=mode):
+                self.now[0] = 100.1
+                session = self.translated()
+                session.set_mode(mode)
+                request = session.submit(frame())
+                if mode == "Mixed":
+                    self.assertFalse(session.pop_playback().translated)
+                for sequence in range(3):
+                    self.assertTrue(session.accept_output(request, frame(sequence)))
+                self.now[0] = 103.01
+                if mode == "Mixed":
+                    source = frame(1, capture=103.0)
+                    session.route_capture(source, epoch=session.epoch)
+                    self.assertIs(session.pop_playback().frame, source)
+                self.assertIsNone(session.pop_playback())
+                self.assertEqual(session.snapshot()["playback_drops"], 3)
+                self.assertFalse(session.is_current(request))
+
+    def test_late_device_fence_counts_queued_siblings_once(self):
+        session = self.translated()
+        request = session.submit(frame())
+        for sequence in range(3):
+            self.assertTrue(session.accept_output(request, frame(sequence)))
+        first = session.pop_playback()
+        self.assertIsNotNone(first)
+        self.now[0] = 103.01
+        self.assertFalse(session.permit_playback(first))
+        self.assertFalse(session.permit_playback(first))
+        self.assertIsNone(session.pop_playback())
+        # The first chunk was already handed to the device adapter; only
+        # the two remaining queued chunks are counted as queue drops.
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertFalse(session.is_current(request))
+
     def test_stream_can_finish_after_first_sample_latency_deadline(self):
         session = self.translated()
         request = session.submit(frame())

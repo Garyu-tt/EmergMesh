@@ -151,12 +151,14 @@ class DirectionSession:
         # Called under the session lock before admitting Mixed original PCM.
         # Completed requests can still own queued playback. Use the playback
         # fence itself, including its first-chunk cancellation semantics.
-        before = len(self._playback)
         for playback in tuple(self._playback):
             if playback.translated and not self.permit_playback(playback):
+                # The first-output fence can already have removed the whole
+                # stream. Count only the additional queued item removed here.
+                before = len(self._playback)
                 self._playback = deque(item for item in self._playback
                                        if item is not playback)
-        self._stats["playback_drops"] += before - len(self._playback)
+                self._stats["playback_drops"] += before - len(self._playback)
 
     def submit(self, frame: PCMFrame, *, epoch: int | None = None) -> Request | None:
         """Use epoch captured before blocking capture or parsed from transport.
@@ -311,7 +313,9 @@ class DirectionSession:
                     request = self._requests.get(playback.request_id)
                     if request is not None:
                         self.finish(request)
+                    before = len(self._playback)
                     self._playback = deque(p for p in self._playback if p.request_id != playback.request_id)
+                    self._stats["playback_drops"] += before - len(self._playback)
                 return valid
             return self.mode in ("Original", "Mixed")
 
