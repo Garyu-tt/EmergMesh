@@ -38,6 +38,18 @@ jobs:
           ssh-key: ${{ secrets.EXOUI_DEPLOY_KEY }}
           ssh-strict: true
           persist-credentials: false
+      - name: Verify checked out ExoUI identity
+        shell: bash
+        env:
+          EXPECTED_EXOUI_SHA: ${{ steps.exoui.outputs.sha }}
+        run: |
+          dep=companion/native/dependencies/exoui
+          prefix=$(git -C "$dep" rev-parse --show-prefix) || exit 1
+          actual=$(git -C "$dep" rev-parse --verify HEAD) || exit 1
+          if [[ -n "$prefix" || ! "$EXPECTED_EXOUI_SHA" =~ ^[0-9a-f]{40}$ || "$actual" != "$EXPECTED_EXOUI_SHA" ]]; then
+            echo '::error::ExoUI checkout does not match the pinned gitlink'
+            exit 1
+          fi
       - name: Configure portable libraries
         run: cmake -S companion/native -B build/native -DCMAKE_BUILD_TYPE=Release -DEXOUI_BUILD_TESTS=ON -DEXOUI_BUILD_EXAMPLES=ON -DEXOUI_WARNINGS_AS_ERRORS=ON
       - name: Build
@@ -73,6 +85,18 @@ jobs:
           ssh-key: ${{ secrets.EXOUI_DEPLOY_KEY }}
           ssh-strict: true
           persist-credentials: false
+      - name: Verify checked out ExoUI identity
+        shell: bash
+        env:
+          EXPECTED_EXOUI_SHA: ${{ steps.exoui.outputs.sha }}
+        run: |
+          dep=companion/native/dependencies/exoui
+          prefix=$(git -C "$dep" rev-parse --show-prefix) || exit 1
+          actual=$(git -C "$dep" rev-parse --verify HEAD) || exit 1
+          if [[ -n "$prefix" || ! "$EXPECTED_EXOUI_SHA" =~ ^[0-9a-f]{40}$ || "$actual" != "$EXPECTED_EXOUI_SHA" ]]; then
+            echo '::error::ExoUI checkout does not match the pinned gitlink'
+            exit 1
+          fi
       - name: Configure native x64 application and installer
         run: cmake -S companion/native -B build/native -A x64 -DBUILD_TESTING=ON -DEXOUI_BUILD_TESTS=ON -DEXOUI_BUILD_EXAMPLES=ON -DEXOUI_WARNINGS_AS_ERRORS=ON
       - name: Build
