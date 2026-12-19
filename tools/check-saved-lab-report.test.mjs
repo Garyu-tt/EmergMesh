@@ -195,3 +195,33 @@ test('CLI resolves escaped field names before checking raw numeric tokens',t=>{
   }
  }
 });
+
+test('CLI rejects evidence replaced between path inspection and open',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-report-replacement-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const original=join(dir,'original.json');
+ const replacement=join(dir,'replacement.json');
+ const hook=join(dir,'swap.cjs');
+ const valid=JSON.stringify(record());
+ const invalid=valid.replace('"exitCode":0','"exitCode":1');
+ writeFileSync(file,invalid);
+ writeFileSync(replacement,valid);
+ // Force the precise interleaving without relying on a scheduler race.
+ writeFileSync(hook,
+  "const fs=require('node:fs');const {syncBuiltinESMExports}=require('node:module');"+
+  "const open=fs.openSync;fs.openSync=function(path,...args){"+
+  "if(path==="+JSON.stringify(file)+"){fs.renameSync(path,"+JSON.stringify(original)+");"+
+  "fs.renameSync("+JSON.stringify(replacement)+",path);}return open.call(this,path,...args);};"+
+  "syncBuiltinESMExports();");
+ const refused=spawnSync(process.execPath,['--require',hook,cli,file],
+  {encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.equal(refused.status,1,refused.stderr||refused.stdout);
+ assert.equal(refused.stdout,'');
+ assert.match(refused.stderr,/evidence file changed/);
+ assert.equal(readFileSync(original,'utf8'),invalid);
+ assert.equal(readFileSync(file,'utf8'),valid);
+ const accepted=spawnSync(process.execPath,[cli,file],
+  {encoding:'utf8',windowsHide:true,timeout:5000});
+ assert.equal(accepted.status,0,accepted.stderr);
+});

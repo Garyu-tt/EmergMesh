@@ -1,4 +1,4 @@
-import {closeSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
+import {closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -35,10 +35,17 @@ export function checkReport(report,expectedNode) {
 }
 
 function readText(path,limit,ignoreBOM=false) {
- const stat=lstatSync(path);
- if (!stat.isFile() || stat.size>limit) throw Error('expected a regular evidence file within '+limit+' bytes');
- const fd=openSync(path,'r');
+ const stat=lstatSync(path,{bigint:true});
+ if (!stat.isFile() || stat.size>BigInt(limit)) throw Error('expected a regular evidence file within '+limit+' bytes');
+ // Do not follow a substituted final symlink or block on a substituted FIFO
+ // where these flags are available. Validate the actual opened descriptor on
+ // every platform before consuming any bytes.
+ const fd=openSync(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
  try {
+  const opened=fstatSync(fd,{bigint:true});
+  if(!opened.isFile()||opened.dev!==stat.dev||opened.ino!==stat.ino||
+     opened.size!==stat.size||opened.mtimeNs!==stat.mtimeNs||opened.ctimeNs!==stat.ctimeNs)
+   throw Error('evidence file changed before read');
   const data=Buffer.alloc(limit+1);
   let size=0;
   while(size<data.length){
@@ -47,6 +54,10 @@ function readText(path,limit,ignoreBOM=false) {
    size+=count;
   }
   if(size>limit)throw Error('evidence file exceeds '+limit+' bytes');
+  const after=fstatSync(fd,{bigint:true});
+  if(after.size!==opened.size||after.mtimeNs!==opened.mtimeNs||
+     after.ctimeNs!==opened.ctimeNs||BigInt(size)!==opened.size)
+   throw Error('evidence file changed during read');
   return new TextDecoder('utf-8',{fatal:true,ignoreBOM}).decode(data.subarray(0,size));
  } finally {closeSync(fd)}
 }
