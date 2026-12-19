@@ -7,6 +7,8 @@ import argparse
 import hashlib
 import json
 import math
+import os
+import stat
 from pathlib import Path, PurePosixPath
 import re
 
@@ -58,6 +60,33 @@ def digest(value, length: int, label: str) -> str:
 def sha(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify_evidence_file(path: Path, expected_stat, entry: dict, identity: str) -> None:
+    def fingerprint(info):
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns)
+
+    def file_id(info):
+        return (info.st_dev, info.st_ino)
+
+    expected = file_id(expected_stat)
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        need(stat.S_ISREG(opened.st_mode) and file_id(opened) == expected,
+             f"Evidence file identity changed: {identity}")
+        need(opened.st_size == entry["bytes"], f"Evidence hash/size mismatch: {identity}")
+        hasher = hashlib.sha256()
+        remaining = entry["bytes"]
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            need(bool(chunk), f"Evidence hash/size mismatch: {identity}")
+            hasher.update(chunk)
+            remaining -= len(chunk)
+        need(not stream.read(1), f"Evidence hash/size mismatch: {identity}")
+        need(fingerprint(os.fstat(stream.fileno())) == fingerprint(opened) and
+             file_id(path.lstat()) == expected, f"Evidence file identity changed: {identity}")
+        need(hasher.hexdigest() == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
 
 
 def unique_object(pairs):
@@ -207,7 +236,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         need(file_stat.st_ino != 0, f"Evidence file identity unavailable: {identity}")
         need(file_id not in seen_files, f"Duplicate evidence file: {identity}")
         seen_files.add(file_id)
-        need(file_stat.st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
+        verify_evidence_file(path, file_stat, entry, identity)
         evidence[identity], files[identity] = entry, path
     def verified_json(field: str, kind: str):
         identity = document[field]

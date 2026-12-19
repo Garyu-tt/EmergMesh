@@ -138,6 +138,26 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "Duplicate evidence file"):
             self.evaluate(mode="stable", document=self.document)
 
+    def test_evidence_replaced_between_stat_and_open(self):
+        first = self.manifest.parent / "test_report.json"
+        second = self.manifest.parent / "security_report.json"
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        original_open = Path.open
+        replaced = False
+
+        def swap(path, *args, **kwargs):
+            nonlocal replaced
+            if path == second and not replaced:
+                replaced = True
+                second.unlink()
+                os.link(first, second)
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", swap):
+            with self.assertRaisesRegex(gate.GateError, "Evidence file identity changed"):
+                self.evaluate(mode="stable")
+        self.assertTrue(replaced)
+
     def test_mutated_evidence_refused_even_for_candidate(self):
         (self.manifest.parent / "test_report.json").write_bytes(b"changed evidence")
         with self.assertRaisesRegex(gate.GateError, "hash/size mismatch"):
@@ -285,13 +305,12 @@ class QualityGateTests(unittest.TestCase):
         self.assertEqual(result["manifest_sha256"], hashlib.sha256(original).hexdigest())
         self.manifest.write_bytes(original)
         receipt = self.manifest.parent / "build_receipt.json"
-        digest = gate.sha
-        def mutate_receipt_after_hash(path):
-            value = digest(path)
+        verify = gate.verify_evidence_file
+        def mutate_receipt_after_hash(path, *args):
+            verify(path, *args)
             if path == receipt:
                 path.write_bytes(b"different receipt after evidence hash")
-            return value
-        with patch.object(gate, "sha", side_effect=mutate_receipt_after_hash), self.assertRaisesRegex(gate.GateError, "changed after evidence"):
+        with patch.object(gate, "verify_evidence_file", side_effect=mutate_receipt_after_hash), self.assertRaisesRegex(gate.GateError, "changed after evidence"):
             self.evaluate(mode="stable")
 
 
