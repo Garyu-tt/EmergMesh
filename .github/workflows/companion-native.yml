@@ -113,8 +113,17 @@ jobs:
         run: ./companion/native/tests/installer_smoke.ps1 -SetupPath ./build/native/Release/EmergMeshSetup.exe -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/installer-results.json
       - name: Package native artifacts
         run: python companion/native/scripts/package.py build/native/Release dist/native
+      # EmergMesh is public, so its run artifacts are readable outside the team.
+      # Upload only an explicit list of binary outputs. The Source zip and
+      # build-artifacts.json carry the private ExoUI tree or its file list and
+      # stay out of public artifacts.
       - uses: actions/upload-artifact@v4
         with:
           name: EmergMesh-Companion-Windows-x64
-          path: dist/native/*
+          path: |
+            dist/native/EmergMeshCompanion.exe
+            dist/native/EmergMesh-Companion-*-Windows-x64-Portable.zip
+            dist/native/EmergMesh-Companion-*-Setup-x64.exe
+            dist/native/EmergMesh-Companion-*-Windows-x64-Tests.zip
+            dist/native/SHA256SUMS.txt
           if-no-files-found: error

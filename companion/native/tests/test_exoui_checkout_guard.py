@@ -94,5 +94,19 @@ class CheckoutGuards(unittest.TestCase):
                     self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
 
+class PublicArtifacts(unittest.TestCase):
+    def test_upload_lists_no_private_exoui_source(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        uploads = re.findall(r"uses: actions/upload-artifact@v4\n(?:        .*\n)+", workflow)
+        self.assertTrue(uploads)
+        for block in uploads:
+            paths = [line.strip() for line in block.splitlines() if line.startswith("            ")]
+            self.assertTrue(paths, block)
+            for path in paths:
+                self.assertNotIn("*", Path(path).name.replace("EmergMesh-Companion-*-", ""), path)
+                self.assertNotIn("Source", path)
+                self.assertNotIn("build-artifacts.json", path)
+
+
 if __name__ == "__main__":
     unittest.main()
