@@ -26,6 +26,16 @@ class SessionTests(unittest.TestCase):
         session.set_mode("Translated")
         return session
 
+    def test_duration_configuration_refuses_invalid_types_and_bounds(self):
+        for name, limit in (("max_age_s", 60), ("max_output_s", 60), ("max_playback_s", 10)):
+            for invalid in (True, False, None, "1", 10**400, float("nan"), float("inf"), 0, -1, limit + 1):
+                with self.subTest(name=name, invalid=invalid):
+                    with self.assertRaises(ValueError):
+                        self.session(**{name: invalid})
+            for valid in (1, 0.25, limit):
+                with self.subTest(name=name, valid=valid):
+                    self.session(**{name: valid})
+
     def test_original_is_bit_exact_48khz_without_connection(self):
         session = self.session()
         session.set_mode("Original")
