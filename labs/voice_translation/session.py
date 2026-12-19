@@ -12,8 +12,11 @@ import math
 import threading
 import time
 
-from .audio import PCMFrame
+from .audio import PCMFrame, SAMPLE_RATES
 
+
+# Count output duration in exact integer ticks across supported sample rates.
+_OUTPUT_TICKS_PER_SECOND = math.lcm(*SAMPLE_RATES)
 
 MODES = frozenset(("Original", "Translated", "Mixed", "Muted"))
 
@@ -75,7 +78,7 @@ class DirectionSession:
         self._lock = threading.RLock()
         self._next_request = 0
         self._requests: dict[int, Request] = {}
-        self._output_seconds: dict[int, float] = {}
+        self._output_ticks: dict[int, int] = {}
         self._output_started: dict[int, float] = {}
         self._last_output_sequence: dict[int, int] = {}
         self._playback: deque[Playback] = deque()
@@ -90,7 +93,7 @@ class DirectionSession:
     def _invalidate(self) -> int:
         self.epoch += 1
         self._requests.clear()
-        self._output_seconds.clear()
+        self._output_ticks.clear()
         self._output_started.clear()
         self._last_output_sequence.clear()
         self._playback.clear()
@@ -226,7 +229,7 @@ class DirectionSession:
             request = Request(self._next_request, self.epoch, self.direction, frame)
             self._next_request += 1
             self._requests[request.request_id] = request
-            self._output_seconds[request.request_id] = 0.0
+            self._output_ticks[request.request_id] = 0
             self._last_output_sequence[request.request_id] = -1
             return request
 
@@ -269,9 +272,10 @@ class DirectionSession:
                 return False
             now = self.clock()
             age = now - request.frame.onset_monotonic
-            total = self._output_seconds[request.request_id] + frame.duration_s
+            total = (self._output_ticks[request.request_id]
+                     + frame.frames * (_OUTPUT_TICKS_PER_SECOND // frame.sample_rate))
             started = self._output_started.get(request.request_id)
-            if (age < 0 or (started is None and age > self.max_age_s) or total > self.max_output_s
+            if (age < 0 or (started is None and age > self.max_age_s) or total / _OUTPUT_TICKS_PER_SECOND > self.max_output_s
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
                 self.finish(request)
@@ -288,7 +292,7 @@ class DirectionSession:
                 self.finish(request)
                 self._playback = deque(p for p in self._playback if p.request_id != request.request_id)
                 return False
-            self._output_seconds[request.request_id] = total
+            self._output_ticks[request.request_id] = total
             self._last_output_sequence[request.request_id] = frame.sequence
             expiry = (request.frame.onset_monotonic + self.max_age_s if started is None
                       else started + self.max_output_s)
@@ -309,7 +313,7 @@ class DirectionSession:
         with self._lock:
             if self._requests.get(request.request_id) is request:
                 del self._requests[request.request_id]
-                self._output_seconds.pop(request.request_id, None)
+                self._output_ticks.pop(request.request_id, None)
                 self._output_started.pop(request.request_id, None)
                 self._last_output_sequence.pop(request.request_id, None)
 

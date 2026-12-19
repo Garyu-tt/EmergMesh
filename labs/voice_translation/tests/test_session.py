@@ -300,6 +300,16 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(request, frame(1), final=True))
         self.assertIsNotNone(session.pop_playback())
 
+    def test_exact_output_budget_across_sample_rates(self):
+        session = self.translated(max_output_s=0.3)
+        request = session.submit(frame())
+        for seq, rate in enumerate((48000, 44100, 16000)):
+            self.assertTrue(session.accept_output(request, frame(seq, duration=0.1, rate=rate)))
+            self.assertIsNotNone(session.pop_playback())
+        self.assertFalse(session.accept_output(request, frame(3, duration=1 / 48000)))
+        self.assertEqual(session.snapshot()["expired_outputs"], 1)
+        self.assertEqual(session.snapshot()["pending_requests"], 0)
+
     def test_duplicate_and_missing_output_chunks(self):
         session = self.translated()
         request = session.submit(frame())
