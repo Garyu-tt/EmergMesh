@@ -194,6 +194,8 @@ class PackagePublicMode(unittest.TestCase):
             with zipfile.ZipFile(path) as archive:
                 self.assertIsNone(archive.testzip())
                 self.assertFalse(any("private-fixture" in name for name in archive.namelist()))
+                for member in archive.namelist():
+                    self.assertNotIn(b"private", archive.read(member))
 
     def test_public_packaging_rejects_stale_private_archive(self):
         self.out.mkdir()
@@ -213,6 +215,15 @@ class PackagePublicMode(unittest.TestCase):
         self.assertEqual(result["exoui"], self.provenance)
         with zipfile.ZipFile(self.out / f"EmergMesh-Companion-{self.pkg.VERSION}-Source.zip") as archive:
             self.assertEqual(archive.read("fixture/private.hpp"), b"private")
+
+    def test_public_repackage_preserves_full_private_output(self):
+        with mock.patch.object(self.pkg, "source_bundle", return_value={"fixture/private.hpp": b"private"}) as bundle:
+            self.pkg.package(self.build, self.out)
+            before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+            with self.assertRaisesRegex(ValueError, "unexpected entries"):
+                self.pkg.package(self.build, self.out, include_source=False)
+            bundle.assert_called_once()
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
 
 
 if __name__ == "__main__":
