@@ -615,3 +615,29 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('lost BEGIN acknowledgement releases the writer lock before peer retry',async t=>{
+ const {api,reopen,counts,grants,outboxKinds}=setup(t);
+ const peer=reopen(),request=freeze('a','lost-begin-ack');
+ const before={workspaceId:'a',epoch:7,active:true};
+ const after={workspaceId:'a',epoch:8,active:false};
+ const exec=DatabaseSync.prototype.exec;
+ let began=0;
+ DatabaseSync.prototype.exec=function(sql,...args){
+  const result=exec.call(this,sql,...args);
+  if(sql==='BEGIN IMMEDIATE'){assert.equal(this.isTransaction,true);began++;throw Error('fixture: BEGIN acknowledgement lost')}
+  return result;
+ };
+ try{assert.deepEqual(await api.handle(ctxA,request),{ok:false,reason:'unavailable'})}
+ finally{DatabaseSync.prototype.exec=exec}
+ assert.equal(began,1);
+ assert.deepEqual(counts(),[0,0]);
+ assert.deepEqual(await api.handle(ctxA,get()),{ok:true,workspace:before});
+ assert.deepEqual(await peer.handle(ctxA,request),{ok:true,replayed:false,workspace:after});
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await api.handle(ctxA,request),denial);
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:true,workspace:after});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
+});
