@@ -7,7 +7,7 @@ import test from 'node:test';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 // Isolated SQL fault injection, not a ControlStore schema or a live receiver.
-// The trigger is deliberately test-only and checks the first write happened.
+// Test-only triggers check the write order and inject statement failures.
 const event={id:'synthetic-event',tenant:'t1',kind:'freeze',revision:1};
 const consumer='synthetic-worker', digest='a'.repeat(64);
 const verify=e=>e.id===event.id&&e.tenant===event.tenant&&e.kind===event.kind&&
@@ -24,7 +24,9 @@ function rows(db){
  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  return [receipt.consumer,receipt.receipt_digest,outbox.delivered];
 }
-for(const [name,fault,expected] of [
+for(const [name,fault,expected,firstWrite] of [
+ ['aborted first write',"RAISE(ABORT,'injected_first_write_failure')",/injected_first_write_failure/,true],
+ ['ignored first write','RAISE(IGNORE)',/outbox_receipt_invariant/,true],
  ['aborted update',"RAISE(ABORT,'injected_second_write_failure')",/injected_second_write_failure/],
  ['ignored update','RAISE(IGNORE)',/outbox_receipt_invariant/]
 ])test('receipt and delivery flag remain atomic after '+name,()=>{
@@ -38,7 +40,12 @@ for(const [name,fault,expected] of [
   db.exec(deliverySql);
   db.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
   assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
-  db.exec(`CREATE TEMP TRIGGER fail_delivery BEFORE UPDATE OF delivered ON outbox
+  db.exec(firstWrite ? `CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE OF receipt_digest ON delivery_receipts
+    BEGIN
+      SELECT CASE WHEN (SELECT delivered FROM outbox WHERE id=NEW.id)<>0
+        THEN RAISE(ABORT,'delivery_flag_written_early') END;
+      SELECT ${fault};
+    END` : `CREATE TEMP TRIGGER fail_delivery BEFORE UPDATE OF delivered ON outbox
     BEGIN
       SELECT CASE WHEN (SELECT receipt_digest FROM delivery_receipts WHERE id=NEW.id) IS NOT '${digest}'
         THEN RAISE(ABORT,'first_write_missing') END;
