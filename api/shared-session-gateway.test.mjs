@@ -866,3 +866,24 @@ test('a retained failed registration keeps its tenant, target and owner binding 
   assert.equal(f.api.registerLocal(binding).ok,true);
   for (const field of ['tenant','targetId','ownerId']) assert.equal(f.state()[field],binding[field]);
 });
+
+for (const phase of [1,2,3])
+test('reentrant local stop fences a public join at policy read '+phase,async t => {
+  const f = fixture(t);
+  const before = f.raw();
+  let calls = 0, stopped;
+  f.controls.authorize = who => {
+    if (++calls === phase) stopped = f.api.stopLocal(binding.sessionId);
+    return f.grants.get(f.key(who));
+  };
+  const result = await f.handle('bob','session.join');
+  assert.equal(stopped?.heldInputReleased,true);
+  assert.equal(stopped.durable,false);
+  assert.equal(result.ok,false);
+  assert.equal(f.state().members.some(m => m.id === 'bob'),false,'stopped join must not publish membership');
+  assert.deepEqual(f.raw(),before,'local stop must fence command before durable publication');
+  f.controls.authorize = null;
+  assert.equal((await f.api.handle(f.contexts.bob,get())).ok,false);
+  assert.equal(f.api.registerLocal(binding).ok,true);
+  assert.equal((await f.handle('bob','session.join')).ok,true);
+});

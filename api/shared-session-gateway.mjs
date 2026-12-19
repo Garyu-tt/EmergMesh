@@ -111,6 +111,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
   }
   function principalForCommand(p,kind,args,state) {
     if (p.host === true) return p; // Physical stop never depends on policy/clock.
+    if (closed || faulted.has(args.sessionId)) return null;
     const current = authFor({id:p.id,tenant:p.tenant,connectionId:p.connectionId},args.sessionId,now());
     if (!current) return null;
     if (kind === 'session.consent') {
@@ -122,7 +123,9 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
     const checkedAt = now();
     current.now = checkedAt;
     if (current.targetAuthorization) current.targetAuthorization.now = checkedAt;
-    return current.expiresAt > checkedAt ? current : null;
+    // Policy/clock callbacks may have synchronously requested local stop.
+    // Check again inside the transaction, before authorization or transition.
+    return !closed && !faulted.has(args.sessionId) && current.expiresAt > checkedAt ? current : null;
   }
   function audit(id,cause,heldInputReleased,durable) {
     const binding = registered.get(id);
@@ -207,6 +210,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
       const view = inspect(r.sessionId);
       if (!view) return faulted.has(r.sessionId) ? unavailable() : denied();
       const s = view.session, p = authFor(who,r.sessionId,view.now);
+      if (closed || faulted.has(r.sessionId)) return unavailable();
       if (!allowedView(s,p)) return denied();
       if (r.kind === 'session.get') {
         const fresh = inspect(r.sessionId);
@@ -219,6 +223,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
       if (Object.hasOwn(r,'controlRequestId')) args.controlRequestId = r.controlRequestId;
       if (r.kind === 'session.heartbeat') args.expectedAuthorityRevision = r.authorityRevision;
       const result = store.execute(p,{id:operationId(p,r),kind:r.kind,expectedRevision:view.revision,args});
+      if (closed || faulted.has(r.sessionId)) return unavailable();
       if (!result.ok) return result.reason === 'authorization' ? denied()
         : ['id_conflict','revision_conflict','transition_rejected'].includes(result.reason) ? conflict() : unavailable();
       const current = snapshot(r.sessionId).session;
