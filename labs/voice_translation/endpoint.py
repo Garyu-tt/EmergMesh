@@ -550,6 +550,11 @@ class Endpoint:
                 self.report("worker_error", code=str(value.get("code", "unknown"))[:80])
             return
         route = self.routes[name]
+        # Reject malformed epochs before acknowledgement or ticket mutation.
+        # JSON floats and booleans can compare equal to integer generations.
+        epoch = value.get("epoch")
+        if type(epoch) is not int or epoch < 0:
+            return
         if kind == "voice_status" and value.get("state") == "revoked":
             with self._voice_lock:
                 key = (name, value.get("speaker_id"))

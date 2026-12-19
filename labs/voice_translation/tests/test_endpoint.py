@@ -141,6 +141,25 @@ class EndpointTests(unittest.TestCase):
         self.assertTrue(route.session.permit_playback(playback))
         self.assertIsNone(route.session.pop_playback())
 
+    def test_terminal_control_ignores_noninteger_epoch(self):
+        self.endpoint.network_ready()
+        route = self.endpoint.routes["incoming"]
+        epoch = self.capture()
+        self.segment(epoch)
+        ticket = route.requests[0]
+        self.assertTrue(self.endpoint.receive_audio(self.output(epoch)))
+        for kind in ("dropped", "segment_end"):
+            for invalid in (float(epoch), True, False, None, str(epoch), epoch - 1):
+                with self.subTest(kind=kind, epoch=invalid):
+                    self.endpoint.receive_control(dict(type=kind, direction="incoming",
+                        epoch=invalid, source_start_frame=0))
+                    self.assertIs(route.requests[0], ticket)
+                    self.assertTrue(route.session.is_current(ticket))
+        self.endpoint.receive_control(dict(type="segment_end", direction="incoming",
+            epoch=epoch, source_start_frame=0))
+        self.assertEqual(route.requests, {})
+        self.assertTrue(route.session.permit_playback(route.session.pop_playback()))
+
     def test_terminal_control_requires_exact_source_index(self):
         self.endpoint.network_ready()
         route = self.endpoint.routes["incoming"]
