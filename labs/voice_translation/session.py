@@ -85,7 +85,7 @@ class DirectionSession:
         self._stats = dict(submitted=0, request_drops=0, playback_drops=0,
                            stale_outputs=0, duplicate_inputs=0, expired_outputs=0,
                            stale_inputs=0, controls=0, playback_acknowledgements=0,
-                           expired_unstarted_requests=0)
+                           expired_unstarted_requests=0, expired_started_requests=0)
 
     def _invalidate(self) -> int:
         self.epoch += 1
@@ -138,7 +138,51 @@ class DirectionSession:
             self.mode, self.connected, self.closed = "Muted", False, True
             self._invalidate()
 
+    def _prune_expired_playback(self) -> set[int]:
+        # An expired queued first chunk invalidates the whole translation,
+        # even if the worker has not finished. Reclaim it before admission.
+        expired = set()
+        if self._playback:
+            now = self.clock()
+            expired_first = {
+                item.request_id for item in self._playback
+                if item.translated and item.first_output
+                and item.expires_monotonic is not None
+                and now > item.expires_monotonic
+            }
+            # A first chunk may already have been consumed while queued
+            # continuations outlive their stream deadline. Retire those too
+            # before admitting fresh original audio or translated output.
+            expired_started = {
+                item.request_id for item in self._playback
+                if item.translated and not item.first_output
+                and item.request_id in self._requests
+                and item.expires_monotonic is not None
+                and now > item.expires_monotonic
+            } - expired_first
+            expired = expired_first | expired_started
+            for request_id in expired:
+                request = self._requests.get(request_id)
+                if request is not None:
+                    self.finish(request)
+                    if request_id in expired_started:
+                        self._stats["expired_started_requests"] += 1
+            retained = deque(
+                item for item in self._playback
+                if not (item.translated
+                        and (item.request_id in expired
+                             or (item.request_id not in self._requests
+                                 and item.expires_monotonic is not None
+                                 and now > item.expires_monotonic))))
+            self._stats["playback_drops"] += len(self._playback) - len(retained)
+            self._playback = retained
+        return expired
+
     def _enqueue(self, playback: Playback) -> bool:
+        expired = self._prune_expired_playback()
+        if playback.translated and playback.request_id in expired:
+            self._stats["playback_drops"] += 1
+            return False
         if (len(self._playback) >= self.playback_capacity
                 or sum(item.frame.duration_s for item in self._playback) + playback.frame.duration_s
                 > self.max_playback_s + 1e-9):
@@ -171,15 +215,23 @@ class DirectionSession:
                                        gain=0.18 if self.mode == "Mixed" else 1.0))
             if self.mode == "Original":
                 return None
+            self._prune_expired_playback()
             now = self.clock()
             # A stalled worker may never send a first chunk or segment_end.
-            # Reclaim only tickets with no accepted output and an expired
-            # local onset deadline; active streams retain their existing budget.
+            # Unstarted tickets use the onset deadline; started streams retain
+            # their existing output budget, but cannot reserve capacity forever.
             for old in tuple(self._requests.values()):
-                if (old.request_id not in self._output_started
-                        and now - old.frame.onset_monotonic > self.max_age_s):
+                started = self._output_started.get(old.request_id)
+                if started is None and now - old.frame.onset_monotonic > self.max_age_s:
                     self.finish(old)
                     self._stats["expired_unstarted_requests"] += 1
+                elif started is not None and now > started + self.max_output_s:
+                    self.finish(old)
+                    self._stats["expired_started_requests"] += 1
+                    # All remaining chunks from this stream are past their
+                    # playback deadline. Do not consume another stream's buffer.
+                    self._playback = deque(p for p in self._playback
+                                           if p.request_id != old.request_id)
             age = now - frame.onset_monotonic
             if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
                 self._stats["request_drops"] += 1
