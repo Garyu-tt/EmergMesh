@@ -139,6 +139,26 @@ class DirectionSession:
             self._invalidate()
 
     def _enqueue(self, playback: Playback) -> bool:
+        # Finished requests no longer participate in ticket reaping, but their
+        # queued chunks still consume the playback budget. Expire those chunks
+        # before admission, preserving original audio and active streams.
+        if self._playback:
+            now = self.clock()
+            expired_first = {
+                item.request_id for item in self._playback
+                if item.translated and item.first_output
+                and item.request_id not in self._requests
+                and item.expires_monotonic is not None
+                and now > item.expires_monotonic
+            }
+            retained = deque(
+                item for item in self._playback
+                if not (item.translated and item.request_id not in self._requests
+                        and (item.request_id in expired_first
+                             or (item.expires_monotonic is not None
+                                 and now > item.expires_monotonic))))
+            self._stats["playback_drops"] += len(self._playback) - len(retained)
+            self._playback = retained
         if (len(self._playback) >= self.playback_capacity
                 or sum(item.frame.duration_s for item in self._playback) + playback.frame.duration_s
                 > self.max_playback_s + 1e-9):

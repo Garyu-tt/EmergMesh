@@ -226,6 +226,33 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.pop_playback().request_id, fresh.request_id)
         self.assertIsNone(session.pop_playback())
 
+    def test_completed_unplayed_translation_cannot_block_fresh_output(self):
+        session = self.translated(capacity=1, playback_capacity=2)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertTrue(session.accept_output(old, frame(1), final=True))
+        self.assertEqual(session.snapshot()["pending_requests"], 0)
+        self.now[0] = 103.01
+        fresh = session.submit(frame(1, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+
+    def test_mixed_capture_preserves_original_after_completed_translation_expiry(self):
+        session = self.translated(capacity=1, playback_capacity=2)
+        session.set_mode("Mixed")
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame(), final=True))
+        self.now[0] = 103.01
+        fresh = frame(1, capture=103.0)
+        self.assertTrue(session.route_capture(fresh, epoch=session.epoch))
+        first, second = session.pop_playback(), session.pop_playback()
+        self.assertFalse(first.translated)
+        self.assertFalse(second.translated)
+        self.assertIs(second.frame, fresh)
+        self.assertIsNone(session.pop_playback())
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
