@@ -76,7 +76,15 @@ class PCMFrame:
             if type(value) is not int or not 0 <= value < 2**63:
                 raise ValueError("invalid sequence/sample position")
         for value in (self.capture_monotonic, self.speech_onset_monotonic):
-            if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+            if value is None:
+                continue
+            if type(value) not in (int, float) or value < 0:
+                raise ValueError("invalid capture timestamp")
+            try:
+                finite = math.isfinite(value)
+            except OverflowError as exc:
+                raise ValueError("invalid capture timestamp") from exc
+            if not finite:
                 raise ValueError("invalid capture timestamp")
         if self.capture_monotonic is None:
             raise ValueError("first-sample capture timestamp is required")
