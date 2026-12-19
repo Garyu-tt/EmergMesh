@@ -175,6 +175,25 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_stalled_started_request_releases_capacity_after_output_deadline(self):
+        session = self.translated(capacity=1, max_output_s=2.0)
+        old = session.submit(frame())
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertIsNotNone(session.pop_playback())
+        self.now[0] = 102.1
+        self.assertIsNone(session.submit(frame(1, capture=102.1)))
+        self.assertTrue(session.is_current(old))
+        self.now[0] = 102.11
+        fresh = session.submit(frame(2, capture=102.11))
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["expired_started_requests"], 1)
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 0)
+        self.assertFalse(session.accept_output(old, frame(1)))
+        session.finish(old)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
