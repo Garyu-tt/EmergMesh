@@ -157,3 +157,41 @@ test('CLI requires exact root version and exit-code literals',t=>{
   const accepted=invoke();assert.equal(accepted.status,0,accepted.stderr);
  }
 });
+
+
+test('CLI resolves escaped field names before checking raw numeric tokens',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-escaped-fields-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json');
+ const invoke=()=>spawnSync(process.execPath,[cli,file],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const r=record();
+ r.stages[0].durationMs=0;
+ r.stages[0].timeoutMs=1;
+ r.stages[0].futureDiagnostic={schemaVersion:2.5,exitCode:1.5,durationMs:0.5,timeoutMs:0.5};
+ const valid=JSON.stringify(r);
+ const fields=[
+  ['schemaVersion','sch\\u0065maVersion',1,'1.0000000000000001','invalid report header literal'],
+  ['exitCode','exit\\u0043ode',0,'1e-999','invalid report header literal'],
+  ['durationMs','dur\\u0061tionMs',0,'-0','invalid stage timing literal'],
+  ['timeoutMs','time\\u006futMs',1,'1e0','invalid stage timing literal'],
+ ];
+ for(const [key,escaped,value,bad,diagnostic] of fields){
+  const token='"'+key+'":'+value;
+  const canonical=valid.replace(token,'"'+escaped+'":'+value);
+  assert.notEqual(canonical,valid);
+  writeFileSync(file,canonical);
+  assert.equal(invoke().status,0);
+  for(const [source,message] of [
+   [valid.replace(token,'"'+escaped+'":'+bad),diagnostic],
+   [valid.replace(token,token+',"'+escaped+'":'+value),'duplicate report key'],
+  ]){
+   assert.notEqual(source,valid);
+   writeFileSync(file,source);
+   const refused=invoke();
+   assert.equal(refused.status,1,refused.stderr);
+   assert.equal(refused.stdout,'');
+   assert.ok(refused.stderr.includes(message),refused.stderr);
+   assert.equal(readFileSync(file,'utf8'),source);
+  }
+ }
+});
