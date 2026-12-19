@@ -168,3 +168,27 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await status(cookies[-1]), 401)
         self.assertFalse(self.broker.sessions)
         self.assertIsNone(self.broker.agent)
+
+    async def test_login_budget_refills_at_exact_interval(self):
+        now = [self.broker.login_budget_time]
+        self.broker.clock = lambda: now[0]
+        url = self.server.make_url("/r02/api/login")
+
+        async def login(code, origin="https://control.invalid"):
+            async with self.client.post(url, headers={"Origin": origin},
+                                        json={"access_code": code}) as response:
+                return response.status
+
+        self.assertEqual(await login("B" * 40, "https://other.invalid"), 403)
+        for _ in range(10):
+            self.assertEqual(await login("invalid"), 401)
+        self.assertEqual(await login("B" * 40), 429)
+        self.assertFalse(self.broker.sessions)
+        now[0] += 6
+        self.assertEqual(await login("B" * 40), 429)
+        self.assertFalse(self.broker.sessions)
+        now[0] += 6
+        self.assertEqual(await login("B" * 40), 200)
+        self.assertEqual(await login("B" * 40), 429)
+        self.assertEqual(len(self.broker.sessions), 1)
+        self.assertIsNone(self.broker.agent)
