@@ -95,17 +95,34 @@ class CheckoutGuards(unittest.TestCase):
 
 
 class PublicArtifacts(unittest.TestCase):
-    def test_upload_lists_no_private_exoui_source(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+    PUBLIC_PATHS = {
+        "dist/native/EmergMeshCompanion.exe",
+        "dist/native/EmergMesh-Companion-*-Windows-x64-Portable.zip",
+        "dist/native/EmergMesh-Companion-*-Setup-x64.exe",
+        "dist/native/EmergMesh-Companion-*-Windows-x64-Tests.zip",
+        "dist/native/SHA256SUMS.txt",
+    }
+
+    def assert_public_uploads(self, workflow):
         uploads = re.findall(r"uses: actions/upload-artifact@v4\n(?:        .*\n)+", workflow)
-        self.assertTrue(uploads)
+        self.assertEqual(len(uploads), 1)
         for block in uploads:
-            paths = [line.strip() for line in block.splitlines() if line.startswith("            ")]
-            self.assertTrue(paths, block)
-            for path in paths:
-                self.assertNotIn("*", Path(path).name.replace("EmergMesh-Companion-*-", ""), path)
-                self.assertNotIn("Source", path)
-                self.assertNotIn("build-artifacts.json", path)
+            self.assertIn("          path: |\n", block)
+            paths = [line.strip() for line in block.splitlines()
+                     if line.startswith("            ")]
+            self.assertCountEqual(paths, self.PUBLIC_PATHS)
+
+    def test_upload_lists_only_public_artifacts(self):
+        self.assert_public_uploads(WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_guard_rejects_unexpected_literal_private_path(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        altered = workflow.replace("            dist/native/SHA256SUMS.txt\n",
+                                   "            dist/native/SHA256SUMS.txt\n"
+                                   "            companion/native/dependencies/exoui/CMakeLists.txt\n")
+        self.assertNotEqual(altered, workflow)
+        with self.assertRaises(AssertionError):
+            self.assert_public_uploads(altered)
 
 
 if __name__ == "__main__":
