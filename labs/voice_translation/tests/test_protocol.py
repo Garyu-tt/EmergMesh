@@ -37,6 +37,14 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(decode_control('{"x":1e308,"y":-1.25,"z":0.0}'),
                          {"x":1e308,"y":-1.25,"z":0.0})
 
+    def test_control_rejects_unpaired_unicode_surrogates(self):
+        for raw in (r'{"x":"\ud800"}', r'{"x":["\udfff"]}',
+                    r'{"\ud800":1}', r'{"x":{"\udfff":null}}'):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "Unicode"):
+                decode_control(raw)
+        self.assertEqual(decode_control(r'{"x":"\ud83d\ude00","y":"Привіт"}'),
+                         {"x": "😀", "y": "Привіт"})
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
