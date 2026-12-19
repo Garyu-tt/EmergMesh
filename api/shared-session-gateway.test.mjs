@@ -866,3 +866,40 @@ test('a retained failed registration keeps its tenant, target and owner binding 
   assert.equal(f.api.registerLocal(binding).ok,true);
   for (const field of ['tenant','targetId','ownerId']) assert.equal(f.state()[field],binding[field]);
 });
+
+test('a local stop during the final controller policy read fences session.get',async t => {
+  const f = fixture(t);
+  await f.control();
+  await f.joinActors('viewer');
+  let reads = 0, stopped = false;
+  f.controls.authorize = who => {
+    if (who.id === 'bob' && ++reads === 2) {
+      stopped = true;
+      assert.equal(f.api.stopLocal(binding.sessionId).heldInputReleased,true);
+    }
+    return f.grants.get(f.key(who));
+  };
+  const result = await f.api.handle(f.contexts.viewer,get());
+  assert.equal(stopped,true);
+  assert.equal(result.ok,false);
+  assert.equal((await f.api.authorizeMedia(f.contexts.viewer,{version:1,sessionId:binding.sessionId})).ok,false);
+  assert.equal(f.deliveries.length,0);
+});
+
+test('a local stop during transactional authorization refuses the pending join',async t => {
+  const f = fixture(t);
+  const before = f.raw();
+  let reads = 0, stopped = false;
+  f.controls.authorize = who => {
+    if (who.id === 'viewer' && ++reads === 2) {
+      stopped = true;
+      assert.equal(f.api.stopLocal(binding.sessionId).heldInputReleased,true);
+    }
+    return f.grants.get(f.key(who));
+  };
+  const result = await f.handle('viewer','session.join');
+  assert.equal(stopped,true);
+  assert.equal(result.ok,false);
+  assert.deepEqual(f.raw(),before);
+  assert.equal((await f.api.handle(f.contexts.viewer,get())).ok,false);
+});
