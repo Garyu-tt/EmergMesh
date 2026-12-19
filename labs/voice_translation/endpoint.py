@@ -617,7 +617,13 @@ class Endpoint:
                 else:
                     self.report("segment_rejected", direction=name, reason="local_capacity_or_start_deadline")
             elif kind in ("segment_end", "dropped"):
-                request = route.requests.pop(value.get("source_start_frame"), None)
+                start = value.get("source_start_frame")
+                # A drop without a source is a diagnostic, not a ticket cancellation.
+                # JSON booleans/floats compare equal to integer dictionary keys.
+                if not (kind == "dropped" and start is None) and (
+                        type(start) is not int or start < 0):
+                    raise ValueError("invalid terminal source segment index")
+                request = route.requests.pop(start, None)
                 if request is not None:
                     if kind == "dropped":
                         route.session.cancel(request)
