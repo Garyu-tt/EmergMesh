@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "emergmesh/context_panel_preferences.hpp"
 
 namespace emergmesh::platform {
 
@@ -25,12 +26,10 @@ struct WindowPlacement {
     bool maximized{false};
 };
 
-struct Settings {
+struct Settings : ContextPanelPreferences {
     std::string theme{"dark"};
     std::string role{"admin"};                 // Demo selection; never an authenticated role.
     std::string mode{"demo"};
-    int contextWidth{266};                      // DIPs, independent from monitor DPI.
-    bool contextCollapsed{false};
     bool compact{false};
     bool reducedMotion{false};
     bool notifications{true};

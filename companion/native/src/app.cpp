@@ -35,6 +35,7 @@
 #include <exoui/feedback.hpp>
 #include "emergmesh/live.hpp"
 #include "emergmesh/personal_workspace.hpp"
+#include "emergmesh/context_panel.hpp"
 #include "emergmesh/topology_view.hpp"
 #include <tuple>
 #include "emergmesh/core.hpp"
@@ -121,7 +122,9 @@ public:
     em::Core core;em::Snapshot snapshot;os::Agent agent;os::Settings settings;
     em::TopologyView topologyView;bool topologyFullscreen{},topologyWasFullscreen{};
     xu::Surface surface;xu::Win32Host graphics;xu::Theme theme{xu::theme()};xu::ShellLayout layout;NavState focus;
-    xu::Transition pageMotion{xu::TransitionKind::Page},zephyrMotion{xu::TransitionKind::Panel},contextMotion{xu::TransitionKind::Panel},modalMotion{xu::TransitionKind::Dialog};
+    xu::Transition pageMotion{xu::TransitionKind::Page},zephyrMotion{xu::TransitionKind::Panel},modalMotion{xu::TransitionKind::Dialog};
+    xu::PanelMotion contextMotion;xu::AdaptiveShellLayout contextResolved;
+    bool contextRestoreFocusPending{},contextOpenFocusPending{};std::string contextOpenerFocus;
     std::string renderedRoute,renderedModal;Rect rememberedContext{};bool rememberedContextOverlay{},motionTimerRunning{};
     std::chrono::steady_clock::time_point lastMotionTick{};
     std::vector<Rect> chromeControls;
@@ -199,9 +202,20 @@ public:
         if(qa||visual)PostMessageW(window,QaMessage,0,0);else resumeLiveSource();return true;
     }
     void applyTheme(){theme=xu::theme(settings.theme=="light"?xu::Appearance::Daylight:xu::Appearance::Obsidian);theme.compact=compact;theme.reducedMotion=settings.reducedMotion;Prompt::appearance=theme;Prompt::feedbackOptions={settings.sound&&!settings.dnd&&!quiet,static_cast<float>(settings.volume)};BOOL dark=settings.theme!="light";DwmSetWindowAttribute(window,20,&dark,sizeof(dark));agent.setPreferences(settings);rebuild();}
-    void selectSection(size_t index){if(index>=5)return;if(topologyFullscreen)toggleTopologyFullscreen();focus.select(index);narrowContextOpen=false;modal.clear();rebuild();}
+    void selectSection(size_t index){if(index>=5)return;if(topologyFullscreen)toggleTopologyFullscreen();focus.select(index);narrowContextOpen=false;contextOpenFocusPending=false;modal.clear();rebuild();}
     void selectContext(const std::string& context){view().context=context;view().selected.clear();view().query.clear();view().sortColumn=0;filePreview.clear();if(layout.contextOverlay)narrowContextOpen=false;rebuild();}
     void selectDevice(const std::string& id){views[1].selected=id;views[1].tab="overview";focus.select(1);filePreview.clear();filesPath="/workspace";narrowContextOpen=false;modal.clear();rebuild();}
+    bool contextHasFocus() const{
+        const auto id=surface.focusId();if(id.empty())return false;const auto clip=contextMotion.frame().clip;
+        for(const auto& node:surface.accessibility())if(node.id==id)return clip.contains({node.bounds.x+node.bounds.w*.5f,node.bounds.y+node.bounds.h*.5f});
+        return false;
+    }
+    void requestContextExpansion(bool expanded){
+        cancelGraphGesture();if(dragging){dragging=false;if(GetCapture()==window)ReleaseCapture();}
+        if(expanded){contextOpenerFocus=surface.focusId();contextOpenFocusPending=true;contextRestoreFocusPending=false;}
+        else{contextRestoreFocusPending=contextHasFocus()||rememberedContextOverlay;contextOpenFocusPending=false;}
+        em::requestContextPanelExpansion(settings,narrowContextOpen,expanded);save();rebuild();
+    }
     void openModal(std::string name){cancelGraphGesture();if(modal.empty())modalReturnFocus=surface.focusId();modal=std::move(name);}
     void toggleZephyr(){cancelGraphGesture();if(!zephyr)zephyrReturnFocus=modal.empty()?surface.focusId():modalReturnFocus;zephyr=!zephyr;modal.clear();rebuild();surface.setFocus(zephyr?"zephyr-close":zephyrReturnFocus);InvalidateRect(window,nullptr,FALSE);}
     void quit(){cancelGraphGesture();exitRequested=true;KillTimer(window,RefreshTimer);KillTimer(window,MotionTimer);KillTimer(window,InputTimer);stopAll(false);if(fullscreen)toggleFullscreen();settings.windowplacement=os::captureWindowPlacement(window);save();saveTopology();core.disconnectLive();agent.shutdown();DestroyWindow(window);}
@@ -241,7 +255,7 @@ public:
         surface.table("table-"+key,r,std::move(cols),std::move(items),options);
     }
     Rect body(float header=130) const{auto r=layout.workspace;r.x+=24;r.w=std::max(1.f,r.w-48);r.y+=header;r.h=std::max(1.f,r.h-header-24);return r;}
-    void heading(std::string title,std::string subtitle){auto r=layout.workspace;const float breadcrumbInset=focus.active>0&&layout.context.w<1?16.f:0.f;label(RootNames[focus.active],{r.x+24+breadcrumbInset,r.y+10,100,20},10,false,theme.muted);glyph(Icon::ChevronRight,{r.x+121+breadcrumbInset,r.y+13,10,10});label("Рабочее пространство",{r.x+145+breadcrumbInset,r.y+10,r.w-240-breadcrumbInset,20},10);mono(isDemo()?"ДЕМО":"LIVE",{r.right()-52,r.y+10,36,20},9);line(r.x,r.y+32,r.right(),r.y+32,theme.border);label(std::move(title),{r.x+24,r.y+56,r.w-48,31},20,true);label(std::move(subtitle),{r.x+24,r.y+91,r.w-48,24},12,false,theme.muted);}
+    void heading(std::string title,std::string subtitle){auto r=layout.workspace;const float breadcrumbInset=focus.active>0&&!contextMotion.visible()?16.f:0.f;label(RootNames[focus.active],{r.x+24+breadcrumbInset,r.y+10,100,20},10,false,theme.muted);glyph(Icon::ChevronRight,{r.x+121+breadcrumbInset,r.y+13,10,10});label("Рабочее пространство",{r.x+145+breadcrumbInset,r.y+10,r.w-240-breadcrumbInset,20},10);mono(isDemo()?"ДЕМО":"LIVE",{r.right()-52,r.y+10,36,20},9);line(r.x,r.y+32,r.right(),r.y+32,theme.border);label(std::move(title),{r.x+24,r.y+56,r.w-48,31},20,true);label(std::move(subtitle),{r.x+24,r.y+91,r.w-48,24},12,false,theme.muted);}
     std::vector<const em::Device*> visibleDevices() const{std::vector<const em::Device*> result;for(const auto& d:snapshot.devices){if(!org(d)||!matches(d.name+" "+d.platform+" "+d.kind,views[1].query))continue;const auto& context=views[1].context;if(context=="mine"&&d.ownerId!=snapshot.persona.id)continue;if(context!="all"&&context!="mine"&&context!="groups"&&context!=d.kind)continue;if(deviceAvailability=="online"&&d.status=="offline")continue;if(deviceAvailability=="offline"&&d.status!="offline")continue;result.push_back(&d);}return result;}
     std::vector<TableRow> deviceRows(const std::vector<const em::Device*>& devices){std::vector<TableRow> rows;for(auto* d:devices)rows.push_back({d->id,{d->name,d->platform,statusName(d->status),metric(d->cpu),metric(d->latency," мс")}});return rows;}
 
@@ -250,7 +264,7 @@ public:
         auto r=layout.context;if(r.w<1||focus.active==0)return;buildingContext=true;surface.pushScope("context");
         shape(r,theme.surface);line(r.right(),r.y,r.right(),r.bottom(),theme.border);
         label(RootNames[focus.active],{r.x+20,r.y+21,r.w-66,27},16,true);
-        button(111,"Свернуть контекстную панель",{r.right()-46,r.y+18,32,32},[this]{if(layout.contextOverlay)narrowContextOpen=false;else{settings.contextCollapsed=true;save();}rebuild();},Icon::PanelClose,false,false,true);
+        button(111,"Свернуть контекстную панель",{r.right()-46,r.y+18,32,32},[this]{requestContextExpansion(false);},Icon::PanelClose,false,false,true);
         ensureSearch({r.x+14,r.y+62,r.w-28,34});
         struct Item {std::string id,label;Icon icon;};std::vector<Item> items;
         if(focus.active==1)items={{"all","Все устройства",Icon::Monitor},{"mine","Мои устройства",Icon::User},{"workstation","Рабочие компьютеры",Icon::Monitor},{"server","Серверы",Icon::Server},{"vm","Виртуальные машины",Icon::Layers},{"container","Контейнеры",Icon::Box},{"mobile","Мобильные устройства",Icon::Phone},{"groups","Группы устройств",Icon::Folder}};
@@ -663,13 +677,15 @@ public:
     void systemLegacy(){
         std::map<std::string,std::string> names={{"general","Общие настройки"},{"profile","Профиль"},{"appearance","Оформление"},{"sound","Звуковое сопровождение"},{"shortcuts","Горячие клавиши"},{"notifications","Уведомления"},{"security","Безопасность"},{"permissions","Разрешения"},{"policies","Политики"},{"integrations","Интеграции"},{"plugins","Плагины"},{"updates","Обновления"},{"diagnostics","Диагностика"},{"zephyr","Zephyr"},{"about","О приложении"}};auto context=view().context;heading(names.contains(context)?names[context]:"Система","Настройки приложения и общие компоненты экосистемы");auto r=body();
         if(context=="permissions"){permissions(r);return;}if(context=="policies"){policies(r);return;}
-        const bool scrolling=context!="integrations"&&context!="plugins"&&context!="shortcuts";if(scrolling)r=surface.beginScroll("settings-"+context,r,std::max(r.h,570.f));struct ScrollEnd{xu::Surface& surface;bool active;~ScrollEnd(){if(active)surface.endScroll();}}scrollEnd{surface,scrolling};
+        const bool scrolling=context!="integrations"&&context!="plugins"&&context!="shortcuts";if(scrolling)r=surface.beginScroll("settings-"+context,r,std::max(r.h,context=="general"?660.f:570.f));struct ScrollEnd{xu::Surface& surface;bool active;~ScrollEnd(){if(active)surface.endScroll();}}scrollEnd{surface,scrolling};
         if(context=="general"){
             setting(r,0,"Режим работы",isDemo()?"Демонстрация · синтетическая инфраструктура":snapshot.connected?"Live · R05 только чтение":"Live · сервис не подключён",isDemo()?"Рабочий режим":"Демонстрация",[this]{changeMode();});
             setting(r,1,"Автозапуск Windows",agent.autostartEnabled()?"Включён для текущего пользователя":"Выключен",agent.autostartEnabled()?"Выключить":"Включить",[this]{std::string error;bool enable=!agent.autostartEnabled();if(agent.setAutostart(enable,&error)){settings.autostart=enable;save();say(enable?"Автозапуск включён":"Автозапуск выключен");}else say(error);});
             setting(r,2,"Закрытие окна",settings.minimizeToTray?"Сворачивать в системный трей":"Завершать приложение",settings.minimizeToTray?"Завершение":"В трей",[this]{settings.minimizeToTray=!settings.minimizeToTray;save();rebuild();});
-            setting(r,3,"Контекстная панель",std::to_string(settings.contextWidth)+" DIP","Сбросить ширину",[this]{settings.contextWidth=266;save();rebuild();});
-            setting(r,4,"Локальные настройки",s(agent.profilePath().wstring()),"Открыть папку",[this]{if(!commitSettings(settings))return;const auto result=reinterpret_cast<INT_PTR>(ShellExecuteW(window,L"open",agent.profilePath().c_str(),nullptr,nullptr,SW_SHOW));if(result<=32)say("Windows не удалось открыть папку настроек");});return;
+            setting(r,3,"Ширина панели",settings.contextWidthAutomatic?"По разделу · ручное изменение перетаскиванием":std::to_string(settings.contextWidth)+" DIP · сохранённый выбор",settings.contextWidthAutomatic?"Вручную":"Автоматически",[this]{if(settings.contextWidthAutomatic)settings.contextWidth=std::clamp(static_cast<int>(std::lround(layout.context.w)),210,390);settings.contextWidthAutomatic=!settings.contextWidthAutomatic;save();rebuild();});
+            setting(r,4,"Закрепить панель",settings.contextPinned?"Остаётся открытой · можно закрыть вручную":"Открывается по выбору раздела",settings.contextPinned?"Выключить":"Включить",[this]{settings.contextPinned=!settings.contextPinned;if(settings.contextPinned)em::requestContextPanelExpansion(settings,narrowContextOpen,true);save();rebuild();});
+            setting(r,5,"Автосворачивание",settings.contextAutoCollapse?"Освобождает место при уменьшении окна":"Размер панели ограничивается окном",settings.contextAutoCollapse?"Выключить":"Включить",[this]{settings.contextAutoCollapse=!settings.contextAutoCollapse;narrowContextOpen=false;save();rebuild();});
+            setting(r,6,"Локальные настройки",s(agent.profilePath().wstring()),"Открыть папку",[this]{if(!commitSettings(settings))return;const auto result=reinterpret_cast<INT_PTR>(ShellExecuteW(window,L"open",agent.profilePath().c_str(),nullptr,nullptr,SW_SHOW));if(result<=32)say("Windows не удалось открыть папку настроек");});return;
         }
         if(context=="profile"){
             setting(r,0,"Текущий профиль",snapshot.persona.name+(isDemo()?" · "+em::roleName(core.role()):" · профиль сервисом не предоставлен"),"Сменить роль",[this]{roleMenu();},isDemo());
@@ -693,7 +709,7 @@ public:
             setting(r,2,"Проверка Windows-уведомления","Используется системный трей","Показать",[this]{bool shown=agent.notify("EmergMesh Companion","Нативное уведомление Windows. Проверка настольной оболочки.");say(shown?"Запрос на уведомление передан Windows":"Уведомление отключено настройками или недоступно");});return;
         }
         if(context=="shortcuts"){
-            table({"Действие","Сочетание"},{{"1",{"Разделы 1–5","Alt + 1 … Alt + 5"}},{"2",{"Zephyr","Alt + Z"}},{"3",{"Поиск","Ctrl + K"}},{"4",{"Локально прекратить сеансы","Ctrl + Alt + Q"}},{"5",{"Полный экран","F11"}},{"6",{"Переместить фокус","Tab / Shift + Tab / стрелки"}},{"7",{"Активировать элемент","Enter / Space"}},{"8",{"Закрыть панель","Esc"}}},r);return;
+            table({"Действие","Сочетание"},{{"1",{"Разделы 1–5","Alt + 1 … Alt + 5"}},{"2",{"Zephyr","Alt + Z"}},{"3",{"Поиск","Ctrl + K"}},{"4",{"Локально прекратить сеансы","Ctrl + Alt + Q"}},{"5",{"Полный экран","F11"}},{"6",{"Переместить фокус","Tab / Shift + Tab / стрелки"}},{"7",{"Активировать элемент","Enter / Space"}},{"8",{"Закрыть панель","Esc"}},{"9",{"Открыть / закрыть контекст","Alt + C"}}},r);return;
         }
         if(context=="security"){
             std::string error;std::optional<os::Credential> credential;if(!settings.endpoint.empty())credential=agent.readCredential(endpointCredentialScope(settings.endpoint),&error);bool present=credential.has_value();
@@ -821,32 +837,46 @@ public:
         // leave graph fullscreen consistently and restore the preceding window.
         if(topologyFullscreen&&(!isDemo()||focus.active!=2||(view().context!="topology"&&view().context!="overview"))){cancelGraphGesture();topologyFullscreen=false;if(!topologyWasFullscreen&&fullscreen){toggleFullscreen();return;}}
         building=true;struct Guard{bool& flag;~Guard(){flag=false;}}guard{building};
-        RECT client{};GetClientRect(window,&client);const float dipWidth=client.right*96.f/dpi;const bool narrow=dipWidth<=850;
-        const bool contextWanted=!topologyFullscreen&&focus.active!=0&&(narrow?narrowContextOpen:!settings.contextCollapsed);
-        contextMotion.setVisible(contextWanted,settings.reducedMotion||qa||(visual&&!visualMotionProbe)||topologyFullscreen);
-        const auto expanded=xu::computeShellLayout(static_cast<float>(client.right),static_cast<float>(client.bottom),dpi,static_cast<float>(settings.contextWidth),contextWanted||contextMotion.visible());
-        const auto reveal=xu::revealContext(expanded,contextMotion.progress());layout=reveal.layout;
+        RECT client{};GetClientRect(window,&client);const float dipWidth=client.right*96.f/dpi;
+        const bool reduced=settings.reducedMotion||((qa||visual)&&!visualMotionProbe);
+        const auto panel=em::contextPanelOptions(settings,focus.active,view().context,!view().selected.empty(),topologyFullscreen,dipWidth,narrowContextOpen);
+        const auto resolved=xu::computeAdaptiveShellLayout(static_cast<float>(client.right),static_cast<float>(client.bottom),dpi,panel.widths,panel.policy,contextResolved.automaticallyCollapsed);
+        if(contextMotion.interactive()&&!resolved.contextVisible&&!modalMotion.visible()&&!zephyrMotion.visible()&&contextHasFocus())contextRestoreFocusPending=true;
+        contextResolved=resolved;const bool contextWanted=contextResolved.contextVisible;
+        contextMotion.retarget(contextResolved,reduced||topologyFullscreen||dragging);
+        const auto reveal=contextMotion.frame();layout=reveal.layout;
+        const float contextOpacity=layout.context.w>0?std::clamp(reveal.clip.w/layout.context.w,0.f,1.f):0.f;
         if(topologyFullscreen){layout.workspace={0,layout.top.bottom(),layout.width,layout.height-layout.top.h-layout.status.h};layout.context={};layout.rail={};layout.navigation.fill({});layout.contextOverlay=false;}
         theme=xu::theme(settings.theme=="light"?xu::Appearance::Daylight:xu::Appearance::Obsidian);theme.compact=compact;theme.reducedMotion=settings.reducedMotion;Prompt::appearance=theme;Prompt::feedbackOptions={settings.sound&&!settings.dnd&&!quiet,static_cast<float>(settings.volume)};graphHit={};
-        const bool reduced=settings.reducedMotion||qa||(visual&&!visualMotionProbe);
         const auto route=std::to_string(focus.active)+":"+view().context+":"+view().selected+":"+view().tab+":"+snapshot.instanceId+":"+snapshot.persona.id;
         if(route!=renderedRoute){cancelGraphGesture();if(renderedRoute.empty())pageMotion.setVisible(true,true);else pageMotion.restart(reduced);renderedRoute=route;}
         if(reduced)pageMotion.finish();
         zephyrMotion.setVisible(zephyr,reduced);modalMotion.setVisible(!modal.empty(),reduced);if(!modal.empty())renderedModal=modal;
-        if(layout.context.w>0){rememberedContext=layout.context;rememberedContextOverlay=layout.contextOverlay;}
-        if(!modal.empty()||zephyr||(contextWanted&&rememberedContextOverlay))cancelGraphGesture();
+        if(layout.context.w>0)rememberedContext=layout.context;
+        rememberedContextOverlay=!topologyFullscreen&&reveal.layout.contextOverlay;
+        if(!modal.empty()||zephyr||(contextMotion.visible()&&rememberedContextOverlay))cancelGraphGesture();
         surface.setFeedbackHandler([this](xu::SoundCue cue){feedback(cue);});surface.setBackHandler([this]{if((modalMotion.visible()&&modal.empty())||(zephyrMotion.visible()&&!zephyr))return;goBack();});
         surface.begin(theme);actions.clear();buttons.clear();nextId=2000;searchUsed=inputUsed=false;buildingContext=buildingPanel=false;
         surface.rect({0,0,layout.width,layout.height},theme.base);shape(layout.top,theme.chrome);shape(layout.status,theme.chrome);line(0,layout.top.bottom(),layout.width,layout.top.bottom(),theme.border);
         if(!topologyFullscreen){shape(layout.rail,theme.chrome);line(layout.rail.right(),layout.top.bottom(),layout.rail.right(),layout.status.y,theme.border);for(size_t i=0;i<5;i++)button(static_cast<int>(100+i),RootNames[i],layout.navigation[i],[this,i]{selectSection(i);},RootIcons[i],i==focus.active,true);}
-        auto drawContext=[&]{const auto saved=layout.context;layout.context=rememberedContext;surface.pushClip(reveal.clip);surface.beginLayer(contextMotion.progress(),reveal.offset,contextMotion.targetVisible());context();surface.endLayer();surface.popClip();layout.context=saved;};
+        auto drawContext=[&]{const auto saved=layout.context;layout.context=rememberedContext;surface.pushClip(reveal.clip);surface.beginLayer(contextOpacity,reveal.offset,contextMotion.interactive());context();surface.endLayer();surface.popClip();layout.context=saved;};
         if(contextMotion.visible()&&!rememberedContextOverlay)drawContext();
         surface.pushClip(layout.workspace);surface.beginLayer(pageMotion.progress(),pageMotion.offset(),pageMotion.progress()>.05f);if(focus.active==0)home();else if(focus.active==1)devices();else if(focus.active==2)network();else if(focus.active==3)organization();else system();surface.endLayer();surface.popClip();
-        if(!topologyFullscreen&&focus.active>0&&!contextWanted&&!contextMotion.visible()){xu::ButtonOptions option;option.style=xu::ButtonStyle::Icon;option.icon=Icon::PanelOpen;surface.button("open-context",{layout.workspace.x+3,layout.workspace.y+4,27,25},"Показать контекст",[this]{if(layout.width<=850)narrowContextOpen=true;else{settings.contextCollapsed=false;save();}rebuild();surface.setFocus("search-"+std::to_string(focus.active));},option);}
-        if(rememberedContextOverlay&&contextMotion.visible()){shape({layout.rail.right(),layout.top.bottom(),layout.width-layout.rail.w,layout.height-layout.top.h-layout.status.h},Color::rgb(0,.33f*contextMotion.progress()));drawContext();}
+        if(!topologyFullscreen&&focus.active>0&&!contextWanted&&!contextMotion.visible()){xu::ButtonOptions option;option.style=xu::ButtonStyle::Icon;option.icon=Icon::PanelOpen;surface.button("open-context",{layout.workspace.x+3,layout.workspace.y+4,27,25},"Показать контекст",[this]{requestContextExpansion(true);},option);}
+        if(rememberedContextOverlay&&contextMotion.visible()){shape({layout.rail.right(),layout.top.bottom(),layout.width-layout.rail.w,layout.height-layout.top.h-layout.status.h},Color::rgb(0,.33f*contextOpacity));drawContext();}
         topBar();line(0,layout.status.y,layout.width,layout.status.y,theme.border);glyph(Icon::Mesh,{14,layout.status.y+8,11,11});mono("EMERGMESH",{32,layout.status.y+6,73,17},8);label(banner.empty()?(isDemo()?"Синтетические данные · реальные устройства не подключены":snapshot.message):banner,{105,layout.status.y+7,std::max(100.f,layout.width-400),19},8,false,theme.muted);mono("0.6.0 · ExoUI",{layout.width-118,layout.status.y+6,108,18},8);
-        if(zephyrMotion.visible())zephyrPanel();if(modalMotion.visible())modalPanel(renderedModal);surface.setFocusScope(modalMotion.visible()?"modal":zephyrMotion.visible()?"zephyr":rememberedContextOverlay&&contextMotion.visible()?"context":"");surface.end();chromeControls.clear();for(const auto& item:surface.accessibility())if(item.bounds.y<48&&item.bounds.bottom()<=48)chromeControls.push_back(item.bounds);graphics.synchronizeInput(surface);
-        if(animationsActive()&&!motionTimerRunning){lastMotionTick=std::chrono::steady_clock::now();SetTimer(window,MotionTimer,16,nullptr);motionTimerRunning=true;}InvalidateRect(window,nullptr,FALSE);
+        if(zephyrMotion.visible())zephyrPanel();if(modalMotion.visible())modalPanel(renderedModal);surface.setFocusScope(modalMotion.visible()?"modal":zephyrMotion.visible()?"zephyr":rememberedContextOverlay&&contextMotion.visible()?"context":"");surface.end();
+        if(!modalMotion.visible()&&!zephyrMotion.visible()){
+            if(contextOpenFocusPending&&contextMotion.interactive()&&!contextMotion.active()&&surface.setFocus("search-"+std::to_string(focus.active)))contextOpenFocusPending=false;
+            if(contextRestoreFocusPending&&!contextMotion.visible()){
+                if(!surface.setFocus(contextOpenerFocus)&&!surface.setFocus("open-context"))surface.setFocus("nav-"+std::to_string(focus.active));
+                contextRestoreFocusPending=false;contextOpenerFocus.clear();
+            }
+        }
+        chromeControls.clear();for(const auto& item:surface.accessibility())if(item.bounds.y<48&&item.bounds.bottom()<=48)chromeControls.push_back(item.bounds);graphics.synchronizeInput(surface);
+        if(animationsActive()&&!motionTimerRunning){lastMotionTick=std::chrono::steady_clock::now();SetTimer(window,MotionTimer,16,nullptr);motionTimerRunning=true;}
+        else if(!animationsActive()&&motionTimerRunning){KillTimer(window,MotionTimer);motionTimerRunning=false;}
+        InvalidateRect(window,nullptr,FALSE);
     }
 
 
@@ -862,12 +892,15 @@ public:
 
     bool key(MSG& message){
         if(message.message!=WM_KEYDOWN&&message.message!=WM_SYSKEYDOWN)return false;
-        const bool ctrl=GetKeyState(VK_CONTROL)<0,alt=GetKeyState(VK_MENU)<0;
+        const bool ctrl=GetKeyState(VK_CONTROL)<0,alt=GetKeyState(VK_MENU)<0||(message.message==WM_SYSKEYDOWN&&(static_cast<std::uintptr_t>(message.lParam)&(std::uintptr_t{1}<<29))!=0);
         if((modalMotion.visible()&&modal.empty())||(zephyrMotion.visible()&&!zephyr))return true;
-        const bool repeat=(static_cast<std::uintptr_t>(message.lParam)&(std::uintptr_t{1}<<30))!=0;if(repeat&&((alt&&((message.wParam>='1'&&message.wParam<='5')||message.wParam=='Z'))||(ctrl&&message.wParam=='K')||(ctrl&&alt&&message.wParam=='Q')||message.wParam==VK_F11||message.wParam==VK_ESCAPE))return true;
+        const bool contextShortcut=alt&&!ctrl&&message.wParam=='C';
+        if(contextShortcut&&surface.caret().composing)return false; // Leave IME/AltGr text entry to the host.
+        const bool repeat=(static_cast<std::uintptr_t>(message.lParam)&(std::uintptr_t{1}<<30))!=0;if(repeat&&((alt&&((message.wParam>='1'&&message.wParam<='5')||message.wParam=='Z'))||contextShortcut||(ctrl&&message.wParam=='K')||(ctrl&&alt&&message.wParam=='Q')||message.wParam==VK_F11||message.wParam==VK_ESCAPE))return true;
         if(topologyView.graph().gestureActive()&&(message.wParam==VK_TAB||message.wParam==VK_LEFT||message.wParam==VK_RIGHT||message.wParam==VK_UP||message.wParam==VK_DOWN||message.wParam==VK_RETURN||message.wParam==VK_SPACE))cancelGraphGesture();
         if(alt&&message.wParam>='1'&&message.wParam<='5'&&modal.empty()&&!zephyr){selectSection(message.wParam-'1');return true;}
         if(alt&&message.wParam=='Z'){toggleZephyr();return true;}
+        if(contextShortcut&&modal.empty()&&!zephyr){if(focus.active>0&&!topologyFullscreen)requestContextExpansion(!contextResolved.contextVisible);return true;}
         if(ctrl&&message.wParam=='K'){openModal("search");commandQuery.clear();rebuild();surface.setFocus("command-query");return true;}
         if(ctrl&&alt&&message.wParam=='Q'){stopAll();return true;}
         if(message.wParam==VK_F11){if(topologyFullscreen)toggleTopologyFullscreen();else toggleFullscreen();return true;}
@@ -877,7 +910,7 @@ public:
         if(topologyView.graph().gestureActive()){cancelGraphGesture();rebuild();return;}
         if(!modal.empty()){modal.clear();rebuild();if(!modalMotion.visible())surface.setFocus(modalReturnFocus);}
         else if(zephyr)toggleZephyr();
-        else if(narrowContextOpen){narrowContextOpen=false;rebuild();surface.setFocus("nav-"+std::to_string(focus.active));}
+        else if(rememberedContextOverlay&&contextMotion.visible()){requestContextExpansion(false);}
         else if(topologyFullscreen)toggleTopologyFullscreen();
         else if(!view().selected.empty()){view().selected.clear();rebuild();}
         else if(fullscreen)toggleFullscreen();
@@ -912,10 +945,10 @@ public:
         case WM_SIZE:if(initialized&&wp!=SIZE_MINIMIZED)rebuild();return 0;
         case WM_DPICHANGED:{dpi=static_cast<float>(HIWORD(wp));const auto* r=reinterpret_cast<RECT*>(lp);SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);rebuild();return 0;}
         case WM_GETMINMAXINFO:{auto* limits=reinterpret_cast<MINMAXINFO*>(lp);limits->ptMinTrackSize={static_cast<LONG>(640*dpi/96),static_cast<LONG>(520*dpi/96)};return 0;}
-        case WM_LBUTTONDOWN:{const xu::Point point{GET_X_LPARAM(lp)*96.f/dpi,GET_Y_LPARAM(lp)*96.f/dpi};if(promotedPointerMouse())break;if(routeGraphPointer(xu::PointerEvent::Down,point,xu::PointerButton::Left))return 0;if(modal.empty()&&!zephyr&&layout.context.w>0&&!layout.contextOverlay&&contextMotion.targetVisible()&&!contextMotion.active()&&std::abs(point.x-layout.context.right())<5){dragging=true;splitStart=point.x;splitWidth=static_cast<float>(settings.contextWidth);SetCapture(window);return 0;}break;}
+        case WM_LBUTTONDOWN:{const xu::Point point{GET_X_LPARAM(lp)*96.f/dpi,GET_Y_LPARAM(lp)*96.f/dpi};if(promotedPointerMouse())break;if(routeGraphPointer(xu::PointerEvent::Down,point,xu::PointerButton::Left))return 0;if(modal.empty()&&!zephyr&&layout.context.w>0&&!layout.contextOverlay&&contextMotion.interactive()&&!contextMotion.active()&&std::abs(point.x-layout.context.right())<5){dragging=true;splitStart=point.x;splitWidth=layout.context.w;SetCapture(window);return 0;}break;}
         case WM_MBUTTONDOWN:if(!promotedPointerMouse()&&routeGraphPointer(xu::PointerEvent::Down,{GET_X_LPARAM(lp)*96.f/dpi,GET_Y_LPARAM(lp)*96.f/dpi},xu::PointerButton::Middle))return 0;break;
         case WM_MOUSEWHEEL:if(graphInputAvailable()){POINT point{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(h,&point);const xu::Point cursor{point.x*96.f/dpi,point.y*96.f/dpi};if(graphHit.contains(cursor)&&topologyView.graph().wheel(cursor,GET_WHEEL_DELTA_WPARAM(wp)/120.f)){saveTopology();rebuild();return 0;}}break;
-        case WM_MOUSEMOVE:if(!promotedPointerMouse()&&routeGraphPointer(xu::PointerEvent::Move,{GET_X_LPARAM(lp)*96.f/dpi,GET_Y_LPARAM(lp)*96.f/dpi},xu::PointerButton::None))return 0;if(dragging){float x=GET_X_LPARAM(lp)*96.f/dpi;settings.contextWidth=std::clamp(static_cast<int>(splitWidth+x-splitStart),210,390);rebuild();return 0;}break;
+        case WM_MOUSEMOVE:if(!promotedPointerMouse()&&routeGraphPointer(xu::PointerEvent::Move,{GET_X_LPARAM(lp)*96.f/dpi,GET_Y_LPARAM(lp)*96.f/dpi},xu::PointerButton::None))return 0;if(dragging){float x=GET_X_LPARAM(lp)*96.f/dpi;settings.contextWidth=std::clamp(static_cast<int>(std::lround(splitWidth+x-splitStart)),210,390);settings.contextWidthAutomatic=false;rebuild();return 0;}break;
         case WM_MBUTTONUP:case WM_LBUTTONUP:if(!promotedPointerMouse()&&routeGraphPointer(xu::PointerEvent::Up,{GET_X_LPARAM(lp)*96.f/dpi,GET_Y_LPARAM(lp)*96.f/dpi},message==WM_MBUTTONUP?xu::PointerButton::Middle:xu::PointerButton::Left))return 0;if(dragging){dragging=false;ReleaseCapture();save();return 0;}break;
         case WM_POINTERDOWN:case WM_POINTERUPDATE:case WM_POINTERUP:{POINTER_INFO info{};const auto id=GET_POINTERID_WPARAM(wp);if(GetPointerInfo(id,&info)&&info.pointerType!=PT_MOUSE){POINT point=info.ptPixelLocation;ScreenToClient(h,&point);if(routeGraphPointer(message==WM_POINTERDOWN?xu::PointerEvent::Down:message==WM_POINTERUP?xu::PointerEvent::Up:xu::PointerEvent::Move,{point.x*96.f/dpi,point.y*96.f/dpi},xu::PointerButton::Left,id))return 0;}break;}
         case WM_POINTERCAPTURECHANGED:if(topologyView.graph().pointer(xu::PointerEvent::Cancel,{},xu::PointerButton::None,GET_POINTERID_WPARAM(wp)).changed)rebuild();break;
@@ -1096,9 +1129,90 @@ public:
         focus.select(0);rebuild();visualMotionProbe=true;settings.reducedMotion=false;pageMotion.restart();pageMotion.tick(.065f);capture("Motion-page-enter-65ms");pageMotion.finish();
         zephyr=true;zephyrMotion.setVisible(true);zephyrMotion.tick(.085f);capture("Motion-zephyr-enter-85ms");zephyrMotion.finish();zephyr=false;zephyrMotion.setVisible(false);zephyrMotion.tick(.055f);capture("Motion-zephyr-exit-55ms");zephyrMotion.finish();
         modal="roles";modalMotion.setVisible(true);modalMotion.tick(.055f);capture("Motion-dialog-enter-55ms");modalMotion.finish();modal.clear();modalMotion.setVisible(false);modalMotion.tick(.04f);capture("Motion-dialog-exit-40ms");modalMotion.finish();
-        focus.select(1);views[1].selected.clear();rebuild();pageMotion.finish();contextMotion.finish();settings.contextCollapsed=true;contextMotion.setVisible(false);contextMotion.tick(.065f);capture("Motion-context-exit-65ms");contextMotion.finish();settings.contextCollapsed=false;contextMotion.setVisible(true);contextMotion.tick(.085f);capture("Motion-context-enter-85ms");contextMotion.finish();
-        visualMotionProbe=false;rebuild();benchmarkGraphFrames(directory);
+        focus.select(1);views[1].selected.clear();rebuild();pageMotion.finish();contextMotion.finish();em::requestContextPanelExpansion(settings,narrowContextOpen,false);rebuild();contextMotion.tick(.065f);capture("Motion-context-exit-65ms");contextMotion.finish();em::requestContextPanelExpansion(settings,narrowContextOpen,true);rebuild();contextMotion.tick(.085f);capture("Motion-context-enter-85ms");contextMotion.finish();
+        visualMotionProbe=false;rebuild();recordContextInteraction(directory);benchmarkGraphFrames(directory);
         const auto diagnostics=graphics.diagnostics();std::ofstream out(directory/L"captures.json",std::ios::binary);out<<"{\"application\":\"EmergMesh Companion 0.6.0\",\"engine\":\"ExoUI\",\"capture\":\"last presented GPU frame of real HWND\",\"adapter\":\""<<escaped(diagnostics.adapter)<<"\",\"driverType\":\""<<escaped(diagnostics.driverType)<<"\",\"hardware\":"<<(diagnostics.hardware?"true":"false")<<",\"captures\":[";for(size_t i=0;i<records.size();i++){if(i)out<<',';out<<records[i];}out<<"]}\n";out.flush();if(!out.good())throw std::runtime_error("Capture metadata write failed");PostMessageW(window,QaMessage+1,diagnostics.hardware?0:3,0);
+    }
+    void recordContextInteraction(const std::filesystem::path& parent){
+        // Explicit visual QA only. The ordinary message loop/MotionTimer drives
+        // animation; capture sampling never advances a transition or invalidates
+        // an idle scene. Only this HWND's retained hardware frames are exported.
+        if(!visual||!graphics.diagnostics().hardware)throw std::runtime_error("Interaction recording requires explicit hardware visual QA");
+        const auto directory=parent/L"Interaction-context-070";
+        if(std::filesystem::exists(directory)||!std::filesystem::create_directory(directory))throw std::runtime_error("Use a new interaction evidence directory");
+        const auto savedPreferences=static_cast<const em::ContextPanelPreferences&>(settings);
+        const auto savedViews=views;const auto savedSection=focus.active;const bool savedExplicit=narrowContextOpen;
+        static_cast<em::ContextPanelPreferences&>(settings)={};modal.clear();zephyr=false;narrowContextOpen=false;visualMotionProbe=false;
+        focus.select(1);views[1].context="all";views[1].selected.clear();sizeClient(1363,820);rebuild();UpdateWindow(window);
+        pageMotion.finish();contextMotion.finish();surface.tick(1.f);rebuild();UpdateWindow(window);
+        visualMotionProbe=true;
+        struct Step{int at;const char* name;int section;int width;};
+        const std::array<Step,21> steps={{{0,"section-network",2,0},{70,"section-people",3,0},{140,"section-devices",1,0},
+            {500,"context-close",-1,0},{540,"context-reopen",-1,0},{950,"section-network",2,0},
+            {1020,"section-people",3,0},{1300,"section-network",2,0},{1400,"window-narrow",-2,900},
+            {1470,"context-open-during-collapse",-1,0},{1900,"overlay-close",-1,0},{1970,"overlay-reopen",-1,0},
+            {2110,"window-dock-during-open",-2,1000},{2190,"window-reverse-to-overlay",-2,900},{2270,"window-resume-dock",-2,1000},
+            {2400,"overlay-close",-1,0},{2800,"window-wide",-2,1363},{2900,"context-open",-1,0},
+            {2970,"section-people-during-open",3,0},{3500,"section-settings",4,0},{4100,"section-devices",1,0}}};
+        const auto startedRecording=std::chrono::steady_clock::now();
+        const auto elapsed=[&]{return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startedRecording).count();};
+        const auto initialPresented=graphics.diagnostics().presentedFrames;
+        auto previousPresented=initialPresented;std::uint64_t previousFrame{};
+        std::vector<std::string> frames,events;std::size_t next{};double lastCapture=-1000.;int widthInterruptions{},toggleInterruptions{},dockingOverlapFrames{};
+        const auto pump=[&]{MSG message{};for(int count=0;count<64&&PeekMessageW(&message,nullptr,0,0,PM_REMOVE);++count){
+            if(message.message==WM_QUIT){PostQuitMessage(static_cast<int>(message.wParam));throw std::runtime_error("Interaction recording interrupted by window shutdown");}
+            if(!key(message)){TranslateMessage(&message);DispatchMessageW(&message);}
+        }if(!IsWindow(window))throw std::runtime_error("Interaction recording window closed");};
+        const auto writeManifest=[&](bool ok,std::string failure){
+            const auto path=directory/L"recording.json";if(std::filesystem::exists(path))return;
+            const auto final=graphics.diagnostics();std::ofstream out(path,std::ios::binary);
+            out<<"{\"schema\":1,\"ok\":"<<(ok?"true":"false")<<",\"kind\":\"programmed actual HWND and Surface interaction\",\"data_model\":\"isolated Demo fixture; no real infrastructure or remote desktop transport\",\"physical_input_tested\":false,\"performance_baseline\":false,\"clock\":\"steady_clock milliseconds from recording start; observed_ms is capture observation, not a GPU timestamp\",\"animation_driver\":\"existing application message loop and MotionTimer, no synthetic dt\",\"capture_source\":\"fresh retained hardware Present of the owned HWND only\",\"capture_interval_min_ms\":80,\"capture_limit\":60,\"duration_ms\":"<<elapsed()<<",\"pid\":"<<GetCurrentProcessId()<<",\"adapter\":\""<<escaped(final.adapter)<<"\",\"presentations_during_recording\":"<<(final.presentedFrames-initialPresented)<<",\"uncaptured_presentations\":"<<(final.presentedFrames-initialPresented-frames.size())<<",\"gaps\":\"sampling is bounded; per-frame presentation_gap and uncaptured_presentations retain omissions\",\"width_interruptions\":"<<widthInterruptions<<",\"toggle_interruptions\":"<<toggleInterruptions<<",\"docking_overlap_frames\":"<<dockingOverlapFrames<<",\"settled\":"<<(!animationsActive()&&!motionTimerRunning?"true":"false")<<",\"failure\":\""<<escaped(failure)<<"\",\"actions\":[";
+            for(std::size_t i=0;i<events.size();++i){if(i)out<<',';out<<events[i];}out<<"],\"frames\":[";
+            for(std::size_t i=0;i<frames.size();++i){if(i)out<<',';out<<frames[i];}out<<"]}\n";out.close();
+            if(!out)throw std::runtime_error("Interaction manifest write failed");
+        };
+        try{
+            while(elapsed()<5000.){
+                pump();
+                if(next<steps.size()&&elapsed()>=steps[next].at){
+                    const auto& step=steps[next++];const auto before=elapsed();const bool active=contextMotion.active(),wasVisible=contextResolved.contextVisible;
+                    if(step.section>=0){
+                        if(!surface.setFocus("nav-"+std::to_string(step.section))||!surface.key(xu::Key::Enter)||focus.active!=static_cast<std::size_t>(step.section))throw std::runtime_error("Scheduled Surface navigation was not accepted");
+                        if(active)++widthInterruptions;
+                    }else if(step.width){sizeClient(static_cast<float>(step.width),820);if(active)++widthInterruptions;}
+                    else{
+                        // WM_SYSKEYDOWN carries the native ALT context bit. No
+                        // global SendInput, hook, or another window is involved.
+                        if(!PostMessageW(window,WM_SYSKEYDOWN,'C',static_cast<LPARAM>((std::uintptr_t{1}<<29)|1)))throw std::runtime_error("Cannot queue owned context shortcut");
+                        pump();if(contextResolved.contextVisible==wasVisible)throw std::runtime_error("Scheduled context shortcut did not change its target");
+                        if(active)++toggleInterruptions;
+                    }
+                    events.push_back("{\"ordinal\":"+std::to_string(next)+",\"name\":\""+step.name+"\",\"scheduled_ms\":"+std::to_string(step.at)+",\"invoked_ms\":"+std::to_string(before)+",\"completed_ms\":"+std::to_string(elapsed())+",\"interrupted_context_motion\":"+(active?"true":"false")+"}");
+                }
+                // Flush only an already invalidated scene; this does not make
+                // the settled application render continuously for the recorder.
+                UpdateWindow(window);const auto presented=graphics.diagnostics();const auto observed=elapsed();
+                if(frames.size()<60&&observed-lastCapture>=80.&&presented.presentedFrames>previousPresented&&presented.lastFramePresented){
+                    if(!presented.hardware)throw std::runtime_error("Recording lost hardware rendering");
+                    std::ostringstream name;name<<"frame-"<<std::setw(6)<<std::setfill('0')<<(frames.size()+1)<<".png";std::string error;
+                    if(!graphics.capture(directory/w(name.str()),&error))throw std::runtime_error("Interaction capture failed: "+error);
+                    const auto frame=graphics.lastCapture();
+                    if(!frame.hardware||!frame.presented||frame.frameNumber!=presented.frameNumber||frame.frameNumber<=previousFrame)throw std::runtime_error("Interaction frame provenance mismatch");
+                    const auto model=contextMotion.frame();
+                    const auto overlap=xu::intersect(model.clip,model.layout.workspace);
+                    if(!overlap.empty()&&!rememberedContextOverlay)throw std::runtime_error("A presented context overlap lost draw/input ownership");
+                    if(!contextResolved.expanded.contextOverlay&&!overlap.empty())++dockingOverlapFrames;
+                    frames.push_back("{\"ordinal\":"+std::to_string(frames.size()+1)+",\"file\":\""+name.str()+"\",\"observed_ms\":"+std::to_string(observed)+",\"captured_ms\":"+std::to_string(elapsed())+",\"frame_number\":"+std::to_string(frame.frameNumber)+",\"presented_count\":"+std::to_string(presented.presentedFrames)+",\"presentation_gap\":"+std::to_string(presented.presentedFrames-previousPresented-1)+",\"hardware\":true,\"presented\":true,\"width\":"+std::to_string(frame.pixelWidth)+",\"height\":"+std::to_string(frame.pixelHeight)+",\"dpi\":"+std::to_string(frame.dpi)+",\"context_width_dip\":"+std::to_string(model.layout.context.w)+",\"context_revealed_dip\":"+std::to_string(model.clip.w)+",\"workspace_left_dip\":"+std::to_string(model.layout.workspace.x)+",\"context_clip_left_dip\":"+std::to_string(model.clip.x)+",\"context_workspace_overlap_dip\":"+std::to_string(overlap.w)+",\"target_context_overlay\":"+(contextResolved.expanded.contextOverlay?"true":"false")+",\"context_owns_workspace\":"+(rememberedContextOverlay?"true":"false")+",\"motion_active\":"+(contextMotion.active()?"true":"false")+"}");
+                    previousPresented=presented.presentedFrames;previousFrame=frame.frameNumber;lastCapture=observed;
+                }
+                MsgWaitForMultipleObjectsEx(0,nullptr,8,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+            }
+            pump();UpdateWindow(window);
+            if(next!=steps.size()||frames.size()<8||widthInterruptions<1||toggleInterruptions<1||dockingOverlapFrames<1||elapsed()>6000.||animationsActive()||motionTimerRunning)throw std::runtime_error("Bounded interaction recording did not qualify its actions, interruptions, docking overlap or idle settlement");
+            writeManifest(true,{});
+        }catch(const std::exception& error){try{writeManifest(false,error.what());}catch(...){}throw;}
+        static_cast<em::ContextPanelPreferences&>(settings)=savedPreferences;views=savedViews;focus.select(savedSection);narrowContextOpen=savedExplicit;
+        visualMotionProbe=false;contextRestoreFocusPending=contextOpenFocusPending=false;contextOpenerFocus.clear();rebuild();
     }
     void benchmarkGraphFrames(const std::filesystem::path& directory){
         std::ofstream out(directory/L"frame-benchmark.json",std::ios::binary);
@@ -1126,6 +1240,85 @@ public:
             }
         }
         out<<"]}\n";out.flush();if(!out)throw std::runtime_error("Frame benchmark output failed");rebuild();
+    }
+    template<class Check> void runContextPanelQa(Check&& check){
+        const auto savedPreferences=static_cast<const em::ContextPanelPreferences&>(settings);
+        const auto savedViews=views;const auto savedSection=focus.active;const auto savedDpi=dpi;
+        const bool savedProbe=visualMotionProbe,savedControlled=controlledRenderDpi,savedExplicit=narrowContextOpen;
+        const float savedWidth=layout.width,savedHeight=layout.height;
+        static_cast<em::ContextPanelPreferences&>(settings)={};visualMotionProbe=false;modal.clear();zephyr=false;
+        focus.select(2);views[2].context="topology";views[2].selected.clear();narrowContextOpen=false;sizeClient(900,720);
+        check("adaptive_canvas_auto_collapse_preserves_intent",layout.width>850&&contextResolved.automaticallyCollapsed&&!contextMotion.visible()&&!settings.contextCollapsed);
+        const bool opened=surface.setFocus("open-context")&&surface.key(xu::Key::Enter);
+        check("adaptive_explicit_open_overrides_capacity_collapse",opened&&contextResolved.contextVisible&&layout.contextOverlay&&surface.focusScope()=="context");
+        surface.setFocus("search-2");surface.composition("т");MSG imeShortcut{};imeShortcut.hwnd=window;imeShortcut.message=WM_SYSKEYDOWN;imeShortcut.wParam='C';imeShortcut.lParam=static_cast<LPARAM>((std::uintptr_t{1}<<29)|1);
+        check("adaptive_context_shortcut_preserves_ime_composition",surface.caret().composing&&!key(imeShortcut)&&surface.caret().composing&&contextResolved.contextVisible);surface.composition("");
+        const bool closed=surface.setFocus("shell-111")&&surface.key(xu::Key::Enter);
+        check("adaptive_wide_overlay_close_changes_real_intent",closed&&!contextMotion.visible()&&settings.contextCollapsed&&!narrowContextOpen);
+        check("adaptive_close_restores_opener_focus",surface.focusId()=="open-context");
+        settings.contextPinned=true;requestContextExpansion(true);
+        check("adaptive_pin_uses_bounded_overlay",contextResolved.contextVisible&&layout.contextOverlay&&contextMotion.frame().clip.right()<=layout.width);
+        visualMotionProbe=true;pageMotion.finish();sizeClient(1000,720);
+        check("adaptive_docking_overlap_keeps_draw_and_input_ownership",!contextResolved.expanded.contextOverlay&&rememberedContextOverlay&&
+            !xu::intersect(contextMotion.frame().clip,layout.workspace).empty()&&surface.focusScope()=="context"&&!graphInputAvailable());
+        const auto blockedNavigation=layout.navigation[1];
+        surface.pointer(xu::PointerEvent::Down,blockedNavigation.x+blockedNavigation.w*.5f,blockedNavigation.y+blockedNavigation.h*.5f);
+        surface.pointer(xu::PointerEvent::Up,blockedNavigation.x+blockedNavigation.w*.5f,blockedNavigation.y+blockedNavigation.h*.5f);
+        check("adaptive_docking_overlap_blocks_click_through",focus.active==2&&!surface.setFocus("nav-1"));
+        contextMotion.tick(.1f);rebuild();const auto midDock=contextMotion.frame();
+        check("adaptive_mid_dock_keeps_context_scope",rememberedContextOverlay&&surface.focusScope()=="context"&&!graphInputAvailable());
+        sizeClient(900,720);
+        check("adaptive_dock_reversal_keeps_current_reservation",layout.workspace.x==midDock.layout.workspace.x&&
+            contextMotion.frame().clip.w==midDock.clip.w&&rememberedContextOverlay&&surface.focusScope()=="context");
+        contextMotion.tick(.05f);rebuild();const auto midReturn=contextMotion.frame();sizeClient(1000,720);
+        check("adaptive_return_to_dock_keeps_current_reservation",layout.workspace.x==midReturn.layout.workspace.x&&
+            contextMotion.frame().clip.w==midReturn.clip.w&&rememberedContextOverlay&&!graphInputAvailable());
+        contextMotion.finish();rebuild();
+        check("adaptive_completed_dock_releases_overlay_ownership",!rememberedContextOverlay&&surface.focusScope().empty()&&
+            xu::intersect(contextMotion.frame().clip,layout.workspace).empty()&&graphInputAvailable());
+        visualMotionProbe=false;sizeClient(900,720);visualMotionProbe=true;sizeClient(1000,720);contextMotion.tick(.1f);rebuild();
+        goBack();
+        check("adaptive_back_during_docking_closes_without_click_through",settings.contextCollapsed&&!contextMotion.interactive()&&
+            rememberedContextOverlay&&surface.focusScope()=="context"&&!graphInputAvailable());
+        contextMotion.finish();rebuild();
+        check("adaptive_closed_docking_panel_releases_scope",!contextMotion.visible()&&surface.focusScope().empty());
+        visualMotionProbe=false;sizeClient(900,720);requestContextExpansion(true);
+        goBack();check("adaptive_back_closes_pinned_overlay",settings.contextPinned&&settings.contextCollapsed&&!contextMotion.visible());
+        requestContextExpansion(true);visualMotionProbe=true;surface.setFocus("shell-111");surface.key(xu::Key::Enter);
+        check("adaptive_closing_rejects_focus_and_graph_input",contextMotion.visible()&&!contextMotion.interactive()&&!surface.setFocus("shell-111")&&!graphInputAvailable());
+        const auto nav=layout.navigation[1];surface.pointer(xu::PointerEvent::Down,nav.x+nav.w*.5f,nav.y+nav.h*.5f);surface.pointer(xu::PointerEvent::Up,nav.x+nav.w*.5f,nav.y+nav.h*.5f);
+        check("adaptive_closing_overlay_blocks_click_through",focus.active==2&&surface.focusScope()=="context");
+        MSG shortcut{};shortcut.hwnd=window;shortcut.message=WM_SYSKEYDOWN;shortcut.wParam='C';shortcut.lParam=static_cast<LPARAM>((std::uintptr_t{1}<<29)|1);
+        const auto closing=contextMotion.frame();const bool reversed=key(shortcut);
+        check("adaptive_shortcut_interrupts_close_from_current_frame",reversed&&contextResolved.contextVisible&&contextMotion.frame().clip.w==closing.clip.w);
+        shortcut.lParam|=static_cast<LPARAM>(std::uintptr_t{1}<<30);key(shortcut);
+        check("adaptive_held_shortcut_does_not_toggle_again",contextResolved.contextVisible);
+        visualMotionProbe=false;rebuild();
+        settings.contextPinned=false;settings.contextWidthAutomatic=false;settings.contextWidth=390;settings.contextCollapsed=false;narrowContextOpen=false;sizeClient(951,720);
+        const float constrained=layout.context.w;
+        const auto message=[&](UINT kind,xu::Point point,WPARAM flags=0){SendMessageW(window,kind,flags,MAKELPARAM(static_cast<short>(std::lround(point.x*dpi/96)),static_cast<short>(std::lround(point.y*dpi/96))));};
+        const xu::Point split{layout.context.right(),layout.context.y+80};message(WM_LBUTTONDOWN,split);
+        check("adaptive_splitter_uses_current_constrained_width",dragging&&constrained<390.f&&std::abs(splitWidth-constrained)<.01f);
+        message(WM_MOUSEMOVE,split,MK_LBUTTON);check("adaptive_splitter_first_delta_has_no_jump",std::abs(layout.context.w-constrained)<1.f);
+        message(WM_MOUSEMOVE,{split.x-20,split.y},MK_LBUTTON);message(WM_LBUTTONUP,{split.x-20,split.y});
+        check("adaptive_manual_drag_updates_preference",!dragging&&!settings.contextWidthAutomatic&&settings.contextWidth<constrained&&std::abs(layout.context.w-settings.contextWidth)<1.f);
+        static_cast<em::ContextPanelPreferences&>(settings)={};narrowContextOpen=false;sizeClient(1363,720);views[1].selected.clear();selectSection(1);
+        visualMotionProbe=true;const auto before=contextMotion.frame();selectSection(2);
+        check("adaptive_section_retarget_starts_from_current_frame",contextMotion.active()&&contextMotion.frame().clip.w==before.clip.w);
+        contextMotion.tick(.05f);rebuild();const auto interrupted=contextMotion.frame();selectSection(3);
+        check("adaptive_fast_retarget_retains_current_geometry",contextMotion.frame().clip.w==interrupted.clip.w&&contextMotion.frame().layout.workspace.x==interrupted.layout.workspace.x);
+        contextMotion.tick(.04f);rebuild();const auto again=contextMotion.frame();selectSection(1);
+        check("adaptive_second_retarget_retains_current_geometry",contextMotion.frame().clip.w==again.clip.w);
+        contextMotion.finish();pageMotion.finish();zephyrMotion.finish();modalMotion.finish();surface.tick(1.f);rebuild();surface.tick(1.f);rebuild();
+        check("adaptive_settled_panel_has_no_motion_timer",!contextMotion.active()&&!animationsActive()&&!motionTimerRunning);
+        settings.reducedMotion=true;selectSection(2);check("adaptive_reduced_motion_settles_in_rebuild",!contextMotion.active()&&contextMotion.frame().clip.w==contextResolved.expanded.context.w);settings.reducedMotion=false;
+        visualMotionProbe=false;controlledRenderDpi=true;settings.contextPinned=true;
+        for(const int scale:std::array<int,5>{100,125,150,175,200}){
+            dpi=96.f*static_cast<float>(scale)/100.f;sizeClient(820,680);rebuild();const auto frame=contextMotion.frame();
+            check("adaptive_actual_hwnd_dpi_"+std::to_string(scale),frame.clip.right()<=layout.width+.01f&&frame.clip.bottom()<=layout.height+.01f&&layout.workspace.w>=0&&!contextMotion.active()&&paintFrame());
+        }
+        static_cast<em::ContextPanelPreferences&>(settings)=savedPreferences;views=savedViews;focus.select(savedSection);dpi=savedDpi;
+        controlledRenderDpi=savedControlled;visualMotionProbe=savedProbe;narrowContextOpen=savedExplicit;contextRestoreFocusPending=contextOpenFocusPending=false;contextOpenerFocus.clear();sizeClient(savedWidth,savedHeight);save();
     }
     void runQa(){
         quiet=true;std::vector<std::pair<std::string,bool>> checks;auto check=[&](std::string name,bool result){checks.emplace_back(std::move(name),result);};
@@ -1160,6 +1353,7 @@ public:
         sizeClient(820,680);focus.select(1);narrowContextOpen=true;rebuild();surface.setFocus("search-1");surface.key(xu::Key::Tab);check("context_overlay_focus_scope",layout.contextOverlay&&surface.focusScope()=="context");toggleZephyr();surface.key(xu::Key::Tab);check("zephyr_focus_scope",surface.focusScope()=="zephyr"&&surface.focusId().starts_with("zephyr"));surface.setFocus("zephyr-close");openModal("search");rebuild();key(escape);check("nested_modal_restores_zephyr_opener",surface.focusScope()=="zephyr"&&surface.focusId()=="zephyr-close");toggleZephyr();check("zephyr_restores_context",narrowContextOpen&&surface.focusScope()=="context");narrowContextOpen=false;sizeClient(1280,720);
         std::int64_t now=1000000000;core=em::Core(em::Mode::Demo,em::Role::Employee,[&now]{return now;});applySnapshot(core.snapshot(),true);auto expiredRequest=execute("session.request","ws-anna");now+=5*60*1000+1;auto consent=execute("session.consent",expiredRequest.sessionId,{{"approved","true"},{"demoOwnerConsent","true"}});bool stopped=false;for(const auto& session:snapshot.sessions)if(session.id==expiredRequest.sessionId)stopped=session.status=="stopped";check("failure_snapshot_applies_expiry",!consent.ok&&stopped);
         core=em::Core(em::Mode::Demo,em::Role::Employee);applySnapshot(core.snapshot(),true);auto oldRequest=execute("session.request","ws-anna");execute("session.consent",oldRequest.sessionId,{{"approved","true"},{"demoOwnerConsent","true"}});stopAll(false);core=em::Core(em::Mode::Demo,em::Role::Employee);applySnapshot(core.snapshot(),true);auto fresh=execute("session.request","ws-anna");check("new_instance_not_locally_revoked",fresh.ok&&fresh.sessionId==oldRequest.sessionId&&!locallyRevoked(fresh.sessionId));execute("session.consent",fresh.sessionId,{{"approved","true"},{"demoOwnerConsent","true"}});core=em::Core(em::Mode::Demo,em::Role::Employee);check("failed_stop_preserves_local_gate",!stopAll(false)&&activeSessions()==0&&stopPending("ws-anna"));applySnapshot(core.snapshot(),true);
+        runContextPanelQa(check);
         settings.theme="light";applyTheme();check("daylight_render",paintFrame()&&theme.base.r>.9f);settings.theme="dark";applyTheme();check("obsidian_render",paintFrame()&&theme.base.r<.1f);
         ShowWindow(window,SW_MAXIMIZE);check("maximize",IsZoomed(window));ShowWindow(window,SW_MINIMIZE);check("minimize",IsIconic(window));ShowWindow(window,SW_RESTORE);toggleFullscreen();check("fullscreen",fullscreen&&(GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==0);toggleFullscreen();check("window_restored",!fullscreen);check("tray_created",agent.trayVisible());check("tray_hide",agent.hideToTray()&&!IsWindowVisible(window));agent.showWindow();check("tray_restore",IsWindowVisible(window));core.setMode(em::Mode::Live);applySnapshot(core.snapshot(),true);check("live_fail_closed",snapshot.devices.empty()&&!snapshot.connected);
         bool passed=std::all_of(checks.begin(),checks.end(),[](const auto& c){return c.second;});const auto diag=graphics.diagnostics();std::ofstream out(std::filesystem::path(w(qaPath)),std::ios::binary);out<<"{\"application\":\"EmergMesh Companion 0.6.0\",\"nativeWindows\":true,\"renderer\":\"ExoUI / Direct3D11 / Direct2D / DirectWrite\",\"adapter\":\""<<escaped(diag.adapter)<<"\",\"hardware\":"<<(diag.hardware?"true":"false")<<",\"dpi\":"<<dpi<<",\"softwareQaAllowed\":"<<(allowSoftwareQa?"true":"false")<<",\"checks\":[";for(size_t i=0;i<checks.size();i++){if(i)out<<',';out<<"{\"name\":\""<<checks[i].first<<"\",\"pass\":"<<(checks[i].second?"true":"false")<<"}";}out<<"],\"passed\":"<<(passed?"true":"false")<<"}\n";out.flush();if(!out.good())passed=false;PostMessageW(window,QaMessage+1,passed?0:2,0);

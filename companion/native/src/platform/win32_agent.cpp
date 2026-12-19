@@ -193,7 +193,7 @@ std::string serialize(const Settings& s) {
     std::string text = "# EmergMesh Companion preferences; never contains credentials\nformat=1\n";
     const auto add=[&](std::string_view key,std::string value){text += key; text += '='; text += encode(value); text += '\n';};
     add("theme",s.theme);add("role",s.role);add("mode",s.mode);add("contextWidth",std::to_string(s.contextWidth));
-    add("contextCollapsed",b(s.contextCollapsed));add("compact",b(s.compact));add("reducedMotion",b(s.reducedMotion));add("notifications",b(s.notifications));add("sound",b(s.sound));
+    add("contextCollapsed",b(s.contextCollapsed));add("contextWidthAutomatic",b(s.contextWidthAutomatic));add("contextPinned",b(s.contextPinned));add("contextAutoCollapse",b(s.contextAutoCollapse));add("compact",b(s.compact));add("reducedMotion",b(s.reducedMotion));add("notifications",b(s.notifications));add("sound",b(s.sound));
     add("volume",std::to_string(s.volume));add("dnd",b(s.dnd));add("autostart",b(s.autostart));add("minimizeToTray",b(s.minimizeToTray));add("endpoint",s.endpoint);
     const auto& p=s.windowplacement;add("window.valid",b(p.valid));add("window.x",std::to_string(p.x));add("window.y",std::to_string(p.y));add("window.width",std::to_string(p.width));add("window.height",std::to_string(p.height));add("window.dpi",std::to_string(p.dpi));add("window.maximized",b(p.maximized));
     return text;
@@ -217,6 +217,13 @@ Settings parse(std::string source) {
     const auto boolean=[&](const char* key,bool fallback){auto it=values.find(key);if(it==values.end())return fallback;if(it->second=="1")return true;if(it->second=="0")return false;throw std::runtime_error("Invalid boolean preference.");};
     const auto integer=[&](const char* key,int fallback){auto it=values.find(key);if(it==values.end())return fallback;int value{};const auto [end,error]=std::from_chars(it->second.data(),it->second.data()+it->second.size(),value);if(error!=std::errc{}||end!=it->second.data()+it->second.size())throw std::runtime_error("Invalid numeric preference.");return value;};
     Settings s;s.theme=str("theme",s.theme);s.role=str("role",s.role);s.mode=str("mode",s.mode);s.contextWidth=integer("contextWidth",s.contextWidth);s.contextCollapsed=boolean("contextCollapsed",s.contextCollapsed);s.compact=boolean("compact",s.compact);s.reducedMotion=boolean("reducedMotion",s.reducedMotion);s.notifications=boolean("notifications",s.notifications);s.sound=boolean("sound",s.sound);s.dnd=boolean("dnd",s.dnd);s.autostart=boolean("autostart",false);s.minimizeToTray=boolean("minimizeToTray",s.minimizeToTray);s.endpoint=str("endpoint",{});
+    // Existing profiles always serialized contextWidth, including a deliberate
+    // 266-DIP choice. Preserve that intent and their old collapse behavior.
+    // Loading performs no migration write; the next explicit save records mode.
+    const bool legacyPanel = values.contains("contextWidth") && !values.contains("contextWidthAutomatic");
+    s.contextWidthAutomatic=boolean("contextWidthAutomatic",!legacyPanel);
+    s.contextPinned=boolean("contextPinned",false);
+    s.contextAutoCollapse=boolean("contextAutoCollapse",!legacyPanel);
     const auto volume=str("volume","0.28");const auto [end,error]=std::from_chars(volume.data(),volume.data()+volume.size(),s.volume);if(error!=std::errc{}||end!=volume.data()+volume.size())throw std::runtime_error("Invalid volume.");
     auto& p=s.windowplacement;p.valid=boolean("window.valid",false);p.x=integer("window.x",p.x);p.y=integer("window.y",p.y);p.width=integer("window.width",p.width);p.height=integer("window.height",p.height);p.dpi=static_cast<unsigned>(integer("window.dpi",96));p.maximized=boolean("window.maximized",false);
     validateSettings(s);return s;
