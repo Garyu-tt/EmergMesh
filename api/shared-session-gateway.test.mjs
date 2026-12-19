@@ -989,3 +989,27 @@ test('initial authority generation cannot represent a persisted remote controlle
   assert.throws(() => f.open(),/invalid_shared_session_state/);
   assert.deepEqual(f.raw(),before);
 });
+
+test('persisted remote authority requires membership and request revisions before the grant',async t => {
+  const f = fixture(t);
+  // The owner may also be the controller: one join and one request are
+  // sufficient, so exercise the minimum reachable revision difference.
+  await f.control('owner');
+  const valid = f.raw().state;
+  const session = valid.sharedSessionsV1.sessions[0];
+  assert.equal(session.revision - session.authorityRevision,2);
+  assert.doesNotThrow(() => validateSharedSessionState(valid));
+  f.close(f.api);
+  for (const delta of [0,1]) {
+    const corrupt = structuredClone(valid);
+    const s = corrupt.sharedSessionsV1.sessions[0];
+    s.authorityRevision = s.revision - delta;
+    const db = new DatabaseSync(f.path);
+    try { db.prepare('UPDATE control_state SET payload=?').run(JSON.stringify(corrupt)); }
+    finally { db.close(); }
+    const before = f.raw();
+    assert.throws(() => validateSharedSessionState(corrupt),/invalid_shared_session_state/);
+    assert.throws(() => f.open(),/invalid_shared_session_state/);
+    assert.deepEqual(f.raw(),before);
+  }
+});

@@ -69,3 +69,5 @@ Stage 3 remains gated on a real existing desktop, 2+ authorized clients observin
 Rollback: stop remote dispatch locally first, return to the existing native local desktop, close the gateway, and restore the pre-change database backup if the namespace must be removed. The additive namespace is inert to R05 workspace operations; do not strip the journal or rewrite revisions. No database schema migration, endpoint provisioning or dependency installation is part of this slice.
 
 The persisted remote controller requires authority generation at least two: registration starts local at generation one, and each grant advances the generation. Invalid snapshots fail open validation without repair or revision consumption.
+
+A remote controller also requires at least two non-authority session revisions: a membership join and a control request precede the first grant (even when the owner grants control to itself). The revision gap cannot subsequently decrease. A persisted remote controller with a smaller gap is refused without repair.
