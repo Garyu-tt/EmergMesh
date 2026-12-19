@@ -948,3 +948,24 @@ test('persisted authority generation cannot exceed the session revision',t => {
   assert.throws(() => f.open(),/invalid_shared_session_state/);
   assert.deepEqual(f.raw(),before);
 });
+
+test('persisted active controller cannot simultaneously hold a pending control request',async t => {
+  const f = fixture(t);
+  await f.control();
+  await f.joinActors('carol');
+  assert.equal((await f.handle('carol','session.request-control')).ok,true);
+  const valid = f.raw().state;
+  assert.doesNotThrow(() => validateSharedSessionState(valid));
+  f.close(f.api);
+  const corrupt = structuredClone(valid);
+  const session = corrupt.sharedSessionsV1.sessions[0];
+  session.members.find(m => m.id === session.controller.participantId).request =
+    {requestId:'impossible-request',expiresAt:120000};
+  const db = new DatabaseSync(f.path);
+  try { db.prepare('UPDATE control_state SET payload=?').run(JSON.stringify(corrupt)); }
+  finally { db.close(); }
+  const before = f.raw();
+  assert.throws(() => validateSharedSessionState(corrupt),/invalid_shared_session_state/);
+  assert.throws(() => f.open(),/invalid_shared_session_state/);
+  assert.deepEqual(f.raw(),before);
+});

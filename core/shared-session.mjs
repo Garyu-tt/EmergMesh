@@ -47,7 +47,7 @@ export function validateSharedSessionState(state) {
     if (keys(s.controller,['kind']) && s.controller.kind === 'local') continue;
     if (!keys(s.controller,['kind','participantId','connectionId','leaseUntil']) || !remote(s)
         || !positive(s.controller.leaseUntil) || !s.members.some(m => m.id === s.controller.participantId
-          && m.connectionId === s.controller.connectionId)) throw Error('invalid_shared_session_state');
+          && m.connectionId === s.controller.connectionId && m.request === null)) throw Error('invalid_shared_session_state');
   }
 }
 
