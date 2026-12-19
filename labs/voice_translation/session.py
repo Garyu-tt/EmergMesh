@@ -286,7 +286,9 @@ class DirectionSession:
             if previous >= 0 and frame.sequence != previous + 1:
                 self._stats["stale_outputs"] += 1
                 self.finish(request)
+                before = len(self._playback)
                 self._playback = deque(p for p in self._playback if p.request_id != request.request_id)
+                self._stats["playback_drops"] += before - len(self._playback)
                 return False
             self._output_seconds[request.request_id] = total
             self._last_output_sequence[request.request_id] = frame.sequence
@@ -297,7 +299,9 @@ class DirectionSession:
                                               request.frame.onset_monotonic, expiry, started is None))
             if not accepted:
                 self.finish(request)
+                before = len(self._playback)
                 self._playback = deque(p for p in self._playback if p.request_id != request.request_id)
+                self._stats["playback_drops"] += before - len(self._playback)
                 return False
             if started is None:
                 self._output_started[request.request_id] = now

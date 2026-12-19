@@ -139,7 +139,25 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.snapshot()["pending_requests"], 0)
         self.assertIsNone(session.pop_playback())
         self.assertEqual(session.snapshot()["request_drops"], 1)
-        self.assertEqual(session.snapshot()["playback_drops"], 1)
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+
+    def test_aborted_translation_counts_queued_chunks_but_preserves_other_request(self):
+        for reason in ("gap", "full"):
+            with self.subTest(reason=reason):
+                session = self.translated(playback_capacity=3)
+                old = session.submit(frame())
+                fresh = session.submit(frame(1))
+                self.assertTrue(session.accept_output(old, frame()))
+                self.assertTrue(session.accept_output(old, frame(1)))
+                self.assertTrue(session.accept_output(fresh, frame(), final=True))
+                bad_sequence = 3 if reason == "gap" else 2
+                self.assertFalse(session.accept_output(old, frame(bad_sequence)))
+                self.assertFalse(session.is_current(old))
+                self.assertEqual(session.snapshot()["playback_drops"], 2 if reason == "gap" else 3)
+                self.assertFalse(session.accept_output(old, frame(2)))
+                self.assertEqual(session.snapshot()["playback_drops"], 2 if reason == "gap" else 3)
+                self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+                self.assertIsNone(session.pop_playback())
 
     def test_playback_duration_is_bounded_even_for_large_packets(self):
         session = self.session(playback_capacity=256, max_playback_s=0.1)
