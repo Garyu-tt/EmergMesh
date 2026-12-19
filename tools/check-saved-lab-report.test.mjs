@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,lstatSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -115,5 +115,32 @@ test('CLI bounds a valid UTF-8 report by bytes without changing saved evidence',
   }
   assert.deepEqual(readFileSync(file),Buffer.from(source));
   assert.equal(readFileSync(side,'utf8'),'0\r\n');
+ }
+});
+
+test('Linux CLI refuses a FIFO substituted at open without waiting for a writer',{skip:process.platform!=='linux'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-evidence-fifo-race-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),preload=join(dir,'hook.cjs');
+ const report=Buffer.from(JSON.stringify(record())+'\n'),status=Buffer.from('0\n');
+ const invoke=(...args)=>spawnSync(process.execPath,[...args,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000,killSignal:'SIGKILL'});
+ for(const [target,original] of [[file,report],[side,status]]){
+  writeFileSync(file,report);writeFileSync(side,status);
+  const control=invoke();assert.ifError(control.error);assert.equal(control.signal,null);assert.equal(control.status,0,control.stderr);
+  assert.deepEqual(JSON.parse(control.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  writeFileSync(preload,[
+   "const fs=require('node:fs'),open=fs.openSync,close=fs.closeSync,exec=require('node:child_process').execFileSync;let watched;",
+   "const target="+JSON.stringify(target)+";",
+   "fs.openSync=(path,...args)=>{if(path!==target)return open(path,...args);fs.renameSync(path,path+'.old');exec('mkfifo',[path]);const fd=open(path,...args);watched=fd;process.stderr.write('opened fifo\\n');return fd;};",
+   "fs.closeSync=fd=>{const result=close(fd);if(fd===watched){watched=undefined;process.stderr.write('closed fifo\\n');}return result;};",
+   "require('node:module').syncBuiltinESMExports();",
+  ].join('\n'));
+  const refused=invoke('--require',preload);
+  assert.ifError(refused.error);assert.equal(refused.signal,null);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');assert.equal(refused.stderr,'opened fifo\nclosed fifo\nSaved lab report not accepted: evidence file changed\n');
+  assert.equal(lstatSync(target).isFIFO(),true);
+  assert.deepEqual(readFileSync(target+'.old'),original);
+  assert.deepEqual(readFileSync(target===file?side:file),target===file?status:report);
+  rmSync(target);rmSync(target+'.old');
  }
 });
