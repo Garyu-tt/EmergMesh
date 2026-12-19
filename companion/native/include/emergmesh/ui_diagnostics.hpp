@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <ostream>
 
 namespace emergmesh::ui_diagnostics {
@@ -81,13 +83,18 @@ public:
     const Bucket& second(std::size_t n) const { return timeline_.at(n); }
     std::size_t secondsUsed() const noexcept { return used_; }
     std::uint64_t overflowEvents() const noexcept { return overflow_; }
-    void write(std::ostream& out) const {
+    void write(std::ostream& destination) const {
+        // JSON numeric formatting must not depend on the caller or global locale.
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
         out<<"{\"enabled\":"<<(active_?"true":"false")<<",\"timeline_limit_seconds\":"<<MaxSeconds
            <<",\"timeline_overflow_events\":"<<overflow_<<",\"elapsed_ms\":"<<elapsedMs()
            <<",\"timing_unit\":\"elapsed_microseconds\",\"timings_overlap\":true,\"totals\":";
         writeBucket(out,total_);out<<",\"seconds\":[";
         for(std::size_t i=0;i<used_;++i){if(i)out<<',';out<<"{\"second\":"<<i<<",\"values\":";writeBucket(out,timeline_[i]);out<<'}';}
         out<<"]}";
+        const auto bytes=out.str();
+        destination.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
     }
 private:
     static void increment(std::uint64_t& value,std::uint64_t delta) noexcept {

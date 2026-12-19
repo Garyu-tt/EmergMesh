@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "emergmesh/ui_diagnostics.hpp"
 #include <iostream>
+#include <locale>
+#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 using namespace emergmesh::ui_diagnostics;
+struct GroupedDigits : std::numpunct<char> {
+    char do_thousands_sep() const override { return ','; }
+    std::string do_grouping() const override { return "\3"; }
+};
 int main(){
     unsigned checks=0;
     const auto check=[&](bool ok,const char* name){++checks;if(!ok)throw std::runtime_error(name);};
@@ -39,5 +45,17 @@ int main(){
     check(data.find("\"timings_overlap\":true")!=std::string::npos,"nested timer boundary disclosed");
     check(data.size()<2*1024*1024,"worst bucket count serializes within fixed output limit");
     check(sizeof(Recorder)<=256*1024&&sizeof(Bucket)<=512,"storage budget");
+    Recorder formatted;
+    formatted.start();
+    formatted.durationAt(Phase::Paint,123456,0);
+    std::ostringstream localized;
+    localized.imbue(std::locale(std::locale::classic(),new GroupedDigits));
+    localized<<std::hex<<std::showpos<<std::showbase;
+    const auto flags=localized.flags();
+    const auto locale=localized.getloc();
+    formatted.write(localized);
+    check(localized.str().find("\"sum_us\":123456")!=std::string::npos,"JSON uses ungrouped decimal regardless of caller format");
+    check(localized.str().find("\"timeline_limit_seconds\":300")!=std::string::npos,"JSON timeline limit is decimal");
+    check(localized.flags()==flags&&localized.getloc()==locale,"serialization preserves caller formatting");
     std::cout<<checks<<" diagnostics checks PASS; state="<<sizeof(Recorder)<<" bytes; output="<<data.size()<<" bytes\n";
 }
