@@ -33,7 +33,7 @@ function setup(t,initialEpoch=7){
  const outboxKinds=()=>{const db=new DatabaseSync(path,{readOnly:true});try{
   return db.prepare('SELECT kind FROM outbox ORDER BY revision').all().map(row=>row.kind);
  }finally{db.close()}};
- return {api:reopen(),reopen,close,counts,grants,outboxKinds};
+ return {api:reopen(),reopen,close,counts,grants,outboxKinds,path};
 }
 test('requires a verifier; does not infer identity from public fields',async t=>{
  assert.throws(()=>openWorkspaceGateway(':memory:'),/trusted_principal_verifier_required/);
@@ -614,4 +614,31 @@ test('close error after release remains observable but cleanup retry is safe',as
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(await next.handle(ctxA,freeze()),{ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}});
  assert.deepEqual(counts(),[1,1]);
+});
+
+test('competing SQLite writer fails closed without poisoning the gateway',async t=>{
+ const {api,reopen,counts,grants,path,outboxKinds}=setup(t);
+ const peer=reopen();
+ const lock=new DatabaseSync(path);
+ const request=freeze('a','contended-write');
+ const before={workspaceId:'a',epoch:7,active:true};
+ const after={workspaceId:'a',epoch:8,active:false};
+ let held=false;
+ try{
+  lock.exec('BEGIN IMMEDIATE');held=true;
+  // A real writer owns the lock; its tentative state must not leak.
+  lock.exec("UPDATE control_state SET payload=json_set(payload,'$.workspaces.a.epoch',999) WHERE id=1");
+  assert.deepEqual(await api.handle(ctxA,request),{ok:false,reason:'unavailable'});
+  assert.equal(lock.isTransaction,true);
+  assert.deepEqual(await peer.handle(ctxA,get()),{ok:true,workspace:before});
+  assert.deepEqual(counts(),[0,0]);
+  lock.exec('ROLLBACK');held=false;
+ }finally{if(held)lock.exec('ROLLBACK');lock.close()}
+ grants.set(ctxA,who('red','a',[G]));
+ assert.deepEqual(await api.handle(ctxA,request),denial);
+ grants.set(ctxA,who('red','a'));
+ assert.deepEqual(await api.handle(ctxA,request),{ok:true,replayed:false,workspace:after});
+ assert.deepEqual(await peer.handle(ctxA,request),{ok:true,replayed:true,workspace:after});
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(outboxKinds(),[F]);
 });
