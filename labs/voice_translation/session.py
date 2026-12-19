@@ -282,6 +282,12 @@ class DirectionSession:
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
                 self.finish(request)
+                # Match capture-side expiry: no queued audio from an
+                # expired active stream may survive a late worker callback.
+                before = len(self._playback)
+                self._playback = deque(p for p in self._playback
+                                       if p.request_id != request.request_id)
+                self._stats["playback_drops"] += before - len(self._playback)
                 return False
             previous = self._last_output_sequence[request.request_id]
             if previous >= 0 and frame.sequence <= previous:

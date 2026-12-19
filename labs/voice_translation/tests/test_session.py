@@ -26,6 +26,20 @@ class SessionTests(unittest.TestCase):
         session.set_mode("Translated")
         return session
 
+    def test_late_worker_output_discards_unplayed_expired_stream(self):
+        session = self.translated(capacity=2, max_output_s=0.05)
+        old = session.submit(frame())
+        fresh = session.submit(frame(1))
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.now[0] = 100.16
+        self.assertFalse(session.accept_output(old, frame(1)))
+        self.assertFalse(session.is_current(old))
+        self.assertEqual(session.snapshot()["playback_drops"], 1)
+        self.assertEqual(session.snapshot()["expired_outputs"], 1)
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+
     def test_output_budget_accepts_exact_duration_across_rates(self):
         for rate_a, rate_b in ((48000, 48000), (44100, 16000)):
             with self.subTest(rate_a=rate_a, rate_b=rate_b):
