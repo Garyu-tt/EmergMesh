@@ -235,6 +235,29 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(session.pop_playback().request_id, fresh.request_id)
                 self.assertIsNone(session.pop_playback())
 
+    def test_playback_budget_rejects_even_subnanosecond_overrun(self):
+        for rate in (16000, 44100, 48000):
+            with self.subTest(rate=rate):
+                exact = self.session(max_playback_s=0.02)
+                exact.set_mode("Original")
+                exact.submit(frame(rate=rate))
+                self.assertEqual(exact.snapshot()["playback_chunks"], 1)
+                bounded = self.session(max_playback_s=0.02 - 1e-10)
+                bounded.set_mode("Original")
+                bounded.submit(frame(rate=rate))
+                self.assertEqual(bounded.snapshot()["playback_chunks"], 0)
+                self.assertEqual(bounded.snapshot()["playback_drops"], 1)
+
+    def test_playback_budget_accepts_exact_mixed_rate_total(self):
+        session = self.session(max_playback_s=0.3)
+        session.set_mode("Original")
+        session.submit(frame(duration=0.1, rate=44100))
+        session.submit(frame(1, duration=0.2, rate=16000))
+        self.assertEqual(session.snapshot()["playback_chunks"], 2)
+        session.submit(frame(2, duration=1/48000))
+        self.assertEqual(session.snapshot()["playback_chunks"], 2)
+        self.assertEqual(session.snapshot()["playback_drops"], 1)
+
     def test_playback_duration_is_bounded_even_for_large_packets(self):
         session = self.session(playback_capacity=256, max_playback_s=0.1)
         session.set_mode("Original")

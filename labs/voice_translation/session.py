@@ -142,9 +142,13 @@ class DirectionSession:
             self._invalidate()
 
     def _enqueue(self, playback: Playback) -> bool:
+        # Accumulate exact sample periods before converting to seconds.
+        # The configured duration is a hard bound, not an epsilon window.
+        total = sum(item.frame.frames * (_OUTPUT_TICKS_PER_SECOND // item.frame.sample_rate)
+                    for item in self._playback)
+        total += playback.frame.frames * (_OUTPUT_TICKS_PER_SECOND // playback.frame.sample_rate)
         if (len(self._playback) >= self.playback_capacity
-                or sum(item.frame.duration_s for item in self._playback) + playback.frame.duration_s
-                > self.max_playback_s + 1e-9):
+                or total / _OUTPUT_TICKS_PER_SECOND > self.max_playback_s):
             self._stats["playback_drops"] += 1
             return False
         self._playback.append(playback)
