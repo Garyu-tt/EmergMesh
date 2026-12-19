@@ -198,6 +198,31 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(fresh, frame(), final=True))
         self.assertEqual(session.pop_playback().request_id, fresh.request_id)
 
+    def test_expired_started_stream_keeps_mixed_original_and_other_direction(self):
+        session = self.translated(capacity=1, max_output_s=5.0)
+        session.set_mode("Mixed")
+        other = self.translated(direction="outgoing")
+        other_request = other.submit(frame())
+        old = session.submit(frame())
+        self.assertFalse(session.pop_playback().translated)
+        self.now[0] = 102.0
+        self.assertTrue(session.accept_output(old, frame()))
+        self.assertTrue(session.accept_output(old, frame(1)))
+        self.now[0] = 107.01
+        raw = frame(8, capture=107.0)
+        self.assertTrue(session.route_capture(raw, epoch=session.epoch))
+        fresh = session.submit(frame(1, capture=107.0))
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        self.assertTrue(other.is_current(other_request))
+        self.assertEqual(session.snapshot()["playback_drops"], 2)
+        self.assertEqual(session.snapshot()["expired_started_requests"], 1)
+        self.assertIs(session.pop_playback().frame, raw)
+        self.assertFalse(session.pop_playback().translated)
+        self.assertFalse(session.accept_output(old, frame(2), final=True))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
