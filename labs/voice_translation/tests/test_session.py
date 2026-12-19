@@ -110,6 +110,28 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(outgoing.accept_output(b, frame(), final=True))
         self.assertTrue(outgoing.pop_playback().translated)
 
+    def test_foreign_and_value_equal_tickets_cannot_finish_current_request(self):
+        from dataclasses import replace
+        session = self.translated(capacity=1)
+        other = self.translated(capacity=1)
+        current = session.submit(frame())
+        foreign = other.submit(frame())
+        clone = replace(current)
+        self.assertEqual(current, clone)
+        self.assertEqual(current, foreign)
+        self.assertIsNot(current, clone)
+        self.assertTrue(session.accept_output(current, frame()))
+        for impostor in (foreign, clone):
+            session.finish(impostor)
+            self.assertFalse(session.accept_output(impostor, frame(1), final=True))
+            self.assertTrue(session.is_current(current))
+        self.assertIsNone(session.submit(frame(1)))
+        self.assertEqual(session.snapshot()["pending_requests"], 1)
+        self.assertEqual(session.pop_playback().request_id, current.request_id)
+        self.assertTrue(session.accept_output(current, frame(1), final=True))
+        self.assertIsNotNone(session.submit(frame(2)))
+        self.assertTrue(other.is_current(foreign))
+
     def test_inference_and_playback_bounds(self):
         session = self.translated(capacity=1, playback_capacity=1)
         request = session.submit(frame())
