@@ -165,6 +165,25 @@ class DirectionSession:
                     p for p in self._playback if p.request_id != old.request_id)
                 self._stats["playback_drops"] += before - len(self._playback)
 
+    def _reclaim_expired_playback(self, now: float) -> None:
+        # Finished requests can still have queued audio. If their first
+        # chunk missed onset, discard the entire unplayed result.
+        def expired(p: Playback) -> bool:
+            return (p.translated and p.expires_monotonic is not None
+                    and now > p.expires_monotonic)
+
+        missed = {p.request_id for p in self._playback
+                  if p.first_output and expired(p)}
+        for request_id in missed:
+            request = self._requests.get(request_id)
+            if request is not None:
+                self.finish(request)
+        before = len(self._playback)
+        self._playback = deque(
+            p for p in self._playback
+            if not (p.translated and (expired(p) or p.request_id in missed)))
+        self._stats["playback_drops"] += before - len(self._playback)
+
     def submit(self, frame: PCMFrame, *, epoch: int | None = None) -> Request | None:
         """Use epoch captured before blocking capture or parsed from transport.
 
@@ -187,6 +206,8 @@ class DirectionSession:
             if self.mode != "Original":
                 now = self.clock()
                 self._reclaim_expired(now)
+                if self.mode == "Mixed":
+                    self._reclaim_expired_playback(now)
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
                                        gain=0.18 if self.mode == "Mixed" else 1.0))
@@ -223,7 +244,9 @@ class DirectionSession:
                 return False
             self._last_capture_sequence = frame.sequence
             if self.mode == "Mixed":
-                self._reclaim_expired(self.clock())
+                now = self.clock()
+                self._reclaim_expired(now)
+                self._reclaim_expired_playback(now)
             if self.mode in ("Original", "Mixed"):
                 self._enqueue(Playback(self.epoch, self.direction, frame, False,
                                        gain=0.18 if self.mode == "Mixed" else 1.0))

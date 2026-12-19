@@ -248,6 +248,29 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(session.snapshot()["expired_started_requests"], 1)
                 self.now[0] = 100.1
 
+    def test_mixed_reclaims_completed_translation_before_original_admission(self):
+        for route in ("submit", "route_capture"):
+            with self.subTest(route=route):
+                self.now[0] = 100.1
+                session = self.translated(playback_capacity=2)
+                session.set_mode("Mixed")
+                request = session.submit(frame())
+                self.assertFalse(session.pop_playback().translated)
+                self.assertTrue(session.accept_output(request, frame()))
+                self.assertTrue(session.accept_output(request, frame(1), final=True))
+                self.assertEqual(session.snapshot()["pending_requests"], 0)
+                self.now[0] = 103.01
+                fresh = frame(2, capture=103.0)
+                if route == "submit":
+                    self.assertIsNotNone(session.submit(fresh))
+                else:
+                    self.assertTrue(session.route_capture(fresh, epoch=session.epoch))
+                playback = session.pop_playback()
+                self.assertIsNotNone(playback)
+                self.assertIs(playback.frame, fresh)
+                self.assertFalse(playback.translated)
+                self.assertIsNone(session.pop_playback())
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
