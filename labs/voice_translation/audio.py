@@ -41,6 +41,8 @@ def encode_pcm(samples: np.ndarray) -> bytes:
     x = np.asarray(samples)
     if np.iscomplexobj(x):
         raise ValueError("PCM samples must be real-valued")
+    if x.dtype.kind not in "biuf":
+        raise ValueError("PCM samples must be real numeric values")
     if x.ndim not in (1, 2) or not x.size or (x.ndim == 2 and x.shape[1] not in (1, 2)):
         raise ValueError("expected mono or stereo samples")
     if x.size > MAX_PCM_BYTES // 2 or not np.isfinite(x).all():

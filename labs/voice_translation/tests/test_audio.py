@@ -63,6 +63,17 @@ class AudioTests(unittest.TestCase):
                     encode_pcm(values)
         self.assertEqual(encode_pcm(np.array([0.5, -0.5])), bytes((0, 64, 0, 192)))
 
+    def test_non_numeric_pcm_is_refused_consistently(self):
+        for values in (np.array(["0.5"]), np.array([0.5], dtype=object),
+                       np.array(["2026-12-19"], dtype="datetime64[D]"),
+                       np.array([1], dtype="timedelta64[s]")):
+            with self.subTest(dtype=values.dtype):
+                with self.assertRaisesRegex(ValueError, "real numeric"):
+                    encode_pcm(values)
+        for dtype in (np.int8, np.uint16, np.float32, np.float64, np.bool_):
+            self.assertEqual(encode_pcm(np.array([0, 1], dtype=dtype)),
+                             bytes((0, 0, 255, 127)))
+
     def test_high_quality_whole_segment_resampling_preserves_source(self):
         t = np.arange(48000) / 48000
         source = frame(0.2 * np.sin(2 * np.pi * 1000 * t) + 0.2 * np.sin(2 * np.pi * 12000 * t))
