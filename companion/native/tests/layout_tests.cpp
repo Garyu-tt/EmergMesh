@@ -53,6 +53,23 @@ int main(){
  check(resolve(2,1363).expanded.context.w==350.f&&resolve(1,1363,false,true).expanded.context.w==350.f);
  preferences.contextAutoCollapse=false;
  check(resolve(2,900).expanded.context.w==350.f&&!resolve(2,900).expanded.contextOverlay);
+ // Route changes and temporary visibility must not rewrite durable panel intent.
+ preferences={};preferences.contextWidth=341;preferences.contextWidthAutomatic=false;
+ preferences.contextPinned=true;explicitOpen=false;
+ for(float width:{640.f,850.f,851.f,1363.f}){
+  for(const auto route:{"topology","overview","devices"}){
+   const auto options=emergmesh::contextPanelOptions(preferences,2,route,false,false,width,explicitOpen);
+   check(options.widths.userWidth==341.f&&options.policy.expanded&&options.policy.pinned);
+   check(options.policy.minimumWorkspace==(std::string_view(route)=="devices"?420.f:600.f));
+   const auto hidden=emergmesh::contextPanelOptions(preferences,2,route,false,true,width,explicitOpen);
+   check(!hidden.policy.expanded&&hidden.widths.userWidth==341.f);
+  }
+  emergmesh::requestContextPanelExpansion(preferences,explicitOpen,false);
+  check(!resolve(2,width).contextVisible&&preferences.contextPinned&&preferences.contextWidth==341);
+  emergmesh::requestContextPanelExpansion(preferences,explicitOpen,true);
+  check(resolve(2,width).contextVisible&&preferences.contextWidth==341);
+  explicitOpen=false;
+ }
  preferences={};explicitOpen=false;
  exoui::PanelMotion panel;panel.retarget(resolve(1,1363),true);
  const auto start=panel.frame();panel.retarget(resolve(2,1363));
