@@ -156,6 +156,28 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(fresh, frame(), final=True))
         self.assertEqual(session.pop_playback().request_id, fresh.request_id)
 
+    def test_reaping_retains_recent_unstarted_ticket(self):
+        session = self.translated(capacity=2)
+        old = session.submit(frame())
+        self.now[0] = 102.9
+        recent = session.submit(frame(1, capture=102.8))
+        self.assertIsNotNone(recent)
+        self.now[0] = 103.01
+        fresh = session.submit(frame(2, capture=103.0))
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        self.assertTrue(session.is_current(recent))
+        self.assertEqual(session.snapshot()["pending_requests"], 2)
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        self.assertFalse(session.accept_output(old, frame()))
+        session.finish(old)
+        self.assertTrue(session.accept_output(recent, frame(), final=True))
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, recent.request_id)
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+        self.assertIsNone(session.pop_playback())
+        self.assertEqual(session.snapshot()["pending_requests"], 0)
+
     def test_reaping_preserves_active_stream_and_exact_deadline(self):
         session = self.translated(capacity=2)
         active = session.submit(frame())
