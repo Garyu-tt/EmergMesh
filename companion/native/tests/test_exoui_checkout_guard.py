@@ -1,0 +1,98 @@
+"""Offline controls for the actual Companion CI ExoUI checkout guards.
+
+Run from the repository with Python 3 and Git Bash (no credentials required):
+    python3 companion/native/tests/test_exoui_checkout_guard.py
+"""
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/companion-native.yml"
+DEP = "companion/native/dependencies/exoui"
+
+
+def scripts(workflow, step):
+    pattern = rf"^      - name: {re.escape(step)}\n(?:.*\n)*?        run: \|\n((?:          [^\n]*\n)+)"
+    return ["\n".join(line[10:] for line in block.splitlines()) + "\n"
+            for block in re.findall(pattern, workflow, re.MULTILINE)]
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+
+def commit(root):
+    git(root, "init", "-q")
+    git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "--allow-empty", "-qm", "fixture")
+    return git(root, "rev-parse", "HEAD")
+
+
+def run_script(root, script, **env):
+    return subprocess.run(["bash", "-eo", "pipefail", "-c", script],
+                          cwd=root, env={**os.environ, **env}, text=True,
+                          capture_output=True, timeout=15)
+
+
+class CheckoutGuards(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.output = self.root / "output"
+        self.dep = self.root / DEP
+        commit(self.root)
+        self.dep.mkdir(parents=True)
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.pin_scripts = scripts(workflow, "Read exact ExoUI dependency")
+        self.verify_scripts = scripts(workflow, "Verify checked out ExoUI identity")
+        self.assertEqual(len(self.pin_scripts), 2)
+        self.assertEqual(len(self.verify_scripts), 2)
+
+    def test_missing_key_and_gitlink_fail_closed(self):
+        for script in self.pin_scripts:
+            for present in ("false", "true"):
+                with self.subTest(present=present, script=script):
+                    result = run_script(self.root, script, HAS_EXOUI_KEY=present,
+                                        GITHUB_OUTPUT=str(self.output))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(self.output.exists())
+
+    def test_exact_gitlink_extracted_for_both_jobs(self):
+        sha = commit(self.dep)
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{sha},{DEP}")
+        git(self.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-qm", "pin")
+        for script in self.pin_scripts:
+            with self.subTest(script=script):
+                self.output.unlink(missing_ok=True)
+                denied = run_script(self.root, script, HAS_EXOUI_KEY="false",
+                                    GITHUB_OUTPUT=str(self.output))
+                self.assertNotEqual(denied.returncode, 0)
+                self.assertFalse(self.output.exists())
+                result = run_script(self.root, script, HAS_EXOUI_KEY="true",
+                                    GITHUB_OUTPUT=str(self.output))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.output.read_text(), f"sha={sha}\n")
+
+    def test_parent_repository_is_not_dependency(self):
+        sha = git(self.root, "rev-parse", "HEAD")
+        for script in self.verify_scripts:
+            with self.subTest(script=script):
+                result = run_script(self.root, script, EXPECTED_EXOUI_SHA=sha)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_only_exact_dependency_revision_is_accepted(self):
+        sha = commit(self.dep)
+        for script in self.verify_scripts:
+            for expected, accepted in ((sha, True), ("0" * 40, False), ("", False)):
+                with self.subTest(expected=expected, script=script):
+                    result = run_script(self.root, script, EXPECTED_EXOUI_SHA=expected)
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
