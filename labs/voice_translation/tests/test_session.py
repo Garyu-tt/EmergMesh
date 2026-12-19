@@ -394,6 +394,24 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.is_current(other))
         self.assertTrue(session.is_current(fresh))
 
+    def test_mixed_admission_reaps_expired_output_before_original_enqueue(self):
+        session = self.translated(capacity=1, playback_capacity=1, max_output_s=5)
+        session.set_mode("Mixed")
+        old = session.submit(frame())
+        self.assertFalse(session.pop_playback().translated)
+        self.assertTrue(session.accept_output(old, frame()))
+        self.now[0] = 105.2
+        source = frame(1, capture=105.1)
+        fresh = session.submit(source)
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(old))
+        playback = session.pop_playback()
+        self.assertIsNotNone(playback)
+        self.assertIs(playback.frame, source)
+        self.assertFalse(playback.translated)
+        self.assertTrue(session.is_current(fresh))
+        self.assertEqual(session.snapshot()["expired_started_requests"], 1)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
