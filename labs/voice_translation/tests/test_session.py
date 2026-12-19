@@ -175,6 +175,24 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(active, frame(1), final=True))
         self.assertEqual(session.pop_playback().request_id, active.request_id)
 
+    def test_stale_admission_cannot_reap_current_epoch_tickets(self):
+        session = self.translated(capacity=1)
+        stale_epoch = session.epoch
+        session.disconnect()
+        session.reconnect()
+        current = session.submit(frame(), epoch=session.epoch)
+        self.assertIsNotNone(current)
+        self.now[0] = 103.01
+        self.assertIsNone(session.submit(frame(9, capture=103.0), epoch=stale_epoch))
+        self.assertTrue(session.is_current(current))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 0)
+        fresh = session.submit(frame(1, capture=103.0), epoch=session.epoch)
+        self.assertIsNotNone(fresh)
+        self.assertFalse(session.is_current(current))
+        self.assertEqual(session.snapshot()["expired_unstarted_requests"], 1)
+        self.assertTrue(session.accept_output(fresh, frame(), final=True))
+        self.assertEqual(session.pop_playback().request_id, fresh.request_id)
+
     def test_first_playback_deadline_drops_entire_unplayed_result(self):
         session = self.translated()
         request = session.submit(frame())
