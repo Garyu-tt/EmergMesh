@@ -24,6 +24,21 @@ ALLOWED_BASES = frozenset(('speaker_permission', 'speaker_explicit',
                           'operator_submitted_in_reply_to_voice_transfer_request'))
 
 
+def _unique_object(pairs):
+    # A private, hash-bound record can still be ambiguous. Never allow a later
+    # JSON member to silently replace a permission or withdrawal.
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate voice authority JSON key')
+        result[key] = value
+    return result
+
+
+def _load_authority_json(raw):
+    return json.loads(raw, object_pairs_hook=_unique_object)
+
+
 def _private_file(path, limit=131072):
     path = Path(path)
     if (not path.is_absolute() or path.is_symlink() or path.resolve() != path or not path.is_file()
@@ -36,7 +51,7 @@ class OperatorVoicePermissions:
     LOCK_TIMEOUT_SECONDS = .15
 
     def __init__(self, path):
-        document = json.loads(_private_file(path))
+        document = _load_authority_json(_private_file(path))
         expected = {'schema', 'test_id', 'identity_required', 'reference_root', 'revocations_path',
                     'grant_seconds', 'target_seconds', 'min_voiced_seconds', 'speakers'}
         if (set(document) != expected or document['schema'] != 'emergmesh.voice_permissions.v1'
@@ -78,7 +93,7 @@ class OperatorVoicePermissions:
             raw = _private_file(value['evidence_path'])
             if hashlib.sha256(raw).hexdigest() != value['evidence_sha256']:
                 raise ValueError('permission evidence integrity failed')
-            evidence = json.loads(raw)
+            evidence = _load_authority_json(raw)
             if (evidence.get('voice_identity_allowed') is not True or evidence.get('basis') not in ALLOWED_BASES
                     or evidence.get('permission_for_unrelated_voices_or_future_tasks_inferred') is True):
                 raise ConsentRequired('operator record does not permit this identity-transfer test')
@@ -139,7 +154,7 @@ class OperatorVoicePermissions:
     def _read_ledger(self):
         if not self.revocations_path.exists():
             return set()
-        value = json.loads(_private_file(self.revocations_path, 524288))
+        value = _load_authority_json(_private_file(self.revocations_path, 524288))
         if (set(value) != {'schema', 'revoked'} or value['schema'] != 'emergmesh.voice_revocations.v1'
                 or not isinstance(value['revoked'], list) or len(value['revoked']) > 4096
                 or any(not isinstance(x, str) or not re.fullmatch(r'[a-f0-9]{64}', x) for x in value['revoked'])):
