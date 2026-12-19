@@ -139,6 +139,20 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(package.cache_dependency(cache_root / "Release"),
                          (self.root / "dependencies" / "exoui").resolve())
 
+    def test_unrelated_parent_cache_is_not_build_provenance(self):
+        self.dependency_fixture()
+        unrelated = self.build / "unrelated"
+        unrelated.mkdir()
+        with self.assertRaisesRegex(ValueError, "CMakeCache"):
+            package.dependency(unrelated, require_lock=True)
+
+    def test_local_cache_without_source_cannot_inherit_parent(self):
+        self.dependency_fixture()
+        local = self.build / "Release"
+        self.write(local / "CMakeCache.txt", "CMAKE_BUILD_TYPE:STRING=Release\n")
+        with self.assertRaisesRegex(ValueError, "CMakeCache"):
+            package.dependency(local, require_lock=True)
+
     def test_complete_locked_dependency_without_git(self):
         expected = self.dependency_fixture()
         selected, files, provenance = package.dependency(self.build, require_lock=True)

@@ -87,7 +87,10 @@ def tree_manifest(files: dict[str, bytes]) -> tuple[str, dict]:
 
 def cache_dependency(build: Path) -> Path | None:
     # MSVC places executables in build/Release while its cache stays in build.
-    for cache in (build / "CMakeCache.txt", build.parent / "CMakeCache.txt"):
+    caches = [build / "CMakeCache.txt"]
+    if build.name in {"Debug", "Release", "RelWithDebInfo", "MinSizeRel"}:
+        caches.append(build.parent / "CMakeCache.txt")
+    for cache in caches:
         if not cache.is_file():
             continue
         for line in cache.read_text(encoding="utf-8").splitlines():
@@ -96,6 +99,8 @@ def cache_dependency(build: Path) -> Path | None:
                 if value:
                     result = Path(value)
                     return (result if result.is_absolute() else cache.parent / result).resolve()
+        # A local cache is authoritative even when it lacks the source entry.
+        return None
     return None
 
 
