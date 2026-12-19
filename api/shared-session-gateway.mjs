@@ -105,7 +105,8 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
         list.push(key);
       }
       const checkedAt = now();
-      if (expiresAt <= checkedAt) return null;
+      // Local stop or close issued reentrantly outranks a policy grant.
+      if (closed || faulted.has(id) || expiresAt <= checkedAt) return null;
       return {...who,now:checkedAt,expiresAt,permissions:list};
     } catch { return null; }
   }
@@ -122,7 +123,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
     const checkedAt = now();
     current.now = checkedAt;
     if (current.targetAuthorization) current.targetAuthorization.now = checkedAt;
-    return current.expiresAt > checkedAt ? current : null;
+    return !closed && !faulted.has(args.sessionId) && current.expiresAt > checkedAt ? current : null;
   }
   function audit(id,cause,heldInputReleased,durable) {
     const binding = registered.get(id);
@@ -178,6 +179,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
       const c = s.controller;
       const current = authFor({id:c.participantId,tenant:s.tenant,connectionId:c.connectionId},id,time);
       time = now();
+      if (closed || faulted.has(id)) return null;
       const cause = c.leaseUntil <= time ? 'lease_expired' : !has(current,'observe') || !has(current,'control') ? 'authorization_lost' : null;
       if (cause) {
         const heldInputReleased = fence.stop(s,cause);
@@ -188,7 +190,7 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
         if (synchronize(s,{recover:true})) return null;
       }
     }
-    return {...view,now:time};
+    return closed || faulted.has(id) ? null : {...view,now:time};
   }
   function critical(fn) {
     if (inCritical || closed) return unavailable();
