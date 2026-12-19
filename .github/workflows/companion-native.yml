@@ -112,7 +112,7 @@ jobs:
         shell: pwsh
         run: ./companion/native/tests/installer_smoke.ps1 -SetupPath ./build/native/Release/EmergMeshSetup.exe -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/installer-results.json
       - name: Package native artifacts
-        run: python companion/native/scripts/package.py build/native/Release dist/native
+        run: python companion/native/scripts/package.py --public build/native/Release dist/native
       - name: Write checksums for the public artifact only
         shell: bash
         run: |
@@ -121,11 +121,13 @@ jobs:
             EmergMesh-Companion-*-Setup-x64.exe EmergMesh-Companion-*-Windows-x64-Tests.zip \
             > SHA256SUMS-public.txt
           [ "$(wc -l < SHA256SUMS-public.txt)" -eq 4 ] || { echo '::error::Expected exactly four public artifacts'; exit 1; }
-          if grep -q -e 'Source' SHA256SUMS-public.txt; then echo '::error::Private source listed in public checksums'; exit 1; fi
+          if grep -q -e 'Source' SHA256SUMS-public.txt SHA256SUMS.txt || ls *-Source.zip >/dev/null 2>&1; then
+            echo '::error::Public CI must not build or list the private Source package'; exit 1
+          fi
       # EmergMesh is public, so its run artifacts are readable outside the team.
-      # Upload only an explicit list of binary outputs. The Source zip and
-      # build-artifacts.json carry the private ExoUI tree or its file list, and
-      # package.py's SHA256SUMS.txt lists the Source zip, so all three stay out.
+      # Upload only an explicit list of binary outputs. package.py --public does
+      # not build the Source package (the private ExoUI tree); the full package
+      # belongs to the private pipeline. build-artifacts.json stays out too.
       - uses: actions/upload-artifact@v4
         with:
           name: EmergMesh-Companion-Windows-x64
