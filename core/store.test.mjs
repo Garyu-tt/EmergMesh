@@ -81,6 +81,11 @@ if(process.argv[2]==='race-child'){
  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
  writeSync(1,'crash-phase:after_reservation\n');
  process.kill(process.pid,'SIGKILL');
+}else if(process.argv[2]==='finish-crash-child'){
+ const s=new ControlStore(process.argv[3],handlers);
+ assert.deepEqual(s.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+ writeSync(1,'crash-phase:after_receipt_commit\n');
+ process.kill(process.pid,'SIGKILL');
 }else if(process.argv[2]==='crash-child'){
  const s=new ControlStore(process.argv[3],handlers);
  s.execute(actor,req(),{faultHook:phase=>{
@@ -1038,6 +1043,28 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(r.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
   assert.equal(r.pending().length,1);
   assert.deepEqual(r.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+ });
+ test('SIGKILL after receipt commit preserves exact durable completion',t=>{
+  const path=fixture(t),s=new ControlStore(path,handlers);
+  assert.equal(s.execute(actor,req()).ok,true);
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  s.close();
+  const c=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'finish-crash-child',path],{timeout:10000});
+  assert.ifError(c.error);
+  assert.equal(String(c.stdout).trim(),'crash-phase:after_receipt_commit',String(c.stderr));
+  if(process.platform==='win32'){
+   assert.equal(c.signal,null);assert.equal(c.status,1,String(c.stderr));
+  }else{
+   assert.equal(c.signal,'SIGKILL',String(c.stderr));assert.equal(c.status,null);
+  }
+  const r=use(t,path),db=inspect(t,path);
+  assert.deepEqual(r.pending(),[]);
+  assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+  assert.deepEqual({...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id)},{consumer:'worker',receipt_digest:receipt});
+  assert.deepEqual(r.reserveDelivery(event,'worker'),{ok:true,state:'delivered'});
+  assert.deepEqual(r.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(r.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,1);
  });
  test('v1 mixed delivery history survives upgrade and pending receipt completion',t=>{
   const path=fixture(t);
