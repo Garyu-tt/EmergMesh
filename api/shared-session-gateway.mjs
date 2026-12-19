@@ -148,7 +148,10 @@ export function openSharedSessionGateway(path,{initial,verifyPrincipal,readAutho
     return {ok:false,reason:'local_recovery_required',heldInputReleased,failureRecorded:durable || recorded};
   }
   function now() {
-    const value = synchronous(clock());
+    // A throwing clock is just as untrustworthy as an invalid reading.
+    // In particular authFor catches errors, so fence here before propagating.
+    let value;
+    try { value = synchronous(clock()); } catch { value = null; }
     if (!revision(value) || value < lastNow) {
       for (const id of registered.keys()) failClosed(id,'clock_rollback');
       throw Error('untrusted_clock');
