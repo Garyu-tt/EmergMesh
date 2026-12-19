@@ -211,6 +211,15 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             self.evaluate(document)
 
+    def test_nonfinite_json_exponent_is_refused_including_lock_extensions(self):
+        for token in (b"1e999", b"-1e999", b"NaN", b"Infinity", b"-Infinity"):
+            with self.subTest(token=token), self.assertRaisesRegex(gate.GateError, "Invalid JSON number"):
+                gate.parse_json(b'{"extension":' + token + b'}')
+            lock = self.lock.read_bytes()
+            with self.subTest(lock_token=token), self.assertRaisesRegex(gate.GateError, "Invalid JSON number"):
+                gate.lock_bytes_identity(lock[:-1] + b', "extension":' + token + b'}')
+        self.assertEqual(gate.parse_json(b'{"extension":1.25e2}'), {"extension": 125.0})
+
     def test_source_comparison_required_for_stable_and_added_removed_changed_files_refused(self):
         args = (self.manifest, self.manifest.parent, self.application, self.lock)
         result = gate.evaluate(*args, version="0.6.0")
