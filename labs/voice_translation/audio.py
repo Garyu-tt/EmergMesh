@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, replace
 import math
+from numbers import Real
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -166,9 +167,13 @@ class StreamingSegmenter:
                 and 0 <= context_ms <= preroll_ms):
             raise ValueError("invalid segmentation bounds")
         try:
+            if not isinstance(noise_floor, Real) or not isinstance(threshold_ratio, Real):
+                raise ValueError("expected real scalar thresholds")
+            # Capture immutable scalar values; reject arrays and avoid mixing
+            # non-float arithmetic with the adaptive floating-point state.
+            noise_floor, threshold_ratio = float(noise_floor), float(threshold_ratio)
             valid_threshold = (0 < noise_floor <= 0.05 and
                                1 < threshold_ratio <= 8)
-            valid_threshold = bool(valid_threshold)
         except (TypeError, ValueError, OverflowError):
             valid_threshold = False
         if not valid_threshold:

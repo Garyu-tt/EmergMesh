@@ -1,4 +1,6 @@
 import dataclasses
+from decimal import Decimal
+from fractions import Fraction
 import unittest
 
 import numpy as np
@@ -133,6 +135,20 @@ class AudioTests(unittest.TestCase):
                                                threshold_ratio=ratio)
                 self.assertEqual(segmenter.noise_floor, noise)
                 self.assertEqual(segmenter.threshold_ratio, ratio)
+
+    def test_segmenter_thresholds_are_immutable_real_scalars(self):
+        for field, valid in (("noise_floor", 0.001), ("threshold_ratio", 2.0)):
+            for value in (np.array(valid), np.array([valid]), Decimal(str(valid))):
+                with self.subTest(field=field, type=type(value)):
+                    with self.assertRaises(ValueError):
+                        StreamingSegmenter(**{field: value})
+        segmenter = StreamingSegmenter(noise_floor=Fraction(1, 1000),
+                                       threshold_ratio=np.float32(2.0))
+        self.assertIs(type(segmenter.initial_noise), float)
+        self.assertIs(type(segmenter.threshold_ratio), float)
+        segmenter.feed(frame(np.zeros(960)))
+        segmenter.reset()
+        self.assertEqual(segmenter.noise_floor, 0.001)
 
     def test_continuous_speech_emits_without_waiting_six_seconds(self):
         segmenter = StreamingSegmenter()
