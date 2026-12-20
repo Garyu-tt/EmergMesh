@@ -27,6 +27,28 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             f.sequence = 4
 
+    def test_pcm16_all_codes_stereo_strides_and_wire_order(self):
+        # Each channel independently spans every signed PCM16 code.  The
+        # opposite channel order exposes accidental planar serialization.
+        codes = np.arange(-32768, 32768, dtype=np.int32)
+        wire = np.column_stack((codes, codes[::-1])).astype("<i2")
+        pcm = wire.tobytes()
+        decoded = decode_pcm(pcm, 48000, 2)
+        self.assertEqual(decoded.shape, (65536, 2))
+        self.assertEqual(decoded.dtype, np.dtype(np.float32))
+        np.testing.assert_array_equal(decoded, wire.astype(np.float32) / 32768)
+        for values, expected in ((decoded, wire),
+                                 (np.asfortranarray(decoded), wire),
+                                 (decoded[::-1, ::-1], wire[::-1, ::-1]),
+                                 (decoded[::2], wire[::2]),
+                                 (decoded.astype(">f4"), wire)):
+            with self.subTest(strides=values.strides, dtype=values.dtype):
+                before = values.copy()
+                self.assertEqual(encode_pcm(values), expected.tobytes())
+                np.testing.assert_array_equal(values, before)
+        decoded[0, 0] = 0
+        self.assertEqual(pcm, wire.tobytes())
+
     def test_float16_pcm_saturation_matches_float32_reference(self):
         # Exhaust all finite binary16 values, including both signs of zero,
         # subnormals, rounding ties and values outside the normalized range.
