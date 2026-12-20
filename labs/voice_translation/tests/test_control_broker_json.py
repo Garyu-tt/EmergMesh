@@ -289,3 +289,45 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status, 403)
             self.assertIs(self.broker.agent, active)
             self.assertFalse(socket.closed)
+
+    async def test_native_controller_identity_cannot_change_in_place(self):
+        url = self.server.make_url("/r02/agent")
+        headers = {"Authorization": "Bearer " + "A" * 40}
+        state = {
+            "version": 1, "controller_id": "a" * 32, "view_id": "b" * 32,
+            "view_valid_for_ms": 1000,
+            "audio_device_or_network_ownership_changed": False,
+            "actual_end_to_end_latency_ms": None, "voice_similarity_validated": False,
+            "routes": {"incoming": {
+                "mode": "Muted", "epoch": 0, "connected": False, "closed": False,
+                "source_language": "ru", "target_language": "en",
+                "identity_required": False, "voice_state": "baseline",
+                "speaker_id": None, "permitted_speakers": [],
+                "withdrawal_status": "not_requested", "can_enroll": False,
+                "enrollment_buffered_seconds": None, "enrollment_voiced_seconds": None,
+            }},
+        }
+        replacement = {**state, "controller_id": "c" * 32}
+        async with self.client.ws_connect(url, headers=headers, autoping=False) as socket:
+            await socket.send_json({"type": "state", "state": state})
+            await socket.ping(b"state")
+            self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
+            active = self.broker.agent
+            self.assertEqual(active.state, state)
+            await socket.send_json({"type": "state", "state": replacement})
+            message = await socket.receive(timeout=1)
+            self.assertEqual(message.type, WSMsgType.CLOSE)
+            self.assertEqual(message.data, 1008)
+            self.assertEqual(active.state, state)
+        for _ in range(100):
+            if self.broker.agent is None:
+                break
+            await asyncio.sleep(.01)
+        self.assertIsNone(self.broker.agent)
+        async with self.client.ws_connect(url, headers=headers, autoping=False) as socket:
+            await socket.send_json({"type": "state", "state": replacement})
+            await socket.ping(b"state")
+            self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
+            self.assertIsNot(self.broker.agent, active)
+            self.assertEqual(self.broker.agent.state, replacement)
+            self.assertFalse(self.broker.agent.pending)
