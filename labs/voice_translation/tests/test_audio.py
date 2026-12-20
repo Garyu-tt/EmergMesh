@@ -300,6 +300,68 @@ class AudioTests(unittest.TestCase):
             self.assertEqual(output.capture_monotonic, 100 + output.source_start_frame / rate)
             self.assertEqual(output.onset_monotonic, output.capture_monotonic)
 
+    def test_packet_partition_invariance_all_capture_formats(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    count = rate * 3 // 2 + 7
+                    codes = np.arange(count, dtype=np.int32) % 3000 + 3000
+                    wire = (codes if channels == 1 else
+                            np.column_stack((codes, -codes))).astype("<i2").tobytes()
+                    start = 12345
+
+                    def run(sizes):
+                        seg = StreamingSegmenter()
+                        result = []
+                        position = sequence = 0
+                        while position < count:
+                            end = min(count, position + sizes[sequence % len(sizes)])
+                            result.extend(seg.feed(PCMFrame(
+                                wire[position * channels * 2:end * channels * 2],
+                                rate, channels, sequence, 100 + position / rate,
+                                start + position)))
+                            position = end
+                            sequence += 1
+                        result.extend(seg.flush())
+                        self.assertEqual(seg.flush(), [])
+                        return result
+
+                    aligned = run((rate // 50,))
+                    irregular = run((1, rate // 50 + 3, 73, rate // 17))
+                    self.assertEqual(irregular, aligned)
+                    self.assertEqual(b"".join(x.pcm for x in irregular), wire)
+                    position = 0
+                    for sequence, output in enumerate(irregular):
+                        self.assertEqual(output.sequence, sequence)
+                        self.assertEqual(output.source_start_frame, start + position)
+                        self.assertEqual(output.capture_monotonic, 100 + position / rate)
+                        self.assertEqual(output.onset_monotonic, output.capture_monotonic)
+                        self.assertLessEqual(output.duration_s, 1.2)
+                        position += output.frames
+                    self.assertEqual(position, count)
+
+    def test_rejected_packet_preserves_pending_capture(self):
+        for rate in (8000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    n = rate // 50 + 7
+                    samples = np.full((rate * 3 // 2 + 1, channels), 0.15)
+                    a = frame(samples[:n], rate=rate, seq=10, start=100)
+                    b = frame(samples[n:], rate=rate, seq=11, start=100+n)
+                    control = StreamingSegmenter()
+                    expected = control.feed(a) + control.feed(b) + control.flush()
+                    subject = StreamingSegmenter()
+                    actual = subject.feed(a)
+                    for wrong in (dataclasses.replace(b, sequence=12),
+                                  dataclasses.replace(b, source_start_frame=101+n),
+                                  frame(np.ones(40)*0.15, rate=16000, seq=11, start=100+n)):
+                        with self.assertRaises(ValueError):
+                            subject.feed(wrong)
+                    actual += subject.feed(b) + subject.flush()
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(b"".join(x.pcm for x in actual), a.pcm + b.pcm)
+                    self.assertEqual(subject.flush(), [])
+
     def test_short_final_utterance_and_silence(self):
         segmenter = StreamingSegmenter()
         segmenter.feed(frame(np.ones(9600) * 0.1))
