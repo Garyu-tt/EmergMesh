@@ -648,16 +648,21 @@ class AudioTests(unittest.TestCase):
                         source = np.column_stack((left, -left))
                         pcm = encode_pcm(source)
                         origin, clock = 125, 40.0
-                        def run(cuts):
+                        def run(cuts, *, jitter=False):
                             detector = StreamingSegmenter(target_ms=400, max_ms=400,
                                                           context_ms=context_ms)
                             out, pos = [], 0
                             for seq, end in enumerate(cuts):
                                 if end == pos:
                                     continue
+                                # Subsequent packet timestamps are metadata, not a new
+                                # origin for the sample-index timeline.
+                                capture = clock + pos / rate
+                                if jitter and pos:
+                                    capture += 0.075 if seq % 2 else -0.035
                                 out.extend(detector.feed(PCMFrame(
                                     pcm[4 * pos:4 * end], rate, 2, seq,
-                                    clock + pos / rate, origin + pos)))
+                                    capture, origin + pos)))
                                 pos = end
                             self.assertEqual(pos, count)
                             self.assertEqual(len(out), 2)
@@ -670,6 +675,8 @@ class AudioTests(unittest.TestCase):
                         out = run((boundary - 1, count))
                         self.assertEqual(out, run((count,)))
                         self.assertEqual(out, run((window, boundary, count)))
+                        self.assertEqual(out, run((1, window - 1, window + 1,
+                                                   boundary - 1, count), jitter=True))
                         expected = [(0, window, 0),
                                     (window - overlap, 2 * window - overlap, window)]
                         if voiced_tail:
