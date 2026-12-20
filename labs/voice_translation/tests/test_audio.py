@@ -148,12 +148,12 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(origin.channels, 2)
 
     def test_pcm_duration_limit_resampling_at_exact_boundary(self):
-        for source_rate in (8000, 22050, 48000):
+        for source_rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
                 count = source_rate * 30
                 pcm = bytes(count * channels * 2)
                 original = PCMFrame(pcm, source_rate, channels, 1, 100.0, 17)
-                for target_rate in (8000, 48000):
+                for target_rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
                     with self.subTest(source=source_rate, target=target_rate, channels=channels):
                         result = resample_frame(original, target_rate)
                         self.assertEqual(result.frames, target_rate * 30)
@@ -166,6 +166,30 @@ class AudioTests(unittest.TestCase):
                     PCMFrame(pcm + bytes(channels * 2), source_rate, channels, 1, 100.0)
                 with self.assertRaises(ValueError):
                     decode_pcm(pcm + bytes(channels * 2), source_rate, channels)
+
+    def test_explicit_channel_policy_preserves_samples_and_provenance(self):
+        # Opposite channels cancel exactly only when mono is requested.
+        signal = np.tile(np.array([0.25, -0.125, 0.5, -0.25]), 40)
+        original = dataclasses.replace(
+            frame(np.column_stack((signal, -signal)), rate=16000,
+                  seq=7, start=321, capture=42.0),
+            speech_onset_monotonic=42.005)
+        for rate in (8000, 16000, 44100, 48000):
+            with self.subTest(rate=rate):
+                stereo = resample_frame(original, rate, mono=False)
+                mono = resample_frame(original, rate, mono=True)
+                self.assertEqual(stereo.channels, 2)
+                self.assertEqual(mono.channels, 1)
+                self.assertEqual(mono.pcm, bytes(2 * mono.frames))
+                self.assertTrue(np.any(stereo.samples()[:, 0]))
+                np.testing.assert_array_equal(stereo.samples()[:, 0],
+                                              -stereo.samples()[:, 1])
+                for result in (stereo, mono):
+                    for attr in ("sequence", "capture_monotonic",
+                                 "speech_onset_monotonic", "source_start_frame",
+                                 "source_sample_rate", "source_frame_count"):
+                        self.assertEqual(getattr(result, attr), getattr(original, attr))
+        np.testing.assert_array_equal(original.samples()[:, 0], signal)
 
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
