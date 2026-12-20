@@ -110,6 +110,23 @@ class PermissionTests(unittest.TestCase):
             moved.rename(self.root)
         self.assertEqual(observer.check(grant), 'revoked')
 
+    def test_observed_revocations_cannot_rollback_in_same_directory(self):
+        grant = self.grant()
+        observer = OperatorVoicePermissions(self.path)
+        self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(observer.check(grant), 'revoked')
+        ledger = self.root / 'revocations.json'
+        saved = ledger.read_bytes()
+        ledger.unlink()
+        self.assertEqual(observer.check(grant), 'unavailable')
+        ledger.write_text('{"schema":"emergmesh.voice_revocations.v1","revoked":[]}')
+        ledger.chmod(0o600)
+        self.assertEqual(observer.check(grant), 'unavailable')
+        with self.assertRaises(ConsentRequired):
+            self.grant(observer)
+        ledger.write_bytes(saved)
+        self.assertEqual(observer.check(grant), 'revoked')
+
     def test_failed_persistence_never_reenables_in_process_permission(self):
         with mock.patch.object(self.policy, '_ledger', side_effect=OSError('synthetic disk failure')):
             with self.assertRaises(OSError):

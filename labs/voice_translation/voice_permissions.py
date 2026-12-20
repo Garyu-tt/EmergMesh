@@ -97,6 +97,7 @@ class OperatorVoicePermissions:
         self._revocation_directory_identity = (directory_info.st_dev, directory_info.st_ino)
         self._speakers = {}
         self._pending_revocations = set()
+        self._observed_revocations = set()
         for speaker_id, value in speakers.items():
             _identifier(speaker_id, 'speaker identifier')
             if (not isinstance(value, dict) or set(value) != {'directions', 'single_speaker_route', 'scope',
@@ -199,6 +200,11 @@ class OperatorVoicePermissions:
     def _ledger(self, *, read_only=False, add=None):
         with self._locked():
             values = self._read_ledger()
+            # Withdrawals are monotonic within a running authority. A missing
+            # or older ledger must not silently restore previously seen grants.
+            if not self._observed_revocations.issubset(values):
+                raise ValueError('durable revocation ledger rolled back')
+            self._observed_revocations.update(values)
             if add is not None and add not in values:
                 if len(values) >= 4096:
                     raise ValueError('durable revocation ledger budget exhausted')
@@ -218,6 +224,7 @@ class OperatorVoicePermissions:
                 finally:
                     if os.path.exists(temporary):
                         os.unlink(temporary)
+            self._observed_revocations.update(values)
             return values
 
     def check(self, grant):
