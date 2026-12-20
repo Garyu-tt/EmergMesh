@@ -26,10 +26,23 @@ ALLOWED_BASES = frozenset(('speaker_permission', 'speaker_explicit',
 
 def _private_file(path, limit=131072):
     path = Path(path)
-    if (not path.is_absolute() or path.is_symlink() or path.resolve() != path or not path.is_file()
-            or stat.S_IMODE(path.stat().st_mode) & 0o077 or path.stat().st_size > limit):
-        raise ValueError('permission data must be a bounded private absolute regular file')
-    return path.read_bytes()
+    error = 'permission data must be a bounded private absolute regular file'
+    if (not path.is_absolute() or path.is_symlink() or path.resolve() != path
+            or not path.is_file()):
+        raise ValueError(error)
+    # Check the actual opened object, not an earlier pathname stat. Nonblocking
+    # open avoids waiting for a writer if the path becomes a FIFO.
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+                 | getattr(os, 'O_NONBLOCK', 0))
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) & 0o077
+                or info.st_size > limit):
+            raise ValueError(error)
+        raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError(error)
+        return raw
 
 
 def _private_json(raw):

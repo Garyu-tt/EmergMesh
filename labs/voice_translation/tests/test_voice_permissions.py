@@ -1,12 +1,13 @@
 """Private authority integrity and durable withdrawal, with synthetic records."""
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
 import unittest
 from unittest import mock
 
-from labs.voice_translation.voice_permissions import OperatorVoicePermissions
+from labs.voice_translation.voice_permissions import OperatorVoicePermissions, _private_file
 from labs.voice_translation.voice_profiles import ConsentRequired, VoiceBinding
 from labs.voice_translation.tests.test_worker_voice import permission_fixture
 
@@ -45,6 +46,24 @@ class PermissionTests(unittest.TestCase):
         self.path.chmod(0o644)
         with self.assertRaisesRegex(ValueError, 'private'):
             OperatorVoicePermissions(self.path)
+
+    def test_private_read_rechecks_size_on_open_descriptor(self):
+        path = self.root / 'oversized.json'
+        path.write_bytes(b'x' * 65)
+        path.chmod(0o600)
+        actual_stat = Path.stat
+        def stale_stat(obj, *args, **kwargs):
+            result = actual_stat(obj, *args, **kwargs)
+            if obj == path:
+                fields = list(result)
+                fields[6] = 1
+                return os.stat_result(fields)
+            return result
+        with mock.patch.object(Path, 'stat', stale_stat):
+            with self.assertRaises(ValueError):
+                _private_file(path, limit=64)
+        path.write_bytes(b'x' * 64)
+        self.assertEqual(_private_file(path, limit=64), b'x' * 64)
 
     def test_revoke_persists_across_process_session_epoch_and_is_speaker_scoped(self):
         grant = self.grant()
