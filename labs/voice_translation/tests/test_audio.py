@@ -474,6 +474,49 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(output.capture_monotonic, anchor + start / rate)
                         self.assertEqual(output.onset_monotonic, anchor + onset / rate)
 
+    def test_stereo_repeated_forced_overlap_with_channel_handoff(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            with self.subTest(rate=rate):
+                step = rate // 50
+                positions = np.arange(126 * step + 3)
+                values = np.where(positions % 11, 0.125, 0.25)
+                left_active = (positions // step) % 2 == 0
+                source = np.column_stack((values * left_active,
+                                          -values * ~left_active))
+                pcm = encode_pcm(source)
+                origin, clock = 7654321, 250.5
+
+                def run(sizes):
+                    detector = StreamingSegmenter(context_ms=80)
+                    out, pos, seq = [], 0, 41
+                    while pos < len(source):
+                        n = min(sizes[(seq - 41) % len(sizes)], len(source) - pos)
+                        out.extend(detector.feed(PCMFrame(
+                            pcm[4 * pos:4 * (pos + n)], rate, 2, seq,
+                            clock + pos / rate, origin + pos)))
+                        pos += n
+                        seq += 1
+                    out.extend(detector.flush())
+                    self.assertEqual(detector.flush(), [])
+                    return out
+
+                actual = run((step - 1, 1, step + 3, 17))
+                self.assertEqual(actual, run((len(source),)))
+                self.assertEqual(len(actual), 3)
+                for seq, (output, start, end, onset) in enumerate(zip(
+                        actual, (0, 56 * step, 112 * step),
+                        (60 * step, 116 * step, len(source)),
+                        (0, 60 * step, 116 * step))):
+                    self.assertEqual(output.sequence, seq)
+                    self.assertEqual(output.channels, 2)
+                    self.assertEqual(output.source_sample_rate, rate)
+                    self.assertEqual(output.source_start_frame, origin + start)
+                    self.assertEqual(output.source_frame_count, end - start)
+                    self.assertEqual(output.frames, end - start)
+                    self.assertEqual(output.pcm, pcm[4 * start:4 * end])
+                    self.assertEqual(output.capture_monotonic, clock + start / rate)
+                    self.assertEqual(output.onset_monotonic, clock + onset / rate)
+
     def test_short_final_utterance_and_silence(self):
         segmenter = StreamingSegmenter()
         segmenter.feed(frame(np.ones(9600) * 0.1))
