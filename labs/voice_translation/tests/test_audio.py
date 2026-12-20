@@ -27,6 +27,25 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             f.sequence = 4
 
+    def test_all_pcm16_codes_preserve_interleaving_and_byte_order(self):
+        # Independent signed integer oracle, including asymmetric full-scale rails.
+        codes = np.arange(-32768, 32768, dtype=np.int32)
+        stereo = np.column_stack((codes, codes[::-1]))
+        pcm = stereo.astype("<i2").tobytes()
+        samples = decode_pcm(pcm, 48000, 2)
+        self.assertEqual(samples.shape, (65536, 2))
+        np.testing.assert_array_equal(samples, stereo.astype(np.float32) / 32768)
+        self.assertEqual(encode_pcm(samples), pcm)
+        # Opposite endian, negative stride, and Fortran storage must not
+        # change frame-major transport order or modify the input.
+        for variant in (samples.astype(">f4"), np.asfortranarray(samples),
+                        samples[:, ::-1], samples[::-1, :]):
+            with self.subTest(dtype=variant.dtype, strides=variant.strides):
+                before = variant.copy()
+                expected = (variant.astype(np.float64) * 32768).astype("<i2").tobytes(order="C")
+                self.assertEqual(encode_pcm(variant), expected)
+                np.testing.assert_array_equal(variant, before)
+
     def test_float16_pcm_saturation_matches_float32_reference(self):
         # Exhaust all finite binary16 values, including both signs of zero,
         # subnormals, rounding ties and values outside the normalized range.
