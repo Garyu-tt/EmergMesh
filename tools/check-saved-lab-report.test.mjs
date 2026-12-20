@@ -212,9 +212,9 @@ test('CLI rejects early or late descriptor and path metadata changes without los
  const invoke=(path,kind,field)=>spawnSync(process.execPath,['--import',pathToFileURL(preload).href,cli,file,side],{
   encoding:'utf8',windowsHide:true,timeout:5000,env:{...process.env,EM_TEST_PATH:path,EM_TEST_STAT:kind,EM_TEST_FIELD:field}
  });
- for(const path of [file,side])for(const kind of ['path','descriptor','opened'])for(const field of ['size','mtimeNs','ctimeNs','dev','ino','nlink']){
+ for(const path of [file,side])for(const kind of ['path','descriptor','opened'])for(const field of ['size','mtimeNs','ctimeNs','dev','ino','nlink','mode']){
   // Windows path and handle identities are not comparable; late same-kind checks still are.
-  if(kind==='opened'&&process.platform==='win32'&&(field==='dev'||field==='ino'||field==='nlink'))continue;
+  if(kind==='opened'&&process.platform==='win32'&&(field==='dev'||field==='ino'||field==='nlink'||field==='mode'))continue;
   const result=invoke(path,kind,field);
   assert.ifError(result.error);assert.equal(result.status,1,`${kind}/${field}: ${result.stderr}`);
   assert.equal(result.stdout,'');assert.match(result.stderr,kind==='opened'?/changed before reading/:/changed or was incompletely read/);

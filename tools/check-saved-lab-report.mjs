@@ -58,7 +58,7 @@ function readText(path,limit,ignoreBOM=false) {
  try {
   const opened=fstatSync(fd,{bigint:true});
   const sameMetadata=(a,b)=>a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
-  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.nlink===b.nlink&&sameMetadata(a,b);
+  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.nlink===b.nlink&&a.mode===b.mode&&sameMetadata(a,b);
   // Windows path and handle stat identities are not reliably comparable (#171/#202).
   if(!opened.isFile()||!sameMetadata(stat,opened)||(process.platform!=='win32'&&!same(stat,opened)))throw Error('evidence file changed before reading');
   const data=Buffer.alloc(limit+1);
