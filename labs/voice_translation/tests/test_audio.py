@@ -190,6 +190,31 @@ class AudioTests(unittest.TestCase):
                     if source_rate == target_rate:
                         self.assertIs(result, original)
 
+    def test_chained_resampling_retains_capture_coordinates(self):
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        for rate in rates:
+            count = rate // 100 + 1
+            codes = np.zeros((count, 2), dtype="<i2")
+            codes[:, 0] = 8192
+            source = PCMFrame(codes.tobytes(), rate, 2, 19, 50.0, 1234, 50.002)
+            intermediate = resample_frame(source, 16000)
+            mid_pcm = intermediate.pcm
+            mid_count = (count * 16000 + rate - 1) // rate
+            self.assertEqual(intermediate.frames, mid_count)
+            for target in rates:
+                with self.subTest(source_rate=rate, target_rate=target):
+                    result = resample_frame(intermediate, target, mono=True)
+                    self.assertEqual(result.frames, (mid_count * target + 15999) // 16000)
+                    self.assertEqual((result.sample_rate, result.channels), (target, 1))
+                    self.assertEqual((result.source_sample_rate, result.source_frame_count,
+                                      result.source_start_frame), (rate, count, 1234))
+                    self.assertEqual((result.sequence, result.capture_monotonic,
+                                      result.speech_onset_monotonic), (19, 50.0, 50.002))
+                    self.assertTrue(np.any(result.samples() != 0))
+                    self.assertIs(resample_frame(result, target, mono=True), result)
+                    self.assertEqual(intermediate.pcm, mid_pcm)
+                    self.assertEqual(source.pcm, codes.tobytes())
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
