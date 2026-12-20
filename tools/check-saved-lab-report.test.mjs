@@ -1462,3 +1462,34 @@ test('POSIX rejects identical-byte replacement of a saved input during reading',
   assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
  }
 });
+
+
+test('CLI rejects actual growth past the evidence byte budget during either read and retries',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-input-growth-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ for(const [target,limit] of [[file,16384],[side,32]]){
+  const original=readFileSync(target);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const target='+JSON.stringify(target)+',limit='+limit+';',
+   'const {openSync,readSync,closeSync,appendFileSync}=fs;let watched,changed=false;',
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===target&&!changed)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{const count=readSync(fd,...args);if(fd===watched&&count>0&&!changed){changed=true;appendFileSync(target,Buffer.alloc(limit+1,32));process.stderr.write('grew\\n');}return count;};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===watched){watched=undefined;process.stderr.write('closed\\n');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  const refusal=spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+  assert.equal(refusal.stdout,'');
+  assert.equal(refusal.stderr.replace(/\r\n/g,'\n'),'grew\nclosed\nSaved lab report not accepted: evidence file exceeds '+limit+' bytes\n');
+  assert.deepEqual(readFileSync(target),Buffer.concat([original,Buffer.alloc(limit+1,32)]));
+  writeFileSync(target,original);
+  const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ }
+});
