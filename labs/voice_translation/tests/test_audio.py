@@ -360,6 +360,37 @@ class AudioTests(unittest.TestCase):
                         self.assertLessEqual(output.frames, step * 30)
                         self.assertGreaterEqual(output.onset_monotonic, output.capture_monotonic)
 
+    def test_stereo_activity_does_not_cancel_across_channels(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            step = rate // 50
+            signal = np.full(step * 66 + 3, 0.125, dtype=np.float32)
+            silent = np.zeros_like(signal)
+            for left, right in ((signal, -signal), (signal, silent), (silent, signal)):
+                with self.subTest(rate=rate, left_active=bool(left[0]),
+                                  right_value=float(right[0])):
+                    source = np.column_stack((left, right))
+                    pcm = encode_pcm(source)
+                    def run(sizes):
+                        detector = StreamingSegmenter(context_ms=0)
+                        out, pos, seq = [], 0, 0
+                        while pos < len(source):
+                            n = min(sizes[seq % len(sizes)], len(source) - pos)
+                            out.extend(detector.feed(frame(
+                                source[pos:pos+n], rate=rate, seq=seq,
+                                start=31+pos)))
+                            pos += n
+                            seq += 1
+                        out.extend(detector.flush())
+                        self.assertEqual(detector.flush(), [])
+                        return out
+
+                    expected = run((len(source),))
+                    self.assertGreaterEqual(len(expected), 2)
+                    self.assertEqual(b"".join(x.pcm for x in expected), pcm)
+                    actual = run((1, step - 1, step + 3, 17))
+                    self.assertEqual(actual, expected)
+                    self.assertTrue(all(x.channels == 2 for x in actual))
+
     def test_short_final_utterance_and_silence(self):
         segmenter = StreamingSegmenter()
         segmenter.feed(frame(np.ones(9600) * 0.1))
