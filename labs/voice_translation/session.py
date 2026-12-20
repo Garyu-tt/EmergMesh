@@ -93,6 +93,8 @@ class DirectionSession:
         self._output_seconds.clear()
         self._output_started.clear()
         self._last_output_sequence.clear()
+        # Count only chunks still owned by this queue, not hardware buffers.
+        self._stats["playback_drops"] += len(self._playback)
         self._playback.clear()
         self._acknowledged.clear()
         self._last_sequence = -1
