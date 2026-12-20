@@ -663,6 +663,11 @@ class AudioTests(unittest.TestCase):
                                         pcm[:4 * (window + 1)], rate, 2, 0, 2.0, 3))
                                 self.assertEqual(len(old), 1)
                                 detector.reset()
+                                # Reset is idempotent even with old partial audio.
+                                if reuse == 2:
+                                    self.assertEqual(detector.flush(), [])
+                                    detector.reset()
+                                    self.assertEqual(detector.flush(), [])
                             out, pos = [], 0
                             for seq, end in enumerate(cuts):
                                 if end == pos:
