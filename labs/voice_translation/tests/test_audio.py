@@ -103,6 +103,20 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             StreamingSegmenter().feed(result)
 
+    def test_resampling_rejects_non_boolean_channel_policy(self):
+        original = frame(np.array([[0.25, -0.125], [0.125, 0.25]]))
+        pcm = original.pcm
+        for policy in (None, 0, 1, "false", "true", [], np.bool_(True),
+                       np.array([True, False])):
+            with self.subTest(policy=policy):
+                with self.assertRaises(ValueError):
+                    resample_frame(original, 48000, mono=policy)
+        self.assertIs(resample_frame(original, 48000, mono=False), original)
+        result = resample_frame(original, 48000, mono=True)
+        self.assertEqual(result.channels, 1)
+        self.assertEqual(result.source_frame_count, original.frames)
+        self.assertEqual(original.pcm, pcm)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))

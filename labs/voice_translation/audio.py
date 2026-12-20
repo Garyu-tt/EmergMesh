@@ -122,6 +122,8 @@ def resample_frame(frame: PCMFrame, target_rate: int, *, mono: bool = False) -> 
     avoid restarting the polyphase filter at each transport packet boundary.
     source_start_frame remains a position in the original capture stream.
     """
+    if type(mono) is not bool:
+        raise ValueError("mono must be a boolean channel policy")
     channels = 1 if mono else frame.channels
     _format(target_rate, channels)
     if frame.sample_rate == target_rate and channels == frame.channels:
