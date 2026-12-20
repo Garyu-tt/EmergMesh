@@ -511,6 +511,40 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(outputs[0].sequence, 0)
                         self.assertEqual(segmenter.flush(), [])
 
+    def test_minimum_voice_excludes_preroll_and_internal_quiet_block(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                step = rate // 50
+                width = 2 * channels
+                for delta in (-1, 0, 1):
+                    with self.subTest(rate=rate, channels=channels, delta=delta):
+                        voice = bytes((0x34, 0x12)) * channels
+                        wire = (bytes(2 * step * width) + voice * (3 * step)
+                                + bytes(step * width) + voice * (3 * step + delta))
+                        seg = StreamingSegmenter(context_ms=100)
+                        outputs = []
+                        pos = seq = 0
+                        count = len(wire) // width
+                        while pos < count:
+                            n = min((step - 1, 3, step + 1)[seq % 3], count - pos)
+                            outputs += seg.feed(PCMFrame(
+                                wire[pos * width:(pos + n) * width], rate, channels,
+                                seq, 100.0 + pos / rate, 91 + pos))
+                            pos += n
+                            seq += 1
+                        self.assertEqual(outputs, [])
+                        outputs = seg.flush()
+                        self.assertEqual(len(outputs), int(delta >= 0))
+                        if outputs:
+                            out = outputs[0]
+                            self.assertEqual(out.pcm, wire)
+                            self.assertEqual(out.source_start_frame, 91)
+                            self.assertEqual(out.source_frame_count, count)
+                            self.assertEqual(out.capture_monotonic, 100.0)
+                            self.assertEqual(out.speech_onset_monotonic, 100.0 + 2 * step / rate)
+                            self.assertEqual(out.sequence, 0)
+                        self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
