@@ -211,6 +211,9 @@ class OperatorVoicePermissions:
             # synchronize on unrelated inodes. Never adopt a different lock.
             self._revocation_lock_identity = validate_lock()
             yield
+            # Do not return a successful ledger result if its lock or
+            # directory ceased to satisfy the authority contract during I/O.
+            validate_lock()
 
     def _read_ledger(self):
         # lstat distinguishes a genuinely absent ledger from a dangling

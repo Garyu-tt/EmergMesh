@@ -282,6 +282,32 @@ class PermissionTests(unittest.TestCase):
             self.root.chmod(0o700)
         self.assertEqual(self.policy.check(grant), 'authorized')
 
+    def test_authorization_rechecks_lock_and_directory_after_ledger_read(self):
+        grant = self.grant()
+        lock = self.root / 'revocations.json.lock'
+        original = self.root / 'original.lock'
+        read = self.policy._read_ledger
+        for change in ('lock', 'directory'):
+            with self.subTest(change=change):
+                def mutate_after_read():
+                    result = read()
+                    if change == 'lock':
+                        lock.rename(original)
+                        lock.touch(mode=0o600)
+                    else:
+                        self.root.chmod(0o755)
+                    return result
+                try:
+                    with mock.patch.object(self.policy, '_read_ledger',
+                                           side_effect=mutate_after_read):
+                        self.assertEqual(self.policy.check(grant), 'unavailable')
+                finally:
+                    if original.exists():
+                        lock.unlink()
+                        original.rename(lock)
+                    self.root.chmod(0o700)
+                self.assertEqual(self.policy.check(grant), 'authorized')
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()
