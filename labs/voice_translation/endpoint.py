@@ -31,7 +31,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import numpy as np
 
 from .audio import MAX_FRAME_SECONDS, PCMFrame, SAMPLE_RATES, encode_pcm
-from .protocol import AudioPacket, DIRECTIONS, LANGUAGES, MAX_PACKET, decode_control
+from .protocol import AudioPacket, DIRECTIONS, LANGUAGES, MAX_PACKET, decode_control, integer
 from .session import DirectionSession
 from .transport_codec import WireCodec
 
@@ -550,6 +550,10 @@ class Endpoint:
                 self.report("worker_error", code=str(value.get("code", "unknown"))[:80])
             return
         route = self.routes[name]
+        # A JSON float or bool can compare equal to an integer epoch. Validate
+        # before both the revocation ACK path and any route state changes.
+        if "epoch" in value:
+            integer(value["epoch"], "epoch")
         if kind == "voice_status" and value.get("state") == "revoked":
             with self._voice_lock:
                 key = (name, value.get("speaker_id"))
