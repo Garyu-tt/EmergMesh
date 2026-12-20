@@ -22,6 +22,23 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(HEADER.unpack_from(raw)[1], int(rendered))
             self.assertEqual(decode_packet(raw), packet)
 
+    def test_packet_source_span_must_fit_position_domain(self):
+        from dataclasses import replace
+        frame = replace(self.frame(), source_start_frame=2**63 - 2000)
+        for rendered in (False, True):
+            good = AudioPacket("incoming", 1, frame, rendered, 1999)
+            raw = encode_packet(good)
+            self.assertEqual(decode_packet(raw), good)
+            for span in (2000, 2001):
+                with self.subTest(rendered=rendered, span=span, operation="encode"):
+                    with self.assertRaises(ValueError):
+                        encode_packet(replace(good, source_frames=span))
+                with self.subTest(rendered=rendered, span=span, operation="decode"):
+                    fields = list(HEADER.unpack_from(raw))
+                    fields[8] = span
+                    with self.assertRaises(ValueError):
+                        decode_packet(HEADER.pack(*fields) + frame.pcm)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):
