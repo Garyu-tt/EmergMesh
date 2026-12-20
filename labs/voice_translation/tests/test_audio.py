@@ -329,6 +329,44 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertTrue(actual)
 
+    def test_reset_and_derived_frame_refusal_preserve_segment_boundaries(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    step = rate // 50
+                    def chunk(count, seq, start, capture):
+                        shape = (count,) if channels == 1 else (count, channels)
+                        return frame(np.full(shape, 0.125, dtype=np.float32),
+                                     rate=rate, seq=seq, start=start, capture=capture)
+                    first = chunk(step + 3, 7, 31, 10.0)
+                    rest = chunk(rate - first.frames, 8, 31 + first.frames,
+                                 10.0 + first.frames / rate)
+                    clean = StreamingSegmenter(context_ms=80)
+                    expected = clean.feed(first) + clean.feed(rest) + clean.flush()
+                    trial = StreamingSegmenter(context_ms=80)
+                    actual = trial.feed(first)
+                    alternate = 16000 if rate != 16000 else 48000
+                    for derived in (dataclasses.replace(rest, source_sample_rate=alternate),
+                                    dataclasses.replace(rest, source_frame_count=rest.frames + 1)):
+                        with self.assertRaises(ValueError):
+                            trial.feed(derived)
+                    actual += trial.feed(rest) + trial.flush()
+                    self.assertTrue(expected)
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(trial.flush(), [])
+
+                    # Reset discards an incomplete active utterance and its
+                    # pending sample tail, including the old clock origin.
+                    trial.feed(chunk(step * 8 + 3, 9, 31 + rate, 11.0))
+                    trial.reset()
+                    fresh = chunk(rate, 0, 900, 50.0)
+                    reference = StreamingSegmenter(context_ms=80)
+                    expected = reference.feed(fresh) + reference.flush()
+                    self.assertEqual(trial.feed(fresh) + trial.flush(), expected)
+                    self.assertEqual(expected[0].sequence, 0)
+                    self.assertEqual(expected[0].source_start_frame, 900)
+                    self.assertEqual(expected[0].capture_monotonic, 50.0)
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
