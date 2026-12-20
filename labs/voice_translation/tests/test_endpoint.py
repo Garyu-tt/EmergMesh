@@ -215,6 +215,22 @@ class EndpointTests(unittest.TestCase):
         self.segment(epoch)
         self.assertEqual(route.requests[0].frame.capture_monotonic, 100.0)
 
+    def test_unhashable_control_direction_does_not_touch_pending_ticket(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        self.segment(epoch)
+        route = self.endpoint.routes["incoming"]
+        ticket = route.requests[0]
+        for direction in ([], {}, ["incoming"], {"direction": "incoming"}):
+            with self.subTest(direction=direction):
+                self.endpoint.receive_control(dict(type="dropped", direction=direction,
+                                                   epoch=epoch, source_start_frame=0))
+                self.assertIs(route.requests[0], ticket)
+                self.assertTrue(route.session.is_current(ticket))
+        self.endpoint.receive_control(dict(type="segment_end", direction="incoming",
+                                           epoch=epoch, source_start_frame=0))
+        self.assertNotIn(0, route.requests)
+
     def test_segment_requires_integer_source_format(self):
         self.endpoint.network_ready()
         epoch = self.capture()

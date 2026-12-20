@@ -545,7 +545,7 @@ class Endpoint:
         if kind == "configured":
             return
         name = value.get("direction")
-        if name not in self.routes:
+        if not isinstance(name, str) or name not in self.routes:
             if kind == "error":
                 self.report("worker_error", code=str(value.get("code", "unknown"))[:80])
             return
