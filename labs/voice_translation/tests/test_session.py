@@ -760,6 +760,21 @@ class SessionTests(unittest.TestCase):
                                      (ticket.request_id, seq))
                 self.assertIsNone(session.pop_playback())
 
+    def test_duplicate_output_does_not_consume_duration_budget(self):
+        session = self.translated(max_output_s=0.07)
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame(duration=0.04)))
+        detached = session.pop_playback()
+        before = session.snapshot()
+        self.assertFalse(session.accept_output(request, frame(duration=0.04), final=True))
+        after = session.snapshot()
+        self.assertEqual(after["stale_outputs"], before["stale_outputs"] + 1)
+        self.assertEqual(after["expired_outputs"], before["expired_outputs"])
+        self.assertTrue(session.is_current(request))
+        self.assertTrue(session.permit_playback(detached))
+        self.assertTrue(session.accept_output(request, frame(1), final=True))
+        self.assertEqual(session.pop_playback().frame.sequence, 1)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())

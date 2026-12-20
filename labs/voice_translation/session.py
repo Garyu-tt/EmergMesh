@@ -271,9 +271,14 @@ class DirectionSession:
                 return False
             now = self.clock()
             age = now - request.frame.onset_monotonic
+            previous = self._last_output_sequence[request.request_id]
+            duplicate = previous >= 0 and frame.sequence <= previous
             total = self._output_seconds[request.request_id] + frame.duration_s
             started = self._output_started.get(request.request_id)
-            if (age < 0 or (started is None and age > self.max_age_s) or total > self.max_output_s
+            # A retransmission does not add audio or consume the duration budget.
+            # The real clock deadlines still apply to every packet.
+            if (age < 0 or (started is None and age > self.max_age_s)
+                    or (not duplicate and total > self.max_output_s)
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
                 self.finish(request)
@@ -282,8 +287,7 @@ class DirectionSession:
                 if started is not None and now > started + self.max_output_s:
                     self._discard_request_playback(request.request_id)
                 return False
-            previous = self._last_output_sequence[request.request_id]
-            if previous >= 0 and frame.sequence <= previous:
+            if duplicate:
                 self._stats["stale_outputs"] += 1
                 return False
             if previous >= 0 and frame.sequence != previous + 1:
