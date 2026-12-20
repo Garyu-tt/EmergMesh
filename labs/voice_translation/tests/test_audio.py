@@ -55,6 +55,19 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_pcm(b"xx", 48000, 2)
 
+    def test_unrepresentable_integer_timestamps_are_validation_errors(self):
+        for value in (10**400, -(10**400)):
+            for capture, onset in ((value, None), (100.0, value)):
+                with self.subTest(capture_is_invalid=onset is None, negative=value < 0):
+                    with self.assertRaisesRegex(ValueError, "invalid capture timestamp"):
+                        PCMFrame(bytes(2), 48000, 1, 0, capture,
+                                 speech_onset_monotonic=onset)
+        for capture, onset in ((0, None), (100, 101), (100.25, 100.5)):
+            f = PCMFrame(bytes(2), 48000, 1, 0, capture,
+                         speech_onset_monotonic=onset)
+            self.assertEqual(f.capture_monotonic, capture)
+            self.assertEqual(f.speech_onset_monotonic, onset)
+
     def test_complex_pcm_is_refused_instead_of_discarding_quadrature(self):
         for values in (np.array([0.1 + 0.2j]), np.array([0.1 + 0j]),
                        np.array([[0.1 + 0.2j, -0.1 + 0.3j]])):
