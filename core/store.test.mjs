@@ -525,14 +525,24 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   // Source delivery is complete; the earlier image still needs reconciliation.
-  const restored=use(t,recoveryPath);
-  assert.deepEqual(restored.snapshot(),snapshot);
-  assert.deepEqual(restored.pending(),[event]);
-  assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
-  assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
-  assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
-  assert.deepEqual(restored.pending(),[]);
-  assert.deepEqual(restored.snapshot(),snapshot);
+  const restored=new ControlStore(recoveryPath,handlers);
+  try{
+   assert.deepEqual(restored.snapshot(),snapshot);
+   assert.deepEqual(restored.pending(),[event]);
+   assert.deepEqual(restored.reserveDelivery(event,'other-worker'),{ok:true,state:'reconcile'});
+   assert.deepEqual(restored.finishDelivery(event,'other-worker',receipt),{ok:false,reason:'rejected'});
+   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  }finally{restored.close()}
+  const recovered=use(t,recoveryPath);
+  assert.deepEqual(recovered.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(recovered.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(recovered.pending(),[]);
+  assert.deepEqual(recovered.snapshot(),snapshot);
+  const image=inspect(t,recoveryPath);
+  assert.deepEqual(image.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
+  assert.deepEqual(image.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox').all().map(row=>({...row})),[{...event,delivered:1}]);
+  assert.equal(image.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
  test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
   const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
