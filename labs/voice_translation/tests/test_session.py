@@ -865,6 +865,32 @@ class SessionTests(unittest.TestCase):
                     self.assertEqual(session.pop_playback().request_id, peer.request_id)
                     self.assertIsNone(session.pop_playback())
 
+    def test_playback_ack_deadline_is_inclusive_and_invalid_ack_is_not_counted(self):
+        for mode in ("Translated", "Mixed"):
+            with self.subTest(mode=mode):
+                self.now[0] = 100.125
+                session = self.translated(max_age_s=3, max_output_s=0.5)
+                session.set_mode(mode)
+                request = session.submit(frame())
+                if mode == "Mixed":
+                    self.assertFalse(session.pop_playback().translated)
+                self.assertTrue(session.accept_output(request, frame(), final=True))
+                playback = session.pop_playback()
+                self.assertEqual(playback.expires_monotonic, 100.625)
+                self.now[0] = 101.0  # delayed receipt, not delayed rendering
+                with self.assertRaises(ValueError):
+                    session.acknowledge_playback(
+                        playback, played_monotonic=100.625001, evidence="synthetic")
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+                result = session.acknowledge_playback(
+                    playback, played_monotonic=100.625, evidence="synthetic")
+                self.assertEqual(result["request_id"], request.request_id)
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+                with self.assertRaises(ValueError):
+                    session.acknowledge_playback(
+                        playback, played_monotonic=100.625, evidence="synthetic")
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
