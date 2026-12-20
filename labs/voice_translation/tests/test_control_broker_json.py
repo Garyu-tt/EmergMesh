@@ -332,7 +332,7 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.broker.agent.state, replacement)
             self.assertFalse(self.broker.agent.pending)
 
-    async def test_native_view_numeric_bounds_and_boolean_refusal(self):
+    async def test_native_view_numeric_and_participant_bounds(self):
         url = self.server.make_url("/r02/agent")
         headers = {"Authorization": "Bearer " + "A" * 40}
         state = {
@@ -351,7 +351,14 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
         for field, value in (("view_valid_for_ms", 99), ("view_valid_for_ms", 5001),
                              ("version", True), ("epoch", True), ("epoch", -1),
                              ("epoch", 2**63), ("enrollment_voiced_seconds", True),
-                             ("enrollment_voiced_seconds", 15.01)):
+                             ("enrollment_voiced_seconds", 15.01),
+                             ("speaker_id", ""),
+                             ("speaker_id", "a" * 129),
+                             ("speaker_id", "-invalid"),
+                             ("permitted_speakers", "speaker"),
+                             ("permitted_speakers", ["a"] * 65),
+                             ("permitted_speakers", [1]),
+                             ("permitted_speakers", ["valid", "bad space"])):
             with self.subTest(field=field, value=value):
                 invalid = {**state, "routes": {"incoming": dict(state["routes"]["incoming"])}}
                 if field in invalid:
@@ -374,7 +381,9 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(.01)
                 self.assertIsNone(self.broker.agent)
         upper = {**state, "view_valid_for_ms": 5000,
-                 "routes": {"incoming": {**state["routes"]["incoming"], "epoch": 2**63 - 1}}}
+                 "routes": {"incoming": {**state["routes"]["incoming"], "epoch": 2**63 - 1,
+                                         "speaker_id": "a" * 128,
+                                         "permitted_speakers": [f"speaker-{i}" for i in range(64)]}}}
         async with self.client.ws_connect(url, headers=headers, autoping=False) as socket:
             await socket.send_json({"type": "state", "state": upper})
             await socket.ping(b"upper")
