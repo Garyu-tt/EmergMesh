@@ -258,6 +258,9 @@ class ControlBroker:
     async def command(self, request):
         self._session(request, change=True)
         command = await self._json(request)
+        # Body reads yield to logout, expiry and session eviction. Revalidate
+        # before admitting a command to the native connection.
+        self._session(request, change=True)
         connection = self.agent
         if connection is None or connection.state is None or connection.socket.closed or self.stopping:
             raise web.HTTPServiceUnavailable(text="native_endpoint_unavailable")

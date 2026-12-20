@@ -404,3 +404,77 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
             await socket.ping(b"upper")
             self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
             self.assertEqual(self.broker.agent.state, upper)
+
+    async def test_session_revoked_while_command_body_is_in_flight(self):
+        from unittest.mock import patch
+        now = [100.0]
+        self.broker.clock = lambda: now[0]
+        self.broker.login_budget_time = now[0]
+        state = {
+            "version": 1, "controller_id": "a" * 32, "view_id": "b" * 32,
+            "view_valid_for_ms": 1000, "audio_device_or_network_ownership_changed": False,
+            "actual_end_to_end_latency_ms": None, "voice_similarity_validated": False,
+            "routes": {"incoming": {
+                "mode": "Muted", "epoch": 0, "connected": False, "closed": False,
+                "source_language": "ru", "target_language": "en",
+                "identity_required": False, "voice_state": "baseline",
+                "speaker_id": None, "permitted_speakers": [],
+                "withdrawal_status": "not_requested", "can_enroll": False,
+                "enrollment_buffered_seconds": None, "enrollment_voiced_seconds": None,
+            }},
+        }
+        socket = await self.enterAsyncContext(self.client.ws_connect(
+            self.server.make_url("/r02/agent"),
+            headers={"Authorization": "Bearer " + "A" * 40}, autoping=False))
+        for reason in ("logout", "expiry"):
+            with self.subTest(reason=reason):
+                async with self.client.post(self.server.make_url("/r02/api/login"),
+                        headers={"Origin": "https://control.invalid"},
+                        json={"access_code": "B" * 40}) as response:
+                    self.assertEqual(response.status, 200)
+                    headers = {"Origin": "https://control.invalid",
+                               "Cookie": COOKIE + "=" + response.cookies[COOKIE].value,
+                               "X-EmergMesh-CSRF": (await response.json())["csrf"],
+                               "Content-Type": "application/json"}
+                await socket.send_json({"type": "state", "state": state})
+                await socket.ping(b"ready")
+                self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
+                entered, release = asyncio.Event(), asyncio.Event()
+                original = self.broker._json
+
+                async def observed(request):
+                    entered.set()
+                    return await original(request)
+
+                async def chunks():
+                    yield b"{"
+                    await release.wait()
+                    yield (b'"controller_id":"' + b"a" * 32 + b'","command_id":"' +
+                           b"c" * 32 + b'","operation":"set_mode","mode":"Muted"}')
+
+                async def submit():
+                    async with self.client.post(self.server.make_url("/r02/api/command"),
+                            headers=headers, data=chunks()) as response:
+                        return response.status, await response.text()
+
+                with patch.object(self.broker, "_json", side_effect=observed):
+                    task = asyncio.create_task(submit())
+                    try:
+                        await asyncio.wait_for(entered.wait(), timeout=2)
+                        if reason == "logout":
+                            async with self.client.post(self.server.make_url("/r02/api/logout"),
+                                    headers=headers) as response:
+                                self.assertEqual(response.status, 200)
+                        else:
+                            now[0] += SESSION_SECONDS
+                        release.set()
+                        self.assertEqual(await asyncio.wait_for(task, timeout=4),
+                                         (401, "operator_login_required"))
+                    finally:
+                        release.set()
+                        if not task.done():
+                            task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                self.assertFalse(self.broker.agent.pending)
+                await socket.ping(b"no command")
+                self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
