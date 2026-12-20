@@ -80,6 +80,32 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(type=type(wrong_type)), self.assertRaises(ValueError):
                 decode_packet(wrong_type)
 
+    def test_literal_wire_source_position_and_pcm_extent(self):
+        # Two independently bounded extents: the explicit source duration
+        # and the PCM frame count implied by the wire payload.
+        header = bytes.fromhex(
+            "454d5632 00 00 0002 0000bb80 00000001 00000002 "
+            "7ffffffffffffffc 0000000000000003 "
+            "3ff0000000000000 bff0000000000000"
+        )
+        pcm = bytes.fromhex("0180ff7f 3412cced 00000100")
+        for start_delta in (0, 1, 2, 3):
+            start = (2**63 - 4) + start_delta
+            for frames in (1, 2, 3):
+                for span in (0, 1, 2, 3, 4):
+                    wire = (header[:20] + start.to_bytes(8, "big") +
+                            span.to_bytes(8, "big") + header[36:] +
+                            pcm[:frames * 4])
+                    with self.subTest(start_delta=start_delta, frames=frames, span=span):
+                        if start + max(frames, span) >= 2**63:
+                            with self.assertRaises(ValueError):
+                                decode_packet(wire)
+                        else:
+                            packet = AudioPacket("incoming", 1, PCMFrame(
+                                pcm[:frames * 4], 48000, 2, 2, 1.0, start), False, span)
+                            self.assertEqual(decode_packet(wire), packet)
+                            self.assertEqual(encode_packet(packet), wire)
+
     def test_encoder_rejects_invalid_packet_and_frame_objects(self):
         for packet in (None, {}, object(), AudioPacket("incoming", 1, None),
                        AudioPacket("incoming", 1, {})):
