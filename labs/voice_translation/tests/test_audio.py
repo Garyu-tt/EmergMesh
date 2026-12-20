@@ -298,6 +298,35 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(trial.flush(), tail)
                             self.assertEqual(trial.flush(), [])
 
+    def test_forced_split_pause_and_click_in_one_transport_packet(self):
+        # Multiple analysis blocks and a forced split can occur in one feed.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                for context_ms in (0, 80):
+                    for delta in (-1, 0, 1):
+                        with self.subTest(rate=rate, channels=channels,
+                                          context=context_ms, delta=delta):
+                            n = rate * 6 // 5
+                            gap = rate * 180 // 1000 + delta
+                            def shaped(count, value):
+                                return np.full((count, channels), value, dtype=np.float32)
+                            first = frame(shaped(n, 0.125), rate=rate, seq=7, start=31)
+                            quiet = frame(shaped(gap, 0), rate=rate, seq=8, start=31+n)
+                            click = frame(shaped(3, -0.25), rate=rate, seq=9,
+                                          start=31+n+gap)
+                            aligned = StreamingSegmenter(context_ms=context_ms)
+                            expected = aligned.feed(first) + aligned.feed(quiet) + aligned.feed(click)
+                            expected_tail = aligned.flush()
+                            self.assertEqual(len(expected), 1)
+                            self.assertEqual(len(expected_tail), int(delta < 0))
+                            trial = StreamingSegmenter(context_ms=context_ms)
+                            combined = PCMFrame(first.pcm + quiet.pcm + click.pcm,
+                                                rate, channels, 7,
+                                                first.capture_monotonic, 31)
+                            self.assertEqual(trial.feed(combined), expected)
+                            self.assertEqual(trial.flush(), expected_tail)
+                            self.assertEqual(trial.flush(), [])
+
     def test_irregular_packets_preserve_every_source_sample(self):
         rate = 44100
         count = round(rate * 1.317)
