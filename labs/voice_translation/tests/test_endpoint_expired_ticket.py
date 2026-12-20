@@ -29,6 +29,8 @@ class ExpiredTicketTests(unittest.TestCase):
             cases = [(samples, stamp) for stamp in
                      (float("nan"), float("inf"), -1.0, True, None, 10**400)]
             cases.append((np.full((960, 2), np.nan), 99.0))
+            for dtype in (object, str, complex, "datetime64[ns]", "timedelta64[ns]"):
+                cases.append((np.zeros((960, 2), dtype=dtype), 99.0))
             for data, stamp in cases:
                 with self.subTest(stamp=stamp):
                     with self.assertRaises(ValueError):
