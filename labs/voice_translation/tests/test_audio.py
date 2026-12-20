@@ -660,6 +660,32 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(out.speech_onset_monotonic, 100.0 + (pos + 10 * step) / rate)
                     self.assertEqual(seg.flush(), [])
 
+    def test_single_capture_packet_emits_multiple_windows_and_short_tail(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    width = 2 * channels
+                    count = rate * 34 // 10 + 3
+                    codes = (np.arange(count, dtype=np.int32) % 127 + 4000).astype("<i2")
+                    wire = codes.tobytes() if channels == 1 else np.column_stack(
+                        (codes, -codes)).astype("<i2").tobytes()
+                    seg = StreamingSegmenter(context_ms=100)
+                    out = seg.feed(PCMFrame(wire, rate, channels, 9, 100.0, 777))
+                    self.assertEqual(len(out), 3)
+                    out += seg.flush()
+                    self.assertEqual(len(out), 4)
+                    for i, packet in enumerate(out):
+                        start = i * rate * 11 // 10
+                        end = min(start + rate * 12 // 10, count)
+                        onset = 0 if i == 0 else start + rate // 10
+                        self.assertEqual(packet.sequence, i)
+                        self.assertEqual(packet.source_start_frame, 777 + start)
+                        self.assertEqual(packet.source_frame_count, end - start)
+                        self.assertEqual(packet.capture_monotonic, 100.0 + start / rate)
+                        self.assertEqual(packet.speech_onset_monotonic, 100.0 + onset / rate)
+                        self.assertEqual(packet.pcm, wire[start * width:end * width])
+                    self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
