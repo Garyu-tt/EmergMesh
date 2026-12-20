@@ -52,6 +52,34 @@ class ProtocolTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     decode_packet(malformed)
 
+    def test_emv2_literal_stereo_prefix_and_alignment(self):
+        # A packet carries no explicit PCM length. Complete stereo frames
+        # remain valid, while a partial frame or header must be refused.
+        header = bytes.fromhex(
+            "454d5632 00 01 0002 0000bb80 00000002 00000003 "
+            "0000000000000004 0000000000000000 "
+            "0000000000000000 0000000000000000"
+        )
+        pcm = bytes.fromhex("0180ff7f 3412cced 00000100")
+        wire = header + pcm
+        for n in range(len(wire) + 1):
+            with self.subTest(prefix=n):
+                if n > len(header) and (n - len(header)) % 4 == 0:
+                    packet = AudioPacket("outgoing", 2, PCMFrame(
+                        pcm[:n - len(header)], 48000, 2, 3, 0.0, 4, 0.0))
+                    self.assertEqual(decode_packet(wire[:n]), packet)
+                    self.assertEqual(encode_packet(packet), wire[:n])
+                else:
+                    with self.assertRaises(ValueError):
+                        decode_packet(wire[:n])
+        for offset in range(4):
+            with self.subTest(magic_byte=offset), self.assertRaises(ValueError):
+                decode_packet(wire[:offset] + bytes([wire[offset] ^ 1]) +
+                              wire[offset + 1:])
+        for wrong_type in (bytearray(wire), memoryview(wire), None, wire.hex()):
+            with self.subTest(type=type(wrong_type)), self.assertRaises(ValueError):
+                decode_packet(wrong_type)
+
     def test_encoder_rejects_invalid_packet_and_frame_objects(self):
         for packet in (None, {}, object(), AudioPacket("incoming", 1, None),
                        AudioPacket("incoming", 1, {})):
