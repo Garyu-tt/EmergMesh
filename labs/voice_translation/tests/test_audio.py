@@ -162,6 +162,34 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             StreamingSegmenter().feed(result)
 
+    def test_resample_rate_matrix_preserves_silent_channel_and_source_span(self):
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        for source_rate in rates:
+            frames = source_rate // 100 + 1
+            codes = np.zeros((frames, 2), dtype="<i2")
+            codes[:, 0] = 4096
+            original = PCMFrame(codes.tobytes(), source_rate, 2, 7, 100.0,
+                                123, 100.001)
+            for target_rate in rates:
+                with self.subTest(source=source_rate, target=target_rate):
+                    result = resample_frame(original, target_rate)
+                    expected = (frames * target_rate + source_rate - 1) // source_rate
+                    self.assertEqual(result.frames, expected)
+                    self.assertEqual(result.channels, 2)
+                    self.assertEqual(result.sample_rate, target_rate)
+                    self.assertEqual(result.source_sample_rate, source_rate)
+                    self.assertEqual(result.source_frame_count, frames)
+                    self.assertEqual(result.source_start_frame, 123)
+                    self.assertEqual(result.sequence, 7)
+                    self.assertEqual(result.capture_monotonic, 100.0)
+                    self.assertEqual(result.speech_onset_monotonic, 100.001)
+                    samples = result.samples()
+                    self.assertTrue(np.any(samples[:, 0] != 0))
+                    np.testing.assert_array_equal(samples[:, 1], np.zeros(expected))
+                    self.assertEqual(original.pcm, codes.tobytes())
+                    if source_rate == target_rate:
+                        self.assertIs(result, original)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
