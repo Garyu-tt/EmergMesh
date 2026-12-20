@@ -1398,3 +1398,33 @@ test('CLI closes the exit sidecar on handle metadata faults before and after rea
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
  }
 });
+
+test('CLI rejects actual metadata-only changes while reading either saved input and retries cleanly',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-input-touch-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ for(const target of [file,side]){
+  const before=lstatSync(target,{bigint:true});
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const target='+JSON.stringify(target)+';',
+   'const {openSync,readSync,closeSync,lstatSync,utimesSync}=fs;let watched,changed=false;',
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{const count=readSync(fd,...args);if(fd===watched&&count>0&&!changed){changed=true;const old=lstatSync(target);utimesSync(target,old.atime,new Date(old.mtimeMs-10000));process.stderr.write('metadata changed\\n');}return count;};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===watched){watched=undefined;process.stderr.write('descriptor closed\\n');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  const refusal=spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+  assert.equal(refusal.stdout,'');
+  assert.equal(refusal.stderr.replace(/\r\n/g,'\n'),'metadata changed\ndescriptor closed\nSaved lab report not accepted: evidence file changed or was incompletely read\n');
+  const after=lstatSync(target,{bigint:true});
+  assert.equal(after.size,before.size);assert.notEqual(after.mtimeNs,before.mtimeNs);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+  const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+ }
+});
