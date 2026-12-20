@@ -93,6 +93,8 @@ class OperatorVoicePermissions:
         speakers = document['speakers']
         if not isinstance(speakers, dict) or not 1 <= len(speakers) <= 16:
             raise ValueError('bounded preauthorized speaker mapping required')
+        directory_info = self.revocations_path.parent.lstat()
+        self._revocation_directory_identity = (directory_info.st_dev, directory_info.st_ino)
         self._speakers = {}
         self._pending_revocations = set()
         for speaker_id, value in speakers.items():
@@ -151,8 +153,10 @@ class OperatorVoicePermissions:
         # A long-running authority must not keep trusting a directory whose
         # private-storage precondition has ceased to hold.
         try:
-            mode = directory.lstat().st_mode
-            if (not stat.S_ISDIR(mode) or stat.S_IMODE(mode) & 0o077
+            info = directory.lstat()
+            mode = info.st_mode
+            if ((info.st_dev, info.st_ino) != self._revocation_directory_identity
+                    or not stat.S_ISDIR(mode) or stat.S_IMODE(mode) & 0o077
                     or directory.resolve() != directory):
                 raise ValueError('revocation directory must remain private and non-redirected')
         except RuntimeError as exc:

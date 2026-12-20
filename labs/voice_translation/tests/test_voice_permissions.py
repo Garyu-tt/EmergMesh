@@ -91,6 +91,25 @@ class PermissionTests(unittest.TestCase):
             self.root.chmod(0o700)
         self.assertEqual(self.policy.check(grant), 'authorized')
 
+    def test_replaced_private_directory_cannot_erase_known_withdrawal(self):
+        grant = self.grant()
+        observer = OperatorVoicePermissions(self.path)
+        self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(observer.check(grant), 'revoked')
+        moved = self.root.with_name(self.root.name + '-original')
+        self.root.rename(moved)
+        self.root.mkdir(mode=0o700)
+        try:
+            self.assertEqual(observer.check(grant), 'unavailable')
+            with self.assertRaises(ConsentRequired):
+                self.grant(observer)
+        finally:
+            for child in self.root.iterdir():
+                child.unlink()
+            self.root.rmdir()
+            moved.rename(self.root)
+        self.assertEqual(observer.check(grant), 'revoked')
+
     def test_failed_persistence_never_reenables_in_process_permission(self):
         with mock.patch.object(self.policy, '_ledger', side_effect=OSError('synthetic disk failure')):
             with self.assertRaises(OSError):
