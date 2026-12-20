@@ -155,6 +155,30 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(opening=opening), self.assertRaises(ValueError):
                 decode_control('{"x":' + opening * 64 + '0' + closing * 64 + '}')
 
+    def test_mixed_control_depth_and_astral_key_identity(self):
+        import json
+        for depth in (63, 64, 65):
+            value = 7
+            for index in range(depth - 1):
+                value = [value] if index % 2 == 0 else {"nested": value}
+            obj = {"root": value, "sibling": [{"ok": True}]}
+            raw = json.dumps(obj)
+            with self.subTest(depth=depth):
+                if depth <= 64:
+                    self.assertEqual(decode_control(raw), obj)
+                else:
+                    with self.assertRaises(ValueError):
+                        decode_control(raw)
+        key = chr(0x1f600)
+        escaped = json.dumps(key)
+        literal = json.dumps(key, ensure_ascii=False)
+        for a, b in ((escaped, literal), (literal, escaped)):
+            with self.assertRaises(ValueError):
+                decode_control('{"outer":[{' + a + ':1,' + b + ':2}]}')
+        self.assertEqual(decode_control('{' + escaped + ':1,"nested":{' +
+                                        literal + ':2}}'),
+                         {key: 1, "nested": {key: 2}})
+
     def test_control_strings_must_be_unicode_scalars(self):
         import json
         for value in ({"x": chr(0xd800)}, {chr(0xdfff): 1},
