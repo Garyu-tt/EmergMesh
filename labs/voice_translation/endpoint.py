@@ -510,12 +510,13 @@ class Endpoint:
     def captured(self, name, samples, captured_at, epoch):
         """Capture-thread input; returning False does not mean original failed."""
         route = self.routes[name]
-        samples = np.asarray(samples)
-        if samples.shape != (PACKET_FRAMES, 2) or not np.isfinite(samples).all():
-            raise ValueError("capture must return exactly 20 ms of finite stereo PCM48")
         with route.lock:
             if epoch != route.session.epoch:
                 return False
+            samples = np.asarray(samples)
+            if (samples.shape != (PACKET_FRAMES, 2) or samples.dtype.kind not in "biuf"
+                    or not np.isfinite(samples).all()):
+                raise ValueError("capture must return exactly 20 ms of finite stereo PCM48")
             anchor = route.capture_anchor
             if anchor is None:
                 # Commit the initial clock origin only with a valid PCM frame.

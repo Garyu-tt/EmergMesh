@@ -128,6 +128,25 @@ class EndpointTests(unittest.TestCase):
             validate_routes((RouteConfig("incoming", "source-a", "sink-a"),
                              RouteConfig("outgoing", "source-b", "sink-a")), self.devices.inventory())
 
+    def test_invalid_capture_dtype_and_stale_epoch_leave_route_unchanged(self):
+        self.endpoint.network_ready()
+        route = self.endpoint.routes["incoming"]
+        epoch = route.session.epoch
+        for dtype in (object, "U4", "datetime64[D]", "timedelta64[s]", "complex64"):
+            samples = np.zeros((960, 2), dtype=dtype)
+            with self.subTest(dtype=dtype):
+                with self.assertRaises(ValueError):
+                    self.endpoint.captured("incoming", samples, 100., epoch)
+                self.assertFalse(self.endpoint.captured("incoming", samples, 100., epoch - 1))
+                self.assertIsNone(route.capture_anchor)
+                self.assertEqual(route.capture_sequence, 0)
+                self.assertEqual(route.source_position, 0)
+                self.assertEqual(route.history.total_frames, 0)
+                self.assertTrue(self.endpoint.outbound.empty())
+        self.assertTrue(self.endpoint.captured("incoming", raw_samples(), 100., epoch))
+        self.assertEqual(route.source_position, 960)
+        self.assertEqual(self.endpoint.outbound.qsize(), 1)
+
     def test_raw_capture_does_not_consume_request_capacity(self):
         self.endpoint.network_ready()
         self.capture(40)
