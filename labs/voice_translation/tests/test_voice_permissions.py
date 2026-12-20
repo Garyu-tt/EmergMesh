@@ -308,6 +308,38 @@ class PermissionTests(unittest.TestCase):
                     self.root.chmod(0o700)
                 self.assertEqual(self.policy.check(grant), 'authorized')
 
+    def test_withdrawal_does_not_publish_after_lock_replacement(self):
+        grant = self.grant()
+        ledger = self.root / 'revocations.json'
+        self.policy.revoke('other', 'incoming')
+        saved = ledger.read_bytes()
+        lock = self.root / 'revocations.json.lock'
+        preserved = self.root / 'original.lock'
+        fsync = os.fsync
+        replaced = False
+
+        def replace_lock_during_write(fd):
+            nonlocal replaced
+            fsync(fd)
+            if not replaced:
+                replaced = True
+                lock.rename(preserved)
+                lock.touch(mode=0o600)
+
+        try:
+            with mock.patch.object(os, 'fsync', side_effect=replace_lock_during_write):
+                with self.assertRaises(ValueError):
+                    self.policy.revoke('operator', 'outgoing')
+            self.assertEqual(ledger.read_bytes(), saved)
+            self.assertFalse(list(self.root.glob('.voice-revoke-*')))
+            self.assertEqual(self.policy.check(grant), 'revoked')
+        finally:
+            if preserved.exists():
+                lock.unlink()
+                preserved.rename(lock)
+        self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()

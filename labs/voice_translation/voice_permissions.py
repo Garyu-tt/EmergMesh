@@ -210,7 +210,7 @@ class OperatorVoicePermissions:
             # A replacement while waiting would otherwise let two workers
             # synchronize on unrelated inodes. Never adopt a different lock.
             self._revocation_lock_identity = validate_lock()
-            yield
+            yield validate_lock
             # Do not return a successful ledger result if its lock or
             # directory ceased to satisfy the authority contract during I/O.
             validate_lock()
@@ -231,7 +231,7 @@ class OperatorVoicePermissions:
         return set(value['revoked'])
 
     def _ledger(self, *, read_only=False, add=None):
-        with self._locked():
+        with self._locked() as validate_lock:
             values = self._read_ledger()
             # Withdrawals are monotonic within a running authority. A missing
             # or older ledger must not silently restore previously seen grants.
@@ -248,6 +248,9 @@ class OperatorVoicePermissions:
                         json.dump({'schema': 'emergmesh.voice_revocations.v1', 'revoked': sorted(values)}, stream)
                         stream.flush()
                         os.fsync(stream.fileno())
+                    # Do not publish with a lock or directory that changed
+                    # while preparing the durable record.
+                    validate_lock()
                     os.replace(temporary, self.revocations_path)
                     directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
                     try:
