@@ -1362,3 +1362,39 @@ test('CLI refuses sidecar lookup and open faults before acquiring its descriptor
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
  }
 });
+
+
+test('CLI closes the exit sidecar on handle metadata faults before and after reading',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-sidecar-stat-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ const invoke=failAt=>{
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const side='+JSON.stringify(side)+',failAt='+failAt+';',
+   'const {openSync,fstatSync,readSync,closeSync}=fs;let watched,count=0;',
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===side){watched=fd;process.stderr.write('opened\\n');}return fd;};",
+   "fs.fstatSync=(fd,...args)=>{if(fd===watched){process.stderr.write('stat '+(++count)+'\\n');if(count===failAt)throw Error('sidecar stat fault');}return fstatSync(fd,...args);};",
+   "fs.readSync=(fd,...args)=>{if(fd===watched)process.stderr.write('read\\n');return readSync(fd,...args);};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===watched){watched=undefined;process.stderr.write('closed\\n');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  return spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ };
+ for(const failAt of [1,2]){
+  const refused=invoke(failAt);assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  const trace=refused.stderr.replace(/\r\n/g,'\n');
+  assert.match(trace,/^opened\nstat 1\n/);
+  assert.equal(trace.includes('read\n'),failAt===2);
+  assert.equal(trace.includes('stat 2\n'),failAt===2);
+  assert.ok(trace.endsWith('closed\nSaved lab report not accepted: sidecar stat fault\n'),trace);
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+  const retry=invoke(0);assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.match(retry.stderr.replace(/\r\n/g,'\n'),/^opened\nstat 1\n(?:read\n)+stat 2\nclosed\n$/);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ }
+});
