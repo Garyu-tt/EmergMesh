@@ -83,6 +83,18 @@ class SegmentControlTests(unittest.TestCase):
         self.assertEqual(prepared, before)
         self.assertEqual(decode_control(json.dumps(event)), event)
 
+    def test_prepared_text_rejects_unpaired_surrogates_before_wire(self):
+        for text in (chr(0xd800), chr(0xdfff), "a"*3000 + chr(0xdc00)):
+            for field in ("source_text", "translated_text", "policy", "confirmation"):
+                with self.subTest(field=field, length=len(text), code=ord(text[-1])):
+                    prepared = dict(self.prepared)
+                    if field in ("policy", "confirmation"):
+                        prepared["asr_stream"] = {field: text}
+                    else:
+                        prepared[field] = text
+                    with self.assertRaises(ValueError):
+                        build_segment_control("incoming", 4, self.frame, prepared)
+
     def test_short_text_is_complete_and_marked_not_truncated(self):
         event = build_segment_control("outgoing", 2, self.frame, self.prepared)
         for name in ("source_text", "translated_text"):

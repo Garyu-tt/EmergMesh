@@ -38,6 +38,9 @@ def _json(value):
 def _text_preview(value, maximum):
     if not isinstance(value, str) or len(value) > MAX_TEXT_CHARACTERS:
         raise ValueError("invalid prepared text")
+    # Check the full preparation before truncation: JSON escapes can hide
+    # isolated surrogates from the wire encoder but not the receiver.
+    value.encode("utf-8")
     if len(_json(value).encode("utf-8")) <= maximum:
         return value, False
     left, right = 0, len(value)
