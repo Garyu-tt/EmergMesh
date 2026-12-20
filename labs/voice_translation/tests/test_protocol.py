@@ -76,6 +76,39 @@ class ProtocolTests(unittest.TestCase):
                     self.assertEqual(decode_packet(HEADER.pack(*fields) + pcm)
                                      .frame.speech_onset_monotonic, 0.0)
 
+    def test_binary_header_fields_and_source_duration_boundaries(self):
+        from dataclasses import replace
+        frame = self.frame()
+        for direction_code, direction in enumerate(("incoming", "outgoing")):
+            for rendered in (False, True):
+                for span in (0, 1, 48_000 * 30):
+                    packet = AudioPacket(direction, 2**32 - 1, frame, rendered, span)
+                    raw = encode_packet(packet)
+                    self.assertEqual(HEADER.unpack_from(raw),
+                                     (b"EMV2", int(rendered), direction_code, 1,
+                                      48000, 2**32 - 1, 7, 9600, span, 12.5, 12.505))
+                    self.assertEqual(decode_packet(raw), packet)
+                for span in (-1, 48_000 * 30 + 1, True, 1.0):
+                    with self.subTest(direction=direction, rendered=rendered, span=span):
+                        with self.assertRaises(ValueError):
+                            encode_packet(replace(packet, source_frames=span))
+        raw = encode_packet(AudioPacket("incoming", 1, frame))
+        malformed = {
+            1: (2, 255), 2: (2, 255), 3: (0, 3, 65535),
+            4: (0, 7999, 48001, 2**32 - 1),
+            7: (2**63, 2**64 - 1),
+            8: (48_000 * 30 + 1, 2**64 - 1),
+            9: (-1., float("nan"), float("inf"), -float("inf")),
+            10: (-2., -0.5, 12.499, float("nan"), float("inf")),
+        }
+        for field, values in malformed.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    fields = list(HEADER.unpack_from(raw))
+                    fields[field] = value
+                    with self.assertRaises(ValueError):
+                        decode_packet(HEADER.pack(*fields) + frame.pcm)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):
