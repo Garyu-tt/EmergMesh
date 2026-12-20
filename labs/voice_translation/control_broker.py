@@ -11,7 +11,6 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import hmac
 import json
-import math
 from pathlib import Path
 import re
 import secrets
@@ -96,7 +95,7 @@ def public_view(value):
         for key in ("enrollment_buffered_seconds", "enrollment_voiced_seconds"):
             number = row[key]
             if number is not None and (type(number) not in (float, int)
-                    or not math.isfinite(number) or not 0 <= number <= 15):
+                    or not 0 <= number <= 15):
                 raise ValueError("invalid enrollment duration")
         rows[name] = {**row, "permitted_speakers": list(participants)}
     return {**value, "routes": rows}

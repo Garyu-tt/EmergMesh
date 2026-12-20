@@ -116,6 +116,48 @@ class EndpointTests(unittest.TestCase):
         frame = PCMFrame(bytes(rate // 50 * 2), rate, 1, seq, 100.0, 0, 100.0)
         return AudioPacket("incoming", epoch, frame, True, 9600)
 
+    def test_terminal_control_ignores_noninteger_epoch(self):
+        self.endpoint.network_ready()
+        route = self.endpoint.routes["incoming"]
+        epoch = self.capture()
+        self.segment(epoch)
+        ticket = route.requests[0]
+        self.assertTrue(self.endpoint.receive_audio(self.output(epoch)))
+        for kind in ("dropped", "segment_end"):
+            for invalid in (float(epoch), True, False, None, str(epoch), epoch - 1):
+                with self.subTest(kind=kind, epoch=invalid):
+                    self.endpoint.receive_control(dict(type=kind, direction="incoming",
+                        epoch=invalid, source_start_frame=0))
+                    self.assertIs(route.requests[0], ticket)
+                    self.assertTrue(route.session.is_current(ticket))
+        self.endpoint.receive_control(dict(type="segment_end", direction="incoming",
+            epoch=epoch, source_start_frame=0))
+        self.assertEqual(route.requests, {})
+        self.assertTrue(route.session.permit_playback(route.session.pop_playback()))
+
+    def test_terminal_control_requires_exact_source_index(self):
+        self.endpoint.network_ready()
+        route = self.endpoint.routes["incoming"]
+        epoch = self.capture()
+        self.segment(epoch)
+        ticket = route.requests[0]
+        self.assertTrue(self.endpoint.receive_audio(self.output(epoch)))
+        for kind in ("dropped", "segment_end"):
+            for invalid in (False, 0.0, [], {}, -1):
+                with self.subTest(kind=kind, index=invalid):
+                    with self.assertRaises(ValueError):
+                        self.endpoint.receive_control(dict(type=kind, direction="incoming",
+                            epoch=epoch, source_start_frame=invalid))
+                    self.assertIs(route.requests[0], ticket)
+                    self.assertTrue(route.session.is_current(ticket))
+        self.endpoint.receive_control(dict(type="dropped", direction="incoming",
+            epoch=epoch, source_start_frame=None))
+        self.assertIs(route.requests[0], ticket)
+        self.endpoint.receive_control(dict(type="segment_end", direction="incoming",
+            epoch=epoch, source_start_frame=0))
+        self.assertEqual(route.requests, {})
+        self.assertTrue(route.session.permit_playback(route.session.pop_playback()))
+
     def test_exact_device_ids_and_loop_prevention(self):
         with self.assertRaises(ValueError):
             validate_routes((RouteConfig("incoming", "Synthetic microphone", "sink-a"),), self.devices.inventory())
@@ -148,6 +190,40 @@ class EndpointTests(unittest.TestCase):
         self.segment(epoch)
         self.assertEqual(route.requests[0].frame.capture_monotonic, 100.0)
 
+    def test_unhashable_control_direction_does_not_touch_pending_ticket(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        self.segment(epoch)
+        route = self.endpoint.routes["incoming"]
+        ticket = route.requests[0]
+        for direction in ([], {}, ["incoming"], {"direction": "incoming"}):
+            with self.subTest(direction=direction):
+                self.endpoint.receive_control(dict(type="dropped", direction=direction,
+                                                   epoch=epoch, source_start_frame=0))
+                self.assertIs(route.requests[0], ticket)
+                self.assertTrue(route.session.is_current(ticket))
+        self.endpoint.receive_control(dict(type="segment_end", direction="incoming",
+                                           epoch=epoch, source_start_frame=0))
+        self.assertNotIn(0, route.requests)
+
+    def test_segment_requires_integer_source_format(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        route = self.endpoint.routes["incoming"]
+        event = dict(type="segment", direction="incoming", epoch=epoch,
+                     source_start_frame=0, source_frames=9600,
+                     source_rate=48000, source_channels=2,
+                     capture_monotonic=100.0, speech_onset_monotonic=100.0)
+        for field, invalid in (("source_rate", 48000.0), ("source_channels", 2.0)):
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    self.endpoint.receive_control(dict(event, **{field: invalid}))
+                self.assertEqual(route.requests, {})
+                self.assertEqual(route.last_segment_start, -1)
+                self.assertEqual(route.segment_sequence, 0)
+        self.endpoint.receive_control(event)
+        self.assertIn(0, route.requests)
+
     def test_segment_ticket_uses_retained_source_and_native_tts_rate(self):
         self.endpoint.network_ready()
         epoch = self.capture()
@@ -178,6 +254,24 @@ class EndpointTests(unittest.TestCase):
         packet = self.output(epoch)
         with self.assertRaises(ValueError):
             self.endpoint.receive_audio(AudioPacket("incoming", epoch, packet.frame, True, 9599))
+
+    def test_invalid_numeric_timestamps_do_not_consume_segment(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        route = self.endpoint.routes["incoming"]
+        event = dict(type="segment", direction="incoming", epoch=epoch,
+                     source_start_frame=0, source_frames=9600, source_rate=48000,
+                     source_channels=2, capture_monotonic=100,
+                     speech_onset_monotonic=100)
+        for field in ("capture_monotonic", "speech_onset_monotonic"):
+            for bad in (10**400, -(10**400), float("nan"), float("inf"), True):
+                with self.subTest(field=field, bad=bad):
+                    with self.assertRaises(ValueError):
+                        self.endpoint.receive_control(dict(event, **{field: bad}))
+                    self.assertEqual(route.requests, {})
+                    self.assertEqual(route.last_segment_start, -1)
+        self.endpoint.receive_control(event)
+        self.assertIn(0, route.requests)
 
     def test_mode_change_cancels_old_output_and_history(self):
         self.endpoint.network_ready()
@@ -317,6 +411,14 @@ class HistoryAndConfigTests(unittest.TestCase):
             EndpointConfig.from_dict({"url": "ws://localhost", "token": "secret", "routes": []})
         with self.assertRaises(ValueError):
             config("Mixed")
+
+    def test_config_rejects_oversized_start_age(self):
+        raw = {"url": "ws://localhost", "routes": [
+            {"direction": "incoming", "source_id": "source-a", "sink_id": "sink-a"}]}
+        for age in (10**400, -(10**400), float("nan"), float("inf"), True, 0, 7):
+            with self.subTest(age=age), self.assertRaises(ValueError):
+                EndpointConfig.from_dict(dict(raw, max_start_age_s=age))
+        self.assertEqual(EndpointConfig.from_dict(dict(raw, max_start_age_s=6)).max_start_age_s, 6)
 
     def test_codec_selection_is_explicit_and_unambiguous(self):
         self.assertEqual(config().codec, "pcm_s16le")

@@ -46,6 +46,42 @@ class EndpointVoiceTests(unittest.TestCase):
             "epoch": self.route.session.epoch if epoch is None else epoch, "speaker_id": speaker,
             "state": state, "buffered_seconds": 6.0, "voiced_seconds": 3.1})
 
+    def test_malformed_capabilities_preserve_active_connection(self):
+        epoch = self.grant()
+        self.status("ready")
+        binding = dict(self.route.voice_binding)
+        before = self.endpoint.voice_capabilities
+        malformed = [[], [1], False, True, 0, 1, "", "voice"]
+        malformed += [{"voice_identity": dict(CAPS["voice_identity"], version=v)}
+                      for v in (True, False, 1.0, "1", None, 2)]
+        for caps in malformed:
+            with self.subTest(caps=caps):
+                with self.assertRaises(ValueError):
+                    self.endpoint.network_ready(capabilities=caps)
+                self.assertIs(self.endpoint.voice_capabilities, before)
+                self.assertEqual(self.route.session.epoch, epoch)
+                self.assertEqual(self.route.voice_binding, binding)
+                self.assertEqual(self.route.voice_status["state"], "ready")
+
+    def test_out_of_range_enrollment_duration_keeps_voice_state(self):
+        epoch = self.grant()
+        self.status("ready")
+        before = dict(self.route.voice_status)
+        for field in ("buffered_seconds", "voiced_seconds"):
+            for bad in (10**400, -(10**400), float("inf"), float("nan"), True, 16):
+                with self.subTest(field=field, bad=bad):
+                    message = dict(type="voice_status", direction="incoming",
+                                   epoch=epoch, speaker_id="participant-a",
+                                   state="enrolling", buffered_seconds=6.0,
+                                   voiced_seconds=3.0)
+                    message[field] = bad
+                    with self.assertRaises(ValueError):
+                        self.endpoint.receive_control(message)
+                    self.assertEqual(self.route.voice_status, before)
+                    self.assertEqual(self.route.session.epoch, epoch)
+        self.status("ready")
+        self.assertEqual(self.route.voice_status, before)
+
     def test_connection_does_not_grant_or_accept_default_voice(self):
         self.assertIsNone(self.endpoint.pending_voice_grant("incoming", self.route.session.epoch))
         self.assertEqual(self.route.voice_status["state"], "awaiting_consent")
@@ -94,6 +130,22 @@ class EndpointVoiceTests(unittest.TestCase):
         self.assertIsNone(self.route.voice_pending)
         with self.assertRaises(RuntimeError):
             self.grant()
+        self.status("revoked", epoch=epoch)
+        self.assertEqual(self.endpoint.pending_voice_revocations(), ())
+        self.assertTrue(self.route.permission_revoked)
+
+    def test_malformed_revocation_ack_preserves_pending_withdrawal(self):
+        epoch = self.grant()
+        self.status("ready")
+        self.endpoint.revoke_voice("incoming")
+        pending = self.endpoint.pending_voice_revocations()
+        self.assertEqual(len(pending), 1)
+        for speaker in ([], {}, ["participant-a"], {"id": "participant-a"},
+                        None, True, 1):
+            with self.subTest(speaker=speaker):
+                self.status("revoked", epoch=epoch, speaker=speaker)
+                self.assertEqual(self.endpoint.pending_voice_revocations(), pending)
+                self.assertEqual(self.route.session.mode, "Muted")
         self.status("revoked", epoch=epoch)
         self.assertEqual(self.endpoint.pending_voice_revocations(), ())
         self.assertTrue(self.route.permission_revoked)

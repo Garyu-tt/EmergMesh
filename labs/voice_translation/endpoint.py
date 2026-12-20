@@ -373,9 +373,12 @@ class Endpoint:
         self.report("mode", direction=direction, mode=mode)
 
     def network_ready(self, *, capabilities=None):
+        if capabilities is not None and type(capabilities) is not dict:
+            raise ValueError("invalid worker capabilities")
         voice = (capabilities or {}).get("voice_identity")
         if voice is not None:
-            if (not isinstance(voice, dict) or voice.get("version") != 1
+            if (not isinstance(voice, dict) or type(voice.get("version")) is not int
+                    or voice["version"] != 1
                     or type(voice.get("enabled")) is not bool
                     or type(voice.get("identity_required")) is not bool
                     or voice.get("attribution") != "operator_configured_single_speaker"
@@ -553,14 +556,22 @@ class Endpoint:
         if kind == "configured":
             return
         name = value.get("direction")
-        if name not in self.routes:
+        if not isinstance(name, str) or name not in self.routes:
             if kind == "error":
                 self.report("worker_error", code=str(value.get("code", "unknown"))[:80])
             return
         route = self.routes[name]
+        # Reject malformed epochs before acknowledgement or ticket mutation.
+        # JSON floats and booleans can compare equal to integer generations.
+        epoch = value.get("epoch")
+        if type(epoch) is not int or epoch < 0:
+            return
         if kind == "voice_status" and value.get("state") == "revoked":
+            speaker = value.get("speaker_id")
+            if not isinstance(speaker, str):
+                return
             with self._voice_lock:
-                key = (name, value.get("speaker_id"))
+                key = (name, speaker)
                 pending = self._voice_revocations.get(key)
                 if pending is not None and value.get("epoch") == pending["epoch"]:
                     self._voice_revocations.pop(key)
@@ -600,7 +611,8 @@ class Endpoint:
                         route.requests.pop(old_start, None)
                 start, count = value.get("source_start_frame"), value.get("source_frames")
                 if (type(start) is not int or start <= route.last_segment_start
-                        or value.get("source_rate") != RATE or value.get("source_channels") != 2):
+                        or type(value.get("source_rate")) is not int or value["source_rate"] != RATE
+                        or type(value.get("source_channels")) is not int or value["source_channels"] != 2):
                     raise ValueError("invalid or duplicate source segment metadata")
                 try:
                     frame = route.history.extract(start, count, epoch=route.session.epoch,
@@ -625,7 +637,13 @@ class Endpoint:
                 else:
                     self.report("segment_rejected", direction=name, reason="local_capacity_or_start_deadline")
             elif kind in ("segment_end", "dropped"):
-                request = route.requests.pop(value.get("source_start_frame"), None)
+                start = value.get("source_start_frame")
+                # A drop without a source is a diagnostic, not a ticket cancellation.
+                # JSON booleans/floats compare equal to integer dictionary keys.
+                if not (kind == "dropped" and start is None) and (
+                        type(start) is not int or start < 0):
+                    raise ValueError("invalid terminal source segment index")
+                request = route.requests.pop(start, None)
                 if request is not None:
                     route.session.finish(request)
                 self.report(kind, direction=name, code=str(value.get("code", ""))[:80])
