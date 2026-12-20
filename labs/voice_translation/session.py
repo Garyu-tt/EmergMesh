@@ -303,7 +303,10 @@ class DirectionSession:
                 return False
             self._output_seconds[request.request_id] = total
             self._last_output_sequence[request.request_id] = frame.sequence
-            expiry = (request.frame.onset_monotonic + self.max_age_s if started is None
+            # The first chunk must satisfy both the onset and stream deadlines,
+            # including when the configured stream lifetime is the shorter one.
+            expiry = (min(request.frame.onset_monotonic + self.max_age_s,
+                          now + self.max_output_s) if started is None
                       else started + self.max_output_s)
             accepted = self._enqueue(Playback(self.epoch, self.direction, frame, True,
                                               request.request_id, 0.82 if self.mode == "Mixed" else 1.0,

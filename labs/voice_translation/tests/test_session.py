@@ -814,6 +814,28 @@ class SessionTests(unittest.TestCase):
                             self.assertEqual(second.frame.sequence, 1)
                         self.assertIsNone(session.pop_playback())
 
+    def test_first_output_respects_shorter_stream_deadline(self):
+        for trigger in ("admission", "late_output", "finished"):
+            with self.subTest(trigger=trigger):
+                self.now[0] = 100.1
+                session = self.translated(max_age_s=3, max_output_s=0.5)
+                old = session.submit(frame())
+                self.assertTrue(session.accept_output(
+                    old, frame(), final=trigger == "finished"))
+                detached = session.pop_playback()
+                self.now[0] = 100.55
+                peer = session.submit(frame(1, capture=100.55))
+                self.assertTrue(session.accept_output(peer, frame(), final=True))
+                self.assertTrue(session.permit_playback(detached))
+                self.now[0] = 100.61
+                if trigger == "admission":
+                    self.assertIsNotNone(session.submit(frame(2, capture=100.61)))
+                elif trigger == "late_output":
+                    self.assertFalse(session.accept_output(old, frame(1)))
+                self.assertFalse(session.permit_playback(detached))
+                self.assertFalse(session.is_current(old))
+                self.assertEqual(session.pop_playback().request_id, peer.request_id)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
