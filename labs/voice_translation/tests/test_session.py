@@ -836,6 +836,35 @@ class SessionTests(unittest.TestCase):
                 self.assertFalse(session.is_current(old))
                 self.assertEqual(session.pop_playback().request_id, peer.request_id)
 
+    def test_short_stream_deadline_inclusive_and_revokes_detached_siblings(self):
+        for mode in ("Translated", "Mixed"):
+            for final in (False, True):
+                with self.subTest(mode=mode, final=final):
+                    self.now[0] = 100.125
+                    session = self.translated(max_age_s=3, max_output_s=0.5)
+                    session.set_mode(mode)
+                    old = session.submit(frame())
+                    if mode == "Mixed":
+                        self.assertFalse(session.pop_playback().translated)
+                    self.assertTrue(session.accept_output(old, frame()))
+                    self.assertTrue(session.accept_output(old, frame(1), final=final))
+                    first = session.pop_playback()
+                    sibling = session.pop_playback()
+                    self.now[0] = 100.5
+                    peer = session.submit(frame(1, capture=100.5))
+                    if mode == "Mixed":
+                        self.assertFalse(session.pop_playback().translated)
+                    self.assertTrue(session.accept_output(peer, frame(), final=True))
+                    self.now[0] = 100.625
+                    self.assertTrue(session.permit_playback(first))
+                    self.assertTrue(session.permit_playback(sibling))
+                    self.now[0] = 100.625001
+                    self.assertFalse(session.permit_playback(first))
+                    self.assertFalse(session.permit_playback(sibling))
+                    self.assertFalse(session.is_current(old))
+                    self.assertEqual(session.pop_playback().request_id, peer.request_id)
+                    self.assertIsNone(session.pop_playback())
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
