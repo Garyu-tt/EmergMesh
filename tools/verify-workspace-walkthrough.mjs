@@ -62,11 +62,12 @@ async function replayWorker(moduleUrl, snapshot) {
  let evidence;
  try {
   unchanged();
-  const attempt=async request=>{
-   const response=await gateway.handle(token,request);
+  const attemptContext=async (context,request)=>{
+   const response=await gateway.handle(context,request);
    unchanged();
    return response;
   };
+  const attempt=request=>attemptContext(token,request);
   const common={version:1,workspaceId:'lab-red'};
   const freezeRequest={...common,kind:kinds[1],requestId:'lab-freeze',expectedEpoch:1};
   const thawRequest={...common,kind:kinds[2],requestId:'lab-thaw',expectedEpoch:2};
@@ -76,9 +77,20 @@ async function replayWorker(moduleUrl, snapshot) {
    refusals.push([await attempt(freezeRequest),await attempt(thawRequest)]);
   }
   principal=authorized;
+  // Integrate #755: identical-looking or missing opaque contexts cannot
+  // inherit the authorized identity. Check durable rows after every refusal.
+  const listRequest={version:1,kind:'workspace.list'};
+  const getRequest={...common,kind:kinds[0]};
+  const denied={ok:false,reason:'denied'};
+  for(const context of [Object.freeze({}),undefined,null]){
+   for(const request of [listRequest,getRequest,freezeRequest,thawRequest]){
+    assert.deepEqual(await attemptContext(context,request),denied);
+   }
+  }
   const freeze=await attempt(freezeRequest);
   const thaw=await attempt(thawRequest);
-  const current=await attempt({...common,kind:kinds[0]});
+  const current=await attempt(getRequest);
+  assert.deepEqual(await attempt(listRequest),{ok:true,workspaces:[current.workspace]});
   evidence={pid:process.pid,refusals,freeze,thaw,current};
  } finally {gateway.close()}
  unchanged();
