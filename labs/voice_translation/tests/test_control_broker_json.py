@@ -220,3 +220,24 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(self.broker.agent)
             self.assertIsNot(self.broker.agent, connection)
             self.assertFalse(self.broker.agent.pending)
+
+    async def test_invalid_native_result_identifier_releases_slot(self):
+        url = self.server.make_url("/r02/agent")
+        headers = {"Authorization": "Bearer " + "A" * 40}
+        for identifier in ("g" * 32, "a" * 31, "a" * 33):
+            with self.subTest(identifier=identifier):
+                async with self.client.ws_connect(url, headers=headers) as socket:
+                    await socket.send_json({"type": "result", "command_id": identifier,
+                                            "result": {"ok": False, "error": "invalid_control"}})
+                    message = await socket.receive(timeout=1)
+                    self.assertEqual(message.type, WSMsgType.CLOSE)
+                    self.assertEqual(message.data, 1008)
+                for _ in range(100):
+                    if self.broker.agent is None:
+                        break
+                    await asyncio.sleep(.01)
+                self.assertIsNone(self.broker.agent)
+        async with self.client.ws_connect(url, headers=headers):
+            self.assertIsNotNone(self.broker.agent)
+            self.assertFalse(self.broker.agent.pending)
+            self.assertIsNone(self.broker.agent.state)
