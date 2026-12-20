@@ -350,6 +350,11 @@ class DirectionSession:
                 valid = (self.connected and self.mode in ("Translated", "Mixed")
                          and playback.source_onset_monotonic <= now <= playback.expires_monotonic)
                 if not valid and playback.first_output:
+                    # The stream may already have finished or have more PCM
+                    # detached by an adapter. Revoke the shared fence, not
+                    # just the still-queued chunks.
+                    if playback._fence is not None:
+                        playback._fence.revoked = True
                     request = self._requests.get(playback.request_id)
                     if request is not None:
                         self.finish(request)

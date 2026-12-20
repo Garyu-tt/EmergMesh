@@ -646,6 +646,24 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.snapshot()["playback_drops"], 2)
         self.assertFalse(session.is_current(request))
 
+    def test_missed_first_deadline_revokes_detached_siblings(self):
+        for finished in (False, True):
+            with self.subTest(finished=finished):
+                self.now[0] = 100.1
+                session = self.translated()
+                request = session.submit(frame())
+                peer = session.submit(frame(1, capture=100.1))
+                self.assertTrue(session.accept_output(request, frame()))
+                self.assertTrue(session.accept_output(request, frame(1), final=finished))
+                first = session.pop_playback()
+                sibling = session.pop_playback()
+                self.assertTrue(session.accept_output(peer, frame()))
+                self.now[0] = 103.05
+                self.assertFalse(session.permit_playback(first))
+                self.assertFalse(session.permit_playback(sibling))
+                self.assertFalse(session.is_current(request))
+                self.assertEqual(session.pop_playback().request_id, peer.request_id)
+
     def test_stream_can_finish_after_first_sample_latency_deadline(self):
         session = self.translated()
         request = session.submit(frame())
