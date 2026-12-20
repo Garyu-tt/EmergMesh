@@ -192,3 +192,31 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await login("B" * 40), 429)
         self.assertEqual(len(self.broker.sessions), 1)
         self.assertIsNone(self.broker.agent)
+
+    async def test_failed_native_upgrade_releases_connection_slot(self):
+        url = self.server.make_url("/r02/agent")
+        headers = {"Authorization": "Bearer " + "A" * 40}
+        # A normal HTTP GET cannot upgrade to a WebSocket. The reservation
+        # must be released even when prepare() fails before the receive loop.
+        async with self.client.get(url, headers=headers) as response:
+            self.assertEqual(response.status, 400)
+        self.assertIsNone(self.broker.agent)
+        async with self.client.ws_connect(url, headers=headers) as socket:
+            connection = self.broker.agent
+            self.assertIsNotNone(connection)
+            self.assertFalse(connection.pending)
+            self.assertIsNone(connection.state)
+            async with self.client.get(url, headers=headers) as response:
+                self.assertEqual(response.status, 409)
+            self.assertIs(self.broker.agent, connection)
+            self.assertFalse(socket.closed)
+        # A closed connection must not leave the slot occupied.
+        for _ in range(100):
+            if self.broker.agent is None:
+                break
+            await asyncio.sleep(.01)
+        self.assertIsNone(self.broker.agent)
+        async with self.client.ws_connect(url, headers=headers):
+            self.assertIsNotNone(self.broker.agent)
+            self.assertIsNot(self.broker.agent, connection)
+            self.assertFalse(self.broker.agent.pending)
