@@ -7,7 +7,7 @@ does not retract samples already submitted to an operating-system audio driver.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import threading
 import time
 
@@ -17,12 +17,18 @@ from .audio import PCMFrame, finite_number
 MODES = frozenset(("Original", "Translated", "Mixed", "Muted"))
 
 
+@dataclass(slots=True)
+class _PlaybackFence:
+    revoked: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class Request:
     request_id: int
     epoch: int
     direction: str
     frame: PCMFrame
+    _fence: _PlaybackFence = field(default_factory=_PlaybackFence, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +42,7 @@ class Playback:
     source_onset_monotonic: float | None = None
     expires_monotonic: float | None = None
     first_output: bool = False
+    _fence: _PlaybackFence | None = field(default=None, compare=False, repr=False)
 
 
 class DirectionSession:
@@ -296,7 +303,7 @@ class DirectionSession:
                       else started + self.max_output_s)
             accepted = self._enqueue(Playback(self.epoch, self.direction, frame, True,
                                               request.request_id, 0.82 if self.mode == "Mixed" else 1.0,
-                                              request.frame.onset_monotonic, expiry, started is None))
+                                              request.frame.onset_monotonic, expiry, started is None, request._fence))
             if not accepted:
                 self.finish(request)
                 self._discard_request_playback(request.request_id)
@@ -306,6 +313,16 @@ class DirectionSession:
             if final:
                 self.finish(request)
             return accepted
+
+    def cancel(self, request: Request) -> bool:
+        """Revoke a current dropped stream, including PCM detached from the queue."""
+        with self._lock:
+            if not self.is_current(request):
+                return False
+            request._fence.revoked = True
+            self.finish(request)
+            self._discard_request_playback(request.request_id)
+            return True
 
     def finish(self, request: Request) -> None:
         with self._lock:
@@ -325,6 +342,8 @@ class DirectionSession:
             if self.closed or playback.epoch != self.epoch or playback.direction != self.direction:
                 return False
             if playback.translated:
+                if playback._fence is not None and playback._fence.revoked:
+                    return False
                 if playback.source_onset_monotonic is None or playback.expires_monotonic is None:
                     return False
                 now = self.clock()

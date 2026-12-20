@@ -645,7 +645,10 @@ class Endpoint:
                     raise ValueError("invalid terminal source segment index")
                 request = route.requests.pop(start, None)
                 if request is not None:
-                    route.session.finish(request)
+                    if kind == "dropped":
+                        route.session.cancel(request)
+                    else:
+                        route.session.finish(request)
                 self.report(kind, direction=name, code=str(value.get("code", ""))[:80])
             elif kind == "error":
                 self.set_mode(name, "Muted")

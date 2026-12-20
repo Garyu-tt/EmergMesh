@@ -116,6 +116,31 @@ class EndpointTests(unittest.TestCase):
         frame = PCMFrame(bytes(rate // 50 * 2), rate, 1, seq, 100.0, 0, 100.0)
         return AudioPacket("incoming", epoch, frame, True, 9600)
 
+    def test_dropped_control_revokes_partial_output_but_end_preserves_it(self):
+        self.endpoint.network_ready()
+        route = self.endpoint.routes["incoming"]
+        epoch = self.capture()
+        self.segment(epoch, start=0, count=4800)
+        self.segment(epoch, start=4800, count=4800)
+        first = route.requests[0]
+        second = route.requests[4800]
+        frame = PCMFrame(bytes(960), 24000, 1, 0, 100.0, 0)
+        self.assertTrue(route.session.accept_output(first, frame))
+        detached = route.session.pop_playback()
+        self.assertTrue(route.session.accept_output(first, PCMFrame(bytes(960), 24000, 1, 1, 100.0, 0)))
+        self.assertTrue(route.session.accept_output(second, frame))
+        self.endpoint.receive_control(dict(type="dropped", direction="incoming", epoch=epoch,
+                                           source_start_frame=0, code="tts_frontend_rejected"))
+        self.endpoint.receive_control(dict(type="segment_end", direction="incoming", epoch=epoch,
+                                           source_start_frame=4800))
+        self.assertFalse(route.session.permit_playback(detached))
+        self.assertEqual(route.session.snapshot()["pending_requests"], 0)
+        self.assertEqual(route.requests, {})
+        playback = route.session.pop_playback()
+        self.assertEqual(playback.request_id, second.request_id)
+        self.assertTrue(route.session.permit_playback(playback))
+        self.assertIsNone(route.session.pop_playback())
+
     def test_terminal_control_ignores_noninteger_epoch(self):
         self.endpoint.network_ready()
         route = self.endpoint.routes["incoming"]

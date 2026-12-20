@@ -26,6 +26,28 @@ class SessionTests(unittest.TestCase):
         session.set_mode("Translated")
         return session
 
+    def test_cancel_rejects_foreign_ticket_and_revokes_only_current_stream(self):
+        session = self.translated()
+        foreign = self.translated()
+        first = session.submit(frame())
+        other = session.submit(frame(1))
+        alien = foreign.submit(frame())
+        self.assertTrue(session.accept_output(first, frame()))
+        detached = session.pop_playback()
+        self.assertTrue(session.accept_output(first, frame(1)))
+        self.assertTrue(session.accept_output(other, frame()))
+        self.assertFalse(session.cancel(alien))
+        self.assertTrue(session.permit_playback(detached))
+        self.assertTrue(session.cancel(first))
+        self.assertFalse(session.cancel(first))
+        self.assertFalse(session.permit_playback(detached))
+        self.assertFalse(session.accept_output(first, frame(2)))
+        session.finish(other)
+        remaining = session.pop_playback()
+        self.assertEqual(remaining.request_id, other.request_id)
+        self.assertTrue(session.permit_playback(remaining))
+        self.assertIsNone(session.pop_playback())
+
     def test_unrepresentable_session_limits_are_validation_errors(self):
         for name in ("max_age_s", "max_output_s", "max_playback_s"):
             for value in (10**400, -(10**400), float("nan"), float("inf")):
