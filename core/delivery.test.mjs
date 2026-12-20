@@ -88,3 +88,28 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.equal(calls,priorCalls+1);
  }
 });
+
+test('only literal true acknowledges or replays a verified receipt',t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ let reads=0;
+ const thenable={get then(){reads++;throw Error('unexpected then access')}};
+ for(const completed of [false,true]){
+  const before=snapshot();
+  for(const value of [false,undefined,null,0,1,'true',{},new Boolean(true),thenable]){
+   let calls=0;
+   assert.deepEqual(finishDelivery(db,e=>{
+    calls++;
+    assert.equal(Object.isFrozen(e),true);
+    assert.deepEqual(e,{...event,consumer:'worker',digest});
+    return value;
+   },event,'worker',digest),{ok:false,reason:'unverified'});
+   assert.equal(calls,1);
+   assert.equal(db.isTransaction,false);
+   assert.deepEqual(snapshot(),before);
+  }
+  assert.equal(reads,0);
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+ }
+});
