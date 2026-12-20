@@ -628,6 +628,25 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.snapshot(),snapshot);
   assert.deepEqual(reopened.pending(),[]);
   assert.equal(recoveredRows.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  // Cold-open the divergent image again: its new receipt must survive a
+  // real close of both handles and must not be replayable on the source.
+  const divergentRows=durableRows(recoveredRows);
+  for(const connection of [recoveredRows,recovered]){
+   connection.close();
+   cleanup.get(t).splice(cleanup.get(t).indexOf(connection),1);
+  }
+  const coldImage=use(t,recoveryPath),coldRows=inspect(t,recoveryPath);
+  assert.deepEqual(coldImage.snapshot(),divergentSnapshot);
+  assert.deepEqual(coldImage.pending(),[]);
+  assert.deepEqual(coldImage.execute(actor,imageOnly),{ok:true,replayed:true,result:{ok:true,epoch:3},revision:2});
+  assert.deepEqual(coldImage.finishDelivery(imageEvent,'image-worker',imageReceipt),{ok:true,replayed:true});
+  assert.deepEqual(coldImage.finishDelivery(imageEvent,'image-worker',receipt),{ok:false,reason:'receipt_conflict'});
+  assert.deepEqual(coldImage.finishDelivery(imageEvent,'worker',imageReceipt),{ok:false,reason:'rejected'});
+  assert.deepEqual(durableRows(coldRows),divergentRows);
+  assert.equal(coldRows.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.deepEqual(reopened.finishDelivery(imageEvent,'image-worker',imageReceipt),{ok:false,reason:'rejected'});
+  assert.deepEqual(durableRows(db),completedRows);
+  assert.deepEqual(reopened.snapshot(),snapshot);
  });
  test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
   const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
