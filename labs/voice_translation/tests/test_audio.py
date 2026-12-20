@@ -377,5 +377,39 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(original.pcm, stereo.tobytes())
 
 
+    def test_attenuation_ramp_continuity_across_frames(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    dsp = AdaptiveNoiseSuppressor(max_attenuation_db=12)
+                    count = rate // 50
+                    low = 10 ** (-12 / 20)
+                    g1 = (1 + low) / 2
+                    g2 = (g1 + low) / 2
+                    g3 = (g2 + 1) / 2
+                    g4 = (g3 + 1) / 2
+                    previous = None
+                    for seq, (code, start, end) in enumerate((
+                            (24, 1, g1), (24, g1, g2),
+                            (8192, g2, g3), (8192, g3, g4))):
+                        values = np.full((count, channels), code, dtype="<i2")
+                        if channels == 2:
+                            values[:, 1] = -code
+                        original = PCMFrame(values.tobytes(), rate, channels,
+                                            seq, 10 + seq * 0.02, seq * count)
+                        result = dsp.process(original)
+                        output = np.frombuffer(result.pcm, dtype="<i2").reshape(-1, channels)
+                        expected = np.linspace(start, end, count) * code
+                        np.testing.assert_allclose(output[:, 0], expected, atol=1, rtol=0)
+                        if channels == 2:
+                            np.testing.assert_array_equal(output[:, 1], -output[:, 0])
+                        if previous is not None and seq in (1, 3):
+                            self.assertEqual(output[0, 0], previous)
+                        previous = output[-1, 0]
+                        self.assertAlmostEqual(dsp.gain, end)
+                        self.assertEqual(dataclasses.replace(result, pcm=original.pcm), original)
+                        self.assertEqual(original.pcm, values.tobytes())
+
+
 if __name__ == "__main__":
     unittest.main()
