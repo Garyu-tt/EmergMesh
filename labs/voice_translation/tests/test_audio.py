@@ -428,6 +428,35 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(actual[0].capture_monotonic, 20.0)
                     self.assertEqual(trial.flush(), [])
 
+    def test_rejected_continuation_after_emission_preserves_overlap(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    n = rate * 6 // 5 + rate // 50 + 3
+                    shape = (n,) if channels == 1 else (n, channels)
+                    first = frame(np.full(shape, 0.125, dtype=np.float32),
+                                  rate=rate, seq=7, start=31, capture=10.0)
+                    shape = (rate,) if channels == 1 else (rate, channels)
+                    rest = frame(np.full(shape, -0.25, dtype=np.float32),
+                                 rate=rate, seq=8, start=31 + n,
+                                 capture=10.0 + n / rate)
+                    reference = StreamingSegmenter(context_ms=80)
+                    trial = StreamingSegmenter(context_ms=80)
+                    prefix = reference.feed(first)
+                    self.assertEqual(len(prefix), 1)
+                    self.assertEqual(trial.feed(first), prefix)
+                    for bad in (dataclasses.replace(rest, sequence=9),
+                                dataclasses.replace(rest, source_start_frame=32 + n),
+                                dataclasses.replace(rest, source_frame_count=rest.frames + 1)):
+                        with self.assertRaises(ValueError):
+                            trial.feed(bad)
+                    expected = reference.feed(rest) + reference.flush()
+                    actual = trial.feed(rest) + trial.flush()
+                    self.assertTrue(expected)
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(actual[0].sequence, 1)
+                    self.assertEqual(trial.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
