@@ -17,7 +17,6 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 import ipaddress
 import json
-import math
 import os
 from pathlib import Path
 import queue
@@ -123,7 +122,7 @@ class EndpointConfig:
         if not isinstance(token_env, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", token_env):
             raise ValueError("invalid token environment variable name")
         age, attempts = value.get("max_start_age_s", 3.0), value.get("reconnect_attempts", 8)
-        if type(age) not in (int, float) or not math.isfinite(age) or not 0 < age <= 6:
+        if type(age) not in (int, float) or not 0 < age <= 6:
             raise ValueError("max_start_age_s must be within the six-second capture history")
         if type(attempts) is not int or not 1 <= attempts <= 12:
             raise ValueError("reconnect_attempts must be between 1 and 12")
@@ -291,7 +290,7 @@ class CaptureHistory:
             position = right
         if position != end or captured is None:
             raise ValueError("incomplete source history")
-        if (type(onset) not in (int, float) or not math.isfinite(onset)
+        if (type(onset) not in (int, float)
                 or not captured - TIMESTAMP_ROUNDING_S <= onset <= captured + count / RATE + 0.04):
             raise ValueError("server onset is outside the original capture span")
         return PCMFrame(b"".join(chunks), RATE, 2, sequence, captured, start, max(captured, float(onset)))
@@ -618,7 +617,10 @@ class Endpoint:
                     self.report("segment_rejected", direction=name, reason="source_history_expired")
                     return
                 remote_capture = value.get("capture_monotonic")
-                if (type(remote_capture) not in (int, float) or not math.isfinite(remote_capture)
+                # Compare against a coarse bound before coercing an unbounded JSON
+                # integer to float. Preserve the exact timestamp tolerance below.
+                if (type(remote_capture) not in (int, float)
+                        or not frame.capture_monotonic - 1 <= remote_capture <= frame.capture_monotonic + 1
                         or abs(remote_capture - frame.capture_monotonic) > TIMESTAMP_ROUNDING_S):
                     raise ValueError("server capture metadata differs from retained local samples")
                 route.last_segment_start = start

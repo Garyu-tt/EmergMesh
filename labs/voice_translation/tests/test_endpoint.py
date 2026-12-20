@@ -280,6 +280,24 @@ class EndpointTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.endpoint.receive_audio(AudioPacket("incoming", epoch, packet.frame, True, 9599))
 
+    def test_invalid_numeric_timestamps_do_not_consume_segment(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        route = self.endpoint.routes["incoming"]
+        event = dict(type="segment", direction="incoming", epoch=epoch,
+                     source_start_frame=0, source_frames=9600, source_rate=48000,
+                     source_channels=2, capture_monotonic=100,
+                     speech_onset_monotonic=100)
+        for field in ("capture_monotonic", "speech_onset_monotonic"):
+            for bad in (10**400, -(10**400), float("nan"), float("inf"), True):
+                with self.subTest(field=field, bad=bad):
+                    with self.assertRaises(ValueError):
+                        self.endpoint.receive_control(dict(event, **{field: bad}))
+                    self.assertEqual(route.requests, {})
+                    self.assertEqual(route.last_segment_start, -1)
+        self.endpoint.receive_control(event)
+        self.assertIn(0, route.requests)
+
     def test_mode_change_cancels_old_output_and_history(self):
         self.endpoint.network_ready()
         epoch = self.capture()
@@ -418,6 +436,14 @@ class HistoryAndConfigTests(unittest.TestCase):
             EndpointConfig.from_dict({"url": "ws://localhost", "token": "secret", "routes": []})
         with self.assertRaises(ValueError):
             config("Mixed")
+
+    def test_config_rejects_oversized_start_age(self):
+        raw = {"url": "ws://localhost", "routes": [
+            {"direction": "incoming", "source_id": "source-a", "sink_id": "sink-a"}]}
+        for age in (10**400, -(10**400), float("nan"), float("inf"), True, 0, 7):
+            with self.subTest(age=age), self.assertRaises(ValueError):
+                EndpointConfig.from_dict(dict(raw, max_start_age_s=age))
+        self.assertEqual(EndpointConfig.from_dict(dict(raw, max_start_age_s=6)).max_start_age_s, 6)
 
     def test_codec_selection_is_explicit_and_unambiguous(self):
         self.assertEqual(config().codec, "pcm_s16le")
