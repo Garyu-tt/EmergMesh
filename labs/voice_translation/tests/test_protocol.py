@@ -12,6 +12,20 @@ class ProtocolTests(unittest.TestCase):
         packet = AudioPacket("outgoing", 19, self.frame(), True, 32000)
         self.assertEqual(decode_packet(encode_packet(packet)), packet)
 
+    def test_emv2_fixed_network_order_fixture(self):
+        # Independent literal wire fixture: do not use HEADER to build the oracle.
+        pcm = bytes.fromhex("0180ff7f")
+        frame = PCMFrame(pcm, 48000, 2, 0x05060708, 1.5,
+                         0x0102030405060708, 2.0)
+        packet = AudioPacket("outgoing", 0x01020304, frame, True, 0x010203)
+        wire = bytes.fromhex(
+            "454d5632 01 01 0002 0000bb80 01020304 05060708 "
+            "0102030405060708 0000000000010203 "
+            "3ff8000000000000 4000000000000000 0180ff7f"
+        )
+        self.assertEqual(encode_packet(packet), wire)
+        self.assertEqual(decode_packet(wire), packet)
+
     def test_encoder_rejects_invalid_packet_and_frame_objects(self):
         for packet in (None, {}, object(), AudioPacket("incoming", 1, None),
                        AudioPacket("incoming", 1, {})):
