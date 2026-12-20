@@ -331,3 +331,52 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNot(self.broker.agent, active)
             self.assertEqual(self.broker.agent.state, replacement)
             self.assertFalse(self.broker.agent.pending)
+
+    async def test_native_view_numeric_bounds_and_boolean_refusal(self):
+        url = self.server.make_url("/r02/agent")
+        headers = {"Authorization": "Bearer " + "A" * 40}
+        state = {
+            "version": 1, "controller_id": "a" * 32, "view_id": "b" * 32,
+            "view_valid_for_ms": 100, "audio_device_or_network_ownership_changed": False,
+            "actual_end_to_end_latency_ms": None, "voice_similarity_validated": False,
+            "routes": {"incoming": {
+                "mode": "Muted", "epoch": 0, "connected": False, "closed": False,
+                "source_language": "ru", "target_language": "en",
+                "identity_required": False, "voice_state": "baseline",
+                "speaker_id": None, "permitted_speakers": [],
+                "withdrawal_status": "not_requested", "can_enroll": False,
+                "enrollment_buffered_seconds": 0, "enrollment_voiced_seconds": 15,
+            }},
+        }
+        for field, value in (("view_valid_for_ms", 99), ("view_valid_for_ms", 5001),
+                             ("version", True), ("epoch", True), ("epoch", -1),
+                             ("epoch", 2**63), ("enrollment_voiced_seconds", True),
+                             ("enrollment_voiced_seconds", 15.01)):
+            with self.subTest(field=field, value=value):
+                invalid = {**state, "routes": {"incoming": dict(state["routes"]["incoming"])}}
+                if field in invalid:
+                    invalid[field] = value
+                else:
+                    invalid["routes"]["incoming"][field] = value
+                async with self.client.ws_connect(url, headers=headers, autoping=False) as socket:
+                    await socket.send_json({"type": "state", "state": state})
+                    await socket.ping(b"valid")
+                    self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
+                    active = self.broker.agent
+                    self.assertEqual(active.state, state)
+                    await socket.send_json({"type": "state", "state": invalid})
+                    message = await socket.receive(timeout=1)
+                    self.assertEqual((message.type, message.data), (WSMsgType.CLOSE, 1008))
+                    self.assertEqual(active.state, state)
+                for _ in range(100):
+                    if self.broker.agent is None:
+                        break
+                    await asyncio.sleep(.01)
+                self.assertIsNone(self.broker.agent)
+        upper = {**state, "view_valid_for_ms": 5000,
+                 "routes": {"incoming": {**state["routes"]["incoming"], "epoch": 2**63 - 1}}}
+        async with self.client.ws_connect(url, headers=headers, autoping=False) as socket:
+            await socket.send_json({"type": "state", "state": upper})
+            await socket.ping(b"upper")
+            self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
+            self.assertEqual(self.broker.agent.state, upper)
