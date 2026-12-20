@@ -380,3 +380,58 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
             await socket.ping(b"upper")
             self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
             self.assertEqual(self.broker.agent.state, upper)
+
+    async def test_native_disconnect_finishes_inflight_command_without_replay(self):
+        headers = {"Authorization": "Bearer " + "A" * 40}
+        url = self.server.make_url("/r02/agent")
+        state = {
+            "version": 1, "controller_id": "a" * 32, "view_id": "b" * 32,
+            "view_valid_for_ms": 100, "audio_device_or_network_ownership_changed": False,
+            "actual_end_to_end_latency_ms": None, "voice_similarity_validated": False,
+            "routes": {"incoming": {
+                "mode": "Muted", "epoch": 0, "connected": False, "closed": False,
+                "source_language": "ru", "target_language": "en",
+                "identity_required": False, "voice_state": "baseline",
+                "speaker_id": None, "permitted_speakers": [],
+                "withdrawal_status": "not_requested", "can_enroll": False,
+                "enrollment_buffered_seconds": 0, "enrollment_voiced_seconds": 15,
+            }},
+        }
+        async with self.client.post(self.server.make_url("/r02/api/login"),
+                                    headers={"Origin": "https://control.invalid"},
+                                    json={"access_code": "B" * 40}) as response:
+            self.assertEqual(response.status, 200)
+            cookie = response.cookies[COOKIE].value
+            csrf = (await response.json())["csrf"]
+        operator = {"Origin": "https://control.invalid", "Cookie": COOKIE + "=" + cookie,
+                    "X-EmergMesh-CSRF": csrf}
+        command = {"command_id": "d" * 32, "controller_id": state["controller_id"],
+                   "operation": "set_mode", "mode": "Muted"}
+        async def issue():
+            async with self.client.post(self.server.make_url("/r02/api/command"),
+                                        headers=operator, json=command) as response:
+                return response.status, await response.text()
+        async with self.client.ws_connect(url, headers=headers, autoping=False) as socket:
+            await socket.send_json({"type": "state", "state": state})
+            await socket.ping(b"ready")
+            self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
+            active = self.broker.agent
+            task = asyncio.create_task(issue())
+            try:
+                envelope = await socket.receive_json(timeout=1)
+                self.assertEqual(envelope, {"type": "command", "command": command})
+                self.assertIn(command["command_id"], active.pending)
+                await socket.close()
+                self.assertEqual(await asyncio.wait_for(task, 2),
+                                 (503, "control_disconnected_outcome_unknown"))
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        self.assertFalse(active.pending)
+        self.assertIsNone(self.broker.agent)
+        async with self.client.ws_connect(url, headers=headers, autoping=False) as socket:
+            await socket.ping(b"new")
+            self.assertEqual((await socket.receive(timeout=1)).type, WSMsgType.PONG)
+            self.assertFalse(self.broker.agent.pending)
+            self.assertIsNone(self.broker.agent.state)
