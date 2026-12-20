@@ -7,7 +7,7 @@ does not retract samples already submitted to an operating-system audio driver.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import threading
 import time
@@ -18,12 +18,18 @@ from .audio import PCMFrame
 MODES = frozenset(("Original", "Translated", "Mixed", "Muted"))
 
 
+@dataclass(slots=True)
+class _PlaybackFence:
+    revoked: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class Request:
     request_id: int
     epoch: int
     direction: str
     frame: PCMFrame
+    _fence: _PlaybackFence = field(default_factory=_PlaybackFence, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +43,7 @@ class Playback:
     source_onset_monotonic: float | None = None
     expires_monotonic: float | None = None
     first_output: bool = False
+    _fence: _PlaybackFence | None = field(default=None, repr=False, compare=False)
 
 
 class DirectionSession:
@@ -166,9 +173,13 @@ class DirectionSession:
             for request_id in expired:
                 request = self._requests.get(request_id)
                 if request is not None:
+                    request._fence.revoked = True
                     self.finish(request)
                     if request_id in expired_started:
                         self._stats["expired_started_requests"] += 1
+            for item in self._playback:
+                if item.request_id in expired and item._fence is not None:
+                    item._fence.revoked = True
             retained = deque(
                 item for item in self._playback
                 if not (item.translated
@@ -180,8 +191,13 @@ class DirectionSession:
             self._playback = retained
         return expired
 
-    def _discard_request_playback(self, request_id: int) -> None:
-        """Account for every queued translated chunk discarded on stream failure."""
+    def _discard_request_playback(self, request_id: int, fence: _PlaybackFence | None = None) -> None:
+        """Revoke the failed stream, including chunks already popped by the sink."""
+        if fence is not None:
+            fence.revoked = True
+        for item in self._playback:
+            if item.request_id == request_id and item._fence is not None:
+                item._fence.revoked = True
         retained = deque(p for p in self._playback if p.request_id != request_id)
         self._stats["playback_drops"] += len(self._playback) - len(retained)
         self._playback = retained
@@ -238,7 +254,7 @@ class DirectionSession:
                     self._stats["expired_started_requests"] += 1
                     # All remaining chunks from this stream are past their
                     # playback deadline. Do not consume another stream's buffer.
-                    self._discard_request_playback(old.request_id)
+                    self._discard_request_playback(old.request_id, old._fence)
             age = now - frame.onset_monotonic
             if not self.connected or len(self._requests) >= self.capacity or not 0 <= age <= self.max_age_s:
                 self._stats["request_drops"] += 1
@@ -297,7 +313,7 @@ class DirectionSession:
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
                 self.finish(request)
-                self._discard_request_playback(request.request_id)
+                self._discard_request_playback(request.request_id, request._fence)
                 return False
             previous = self._last_output_sequence[request.request_id]
             if previous >= 0 and frame.sequence <= previous:
@@ -306,12 +322,12 @@ class DirectionSession:
             if previous >= 0 and frame.sequence != previous + 1:
                 self._stats["stale_outputs"] += 1
                 self.finish(request)
-                self._discard_request_playback(request.request_id)
+                self._discard_request_playback(request.request_id, request._fence)
                 return False
             if total > self.max_output_s + 1e-9:
                 self._stats["expired_outputs"] += 1
                 self.finish(request)
-                self._discard_request_playback(request.request_id)
+                self._discard_request_playback(request.request_id, request._fence)
                 return False
             self._output_seconds[request.request_id] = total
             self._last_output_sequence[request.request_id] = frame.sequence
@@ -319,10 +335,11 @@ class DirectionSession:
                       else started + self.max_output_s)
             accepted = self._enqueue(Playback(self.epoch, self.direction, frame, True,
                                               request.request_id, 0.82 if self.mode == "Mixed" else 1.0,
-                                              request.frame.onset_monotonic, expiry, started is None))
+                                              request.frame.onset_monotonic, expiry, started is None,
+                                              request._fence))
             if not accepted:
                 self.finish(request)
-                self._discard_request_playback(request.request_id)
+                self._discard_request_playback(request.request_id, request._fence)
                 return False
             if started is None:
                 self._output_started[request.request_id] = now
@@ -348,6 +365,8 @@ class DirectionSession:
             if self.closed or playback.epoch != self.epoch or playback.direction != self.direction:
                 return False
             if playback.translated:
+                if playback._fence is not None and playback._fence.revoked:
+                    return False
                 if playback.source_onset_monotonic is None or playback.expires_monotonic is None:
                     return False
                 now = self.clock()
@@ -362,7 +381,7 @@ class DirectionSession:
                         self.finish(request)
                         if not playback.first_output:
                             self._stats["expired_started_requests"] += 1
-                    self._discard_request_playback(playback.request_id)
+                    self._discard_request_playback(playback.request_id, playback._fence)
                 return valid
             return self.mode in ("Original", "Mixed")
 

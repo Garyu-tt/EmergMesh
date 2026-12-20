@@ -537,6 +537,31 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(request, frame(2, duration=0.1), final=True))
         self.assertEqual(session.snapshot()["playback_chunks"], 3)
 
+    def test_popped_chunk_is_revoked_on_stream_failure(self):
+        for failure in ("gap", "budget", "queue"):
+            with self.subTest(failure=failure):
+                session = self.translated(capacity=2, playback_capacity=1, max_output_s=0.05)
+                failed = session.submit(frame())
+                other = session.submit(frame(1))
+                self.assertTrue(session.accept_output(failed, frame()))
+                held = session.pop_playback()
+                self.assertTrue(session.permit_playback(held))
+                self.assertTrue(session.accept_output(other, frame(), final=True))
+                seq, duration = (2, 0.02) if failure == "gap" else ((1, 0.04) if failure == "budget" else (1, 0.02))
+                self.assertFalse(session.accept_output(failed, frame(seq, duration=duration)))
+                self.assertFalse(session.permit_playback(held))
+                self.assertEqual(session.pop_playback().request_id, other.request_id)
+                self.assertFalse(session.is_current(failed))
+
+    def test_popped_chunk_stays_valid_on_successful_finish(self):
+        session = self.translated()
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame()))
+        held = session.pop_playback()
+        self.assertTrue(session.accept_output(request, frame(1), final=True))
+        self.assertTrue(session.permit_playback(held))
+        self.assertTrue(session.permit_playback(session.pop_playback()))
+
     def test_duplicate_and_missing_output_chunks(self):
         session = self.translated()
         request = session.submit(frame())
