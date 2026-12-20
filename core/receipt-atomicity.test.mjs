@@ -146,3 +146,26 @@ test('busy writer leaves reservation and completion retryable',()=>{
   try{other?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
  }
 });
+
+// RAISE(IGNORE) can make an INSERT report zero changes without throwing.
+test('ignored reservation insert cannot report a durable claim',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-reserve-ignore-'));
+ let db;
+ try{
+  db=open(join(dir,'fixture.sqlite'));
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox VALUES(?,?,?,?,0)').run(event.id,event.tenant,event.kind,event.revision);
+  db.exec('CREATE TEMP TRIGGER ignore_claim BEFORE INSERT ON delivery_receipts BEGIN SELECT RAISE(IGNORE); END');
+  assert.throws(()=>reserveDelivery(db,verify,event,consumer),/outbox_receipt_invariant/);
+  assert.equal(db.isTransaction,false);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,0);
+  db.exec('DROP TRIGGER ignore_claim');
+  assert.deepEqual(reserveDelivery(db,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(finishDelivery(db,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(db),[consumer,digest,1]);
+ }finally{
+  try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+ }
+});
