@@ -54,6 +54,32 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(request, frame(), final=True))
         self.assertFalse(session.is_current(request))
 
+    def test_epoch_flush_counts_only_queued_chunks(self):
+        for control in ("mute", "disconnect", "reconnect", "close"):
+            with self.subTest(control=control):
+                session = self.translated()
+                request = session.submit(frame())
+                for sequence in range(3):
+                    self.assertTrue(session.accept_output(request, frame(sequence)))
+                popped = session.pop_playback()
+                getattr(session, control)()
+                self.assertEqual(session.snapshot()["playback_chunks"], 0)
+                self.assertEqual(session.snapshot()["playback_drops"], 2)
+                self.assertFalse(session.permit_playback(popped))
+                session.close()
+                self.assertEqual(session.snapshot()["playback_drops"], 2)
+
+    def test_original_transport_does_not_count_drops(self):
+        session = self.session()
+        session.set_mode("Original")
+        session.submit(frame())
+        session.disconnect()
+        session.reconnect()
+        self.assertEqual(session.snapshot()["playback_chunks"], 1)
+        self.assertEqual(session.snapshot()["playback_drops"], 0)
+        session.mute()
+        self.assertEqual(session.snapshot()["playback_drops"], 1)
+
     def test_original_is_bit_exact_48khz_without_connection(self):
         session = self.session()
         session.set_mode("Original")
