@@ -1524,3 +1524,35 @@ test('CLI refuses actual truncation of either saved input during reading and rec
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
  }
 });
+
+test('CLI refuses same-size content changes to either saved input during reading',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-input-overwrite-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ for(const target of [file,side]){
+  const original=readFileSync(target);
+  const changed=Buffer.from(original);changed[0]=32;
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const target='+JSON.stringify(target)+',changed=Buffer.from('+JSON.stringify([...changed])+');',
+   'const {openSync,readSync,closeSync,writeFileSync}=fs;let watched,mutated=false;',
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===target&&!mutated)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{const count=readSync(fd,...args);if(fd===watched&&count>0&&!mutated){mutated=true;writeFileSync(target,changed,{flag:'r+'});process.stderr.write('overwritten\\n');}return count;};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===watched){watched=undefined;process.stderr.write('closed\\n');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  const refusal=spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+  assert.equal(refusal.stdout,'');
+  assert.equal(refusal.stderr.replace(/\r\n/g,'\n'),'overwritten\nclosed\nSaved lab report not accepted: evidence file changed or was incompletely read\n');
+  assert.deepEqual(readFileSync(target),changed);
+  assert.equal(lstatSync(target).size,original.length);
+  writeFileSync(target,original);
+  const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ }
+});
