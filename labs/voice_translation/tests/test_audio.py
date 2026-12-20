@@ -194,6 +194,35 @@ class AudioTests(unittest.TestCase):
         self.assertTrue(all(x.duration_s <= 1.2 for x in outputs))
         self.assertEqual(b"".join(x.pcm for x in outputs), source)
 
+    def test_forced_split_retains_sub_block_final_syllable(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                for context_ms in (0, 80):
+                    with self.subTest(rate=rate, channels=channels, context=context_ms):
+                        n = rate * 6 // 5
+                        shape = (n,) if channels == 1 else (n, channels)
+                        tail_shape = (3,) if channels == 1 else (3, channels)
+                        first = frame(np.full(shape, 0.125, dtype=np.float32),
+                                      rate=rate, seq=7, start=31, capture=10.0)
+                        tail = frame(np.full(tail_shape, -0.25, dtype=np.float32),
+                                     rate=rate, seq=8, start=31 + n, capture=11.2)
+                        segmenter = StreamingSegmenter(context_ms=context_ms)
+                        prefix = segmenter.feed(first)
+                        self.assertEqual(len(prefix), 1)
+                        self.assertEqual(prefix[0].pcm, first.pcm)
+                        self.assertEqual(segmenter.feed(tail), [])
+                        final = segmenter.flush()
+                        self.assertEqual(len(final), 1)
+                        overlap = rate * context_ms // 1000
+                        expected_pcm = first.pcm[(n - overlap) * channels * 2:] + tail.pcm
+                        self.assertEqual(final[0].pcm, expected_pcm)
+                        self.assertEqual(final[0].sequence, 1)
+                        self.assertEqual(final[0].source_start_frame, 31 + n - overlap)
+                        self.assertEqual(final[0].source_frame_count, overlap + 3)
+                        self.assertAlmostEqual(final[0].capture_monotonic, 11.2 - context_ms / 1000)
+                        self.assertAlmostEqual(final[0].speech_onset_monotonic, 11.2)
+                        self.assertEqual(segmenter.flush(), [])
+
     def test_irregular_packets_preserve_every_source_sample(self):
         rate = 44100
         count = round(rate * 1.317)
@@ -453,17 +482,30 @@ class AudioTests(unittest.TestCase):
                     wrong_channels = frame(np.full(other_shape, -0.25, dtype=np.float32),
                                            rate=rate, seq=8, start=31 + n,
                                            capture=rest.capture_monotonic)
-                    for bad in (dataclasses.replace(rest, sequence=9),
+                    rejected = (dataclasses.replace(rest, sequence=9),
                                 dataclasses.replace(rest, source_start_frame=32 + n),
                                 dataclasses.replace(rest, source_frame_count=rest.frames + 1),
-                                wrong_rate, wrong_channels):
+                                wrong_rate, wrong_channels)
+                    expected = reference.feed(rest) + reference.flush()
+                    self.assertTrue(expected)
+                    self.assertEqual(expected[0].sequence, 1)
+                    # Each invalid input must be independently atomic. A
+                    # sequence of different failures could mask corruption
+                    # if a later failure happens to restore an earlier field.
+                    for case, bad in enumerate(rejected):
+                        with self.subTest(rejected_case=case):
+                            isolated = StreamingSegmenter(context_ms=80)
+                            self.assertEqual(isolated.feed(first), prefix)
+                            with self.assertRaises(ValueError):
+                                isolated.feed(bad)
+                            self.assertEqual(isolated.feed(rest) + isolated.flush(), expected)
+                            self.assertEqual(isolated.flush(), [])
+                    # Repeated and mixed failures must also leave the same
+                    # continuation, including PCM, provenance and sequence.
+                    for bad in rejected + rejected:
                         with self.assertRaises(ValueError):
                             trial.feed(bad)
-                    expected = reference.feed(rest) + reference.flush()
-                    actual = trial.feed(rest) + trial.flush()
-                    self.assertTrue(expected)
-                    self.assertEqual(actual, expected)
-                    self.assertEqual(actual[0].sequence, 1)
+                    self.assertEqual(trial.feed(rest) + trial.flush(), expected)
                     self.assertEqual(trial.flush(), [])
 
     def test_attenuator_never_amplifies_or_changes_format(self):
