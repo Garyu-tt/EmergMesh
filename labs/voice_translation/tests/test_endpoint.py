@@ -162,6 +162,22 @@ class EndpointTests(unittest.TestCase):
         self.endpoint.receive_control(dict(type="segment_end", direction="incoming", epoch=epoch, source_start_frame=0))
         self.assertEqual(route.session.snapshot()["pending_requests"], 0)
 
+    def test_dropped_segment_revokes_queued_and_popped_audio(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        self.segment(epoch)
+        route = self.endpoint.routes["incoming"]
+        self.assertTrue(self.endpoint.receive_audio(self.output(epoch)))
+        held = route.session.pop_playback()
+        self.assertTrue(self.endpoint.receive_audio(self.output(epoch, seq=1)))
+        self.assertTrue(route.session.permit_playback(held))
+        self.endpoint.receive_control(dict(type="dropped", direction="incoming",
+                                           epoch=epoch, source_start_frame=0))
+        self.assertEqual(route.session.snapshot()["pending_requests"], 0)
+        self.assertEqual(route.session.snapshot()["playback_chunks"], 0)
+        self.assertFalse(route.session.permit_playback(held))
+        self.assertFalse(self.endpoint.receive_audio(self.output(epoch, seq=2)))
+
     def test_forged_remote_span_or_timestamp_is_rejected(self):
         self.endpoint.network_ready()
         epoch = self.capture()

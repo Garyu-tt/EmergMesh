@@ -347,6 +347,13 @@ class DirectionSession:
                 self.finish(request)
             return accepted
 
+    def cancel(self, request: Request) -> None:
+        """Discard failed output without invalidating unrelated requests."""
+        with self._lock:
+            if self._requests.get(request.request_id) is request:
+                self.finish(request)
+                self._discard_request_playback(request.request_id, request._fence)
+
     def finish(self, request: Request) -> None:
         with self._lock:
             if self._requests.get(request.request_id) is request:

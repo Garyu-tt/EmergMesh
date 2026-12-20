@@ -619,7 +619,10 @@ class Endpoint:
             elif kind in ("segment_end", "dropped"):
                 request = route.requests.pop(value.get("source_start_frame"), None)
                 if request is not None:
-                    route.session.finish(request)
+                    if kind == "dropped":
+                        route.session.cancel(request)
+                    else:
+                        route.session.finish(request)
                 self.report(kind, direction=name, code=str(value.get("code", ""))[:80])
             elif kind == "error":
                 self.set_mode(name, "Muted")
