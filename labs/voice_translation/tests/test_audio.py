@@ -482,6 +482,35 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(out[0].sequence, index)
                         self.assertEqual(seg.flush(), [])
 
+    def test_minimum_voice_threshold_with_partial_analysis_block(self):
+        # A sample, not a rounded analysis block, is the minimum-duration unit.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                minimum = rate * 120 // 1000
+                for delta in (-1, 0, 1):
+                    with self.subTest(rate=rate, channels=channels, delta=delta):
+                        count = minimum + delta
+                        width = channels * 2
+                        wire = bytes((0x34, 0x12)) * channels * count
+                        segmenter = StreamingSegmenter(context_ms=100)
+                        cut = rate // 50 - 1
+                        outputs = segmenter.feed(PCMFrame(
+                            wire[:cut * width], rate, channels, 12, 100.0, 91))
+                        outputs += segmenter.feed(PCMFrame(
+                            wire[cut * width:], rate, channels, 13,
+                            100.0 + cut / rate, 91 + cut))
+                        self.assertEqual(outputs, [])
+                        outputs = segmenter.flush()
+                        self.assertEqual(len(outputs), int(delta >= 0))
+                        if outputs:
+                            self.assertEqual(outputs[0].pcm, wire)
+                            self.assertEqual(outputs[0].source_frame_count, count)
+                            self.assertEqual(outputs[0].source_start_frame, 91)
+                            self.assertEqual(outputs[0].capture_monotonic, 100.0)
+                            self.assertEqual(outputs[0].speech_onset_monotonic, 100.0)
+                            self.assertEqual(outputs[0].sequence, 0)
+                        self.assertEqual(segmenter.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
