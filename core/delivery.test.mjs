@@ -113,3 +113,24 @@ test('only literal true acknowledges or replays a verified receipt',t=>{
   assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
  }
 });
+
+test('throwing receipt verification rolls back both initial and replay transactions',t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const snapshot=()=>[db.prepare('SELECT * FROM outbox ORDER BY id').all(),db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all()];
+ for(const completed of [false,true]){
+  const before=snapshot();
+  const failure=Error('receipt verifier unavailable');
+  let calls=0;
+  assert.throws(()=>finishDelivery(db,e=>{
+   calls++;
+   assert.deepEqual(e,{...event,consumer:'worker',digest});
+   assert.equal(db.isTransaction,true);
+   throw failure;
+  },event,'worker',digest),error=>error===failure);
+  assert.equal(calls,1);
+  assert.equal(db.isTransaction,false);
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:completed});
+ }
+});
