@@ -54,7 +54,10 @@ def _private_json(raw):
                 raise ValueError('duplicate private voice authority field')
             result[key] = value
         return result
-    value = json.loads(raw, object_pairs_hook=unique)
+    try:
+        value = json.loads(raw, object_pairs_hook=unique)
+    except RecursionError as exc:
+        raise ValueError('private voice authority JSON exceeds parser depth') from exc
     if not isinstance(value, dict):
         raise ValueError('private voice authority record must be a JSON object')
     return value

@@ -136,6 +136,29 @@ class PermissionTests(unittest.TestCase):
         ledger.write_bytes(original)
         self.assertEqual(other.check(grant), 'revoked')
 
+    def test_excessively_nested_revocation_document_fails_closed(self):
+        grant = self.grant()
+        other = OperatorVoicePermissions(self.path)
+        self.policy.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        original = ledger.read_bytes()
+        # The byte budget alone does not bound JSON recursion depth.
+        ledger.write_bytes(b'[' * 10000 + b'0' + b']' * 10000)
+        self.assertEqual(other.check(grant), 'unavailable')
+        with self.assertRaises(ConsentRequired):
+            self.grant(other)
+        with self.assertRaises(ValueError):
+            OperatorVoicePermissions(self.path)
+        # Older supported Python JSON decoders raise RecursionError rather
+        # than returning a nested object. Exercise that path on every runtime.
+        with mock.patch('labs.voice_translation.voice_permissions.json.loads',
+                        side_effect=RecursionError('synthetic parser depth limit')):
+            self.assertEqual(other.check(grant), 'unavailable')
+            with self.assertRaises(ConsentRequired):
+                self.grant(other)
+        ledger.write_bytes(original)
+        self.assertEqual(other.check(grant), 'revoked')
+
     def test_duplicate_private_policy_keys_rejected(self):
         original = self.path.read_text()
         self.path.write_text(original[:-1] + ', "identity_required": true}')
