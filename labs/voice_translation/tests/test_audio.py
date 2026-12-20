@@ -660,9 +660,18 @@ class AudioTests(unittest.TestCase):
                                 capture = clock + pos / rate
                                 if jitter and pos:
                                     capture += 0.075 if seq % 2 else -0.035
-                                out.extend(detector.feed(PCMFrame(
-                                    pcm[4 * pos:4 * end], rate, 2, seq,
-                                    capture, origin + pos)))
+                                packet = PCMFrame(pcm[4 * pos:4 * end], rate, 2,
+                                                  seq, capture, origin + pos)
+                                if jitter and pos >= window:
+                                    # Reject invalid transport metadata after a forced
+                                    # split, with both overlap and pending PCM alive.
+                                    for invalid in (
+                                        dataclasses.replace(packet, sequence=seq + 1),
+                                        dataclasses.replace(packet, source_start_frame=origin + pos + 1),
+                                    ):
+                                        with self.assertRaises(ValueError):
+                                            detector.feed(invalid)
+                                out.extend(detector.feed(packet))
                                 pos = end
                             self.assertEqual(pos, count)
                             self.assertEqual(len(out), 2)
