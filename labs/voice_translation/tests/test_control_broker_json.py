@@ -358,7 +358,18 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                              ("permitted_speakers", "speaker"),
                              ("permitted_speakers", ["a"] * 65),
                              ("permitted_speakers", [1]),
-                             ("permitted_speakers", ["valid", "bad space"])):
+                             ("permitted_speakers", ["valid", "bad space"]),
+                             ("mode", "translated"), ("connected", 1),
+                             ("closed", 0), ("identity_required", None),
+                             ("can_enroll", "false"), ("source_language", "xx"),
+                             ("target_language", "auto"), ("voice_state", "unverified"),
+                             ("withdrawal_status", "confirmed"),
+                             ("enrollment_buffered_seconds", -0.01),
+                             ("enrollment_buffered_seconds", 15.01),
+                             ("audio_device_or_network_ownership_changed", True),
+                             ("actual_end_to_end_latency_ms", 0),
+                             ("voice_similarity_validated", True),
+                             ("routes", {}), ("routes", {"sideways": state["routes"]["incoming"]})):
             with self.subTest(field=field, value=value):
                 invalid = {**state, "routes": {"incoming": dict(state["routes"]["incoming"])}}
                 if field in invalid:
@@ -384,6 +395,10 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                  "routes": {"incoming": {**state["routes"]["incoming"], "epoch": 2**63 - 1,
                                          "speaker_id": "a" * 128,
                                          "permitted_speakers": [f"speaker-{i}" for i in range(64)]}}}
+        upper["routes"]["outgoing"] = {**upper["routes"]["incoming"], "mode": "Translated",
+                                       "source_language": "auto", "target_language": "uk",
+                                       "enrollment_buffered_seconds": 15,
+                                       "enrollment_voiced_seconds": None}
         async with self.client.ws_connect(url, headers=headers, autoping=False) as socket:
             await socket.send_json({"type": "state", "state": upper})
             await socket.ping(b"upper")
