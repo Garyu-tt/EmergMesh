@@ -494,7 +494,8 @@ class Endpoint:
         route = self.routes[direction]
         with route.lock:
             value = route.voice_pending
-            if (value is not None and value["epoch"] == configured_epoch == route.session.epoch
+            if (type(configured_epoch) is int and value is not None
+                    and value["epoch"] == configured_epoch == route.session.epoch
                     and route.session.mode == "Translated" and route.session.connected
                     and not route.permission_revoked):
                 return dict(value)

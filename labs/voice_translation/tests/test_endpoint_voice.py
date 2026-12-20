@@ -80,6 +80,15 @@ class EndpointVoiceTests(unittest.TestCase):
         self.status("ready")
         self.assertEqual(self.route.voice_status["state"], "ready")
 
+    def test_pending_grant_requires_exact_configured_epoch(self):
+        epoch = self.grant()
+        expected = self.endpoint.pending_voice_grant("incoming", epoch)
+        self.assertIsNotNone(expected)
+        for invalid in (float(epoch), True, False, str(epoch), None, epoch - 1):
+            with self.subTest(epoch=invalid):
+                self.assertIsNone(self.endpoint.pending_voice_grant("incoming", invalid))
+        self.assertEqual(self.endpoint.pending_voice_grant("incoming", epoch), expected)
+
     def test_revoke_flushes_now_and_survives_reconnect_until_ack(self):
         epoch = self.grant()
         self.status("ready")
