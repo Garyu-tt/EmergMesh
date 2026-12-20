@@ -889,6 +889,38 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(actual[0].capture_monotonic, 20.0)
                     self.assertEqual(trial.flush(), [])
 
+    def test_reset_does_not_inherit_short_utterance_eligibility(self):
+        # Forced emission grants continuation eligibility only within
+        # the same capture; a new utterance must meet min_voice_ms.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    def signal(n, level, seq, start, capture):
+                        shape = (n,) if channels == 1 else (n, channels)
+                        return frame(np.full(shape, level, dtype=np.float32),
+                                     rate=rate, seq=seq, start=start, capture=capture)
+                    trial = StreamingSegmenter(target_ms=400, max_ms=400,
+                                               context_ms=80)
+                    old = signal(rate * 2 // 5 + 1, 0.125, 17, 900, 10.0)
+                    self.assertEqual(len(trial.feed(old)), 1)
+                    trial.reset()
+                    self.assertEqual(trial.flush(), [])
+                    trial.reset()
+                    short = signal(rate // 20 + 1, -0.25, 0, 100, 50.0)
+                    self.assertEqual(trial.feed(short), [])
+                    self.assertEqual(trial.flush(), [])
+                    self.assertEqual(trial.flush(), [])
+                    trial.reset()
+                    fresh = signal(rate * 2 // 5, -0.25, 0, 500, 60.0)
+                    reference = StreamingSegmenter(target_ms=400, max_ms=400,
+                                                  context_ms=80)
+                    actual = trial.feed(fresh) + trial.flush()
+                    self.assertEqual(actual, reference.feed(fresh) + reference.flush())
+                    self.assertEqual(len(actual), 1)
+                    self.assertEqual(actual[0].pcm, fresh.pcm)
+                    self.assertEqual(actual[0].sequence, 0)
+                    self.assertEqual(actual[0].source_start_frame, 500)
+
     def test_rejected_continuation_after_emission_preserves_overlap(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
