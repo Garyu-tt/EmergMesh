@@ -426,7 +426,7 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
         socket = await self.enterAsyncContext(self.client.ws_connect(
             self.server.make_url("/r02/agent"),
             headers={"Authorization": "Bearer " + "A" * 40}, autoping=False))
-        for reason in ("logout", "expiry"):
+        for reason in ("logout", "expiry", "eviction"):
             with self.subTest(reason=reason):
                 async with self.client.post(self.server.make_url("/r02/api/login"),
                         headers={"Origin": "https://control.invalid"},
@@ -465,8 +465,19 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                             async with self.client.post(self.server.make_url("/r02/api/logout"),
                                     headers=headers) as response:
                                 self.assertEqual(response.status, 200)
-                        else:
+                        elif reason == "expiry":
                             now[0] += SESSION_SECONDS
+                        else:
+                            # Fill the bounded session table with real logins;
+                            # the oldest session must be evicted during the read.
+                            for _ in range(MAX_SESSIONS):
+                                async with self.client.post(self.server.make_url("/r02/api/login"),
+                                        headers={"Origin": "https://control.invalid"},
+                                        json={"access_code": "B" * 40}) as response:
+                                    self.assertEqual(response.status, 200)
+                            self.assertEqual(len(self.broker.sessions), MAX_SESSIONS)
+                            self.assertNotIn(headers["Cookie"].split("=", 1)[1],
+                                             self.broker.sessions)
                         release.set()
                         self.assertEqual(await asyncio.wait_for(task, timeout=4),
                                          (401, "operator_login_required"))
