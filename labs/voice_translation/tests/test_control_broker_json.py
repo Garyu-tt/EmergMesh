@@ -426,7 +426,7 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
         socket = await self.enterAsyncContext(self.client.ws_connect(
             self.server.make_url("/r02/agent"),
             headers={"Authorization": "Bearer " + "A" * 40}, autoping=False))
-        for reason in ("logout", "expiry", "eviction"):
+        for reason in ("logout", "expiry", "eviction", "valid"):
             with self.subTest(reason=reason):
                 async with self.client.post(self.server.make_url("/r02/api/login"),
                         headers={"Origin": "https://control.invalid"},
@@ -467,7 +467,7 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                                 self.assertEqual(response.status, 200)
                         elif reason == "expiry":
                             now[0] += SESSION_SECONDS
-                        else:
+                        elif reason == "eviction":
                             # Fill the bounded session table with real logins;
                             # the oldest session must be evicted during the read.
                             for _ in range(MAX_SESSIONS):
@@ -479,8 +479,33 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
                             self.assertNotIn(headers["Cookie"].split("=", 1)[1],
                                              self.broker.sessions)
                         release.set()
-                        self.assertEqual(await asyncio.wait_for(task, timeout=4),
-                                         (401, "operator_login_required"))
+                        if reason == "valid":
+                            # The same delayed body with live credentials must
+                            # reach the agent, not be rejected unconditionally.
+                            message = await socket.receive(timeout=2)
+                            self.assertEqual(message.type, WSMsgType.TEXT)
+                            self.assertEqual(message.json(), {
+                                "type": "command", "command": {
+                                    "controller_id": "a" * 32,
+                                    "command_id": "c" * 32,
+                                    "operation": "set_mode", "mode": "Muted",
+                                },
+                            })
+                            self.assertEqual(set(self.broker.agent.pending), {"c" * 32})
+                            await socket.send_json({
+                                "type": "result", "command_id": "c" * 32,
+                                "result": {"ok": False, "error": "invalid_control"},
+                            })
+                            status, body = await asyncio.wait_for(task, timeout=4)
+                            self.assertEqual(status, 200)
+                            import json
+                            self.assertEqual(json.loads(body), {
+                                "command_id": "c" * 32, "ok": False,
+                                "error": "invalid_control",
+                            })
+                        else:
+                            self.assertEqual(await asyncio.wait_for(task, timeout=4),
+                                             (401, "operator_login_required"))
                     finally:
                         release.set()
                         if not task.done():
