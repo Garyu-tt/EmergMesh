@@ -102,9 +102,19 @@ def decode_control(text: str) -> dict:
         item, depth = pending.pop()
         if depth > MAX_CONTROL_DEPTH:
             raise ValueError("control nesting exceeds limit")
-        children = item.values() if isinstance(item, dict) else item
-        pending.extend((child, depth + 1) for child in children
-                       if isinstance(child, (dict, list)))
+        # JSON escapes can decode to isolated surrogates even when the
+        # original wire text is valid UTF-8. Reject them before relaying.
+        if isinstance(item, dict):
+            for key in item:
+                key.encode("utf-8")
+            children = item.values()
+        else:
+            children = item
+        for child in children:
+            if isinstance(child, str):
+                child.encode("utf-8")
+            elif isinstance(child, (dict, list)):
+                pending.append((child, depth + 1))
     return value
 
 

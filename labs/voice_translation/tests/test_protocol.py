@@ -37,6 +37,16 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(opening=opening), self.assertRaises(ValueError):
                 decode_control('{"x":' + opening * 64 + '0' + closing * 64 + '}')
 
+    def test_control_strings_must_be_unicode_scalars(self):
+        import json
+        for value in ({"x": chr(0xd800)}, {chr(0xdfff): 1},
+                      {"x": [{"y": chr(0xdc00)}]}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                decode_control(json.dumps(value))
+        value = {"x": chr(0x1f600)}
+        self.assertEqual(decode_control(json.dumps(value)), value)
+        self.assertEqual(decode_control(json.dumps(value, ensure_ascii=False)), value)
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
