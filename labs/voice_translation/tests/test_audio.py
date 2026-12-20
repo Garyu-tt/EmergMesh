@@ -235,6 +235,34 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             segmenter.feed(frame(np.zeros(960), seq=3, start=9999))
 
+    def test_rejected_packets_preserve_pending_audio_and_resume(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    step = rate // 50
+                    samples = np.full(step * 13 + 7, 0.125, dtype=np.float32)
+                    if channels == 2:
+                        samples = np.column_stack((samples, -samples))
+                    split = step * 7 + 3
+                    first = frame(samples[:split], rate=rate, seq=11, start=100)
+                    second = frame(samples[split:], rate=rate, seq=12, start=100 + split)
+                    reference, subject = StreamingSegmenter(), StreamingSegmenter()
+                    self.assertEqual(reference.feed(first), subject.feed(first))
+                    invalid = (
+                        dataclasses.replace(second, sequence=13),
+                        dataclasses.replace(second, source_start_frame=second.source_start_frame + 1),
+                        dataclasses.replace(second, source_frame_count=second.frames + 1),
+                        resample_frame(second, 16000 if rate != 16000 else 48000),
+                    )
+                    for rejected in invalid:
+                        with self.assertRaises(ValueError):
+                            subject.feed(rejected)
+                    expected = reference.feed(second) + reference.flush()
+                    actual = subject.feed(second) + subject.flush()
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(b"".join(f.pcm for f in actual), first.pcm + second.pcm)
+                    self.assertEqual(subject.flush(), [])
+
     def test_segmenter_rejects_invalid_adaptive_threshold_types(self):
         for field, values in (
             ("noise_floor", (None, "0.001", complex(0.001), float("nan"),
