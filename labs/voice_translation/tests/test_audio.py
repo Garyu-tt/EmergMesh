@@ -863,6 +863,39 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(actual[0].capture_monotonic, 20.0)
                     self.assertEqual(trial.flush(), [])
 
+    def test_reset_reanchors_fragmented_capture_after_forced_boundary(self):
+        # Reset with overlap and an incomplete energy block retained.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    step = rate // 50
+                    def signal(n, value):
+                        x = np.full(n, value, dtype=np.float32)
+                        return x if channels == 1 else np.column_stack((x, -x))
+
+                    trial = StreamingSegmenter(target_ms=400, max_ms=400,
+                                               context_ms=80)
+                    old = frame(signal(20 * step + 1, 0.125), rate=rate,
+                                seq=12, start=9000, capture=80.0)
+                    self.assertEqual(len(trial.feed(old)), 1)
+                    trial.reset()
+                    self.assertEqual(trial.flush(), [])
+                    samples = np.concatenate((signal(3 * step, 0.0),
+                                              signal(10 * step + 1, 0.25)))
+                    origin, clock = 17, 2.0
+                    self.assertEqual(trial.feed(frame(samples[:1], rate=rate,
+                        seq=3, start=origin, capture=clock)), [])
+                    self.assertEqual(trial.feed(frame(samples[1:], rate=rate,
+                        seq=4, start=origin + 1, capture=clock + 0.1)), [])
+                    out = trial.flush()
+                    self.assertEqual(len(out), 1)
+                    self.assertEqual(out[0].sequence, 0)
+                    self.assertEqual(out[0].source_start_frame, origin)
+                    self.assertEqual(out[0].capture_monotonic, clock)
+                    self.assertEqual(out[0].onset_monotonic, clock + 3 * step / rate)
+                    self.assertEqual(out[0].pcm, encode_pcm(samples))
+                    self.assertEqual(trial.flush(), [])
+
     def test_rejected_continuation_after_emission_preserves_overlap(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
