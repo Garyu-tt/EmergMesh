@@ -613,6 +613,53 @@ class AudioTests(unittest.TestCase):
                                 self.assertEqual(out.pcm, wire[start * width:end * width])
                             self.assertEqual(seg.flush(), [])
 
+    def test_target_window_closes_at_three_quiet_blocks(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    step = rate // 50
+                    width = channels * 2
+                    voice = bytes((0x34, 0x12)) * channels
+                    second = bytes((0x78, 0x56)) * channels
+                    seg = StreamingSegmenter(target_ms=400, max_ms=800,
+                                             pause_ms=180, context_ms=100)
+                    first = voice * (20 * step)
+                    pos = 0
+                    for seq, pcm in enumerate((first, bytes(2 * step * width))):
+                        self.assertEqual(seg.feed(PCMFrame(
+                            pcm, rate, channels, seq, 100.0 + pos / rate,
+                            91 + pos)), [])
+                        pos += len(pcm) // width
+                    quiet = bytes(step * width)
+                    # A partial third quiet block does not yet close the window.
+                    self.assertEqual(seg.feed(PCMFrame(
+                        quiet[:-width], rate, channels, 2, 100.0 + pos / rate,
+                        91 + pos)), [])
+                    pos += step - 1
+                    outputs = seg.feed(PCMFrame(quiet[-width:], rate, channels,
+                                                3, 100.0 + pos / rate, 91 + pos))
+                    pos += 1
+                    self.assertEqual(len(outputs), 1)
+                    self.assertEqual(outputs[0].pcm, first + bytes(3 * step * width))
+                    self.assertEqual(outputs[0].source_frame_count, 23 * step)
+                    self.assertEqual(outputs[0].source_start_frame, 91)
+                    self.assertEqual(outputs[0].sequence, 0)
+                    # A natural boundary must not carry forced-window context.
+                    gap = bytes(10 * step * width)
+                    tail = second * (6 * step + 3)
+                    outputs = seg.feed(PCMFrame(gap + tail, rate, channels, 4,
+                                                100.0 + pos / rate, 91 + pos))
+                    outputs += seg.flush()
+                    self.assertEqual(len(outputs), 1)
+                    out = outputs[0]
+                    self.assertEqual(out.sequence, 1)
+                    self.assertEqual(out.pcm, bytes(6 * step * width) + tail)
+                    self.assertEqual(out.source_start_frame, 91 + pos + 4 * step)
+                    self.assertEqual(out.source_frame_count, 12 * step + 3)
+                    self.assertEqual(out.capture_monotonic, 100.0 + (pos + 4 * step) / rate)
+                    self.assertEqual(out.speech_onset_monotonic, 100.0 + (pos + 10 * step) / rate)
+                    self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
