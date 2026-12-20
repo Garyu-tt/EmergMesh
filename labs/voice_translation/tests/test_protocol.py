@@ -12,6 +12,14 @@ class ProtocolTests(unittest.TestCase):
         packet = AudioPacket("outgoing", 19, self.frame(), True, 32000)
         self.assertEqual(decode_packet(encode_packet(packet)), packet)
 
+    def test_encoder_rejects_invalid_packet_and_frame_objects(self):
+        for packet in (None, {}, object(), AudioPacket("incoming", 1, None),
+                       AudioPacket("incoming", 1, {})):
+            with self.subTest(packet=packet), self.assertRaises(ValueError):
+                encode_packet(packet)
+        packet = AudioPacket("incoming", 1, self.frame())
+        self.assertEqual(decode_packet(encode_packet(packet)), packet)
+
     def test_rendered_kind_requires_boolean_before_encoding(self):
         for rendered in (0, 1, 2, -1, 0.5, "0", "1", None):
             with self.subTest(rendered=rendered), self.assertRaises(ValueError):

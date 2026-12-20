@@ -39,6 +39,8 @@ class AudioPacket:
 
 
 def encode_packet(packet: AudioPacket) -> bytes:
+    if not isinstance(packet, AudioPacket) or not isinstance(packet.frame, PCMFrame):
+        raise ValueError("invalid audio packet/frame")
     if packet.direction not in DIRECTIONS:
         raise ValueError("invalid direction")
     if type(packet.rendered) is not bool:
