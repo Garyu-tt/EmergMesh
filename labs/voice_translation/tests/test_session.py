@@ -993,6 +993,60 @@ class SessionTests(unittest.TestCase):
                                                      evidence="synthetic")
                 self.assertEqual(session.snapshot()["playback_acknowledgements"], count)
 
+    def test_concurrent_receipts_after_history_rollover(self):
+        for mode in ("Original", "Translated", "Mixed"):
+            with self.subTest(mode=mode):
+                session = self.translated()
+                session.set_mode(mode)
+                old, fresh = [], []
+                count = 0
+                for sequence in range(258):
+                    request = session.submit(frame(sequence))
+                    if request is not None:
+                        self.assertTrue(session.accept_output(request, frame(), final=True))
+                    while (audio := session.pop_playback()) is not None:
+                        if sequence == 257:
+                            fresh.append(audio)
+                            continue
+                        session.acknowledge_playback(audio, played_monotonic=100.1,
+                                                     evidence="synthetic")
+                        count += 1
+                        if sequence == 0:
+                            old.append(audio)
+                # One stale and two competing fresh callbacks per layer.
+                # A duplicate must never steal another layer's receipt.
+                jobs = old + fresh + fresh
+                start = threading.Barrier(len(jobs) + 1, timeout=5)
+                results = [None] * len(jobs)
+
+                def acknowledge(index, audio):
+                    start.wait()
+                    try:
+                        session.acknowledge_playback(audio, played_monotonic=100.1,
+                                                     evidence="synthetic")
+                        results[index] = True
+                    except ValueError:
+                        results[index] = False
+
+                workers = [threading.Thread(target=acknowledge, args=(i, audio),
+                                            daemon=True)
+                           for i, audio in enumerate(jobs)]
+                for worker in workers:
+                    worker.start()
+                start.wait()
+                for worker in workers:
+                    worker.join(timeout=5)
+                    self.assertFalse(worker.is_alive())
+                layers = len(fresh)
+                self.assertEqual(layers, 2 if mode == "Mixed" else 1)
+                self.assertEqual(results[:layers], [False] * layers)
+                for index in range(layers):
+                    self.assertCountEqual(
+                        [results[layers + index], results[2 * layers + index]],
+                        [True, False])
+                self.assertEqual(session.snapshot()["playback_acknowledgements"],
+                                 count + layers)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
