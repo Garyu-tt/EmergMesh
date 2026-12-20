@@ -339,6 +339,43 @@ class AudioTests(unittest.TestCase):
         loud = frame(np.ones(960) * 0.1, seq=1, start=960)
         self.assertLessEqual(float(np.max(dsp.process(loud).samples())), 0.10001)
 
+    def test_zero_db_attenuation_is_bit_exact_with_capture_provenance(self):
+        # Explicit zero attenuation preserves every PCM16 wire code.
+        codes = np.arange(-32768, 32768, dtype=np.int32).astype("<i2")
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    dsp = AdaptiveNoiseSuppressor(max_attenuation_db=0)
+                    quiet = PCMFrame(bytes((rate // 50) * channels * 2),
+                                     rate, channels, 1, 5.0, 0)
+                    self.assertEqual(dsp.process(quiet), quiet)
+                    pcm = (codes if channels == 1 else
+                           np.column_stack((codes, codes[::-1]))).astype("<i2").tobytes()
+                    original = PCMFrame(pcm, rate, channels, 2, 5.02,
+                                        rate // 50, 5.025)
+                    self.assertEqual(dsp.process(original), original)
+                    self.assertEqual(original.pcm, pcm)
+                    self.assertEqual(dsp.gain, 1.0)
+                    self.assertEqual(dsp.process(quiet), quiet)
+
+    def test_attenuation_preserves_stereo_provenance_and_bounds(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            with self.subTest(rate=rate):
+                dsp = AdaptiveNoiseSuppressor(max_attenuation_db=12)
+                count = rate // 50
+                for seq, code in enumerate((16, 16, 16384, 16)):
+                    stereo = np.tile(np.array([code, -code], dtype="<i2"), (count, 1))
+                    original = PCMFrame(stereo.tobytes(), rate, 2, seq,
+                                        20.0 + seq * 0.02, seq * count,
+                                        20.0 + seq * 0.02)
+                    result = dsp.process(original)
+                    self.assertEqual(dataclasses.replace(result, pcm=original.pcm), original)
+                    observed = np.frombuffer(result.pcm, dtype="<i2").reshape(-1, 2)
+                    np.testing.assert_array_equal(observed[:, 0], -observed[:, 1])
+                    self.assertTrue(np.all(observed[:, 0] <= code))
+                    self.assertTrue(np.all(observed[:, 0] >= code * dsp.minimum_gain - 0.5))
+                    self.assertEqual(original.pcm, stereo.tobytes())
+
 
 if __name__ == "__main__":
     unittest.main()
