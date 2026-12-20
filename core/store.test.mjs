@@ -533,6 +533,16 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
+  // The restored image is independently writable; neither its next
+  // transition nor its outbox entry may leak back to the original.
+  const next=req('restored-only',1);
+  next.args={workspace:'w',epoch:2,target:'n3',fenced:true};
+  assert.equal(restored.execute(actor,next).revision,2);
+  assert.deepEqual(restored.pending().map(row=>({...row})),[{id:'restored-only',tenant:'t1',kind:'move',revision:2}]);
+  assert.equal(restored.snapshot().revision,2);
+  assert.deepEqual(reopened.snapshot(),snapshot);
+  assert.deepEqual(reopened.pending(),[]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
  test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
   const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
