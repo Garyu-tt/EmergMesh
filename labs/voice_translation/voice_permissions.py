@@ -147,6 +147,16 @@ class OperatorVoicePermissions:
     @contextmanager
     def _locked(self):
         import fcntl
+        directory = self.revocations_path.parent
+        # A long-running authority must not keep trusting a directory whose
+        # private-storage precondition has ceased to hold.
+        try:
+            mode = directory.lstat().st_mode
+            if (not stat.S_ISDIR(mode) or stat.S_IMODE(mode) & 0o077
+                    or directory.resolve() != directory):
+                raise ValueError('revocation directory must remain private and non-redirected')
+        except RuntimeError as exc:
+            raise ValueError('revocation directory cannot be resolved') from exc
         path = self.revocations_path.with_name(self.revocations_path.name+'.lock')
         if path.is_symlink():
             raise ValueError('revocation lock must not redirect')

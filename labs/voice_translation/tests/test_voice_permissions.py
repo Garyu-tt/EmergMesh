@@ -79,6 +79,18 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual((self.root / 'revocations.json').stat().st_mode & 0o777, 0o600)
         self.assertNotIn('operator', json.dumps(ledger))
 
+    def test_revocation_directory_no_longer_private_fails_closed(self):
+        grant = self.grant()
+        self.assertEqual(self.policy.check(grant), 'authorized')
+        self.root.chmod(0o755)
+        try:
+            self.assertEqual(self.policy.check(grant), 'unavailable')
+            with self.assertRaises(ConsentRequired):
+                self.grant()
+        finally:
+            self.root.chmod(0o700)
+        self.assertEqual(self.policy.check(grant), 'authorized')
+
     def test_failed_persistence_never_reenables_in_process_permission(self):
         with mock.patch.object(self.policy, '_ledger', side_effect=OSError('synthetic disk failure')):
             with self.assertRaises(OSError):
