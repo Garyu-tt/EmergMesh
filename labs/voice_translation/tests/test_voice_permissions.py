@@ -65,6 +65,31 @@ class PermissionTests(unittest.TestCase):
         path.write_bytes(b'x' * 64)
         self.assertEqual(_private_file(path, limit=64), b'x' * 64)
 
+    def test_private_read_refuses_changes_during_read(self):
+        path = self.root / 'private.json'
+        actual_fstat = os.fstat
+        for change in ('mode', 'replace'):
+            with self.subTest(change=change):
+                path.write_bytes(b'original')
+                path.chmod(0o600)
+                mutated = False
+                def mutate_after_stat(fd):
+                    nonlocal mutated
+                    info = actual_fstat(fd)
+                    if mutated:
+                        return info
+                    mutated = True
+                    if change == 'mode':
+                        path.chmod(0o644)
+                    else:
+                        path.rename(self.root / 'previous.json')
+                        path.write_bytes(b'replacement')
+                        path.chmod(0o600)
+                    return info
+                with mock.patch.object(os, 'fstat', side_effect=mutate_after_stat):
+                    with self.assertRaises(ValueError):
+                        _private_file(path)
+
     def test_revoke_persists_across_process_session_epoch_and_is_speaker_scoped(self):
         grant = self.grant()
         self.policy.revoke('operator', 'outgoing')

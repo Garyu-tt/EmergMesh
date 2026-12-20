@@ -42,6 +42,15 @@ def _private_file(path, limit=131072):
         raw = stream.read(limit + 1)
         if len(raw) > limit:
             raise ValueError(error)
+        # Reject data whose file metadata or pathname changed while reading.
+        # This is a bounded consistency check, not a filesystem transaction.
+        def identity(value):
+            return (value.st_dev, value.st_ino, value.st_mode, value.st_size,
+                    value.st_mtime_ns, value.st_ctime_ns)
+        if (identity(os.fstat(stream.fileno())) != identity(info)
+                or identity(path.lstat()) != identity(info)
+                or path.resolve() != path):
+            raise ValueError(error)
         return raw
 
 
