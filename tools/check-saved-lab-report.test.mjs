@@ -1331,3 +1331,34 @@ test('CLI refuses process-exit sidecar read and close faults without publishing 
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
  }
 });
+
+test('CLI refuses sidecar lookup and open faults before acquiring its descriptor',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-sidecar-acquire-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ const invoke=mode=>{
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const file='+JSON.stringify(file)+',side='+JSON.stringify(side)+',mode='+JSON.stringify(mode)+';',
+   'const {lstatSync,openSync,closeSync}=fs;let report,watched;',
+   "fs.lstatSync=(path,...args)=>{if(path===side){if(report!==undefined)throw Error('report still open');process.stderr.write('sidecar lookup\\n');if(mode==='lookup')throw Error('sidecar lookup fault');}return lstatSync(path,...args);};",
+   "fs.openSync=(path,...args)=>{if(path===side){process.stderr.write('sidecar open attempted\\n');if(mode==='open')throw Error('sidecar open fault');}const fd=openSync(path,...args);if(path===file)report=fd;if(path===side)watched=fd;return fd;};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===report){report=undefined;process.stderr.write('report closed\\n');}if(fd===watched){watched=undefined;process.stderr.write('sidecar closed\\n');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  return spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+ };
+ const trace='report closed\nsidecar lookup\n';
+ for(const mode of ['lookup','open']){
+  const refused=invoke(mode);assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
+  assert.equal(refused.stdout,'');
+  assert.equal(refused.stderr.replace(/\r\n/g,'\n'),trace+(mode==='open'?'sidecar open attempted\n':'')+'Saved lab report not accepted: sidecar '+mode+' fault\n');
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+  const retry=invoke('none');assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.equal(retry.stderr.replace(/\r\n/g,'\n'),trace+'sidecar open attempted\nsidecar lookup\nsidecar closed\n');
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ }
+});
