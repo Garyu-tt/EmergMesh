@@ -394,6 +394,31 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(output.pcm, wire[start * width:end * width])
                     self.assertEqual(segmenter.flush(), [])
 
+    def test_reset_discards_pending_overlap_and_capture_origin(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            with self.subTest(rate=rate):
+                segmenter = StreamingSegmenter(context_ms=100)
+                count = rate * 13 // 10 + 1
+                old = PCMFrame(bytes((0x34, 0x12)) * count, rate, 1,
+                               50, 100.0, 1000)
+                self.assertEqual(len(segmenter.feed(old)), 1)
+                segmenter.reset()
+                self.assertEqual(segmenter.flush(), [])
+                fresh_rate = 8000 if rate != 8000 else 48000
+                count = fresh_rate * 3 // 10 + 3
+                wire = bytes((0x78, 0x56, 0x88, 0xa9)) * count
+                new = PCMFrame(wire, fresh_rate, 2, 0, 200.0, 7)
+                reference = StreamingSegmenter(context_ms=100)
+                expected = reference.feed(new) + reference.flush()
+                actual = segmenter.feed(new) + segmenter.flush()
+                self.assertEqual(actual, expected)
+                self.assertEqual(len(actual), 1)
+                self.assertEqual(actual[0].sequence, 0)
+                self.assertEqual(actual[0].capture_monotonic, 200.0)
+                self.assertEqual(actual[0].source_start_frame, 7)
+                self.assertEqual(actual[0].pcm, wire)
+                self.assertEqual(segmenter.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
