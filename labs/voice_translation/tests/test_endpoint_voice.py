@@ -98,6 +98,22 @@ class EndpointVoiceTests(unittest.TestCase):
         self.assertEqual(self.endpoint.pending_voice_revocations(), ())
         self.assertTrue(self.route.permission_revoked)
 
+    def test_malformed_revocation_ack_preserves_pending_withdrawal(self):
+        epoch = self.grant()
+        self.status("ready")
+        self.endpoint.revoke_voice("incoming")
+        pending = self.endpoint.pending_voice_revocations()
+        self.assertEqual(len(pending), 1)
+        for speaker in ([], {}, ["participant-a"], {"id": "participant-a"},
+                        None, True, 1):
+            with self.subTest(speaker=speaker):
+                self.status("revoked", epoch=epoch, speaker=speaker)
+                self.assertEqual(self.endpoint.pending_voice_revocations(), pending)
+                self.assertEqual(self.route.session.mode, "Muted")
+        self.status("revoked", epoch=epoch)
+        self.assertEqual(self.endpoint.pending_voice_revocations(), ())
+        self.assertTrue(self.route.permission_revoked)
+
     def test_mute_only_resets_profile_and_expiry_fences_output(self):
         self.grant()
         self.status("ready")

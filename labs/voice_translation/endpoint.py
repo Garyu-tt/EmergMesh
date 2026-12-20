@@ -556,8 +556,11 @@ class Endpoint:
         if type(epoch) is not int or epoch < 0:
             return
         if kind == "voice_status" and value.get("state") == "revoked":
+            speaker = value.get("speaker_id")
+            if not isinstance(speaker, str):
+                return
             with self._voice_lock:
-                key = (name, value.get("speaker_id"))
+                key = (name, speaker)
                 pending = self._voice_revocations.get(key)
                 if pending is not None and value.get("epoch") == pending["epoch"]:
                     self._voice_revocations.pop(key)
