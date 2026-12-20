@@ -377,5 +377,28 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(original.pcm, stereo.tobytes())
 
 
+    def test_attenuation_ramp_continuity_across_frames(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    dsp = AdaptiveNoiseSuppressor(max_attenuation_db=12)
+                    count = rate // 50
+                    gain = 1.0
+                    minimum = 10 ** (-12 / 20)
+                    for seq, code in enumerate((16, 16, 16, 16384, 16384, 16)):
+                        wire = np.full((count, channels), code, dtype="<i2")
+                        original = PCMFrame(wire.tobytes(), rate, channels, seq,
+                                            10.0 + seq * count / rate, seq * count)
+                        result = dsp.process(original)
+                        end = gain + ((minimum if code == 16 else 1.0) - gain) * 0.5
+                        expected = np.rint(code * np.linspace(gain, end, count))
+                        observed = np.frombuffer(result.pcm, dtype="<i2").reshape(count, channels)
+                        for channel in range(channels):
+                            np.testing.assert_allclose(observed[:, channel], expected,
+                                                       rtol=0, atol=1)
+                        self.assertAlmostEqual(dsp.gain, end)
+                        self.assertEqual(dataclasses.replace(result, pcm=original.pcm), original)
+                        gain = end
+
 if __name__ == "__main__":
     unittest.main()
