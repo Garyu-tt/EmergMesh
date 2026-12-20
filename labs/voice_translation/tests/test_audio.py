@@ -185,6 +185,23 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             segmenter.feed(frame(np.zeros(960), seq=3, start=9999))
 
+    def test_adaptive_configuration_rejects_nonfinite_and_nonnumeric_values(self):
+        invalid = (True, None, "2", 10**400, float("nan"), float("inf"), -float("inf"))
+        for value in invalid:
+            for key in ("noise_floor", "threshold_ratio"):
+                with self.subTest(key=key, value=value):
+                    with self.assertRaises(ValueError):
+                        StreamingSegmenter(**{key: value})
+            with self.subTest(key="max_attenuation_db", value=value):
+                with self.assertRaises(ValueError):
+                    AdaptiveNoiseSuppressor(max_attenuation_db=value)
+        for db in (0, 6, 12.0):
+            self.assertAlmostEqual(AdaptiveNoiseSuppressor(max_attenuation_db=db).minimum_gain,
+                                   10 ** (-db / 20))
+        for floor, ratio in ((0.0005, 2), (0.05, 8)):
+            self.assertEqual(StreamingSegmenter(noise_floor=floor, threshold_ratio=ratio).noise_floor,
+                             floor)
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
