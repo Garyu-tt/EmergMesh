@@ -118,6 +118,22 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(original.frames, 9600)
         self.assertEqual(resampled.frames, 3200)
 
+    def test_segmenter_rejects_invalid_adaptive_threshold_configuration(self):
+        for field in ("noise_floor", "threshold_ratio"):
+            for value in (None, "0.01", 0.01 + 0j, object(),
+                          np.array([0.01, 0.02]), float("nan"), float("inf"),
+                          -(10**400), 10**400):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(ValueError):
+                        StreamingSegmenter(**{field: value})
+        for noise, ratio in ((0.05, 8), (0.0005, 2.5),
+                             (np.float32(0.001), np.float64(2.0))):
+            with self.subTest(noise=noise, ratio=ratio):
+                segmenter = StreamingSegmenter(noise_floor=noise,
+                                               threshold_ratio=ratio)
+                self.assertEqual(segmenter.noise_floor, noise)
+                self.assertEqual(segmenter.threshold_ratio, ratio)
+
     def test_continuous_speech_emits_without_waiting_six_seconds(self):
         segmenter = StreamingSegmenter()
         rate = 48000
