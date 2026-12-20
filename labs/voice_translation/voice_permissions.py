@@ -54,7 +54,10 @@ def _private_json(raw):
                 raise ValueError('duplicate private voice authority field')
             result[key] = value
         return result
-    return json.loads(raw, object_pairs_hook=unique)
+    value = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(value, dict):
+        raise ValueError('private voice authority record must be a JSON object')
+    return value
 
 
 class OperatorVoicePermissions:

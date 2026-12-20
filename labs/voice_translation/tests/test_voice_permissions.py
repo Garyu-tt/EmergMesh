@@ -118,6 +118,24 @@ class PermissionTests(unittest.TestCase):
         ledger.write_text(original)
         self.assertEqual(other.check(grant), 'revoked')
 
+    def test_malformed_top_level_revocation_documents_fail_closed(self):
+        grant = self.grant()
+        other = OperatorVoicePermissions(self.path)
+        self.policy.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        original = ledger.read_bytes()
+        for malformed in (b'null', b'true', b'1', b'[[1]]',
+                          b'["schema", "revoked"]', b'"schema"'):
+            with self.subTest(malformed=malformed):
+                ledger.write_bytes(malformed)
+                self.assertEqual(other.check(grant), 'unavailable')
+                with self.assertRaises(ConsentRequired):
+                    self.grant(other)
+                with self.assertRaises(ValueError):
+                    OperatorVoicePermissions(self.path)
+        ledger.write_bytes(original)
+        self.assertEqual(other.check(grant), 'revoked')
+
     def test_duplicate_private_policy_keys_rejected(self):
         original = self.path.read_text()
         self.path.write_text(original[:-1] + ', "identity_required": true}')
