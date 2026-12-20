@@ -1047,6 +1047,32 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(session.snapshot()["playback_acknowledgements"],
                                  count + layers)
 
+    def test_invalid_receipts_do_not_consume_either_mixed_layer(self):
+        session = self.translated()
+        session.set_mode("Mixed")
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame(), final=True))
+        audio = [session.pop_playback(), session.pop_playback()]
+        self.assertEqual({item.translated for item in audio}, {False, True})
+        for item in audio:
+            for timestamp, evidence in ((100.2, "synthetic"), (99.9, "synthetic"),
+                                        (100.1, ""), (100.1, " " * 2),
+                                        (100.1, "x" * 161)):
+                with self.subTest(translated=item.translated, evidence=evidence):
+                    with self.assertRaises(ValueError):
+                        session.acknowledge_playback(item, played_monotonic=timestamp,
+                                                     evidence=evidence)
+            self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+        for count, item in enumerate(reversed(audio), 1):
+            receipt = session.acknowledge_playback(item, played_monotonic=100.1,
+                                                   evidence="synthetic")
+            self.assertEqual(receipt["translated"], item.translated)
+            self.assertEqual(session.snapshot()["playback_acknowledgements"], count)
+            with self.assertRaises(ValueError):
+                session.acknowledge_playback(item, played_monotonic=100.1,
+                                             evidence="synthetic")
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 2)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
