@@ -162,6 +162,29 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             StreamingSegmenter().feed(result)
 
+    def test_short_resampling_preserves_source_span_near_limit(self):
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        for rate in rates:
+            for target in rates:
+                for count in (1, 2, 3):
+                    with self.subTest(rate=rate, target=target, count=count):
+                        pcm = bytes((0x34, 0x12)) * count
+                        start = 2**63 - 1 - count
+                        source = PCMFrame(pcm, rate, 1, 17, 100.0, start, 100.0)
+                        result = resample_frame(source, target, mono=True)
+                        self.assertEqual(result.frames, (count * target + rate - 1) // rate)
+                        self.assertEqual(result.sample_rate, target)
+                        self.assertEqual(result.source_sample_rate, rate)
+                        self.assertEqual(result.source_start_frame, start)
+                        self.assertEqual(result.source_frame_count, count)
+                        self.assertEqual(result.sequence, 17)
+                        self.assertEqual(result.capture_monotonic, 100.0)
+                        self.assertEqual(result.speech_onset_monotonic, 100.0)
+                        self.assertEqual(source.pcm, pcm)
+                        self.assertIs(resample_frame(result, target, mono=True), result)
+                        with self.assertRaises(ValueError):
+                            PCMFrame(pcm, rate, 1, 17, 100.0, start + 1)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
