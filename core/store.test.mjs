@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
+import {finishDelivery} from './delivery.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
@@ -81,6 +82,17 @@ if(process.argv[2]==='race-child'){
  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
  writeSync(1,'crash-phase:after_reservation\n');
  process.kill(process.pid,'SIGKILL');
+}else if(process.argv[2]==='finish-crash-child'){
+ const phase=process.argv[4],db=new DatabaseSync(process.argv[3]);
+ const crash=()=>{writeSync(1,'crash-phase:'+phase+'\n');process.kill(process.pid,'SIGKILL')};
+ if(phase==='before_outbox_update'){
+  // The receipt UPDATE has returned, but the outbox UPDATE has not begun.
+  db.function('crash_at_boundary',crash);
+  db.exec('CREATE TEMP TRIGGER finish_crash BEFORE UPDATE OF delivered ON outbox BEGIN SELECT crash_at_boundary(); END');
+ }
+ assert.deepEqual(finishDelivery(db,handlers.verifyReceipt,event,'worker',receipt),{ok:true,replayed:false});
+ assert.equal(phase,'after_receipt_commit');
+ crash();
 }else if(process.argv[2]==='crash-child'){
  const s=new ControlStore(process.argv[3],handlers);
  s.execute(actor,req(),{faultHook:phase=>{
@@ -1159,6 +1171,36 @@ if(process.argv[2]==='race-child'){
   const retry=r.execute(actor,req());assert.equal(retry.ok,true);assert.equal(retry.replayed===true,committed);assert.equal(r.snapshot().revision,1);assert.equal(r.pending().length,1);
  });
 
+ for(const phase of ['before_outbox_update','after_receipt_commit']){
+  test('SIGKILL '+phase+' preserves atomic receipt completion',t=>{
+   const path=fixture(t),s=new ControlStore(path,handlers);
+   try{
+    assert.equal(s.execute(actor,req()).ok,true);
+    assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+   }finally{s.close()}
+   const c=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'finish-crash-child',path,phase],{timeout:10000});
+   assert.ifError(c.error);
+   assert.equal(String(c.stdout).trim(),'crash-phase:'+phase,String(c.stderr));
+   if(process.platform==='win32'){
+    assert.equal(c.signal,null);assert.equal(c.status,1,String(c.stderr));
+   }else{
+    assert.equal(c.signal,'SIGKILL',String(c.stderr));assert.equal(c.status,null);
+   }
+   const committed=phase==='after_receipt_commit';
+   const db=inspect(t,path);
+   const read=()=>db.prepare('SELECT r.consumer,r.receipt_digest,o.delivered FROM delivery_receipts r JOIN outbox o ON o.id=r.id WHERE r.id=?').get(event.id);
+   const row=read();
+   assert.deepEqual([row.consumer,row.receipt_digest,row.delivered],['worker',committed?receipt:null,committed?1:0]);
+   const restored=use(t,path);
+   assert.equal(restored.snapshot().revision,1);
+   assert.deepEqual(restored.pending().map(e=>({...e})),committed?[]:[event]);
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:committed});
+   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.deepEqual(restored.pending(),[]);
+   const final=read();
+   assert.deepEqual([final.consumer,final.receipt_digest,final.delivered],['worker',receipt,1]);
+  });
+ }
  // Each child opens its own SQLite connection before the parent releases both.
  // This proves cross-process outcomes, not a deterministic overlap of locks.
  async function race(path,mode,identities){
