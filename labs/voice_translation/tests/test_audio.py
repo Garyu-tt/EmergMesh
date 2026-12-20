@@ -17,6 +17,22 @@ def frame(samples, *, rate=48000, seq=0, start=0, capture=None):
 
 
 class AudioTests(unittest.TestCase):
+    def test_noise_parameters_reject_nonreal_and_unrepresentable_values(self):
+        for value in (True, "2", None, 10**400, float("nan"), float("inf")):
+            for parameter in ("noise_floor", "threshold_ratio"):
+                with self.subTest(parameter=parameter, value=value):
+                    with self.assertRaises(ValueError):
+                        StreamingSegmenter(**{parameter: value})
+            with self.subTest(parameter="max_attenuation_db", value=value):
+                with self.assertRaises(ValueError):
+                    AdaptiveNoiseSuppressor(max_attenuation_db=value)
+        for attenuation in (0, 6, 12):
+            self.assertAlmostEqual(
+                AdaptiveNoiseSuppressor(max_attenuation_db=attenuation).minimum_gain,
+                10 ** (-attenuation / 20))
+        self.assertEqual(StreamingSegmenter(noise_floor=0.05, threshold_ratio=8).noise_floor,
+                         0.05)
+
     def test_exact_pcm_roundtrip_and_immutable_payload(self):
         pcm = np.array([-32768, -20000, -1, 0, 1, 12345, 32767], dtype="<i2").tobytes()
         f = PCMFrame(pcm, 48000, 1, 0, 100.0)
