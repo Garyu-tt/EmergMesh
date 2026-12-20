@@ -298,6 +298,25 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(trial.flush(), tail)
                             self.assertEqual(trial.flush(), [])
 
+                            # Irregular silence fragments cross the internal
+                            # analysis block boundaries without changing expiry.
+                            trial = StreamingSegmenter(context_ms=context_ms)
+                            self.assertEqual(trial.feed(first), prefix)
+                            pos, seq = 0, 8
+                            sizes = (rate // 50 - 1, 1, rate // 50 + 1, 17)
+                            while pos < gap:
+                                size = min(sizes[(seq - 8) % len(sizes)], gap - pos)
+                                self.assertEqual(trial.feed(frame(
+                                    shaped(size, 0), rate=rate, seq=seq,
+                                    start=31+n+pos)), [])
+                                pos += size
+                                seq += 1
+                            self.assertEqual(trial.feed(frame(
+                                shaped(3, -0.25), rate=rate, seq=seq,
+                                start=31+n+gap)), [])
+                            self.assertEqual(trial.flush(), tail)
+                            self.assertEqual(trial.flush(), [])
+
     def test_irregular_packets_preserve_every_source_sample(self):
         rate = 44100
         count = round(rate * 1.317)
