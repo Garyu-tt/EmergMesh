@@ -461,6 +461,27 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(outputs[1].pcm, bytes(width * pre) + second)
                         self.assertEqual(seg.flush(), [])
 
+    def test_flush_is_idempotent_and_next_packet_keeps_source_anchor(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    seg = StreamingSegmenter(context_ms=100)
+                    count = rate // 5 + 1
+                    self.assertEqual(seg.flush(), [])
+                    for index, sample in enumerate((bytes((0x34, 0x12)), bytes((0x78, 0x56)))):
+                        wire = sample * channels * count
+                        pos = index * count
+                        self.assertEqual(seg.feed(PCMFrame(
+                            wire, rate, channels, 10 + index, 100.0 + pos / rate,
+                            91 + pos)), [])
+                        out = seg.flush()
+                        self.assertEqual(len(out), 1)
+                        self.assertEqual(out[0].pcm, wire)
+                        self.assertEqual(out[0].source_start_frame, 91 + pos)
+                        self.assertEqual(out[0].capture_monotonic, 100.0 + pos / rate)
+                        self.assertEqual(out[0].sequence, index)
+                        self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
