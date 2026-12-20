@@ -276,9 +276,10 @@ class DirectionSession:
             total = self._output_seconds[request.request_id] + frame.duration_s
             started = self._output_started.get(request.request_id)
             # A retransmission does not add audio or consume the duration budget.
-            # The real clock deadlines still apply to every packet.
+            # The real clock deadlines still apply to every packet. Allow the
+            # same sub-sample rounding tolerance as the playback buffer.
             if (age < 0 or (started is None and age > self.max_age_s)
-                    or (not duplicate and total > self.max_output_s)
+                    or (not duplicate and total > self.max_output_s + 1e-9)
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
                 self.finish(request)

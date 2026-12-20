@@ -775,6 +775,21 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.accept_output(request, frame(1), final=True))
         self.assertEqual(session.pop_playback().frame.sequence, 1)
 
+    def test_output_duration_budget_accepts_exact_sample_boundary(self):
+        for extra_samples in (0, 1):
+            with self.subTest(extra_samples=extra_samples):
+                session = self.translated(max_output_s=0.3)
+                request = session.submit(frame())
+                self.assertTrue(session.accept_output(request, frame(duration=0.1)))
+                accepted = session.accept_output(
+                    request, frame(1, duration=0.2 + extra_samples / 48000), final=True)
+                self.assertEqual(accepted, extra_samples == 0)
+                self.assertEqual(session.snapshot()["expired_outputs"], extra_samples)
+                self.assertEqual(session.pop_playback().frame.sequence, 0)
+                if not extra_samples:
+                    self.assertEqual(session.pop_playback().frame.sequence, 1)
+                self.assertIsNone(session.pop_playback())
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
