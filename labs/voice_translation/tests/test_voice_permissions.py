@@ -215,6 +215,32 @@ class PermissionTests(unittest.TestCase):
         self.path.write_text(original)
         self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
 
+    def test_replaced_lock_cannot_split_authorities(self):
+        import fcntl
+        grant = self.grant()
+        lock = self.root / 'revocations.json.lock'
+        with lock.open('a+') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            lock.rename(self.root / 'original.lock')
+            lock.touch(mode=0o600)
+            self.assertEqual(self.policy.check(grant), 'unavailable')
+            with self.assertRaises(ConsentRequired):
+                self.grant()
+
+    def test_lock_replacement_during_acquisition_fails_closed(self):
+        import fcntl
+        grant = self.grant()
+        lock = self.root / 'revocations.json.lock'
+        actual_flock = fcntl.flock
+
+        def replace_after_acquire(stream, operation):
+            actual_flock(stream, operation)
+            lock.rename(self.root / 'original.lock')
+            lock.touch(mode=0o600)
+
+        with mock.patch.object(fcntl, 'flock', side_effect=replace_after_acquire):
+            self.assertEqual(self.policy.check(grant), 'unavailable')
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()
