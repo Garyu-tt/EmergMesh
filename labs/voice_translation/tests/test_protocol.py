@@ -82,6 +82,27 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(size=len(bad)), self.assertRaises(ValueError):
                 decode_packet(bad)
 
+    def test_control_utf8_budget_and_escaped_key_identity(self):
+        import json
+        for char in ("a", chr(0xe9), chr(0x1f600)):
+            size = len(char.encode("utf-8"))
+            prefix = '{"x":"'
+            suffix = '"}'
+            count, remainder = divmod(8192 - len(prefix + suffix), size)
+            value = char * count + "a" * remainder
+            raw = prefix + value + suffix
+            self.assertEqual(len(raw.encode("utf-8")), 8192)
+            self.assertEqual(decode_control(raw), {"x": value})
+            with self.assertRaises(ValueError):
+                decode_control(prefix + value + "a" + suffix)
+        for raw in (r'{"x":1,"\u0078":2}', r'{"a":[{"x":1,"\u0078":2}]}'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                decode_control(raw)
+        self.assertEqual(decode_control(r'{"x":1,"a":{"\u0078":2}}'),
+                         {"x": 1, "a": {"x": 2}})
+        value = {"x": chr(0xe9), "a": {"x": "e" + chr(0x301)}}
+        self.assertEqual(decode_control(json.dumps(value)), value)
+
     def test_control_rejects_overflowing_json_numbers_at_any_depth(self):
         for raw in ('{"x":1e999}', '{"x":-1e999}', '{"x":[{"y":1e309}]}'):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
