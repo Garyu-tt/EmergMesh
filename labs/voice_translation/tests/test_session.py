@@ -483,6 +483,22 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(session.pop_playback().request_id, other.request_id)
                 self.assertIsNone(session.pop_playback())
 
+    def test_exact_output_budget_not_rejected_by_float_roundoff(self):
+        session = self.translated(max_output_s=0.3)
+        request = session.submit(frame())
+        for sequence in range(3):
+            self.assertTrue(session.accept_output(request, frame(sequence, duration=0.1),
+                                                  final=sequence == 2))
+        self.assertEqual(session.snapshot()["playback_chunks"], 3)
+        self.assertEqual(session.snapshot()["expired_outputs"], 0)
+        session = self.translated(max_output_s=0.3)
+        request = session.submit(frame())
+        for sequence in range(2):
+            self.assertTrue(session.accept_output(request, frame(sequence, duration=0.1)))
+        self.assertFalse(session.accept_output(request, frame(2, duration=0.1 + 1/48000)))
+        self.assertEqual(session.snapshot()["expired_outputs"], 1)
+        self.assertIsNone(session.pop_playback())
+
     def test_duplicate_and_missing_output_chunks(self):
         session = self.translated()
         request = session.submit(frame())
