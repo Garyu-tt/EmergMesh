@@ -241,3 +241,34 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(self.broker.agent)
             self.assertFalse(self.broker.agent.pending)
             self.assertIsNone(self.broker.agent.state)
+
+    async def test_native_result_requires_boolean_and_exact_fields(self):
+        url = self.server.make_url("/r02/agent")
+        headers = {"Authorization": "Bearer " + "A" * 40}
+        for result in (
+            {"ok": 0, "error": "invalid_control"},
+            {"ok": "false", "error": "invalid_control"},
+            {"ok": False, "error": "invalid_control", "extra": None},
+            {"ok": False, "error": "unknown_error"},
+        ):
+            with self.subTest(result=result):
+                async with self.client.ws_connect(url, headers=headers) as socket:
+                    await socket.send_json({"type": "result", "command_id": "a" * 32,
+                                            "result": result})
+                    message = await socket.receive(timeout=1)
+                    self.assertEqual(message.type, WSMsgType.CLOSE)
+                    self.assertEqual(message.data, 1008)
+                for _ in range(100):
+                    if self.broker.agent is None:
+                        break
+                    await asyncio.sleep(.01)
+                self.assertIsNone(self.broker.agent)
+        async with self.client.ws_connect(url, headers=headers, autoping=False) as socket:
+            await socket.send_json({"type": "result", "command_id": "a" * 32,
+                                    "result": {"ok": False, "error": "invalid_control"}})
+            await socket.ping(b"barrier")
+            message = await socket.receive(timeout=1)
+            self.assertEqual(message.type, WSMsgType.PONG)
+            self.assertEqual(message.data, b"barrier")
+            self.assertFalse(self.broker.agent.pending)
+            self.assertIsNone(self.broker.agent.state)
