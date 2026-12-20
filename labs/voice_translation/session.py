@@ -291,7 +291,7 @@ class DirectionSession:
             age = now - request.frame.onset_monotonic
             total = self._output_seconds[request.request_id] + frame.duration_s
             started = self._output_started.get(request.request_id)
-            if (age < 0 or (started is None and age > self.max_age_s) or total > self.max_output_s + 1e-9
+            if (age < 0 or (started is None and age > self.max_age_s)
                     or (started is not None and now > started + self.max_output_s)):
                 self._stats["expired_outputs"] += 1
                 self.finish(request)
@@ -303,6 +303,11 @@ class DirectionSession:
                 return False
             if previous >= 0 and frame.sequence != previous + 1:
                 self._stats["stale_outputs"] += 1
+                self.finish(request)
+                self._discard_request_playback(request.request_id)
+                return False
+            if total > self.max_output_s + 1e-9:
+                self._stats["expired_outputs"] += 1
                 self.finish(request)
                 self._discard_request_playback(request.request_id)
                 return False

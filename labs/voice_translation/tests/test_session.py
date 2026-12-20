@@ -499,6 +499,18 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.snapshot()["expired_outputs"], 1)
         self.assertIsNone(session.pop_playback())
 
+    def test_duplicate_does_not_exhaust_output_budget(self):
+        session = self.translated(max_output_s=0.3)
+        request = session.submit(frame())
+        for sequence in range(2):
+            self.assertTrue(session.accept_output(request, frame(sequence, duration=0.1)))
+        self.assertFalse(session.accept_output(request, frame(1, duration=0.2)))
+        self.assertEqual(session.snapshot()["pending_requests"], 1)
+        self.assertEqual(session.snapshot()["expired_outputs"], 0)
+        self.assertEqual(session.snapshot()["playback_chunks"], 2)
+        self.assertTrue(session.accept_output(request, frame(2, duration=0.1), final=True))
+        self.assertEqual(session.snapshot()["playback_chunks"], 3)
+
     def test_duplicate_and_missing_output_chunks(self):
         session = self.translated()
         request = session.submit(frame())
