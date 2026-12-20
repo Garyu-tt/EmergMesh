@@ -574,6 +574,45 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(outputs, expected)
                     self.assertEqual(seg.flush(), [])
 
+    def test_configurable_window_and_context_sample_spans(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                for max_ms in (400, 800):
+                    for context_ms in (0, 60, 120):
+                        with self.subTest(rate=rate, channels=channels,
+                                          max_ms=max_ms, context_ms=context_ms):
+                            window = rate * max_ms // 1000
+                            overlap = rate * context_ms // 1000
+                            count = window + 2 * (window - overlap) + 3
+                            width = channels * 2
+                            codes = (np.arange(count, dtype=np.int32) % 113 + 4000).astype("<i2")
+                            wire = codes.tobytes() if channels == 1 else np.column_stack(
+                                (codes, -codes)).astype("<i2").tobytes()
+                            seg = StreamingSegmenter(target_ms=400, max_ms=max_ms,
+                                                     context_ms=context_ms)
+                            outputs, pos, seq = [], 0, 0
+                            while pos < count:
+                                n = min((rate // 50 - 1, 3, rate // 7 + 1)[seq % 3],
+                                        count - pos)
+                                outputs += seg.feed(PCMFrame(
+                                    wire[pos * width:(pos + n) * width], rate, channels,
+                                    seq, 100.0 + pos / rate, 91 + pos))
+                                pos += n
+                                seq += 1
+                            outputs += seg.flush()
+                            self.assertEqual(len(outputs), 4)
+                            for i, out in enumerate(outputs):
+                                start = i * (window - overlap)
+                                end = min(start + window, count)
+                                onset = start + (overlap if i else 0)
+                                self.assertEqual(out.sequence, i)
+                                self.assertEqual(out.source_start_frame, 91 + start)
+                                self.assertEqual(out.source_frame_count, end - start)
+                                self.assertEqual(out.capture_monotonic, 100.0 + start / rate)
+                                self.assertEqual(out.speech_onset_monotonic, 100.0 + onset / rate)
+                                self.assertEqual(out.pcm, wire[start * width:end * width])
+                            self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
