@@ -735,6 +735,31 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(session.accept_output(request, frame(2)))
         self.assertIsNone(session.pop_playback())
 
+    def test_duplicate_output_does_not_revoke_detached_or_peer_audio(self):
+        for duplicate in (0, 1):
+            with self.subTest(duplicate=duplicate):
+                session = self.translated()
+                request = session.submit(frame())
+                peer = session.submit(frame(1))
+                self.assertTrue(session.accept_output(request, frame()))
+                detached = session.pop_playback()
+                self.assertTrue(session.accept_output(request, frame(1)))
+                self.assertTrue(session.accept_output(peer, frame(), final=True))
+                before = session.snapshot()
+                self.assertFalse(session.accept_output(request, frame(duplicate), final=True))
+                after = session.snapshot()
+                self.assertEqual(after["stale_outputs"], before["stale_outputs"] + 1)
+                self.assertEqual(after["playback_chunks"], before["playback_chunks"])
+                self.assertEqual(after["playback_drops"], before["playback_drops"])
+                self.assertTrue(session.is_current(request))
+                self.assertTrue(session.permit_playback(detached))
+                self.assertTrue(session.accept_output(request, frame(2), final=True))
+                for ticket, seq in ((request, 1), (peer, 0), (request, 2)):
+                    item = session.pop_playback()
+                    self.assertEqual((item.request_id, item.frame.sequence),
+                                     (ticket.request_id, seq))
+                self.assertIsNone(session.pop_playback())
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
