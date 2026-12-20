@@ -199,6 +199,28 @@ class EndpointTests(unittest.TestCase):
                                            epoch=epoch, source_start_frame=0))
         self.assertEqual(route.session.snapshot()["pending_requests"], 0)
 
+    def test_route_control_requires_integer_epoch(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        self.segment(epoch)
+        route = self.endpoint.routes["incoming"]
+        self.assertTrue(self.endpoint.receive_audio(self.output(epoch)))
+        for kind in ("dropped", "segment_end", "error"):
+            for invalid_epoch in (float(epoch), bool(epoch), -1, [], 2**64):
+                with self.subTest(kind=kind, epoch=invalid_epoch):
+                    with self.assertRaises(ValueError):
+                        self.endpoint.receive_control(dict(type=kind, direction="incoming",
+                                                           epoch=invalid_epoch, source_start_frame=0))
+                    self.assertIn(0, route.requests)
+                    self.assertEqual(route.session.mode, "Translated")
+                    self.assertEqual(route.session.snapshot()["pending_requests"], 1)
+        self.endpoint.receive_control(dict(type="dropped", direction="incoming",
+                                           epoch=epoch + 1, source_start_frame=0))
+        self.assertIn(0, route.requests)
+        self.endpoint.receive_control(dict(type="dropped", direction="incoming",
+                                           epoch=epoch, source_start_frame=0))
+        self.assertNotIn(0, route.requests)
+
     def test_forged_remote_span_or_timestamp_is_rejected(self):
         self.endpoint.network_ready()
         epoch = self.capture()
