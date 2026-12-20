@@ -363,6 +363,37 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(b"".join(output.pcm for output in outputs), wire)
                     self.assertEqual(actual.flush(), [])
 
+    def test_context_overlap_preserves_source_across_irregular_packets(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    count = rate * 47 // 20 + 3
+                    codes = (np.arange(count, dtype=np.int32) % 107 + 4000).astype("<i2")
+                    wire = codes.tobytes() if channels == 1 else np.column_stack(
+                        (codes, -codes)).astype("<i2").tobytes()
+                    width = channels * 2
+                    segmenter = StreamingSegmenter(context_ms=100)
+                    outputs, pos, seq = [], 0, 0
+                    sizes = (rate // 50 - 1, 1, rate // 7 + 3, 13)
+                    while pos < count:
+                        n = min(sizes[seq % len(sizes)], count - pos)
+                        outputs += segmenter.feed(PCMFrame(
+                            wire[pos * width:(pos + n) * width], rate, channels,
+                            seq, 100.0 + pos / rate, 777 + pos))
+                        pos += n
+                        seq += 1
+                    outputs += segmenter.flush()
+                    self.assertEqual(len(outputs), 3)
+                    for i, output in enumerate(outputs):
+                        start = i * (rate * 11 // 10)
+                        end = min(start + rate * 6 // 5, count)
+                        self.assertEqual(output.sequence, i)
+                        self.assertEqual(output.source_start_frame, 777 + start)
+                        self.assertEqual(output.source_frame_count, end - start)
+                        self.assertEqual(output.capture_monotonic, 100.0 + start / rate)
+                        self.assertEqual(output.pcm, wire[start * width:end * width])
+                    self.assertEqual(segmenter.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
