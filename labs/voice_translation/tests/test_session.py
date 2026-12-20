@@ -790,6 +790,30 @@ class SessionTests(unittest.TestCase):
                     self.assertEqual(session.pop_playback().frame.sequence, 1)
                 self.assertIsNone(session.pop_playback())
 
+    def test_output_duration_boundary_across_pcm_rates(self):
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        for first_rate in rates:
+            for second_rate in rates:
+                for extra in (0, 1):
+                    with self.subTest(first=first_rate, second=second_rate, extra=extra):
+                        session = self.translated(max_output_s=0.3)
+                        request = session.submit(frame())
+                        self.assertTrue(session.accept_output(
+                            request, frame(duration=0.1, rate=first_rate)))
+                        accepted = session.accept_output(
+                            request, frame(1, duration=0.2 + extra / second_rate,
+                                           rate=second_rate), final=True)
+                        self.assertEqual(accepted, extra == 0)
+                        self.assertFalse(session.is_current(request))
+                        self.assertEqual(session.snapshot()["expired_outputs"], extra)
+                        first = session.pop_playback()
+                        self.assertEqual(first.frame.sample_rate, first_rate)
+                        if not extra:
+                            second = session.pop_playback()
+                            self.assertEqual(second.frame.sample_rate, second_rate)
+                            self.assertEqual(second.frame.sequence, 1)
+                        self.assertIsNone(session.pop_playback())
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
