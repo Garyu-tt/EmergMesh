@@ -49,6 +49,23 @@ class AudioTests(unittest.TestCase):
         decoded[0, 0] = 0
         self.assertEqual(pcm, wire.tobytes())
 
+    def test_pcm16_midpoints_and_adjacent_floats(self):
+        # Integer arithmetic gives the independent ties-to-even oracle.
+        lower = np.arange(-32768, 32767, dtype=np.int32)
+        ties = lower + (lower & 1)
+        for dtype in (np.float32, np.float64):
+            middle = ((lower + 0.5) / 32768).astype(dtype)
+            below = np.nextafter(middle, dtype(-np.inf))
+            above = np.nextafter(middle, dtype(np.inf))
+            for label, samples, expected in (("below", below, lower),
+                                              ("tie", middle, ties),
+                                              ("above", above, lower + 1)):
+                with self.subTest(dtype=dtype, position=label):
+                    before = samples.copy()
+                    self.assertEqual(encode_pcm(samples),
+                                     expected.astype("<i2").tobytes())
+                    np.testing.assert_array_equal(samples, before)
+
     def test_float16_pcm_saturation_matches_float32_reference(self):
         # Exhaust all finite binary16 values, including both signs of zero,
         # subnormals, rounding ties and values outside the normalized range.
