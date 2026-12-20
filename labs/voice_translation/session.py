@@ -8,11 +8,10 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-import math
 import threading
 import time
 
-from .audio import PCMFrame
+from .audio import PCMFrame, finite_number
 
 
 MODES = frozenset(("Original", "Translated", "Mixed", "Muted"))
@@ -58,11 +57,11 @@ class DirectionSession:
             raise ValueError("invalid inference capacity")
         if type(playback_capacity) is not int or not 1 <= playback_capacity <= 256:
             raise ValueError("invalid playback capacity")
-        if not math.isfinite(max_age_s) or not 0 < max_age_s <= 60:
+        if not finite_number(max_age_s) or not 0 < max_age_s <= 60:
             raise ValueError("invalid maximum age")
-        if not math.isfinite(max_output_s) or not 0 < max_output_s <= 60:
+        if not finite_number(max_output_s) or not 0 < max_output_s <= 60:
             raise ValueError("invalid output duration")
-        if not math.isfinite(max_playback_s) or not 0 < max_playback_s <= 10:
+        if not finite_number(max_playback_s) or not 0 < max_playback_s <= 10:
             raise ValueError("invalid playback buffer duration")
         self.direction, self.capacity = direction, capacity
         self.playback_capacity, self.max_age_s = playback_capacity, max_age_s
@@ -357,7 +356,7 @@ class DirectionSession:
         """
         if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 160:
             raise ValueError("playback evidence is required")
-        if type(played_monotonic) not in (int, float) or not math.isfinite(played_monotonic):
+        if not finite_number(played_monotonic):
             raise ValueError("invalid playback timestamp")
         with self._lock:
             if (self.closed or playback.epoch != self.epoch or playback.direction != self.direction

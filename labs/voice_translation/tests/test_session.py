@@ -26,6 +26,30 @@ class SessionTests(unittest.TestCase):
         session.set_mode("Translated")
         return session
 
+    def test_unrepresentable_session_limits_are_validation_errors(self):
+        for name in ("max_age_s", "max_output_s", "max_playback_s"):
+            for value in (10**400, -(10**400), float("nan"), float("inf")):
+                with self.subTest(name=name, value=value):
+                    with self.assertRaises(ValueError):
+                        self.session(**{name: value})
+
+    def test_invalid_playback_timestamp_does_not_consume_ack(self):
+        session = self.translated()
+        request = session.submit(frame())
+        self.assertTrue(session.accept_output(request, frame(), final=True))
+        playback = session.pop_playback()
+        self.now[0] = 100.5
+        for value in (10**400, -(10**400), True, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    session.acknowledge_playback(playback, played_monotonic=value,
+                                                 evidence="synthetic")
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+        result = session.acknowledge_playback(playback, played_monotonic=100.4,
+                                             evidence="synthetic")
+        self.assertAlmostEqual(result["onset_to_playback_ms"], 400)
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
     def test_original_is_bit_exact_48khz_without_connection(self):
         session = self.session()
         session.set_mode("Original")
