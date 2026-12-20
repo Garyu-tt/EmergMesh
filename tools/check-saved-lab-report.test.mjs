@@ -1556,3 +1556,35 @@ test('CLI refuses same-size content changes to either saved input during reading
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
  }
 });
+
+test('CLI refuses disappearance of either evidence path after the descriptor read and recovers',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-input-unlinked-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ for(const target of [file,side]){
+  const original=readFileSync(target);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const target='+JSON.stringify(target)+';',
+   'const {openSync,readSync,closeSync,unlinkSync}=fs;let watched,removed=false;',
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===target&&!removed)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{const count=readSync(fd,...args);if(fd===watched&&count===0&&!removed){unlinkSync(target);removed=true;process.stderr.write('unlinked\\n');}return count;};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===watched){watched=undefined;process.stderr.write('closed\\n');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  const refusal=spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',timeout:5000});
+  assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+  assert.equal(refusal.stdout,'');
+  assert.match(refusal.stderr.replace(/\r\n/g,'\n'),/^unlinked\nclosed\nSaved lab report not accepted: ENOENT:/);
+  assert.equal(existsSync(target),false);
+  const other=target===file?side:file;
+  assert.equal(readFileSync(other,'utf8'),target===file?status:valid);
+  writeFileSync(target,original);
+  const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',timeout:5000});
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ }
+});
