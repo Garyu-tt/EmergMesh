@@ -223,6 +223,44 @@ class AudioTests(unittest.TestCase):
                         self.assertAlmostEqual(final[0].speech_onset_monotonic, 11.2)
                         self.assertEqual(segmenter.flush(), [])
 
+    def test_forced_split_continuation_expires_at_pause_boundary(self):
+        # A brief voiced tail belongs to the preceding forced window only
+        # until a full configured pause separates the two utterances.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                for pause_ms in (160, 180):
+                    with self.subTest(rate=rate, channels=channels, pause=pause_ms):
+                        def packet(n, level, seq, start):
+                            shape = (n,) if channels == 1 else (n, channels)
+                            return frame(np.full(shape, level, dtype=np.float32),
+                                         rate=rate, seq=seq, start=start)
+                        n = rate * 6 // 5
+                        silence = rate * pause_ms // 1000
+                        first = packet(n, 0.125, 7, 31)
+                        quiet = packet(silence, 0, 8, 31 + n)
+                        tail = packet(3, -0.25, 9, 31 + n + silence)
+                        segmenter = StreamingSegmenter(context_ms=80)
+                        prefix = segmenter.feed(first)
+                        self.assertEqual(len(prefix), 1)
+                        self.assertEqual(prefix[0].pcm, first.pcm)
+                        self.assertEqual(segmenter.feed(quiet), [])
+                        self.assertEqual(segmenter.feed(tail), [])
+                        final = segmenter.flush()
+                        if pause_ms == 180:
+                            self.assertEqual(final, [])
+                        else:
+                            self.assertEqual(len(final), 1)
+                            preroll = rate * 120 // 1000
+                            self.assertEqual(final[0].pcm,
+                                             bytes(preroll * channels * 2) + tail.pcm)
+                            self.assertEqual(final[0].source_start_frame,
+                                             tail.source_start_frame - preroll)
+                            self.assertEqual(final[0].source_frame_count, preroll + 3)
+                            self.assertEqual(final[0].sequence, 1)
+                            self.assertAlmostEqual(final[0].speech_onset_monotonic,
+                                                   tail.capture_monotonic)
+                        self.assertEqual(segmenter.flush(), [])
+
     def test_irregular_packets_preserve_every_source_sample(self):
         rate = 44100
         count = round(rate * 1.317)
