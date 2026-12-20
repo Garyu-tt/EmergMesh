@@ -25,6 +25,18 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(decode_control('{"x":[1e308,-1.25,0,2]}'),
                          {"x": [1e308, -1.25, 0, 2]})
 
+    def test_control_rejects_excessive_nesting_as_invalid_input(self):
+        # Within the wire byte limit, but beyond the explicit control depth limit.
+        raw = '{"x":' + '[' * 3000 + '0' + ']' * 3000 + '}'
+        self.assertLess(len(raw.encode("utf-8")), 8192)
+        with self.assertRaises(ValueError):
+            decode_control(raw)
+        self.assertEqual(decode_control('{"x":[{"y":1}]}'), {"x": [{"y": 1}]})
+        self.assertIsInstance(decode_control('{"x":' + '[' * 63 + '0' + ']' * 63 + '}'), dict)
+        for opening, closing in (('[', ']'), ('{"y":', '}')):
+            with self.subTest(opening=opening), self.assertRaises(ValueError):
+                decode_control('{"x":' + opening * 64 + '0' + closing * 64 + '}')
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
