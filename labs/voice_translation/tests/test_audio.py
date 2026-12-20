@@ -445,9 +445,18 @@ class AudioTests(unittest.TestCase):
                     prefix = reference.feed(first)
                     self.assertEqual(len(prefix), 1)
                     self.assertEqual(trial.feed(first), prefix)
+                    other_rate = 16000 if rate == 8000 else 8000
+                    wrong_rate = frame(np.full(shape, -0.25, dtype=np.float32),
+                                       rate=other_rate, seq=8, start=31 + n,
+                                       capture=rest.capture_monotonic)
+                    other_shape = (rate, 2) if channels == 1 else (rate,)
+                    wrong_channels = frame(np.full(other_shape, -0.25, dtype=np.float32),
+                                           rate=rate, seq=8, start=31 + n,
+                                           capture=rest.capture_monotonic)
                     for bad in (dataclasses.replace(rest, sequence=9),
                                 dataclasses.replace(rest, source_start_frame=32 + n),
-                                dataclasses.replace(rest, source_frame_count=rest.frames + 1)):
+                                dataclasses.replace(rest, source_frame_count=rest.frames + 1),
+                                wrong_rate, wrong_channels):
                         with self.assertRaises(ValueError):
                             trial.feed(bad)
                     expected = reference.feed(rest) + reference.flush()
