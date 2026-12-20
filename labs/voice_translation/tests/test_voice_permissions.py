@@ -86,6 +86,27 @@ class PermissionTests(unittest.TestCase):
         with self.assertRaises(ConsentRequired):
             self.grant(other)
 
+    def test_duplicate_revocation_keys_fail_closed(self):
+        grant = self.grant()
+        other = OperatorVoicePermissions(self.path)
+        self.policy.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        original = ledger.read_text()
+        ledger.write_text(original[:-1] + ', "revoked": []}')
+        self.assertEqual(other.check(grant), 'unavailable')
+        with self.assertRaises(ValueError):
+            OperatorVoicePermissions(self.path)
+        ledger.write_text(original)
+        self.assertEqual(other.check(grant), 'revoked')
+
+    def test_duplicate_private_policy_keys_rejected(self):
+        original = self.path.read_text()
+        self.path.write_text(original[:-1] + ', "identity_required": true}')
+        with self.assertRaises(ValueError):
+            OperatorVoicePermissions(self.path)
+        self.path.write_text(original)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()
