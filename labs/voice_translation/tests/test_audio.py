@@ -27,6 +27,16 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             f.sequence = 4
 
+    def test_float16_pcm_saturation_matches_float32_reference(self):
+        # Exhaust all finite binary16 values, including both signs of zero,
+        # subnormals, rounding ties and values outside the normalized range.
+        values = np.arange(65536, dtype=np.uint16).view(np.float16)
+        values = values[np.isfinite(values)]
+        self.assertEqual(encode_pcm(values), encode_pcm(values.astype(np.float32)))
+        rails = np.array([-2, -1, 0, 1, 2], dtype=np.float16)
+        self.assertEqual(np.frombuffer(encode_pcm(rails), dtype="<i2").tolist(),
+                         [-32768, -32768, 0, 32767, 32767])
+
     def test_format_and_resource_refusals(self):
         for pcm, rate, channels in ((b"", 48000, 1), (b"x", 48000, 1),
                                      (b"xxxx", 96000, 1), (b"xxxx", 48000, 3),
@@ -44,6 +54,37 @@ class AudioTests(unittest.TestCase):
             encode_pcm(np.array([np.nan]))
         with self.assertRaises(ValueError):
             decode_pcm(b"xx", 48000, 2)
+
+    def test_capture_timestamps_outside_float_range_are_refused(self):
+        for capture, onset in ((10**400, None), (-(10**400), None),
+                               (100.0, 10**400), (100.0, -(10**400))):
+            with self.subTest(capture=capture, onset=onset):
+                with self.assertRaises(ValueError):
+                    PCMFrame(bytes(2), 48000, 1, 0, capture,
+                             speech_onset_monotonic=onset)
+        self.assertEqual(PCMFrame(bytes(2), 48000, 1, 0, 100,
+                                 speech_onset_monotonic=100).onset_monotonic, 100)
+
+    def test_complex_pcm_is_refused_instead_of_discarding_quadrature(self):
+        for values in (np.array([0.1 + 0.2j]), np.array([0.1 + 0j]),
+                       np.array([[0.1 + 0.2j, -0.1 + 0.3j]])):
+            with self.subTest(shape=values.shape):
+                with self.assertRaises(ValueError):
+                    encode_pcm(values)
+        self.assertEqual(encode_pcm(np.array([0.5, -0.5])), bytes((0, 64, 0, 192)))
+
+    def test_nonnumeric_pcm_dtypes_are_rejected_as_validation_errors(self):
+        for values in (np.array(["0.5"]), np.array([0.5], dtype=object),
+                       np.array(["2026-12-20"], dtype="datetime64[D]"),
+                       np.array([1], dtype="timedelta64[s]"),
+                       np.array([(0.5,)], dtype=[("sample", "f4")])):
+            with self.subTest(dtype=values.dtype):
+                with self.assertRaises(ValueError):
+                    encode_pcm(values)
+        for dtype in (np.bool_, np.int16, np.uint16, np.float32, np.float64):
+            with self.subTest(dtype=dtype):
+                self.assertEqual(encode_pcm(np.array([0, 1], dtype=dtype)),
+                                 bytes((0, 0, 255, 127)))
 
     def test_high_quality_whole_segment_resampling_preserves_source(self):
         t = np.arange(48000) / 48000

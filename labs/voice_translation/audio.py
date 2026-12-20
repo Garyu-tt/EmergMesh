@@ -18,6 +18,16 @@ MAX_FRAME_SECONDS = 30
 MAX_PCM_BYTES = 48_000 * 2 * 2 * MAX_FRAME_SECONDS
 
 
+def finite_number(value: object) -> bool:
+    """Accept built-in real numbers representable as finite floats."""
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _format(sample_rate: int, channels: int) -> None:
     if type(sample_rate) is not int or sample_rate not in SAMPLE_RATES:
         raise ValueError("unsupported sample rate; expected a declared rate up to 48 kHz")
@@ -39,10 +49,16 @@ def decode_pcm(pcm: bytes, sample_rate: int, channels: int = 1) -> np.ndarray:
 def encode_pcm(samples: np.ndarray) -> bytes:
     """Quantize once at the transport edge; never normalize the input level."""
     x = np.asarray(samples)
+    if x.dtype.kind not in "biuf":
+        raise ValueError("PCM samples must be real-valued numeric data")
     if x.ndim not in (1, 2) or not x.size or (x.ndim == 2 and x.shape[1] not in (1, 2)):
         raise ValueError("expected mono or stereo samples")
     if x.size > MAX_PCM_BYTES // 2 or not np.isfinite(x).all():
         raise ValueError("invalid or oversized samples")
+    # Binary16 rounds the positive PCM rail (32767/32768) up to 1.0,
+    # which would quantize to 32768 and wrap to negative full scale.
+    if x.dtype.kind == "f" and x.dtype.itemsize < 4:
+        x = x.astype(np.float32)
     return np.rint(np.clip(x, -1.0, 32767 / 32768) * 32768).astype("<i2").tobytes()
 
 
@@ -68,7 +84,7 @@ class PCMFrame:
             if type(value) is not int or not 0 <= value < 2**63:
                 raise ValueError("invalid sequence/sample position")
         for value in (self.capture_monotonic, self.speech_onset_monotonic):
-            if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+            if value is not None and (not finite_number(value) or value < 0):
                 raise ValueError("invalid capture timestamp")
         if self.capture_monotonic is None:
             raise ValueError("first-sample capture timestamp is required")

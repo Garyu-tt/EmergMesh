@@ -82,6 +82,37 @@ class EndpointSourceSpanTests(unittest.TestCase):
         finally:
             endpoint.stop()
 
+    def test_unrepresentable_worker_timestamps_do_not_consume_source(self):
+        config = EndpointConfig.from_dict({"url": "ws://127.0.0.1:8766/v2/stream",
+            "routes": [{"direction": "incoming", "source_id": "synthetic-in-a",
+                        "sink_id": "synthetic-out-a", "mode": "Translated"}]})
+        endpoint = Endpoint(config, backend=InventoryOnly(), clock=lambda: 100.1)
+        try:
+            endpoint.network_ready()
+            route = endpoint.routes["incoming"]
+            epoch = route.session.epoch
+            endpoint.captured("incoming", np.zeros((960, 2)), 100., epoch)
+            endpoint.outbound.get_nowait()
+            control = dict(type="segment", direction="incoming", epoch=epoch,
+                           source_start_frame=0, source_frames=960, source_rate=48000,
+                           source_channels=2, capture_monotonic=100.,
+                           speech_onset_monotonic=100.)
+            for field in ("capture_monotonic", "speech_onset_monotonic"):
+                for bad in (10**400, -(10**400), float("nan"), float("inf"), True):
+                    with self.subTest(field=field, bad=bad):
+                        with self.assertRaises(ValueError):
+                            endpoint.receive_control(dict(control, **{field: bad}))
+                        self.assertEqual(route.last_segment_start, -1)
+                        self.assertEqual(route.segment_sequence, 0)
+                        self.assertFalse(route.requests)
+                        self.assertEqual(route.session.epoch, epoch)
+            endpoint.receive_control(control)
+            self.assertIn(0, route.requests)
+            self.assertEqual(route.segment_sequence, 1)
+        finally:
+            endpoint.stop()
+            endpoint.join()
+
     def test_future_or_invalid_long_span_remains_protocol_error(self):
         value = history()
         invalid = ((0, 374401, 4), (86400, 288001, 4), (0, 48000*30+1, 4),
