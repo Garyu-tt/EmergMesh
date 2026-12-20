@@ -142,6 +142,42 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(validate_config(config), config)
         self.assertIsNot(validate_config(config), config)
 
+    def test_config_wire_language_epoch_and_field_matrix(self):
+        import json
+        from itertools import product
+
+        for direction, source, target, epoch, enabled in product(
+                ("incoming", "outgoing"), ("auto", "ru", "uk", "en"),
+                ("ru", "uk", "en"), (0, 2**32 - 1), (False, True)):
+            config = dict(type="configure", direction=direction, epoch=epoch,
+                          source_lang=source, target_lang=target, enabled=enabled)
+            with self.subTest(config=config):
+                decoded = decode_control(json.dumps(config))
+                accepted = validate_config(decoded)
+                self.assertEqual(accepted, config)
+                self.assertIsNot(accepted, decoded)
+
+        config = dict(type="configure", direction="incoming", epoch=0,
+                      source_lang="auto", target_lang="uk", enabled=False)
+        invalid_values = {
+            "type": ("Configure", None, []),
+            "direction": ("Incoming", "", None, []),
+            "epoch": (-1, 2**32, True, False, 0.0, "0", None),
+            "source_lang": ("EN", "de", None, []),
+            "target_lang": ("auto", "UK", "de", None, []),
+            "enabled": (0, 1, "false", None, []),
+        }
+        for key, values in invalid_values.items():
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    validate_config(decode_control(json.dumps({**config, key: value})))
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                validate_config(decode_control(json.dumps(
+                    {k: v for k, v in config.items() if k != key})))
+        with self.assertRaises(ValueError):
+            validate_config(decode_control(json.dumps({**config, "extra": None})))
+        self.assertEqual(validate_config(config), config)
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
