@@ -124,6 +124,36 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(PCMFrame(bytes(2), 48000, 1, 0, 100,
                                  speech_onset_monotonic=100).onset_monotonic, 100)
 
+    def test_source_span_int63_boundary_and_resampling(self):
+        limit = 2**63
+        pcm = bytes(4)
+        original = PCMFrame(pcm, 48000, 1, limit - 1, 100.0,
+                            source_start_frame=limit - 3,
+                            source_sample_rate=44100, source_frame_count=2)
+        result = resample_frame(original, 16000)
+        self.assertEqual(result.frames, 1)
+        self.assertEqual(result.sequence, limit - 1)
+        self.assertEqual(result.source_start_frame + result.source_frame_count,
+                         limit - 1)
+        self.assertEqual(result.source_sample_rate, 44100)
+        self.assertEqual(original.pcm, pcm)
+        for changes in ({"source_start_frame": limit - 2},
+                        {"source_start_frame": -1},
+                        {"source_start_frame": True},
+                        {"source_frame_count": 3},
+                        {"source_frame_count": 0},
+                        {"source_frame_count": -1},
+                        {"source_frame_count": True},
+                        {"source_frame_count": np.int64(2)},
+                        {"source_frame_count": limit},
+                        {"source_sample_rate": 96000},
+                        {"source_sample_rate": 44100.0},
+                        {"sequence": limit},
+                        {"sequence": -1}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    dataclasses.replace(original, **changes)
+
     def test_complex_pcm_is_refused_instead_of_discarding_quadrature(self):
         for values in (np.array([0.1 + 0.2j]), np.array([0.1 + 0j]),
                        np.array([[0.1 + 0.2j, -0.1 + 0.3j]])):
