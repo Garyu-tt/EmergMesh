@@ -258,6 +258,19 @@ class AudioTests(unittest.TestCase):
                             else:
                                 self.assertEqual(tail, [])
                             self.assertEqual(segmenter.flush(), [])
+                            # Split the pause one sample before its end, so
+                            # the last packet crosses the silence/voice edge.
+                            # The transport packetization must not change
+                            # the continuation expiry or emitted provenance.
+                            trial = StreamingSegmenter(context_ms=context_ms)
+                            self.assertEqual(trial.feed(first), prefix)
+                            self.assertEqual(trial.feed(frame(
+                                shaped(gap - 1, 0), rate=rate, seq=8, start=31+n)), [])
+                            mixed = np.concatenate((shaped(1, 0), shaped(3, -0.25)), axis=0)
+                            self.assertEqual(trial.feed(frame(
+                                mixed, rate=rate, seq=9, start=31+n+gap-1)), [])
+                            self.assertEqual(trial.flush(), tail)
+                            self.assertEqual(trial.flush(), [])
 
     def test_irregular_packets_preserve_every_source_sample(self):
         rate = 44100
