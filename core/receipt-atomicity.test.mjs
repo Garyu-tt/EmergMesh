@@ -106,3 +106,43 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+// A failed BEGIN IMMEDIATE belongs to the competing connection, not to us.
+// No verification or durable update is allowed until the lock is released.
+test('busy writer leaves reservation and completion retryable',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-receipt-busy-'));
+ const path=join(dir,'fixture.sqlite');
+ let db,other;
+ try{
+  db=open(path);
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=0');
+  db.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0)');
+  db.exec(deliverySql);
+  db.prepare('INSERT INTO outbox VALUES(?,?,?,?,0)').run(event.id,event.tenant,event.kind,event.revision);
+  other=open(path);
+  let calls=0;
+  const check=e=>{calls++;return verify(e)};
+  other.exec('BEGIN IMMEDIATE');
+  assert.throws(()=>reserveDelivery(db,check,event,consumer),/database is locked/);
+  assert.equal(db.isTransaction,false);
+  assert.equal(other.isTransaction,true);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM delivery_receipts').get().n,0);
+  other.exec('COMMIT');
+  assert.deepEqual(reserveDelivery(db,check,event,consumer),{ok:true,state:'reserved'});
+  for(const completed of [false,true]){
+   const before=rows(db), prior=calls;
+   other.exec('BEGIN IMMEDIATE');
+   assert.throws(()=>finishDelivery(db,check,event,consumer,digest),/database is locked/);
+   assert.equal(db.isTransaction,false);
+   assert.equal(other.isTransaction,true);
+   assert.equal(calls,prior);
+   assert.deepEqual(rows(db),before);
+   other.exec('COMMIT');
+   assert.deepEqual(finishDelivery(db,check,event,consumer,digest),{ok:true,replayed:completed});
+   assert.equal(calls,prior+1);
+  }
+  assert.deepEqual(rows(db),[consumer,digest,1]);
+ }finally{
+  try{other?.close()}finally{try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}}
+ }
+});
