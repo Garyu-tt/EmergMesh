@@ -215,6 +215,24 @@ class EndpointTests(unittest.TestCase):
         self.segment(epoch)
         self.assertEqual(route.requests[0].frame.capture_monotonic, 100.0)
 
+    def test_segment_requires_integer_source_format(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        route = self.endpoint.routes["incoming"]
+        event = dict(type="segment", direction="incoming", epoch=epoch,
+                     source_start_frame=0, source_frames=9600,
+                     source_rate=48000, source_channels=2,
+                     capture_monotonic=100.0, speech_onset_monotonic=100.0)
+        for field, invalid in (("source_rate", 48000.0), ("source_channels", 2.0)):
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    self.endpoint.receive_control(dict(event, **{field: invalid}))
+                self.assertEqual(route.requests, {})
+                self.assertEqual(route.last_segment_start, -1)
+                self.assertEqual(route.segment_sequence, 0)
+        self.endpoint.receive_control(event)
+        self.assertIn(0, route.requests)
+
     def test_segment_ticket_uses_retained_source_and_native_tts_rate(self):
         self.endpoint.network_ready()
         epoch = self.capture()

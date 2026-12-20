@@ -597,7 +597,8 @@ class Endpoint:
                         route.requests.pop(old_start, None)
                 start, count = value.get("source_start_frame"), value.get("source_frames")
                 if (type(start) is not int or start <= route.last_segment_start
-                        or value.get("source_rate") != RATE or value.get("source_channels") != 2):
+                        or type(value.get("source_rate")) is not int or value["source_rate"] != RATE
+                        or type(value.get("source_channels")) is not int or value["source_channels"] != 2):
                     raise ValueError("invalid or duplicate source segment metadata")
                 try:
                     frame = route.history.extract(start, count, epoch=route.session.epoch,
