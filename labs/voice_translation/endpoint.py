@@ -580,7 +580,7 @@ class Endpoint:
                 if binding is None or value.get("speaker_id") != binding["speaker_id"]:
                     return
                 buffered, voiced = value.get("buffered_seconds", 0.0), value.get("voiced_seconds", 0.0)
-                if (any(type(x) not in (int, float) or not math.isfinite(x) or not 0 <= x <= 15
+                if (any(type(x) not in (int, float) or not 0 <= x <= 15
                         for x in (buffered, voiced)) or voiced > buffered + .001):
                     raise ValueError("invalid enrollment durations")
                 if state in ("revoked", "expired", "recycle_required", "backend_unavailable", "denied"):
