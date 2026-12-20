@@ -545,6 +545,35 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(out.sequence, 0)
                         self.assertEqual(seg.flush(), [])
 
+    def test_capture_anchor_ignores_later_packet_timestamp_jitter(self):
+        # Capture time is anchored to the first packet and source sample
+        # positions, not to subsequent transport timestamps.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    width = channels * 2
+                    count = rate * 47 // 20 + 3
+                    codes = (np.arange(count, dtype=np.int32) % 101 + 4000).astype("<i2")
+                    wire = codes.tobytes() if channels == 1 else np.column_stack(
+                        (codes, -codes)).astype("<i2").tobytes()
+                    ref = StreamingSegmenter(context_ms=100)
+                    expected = ref.feed(PCMFrame(wire, rate, channels, 7, 100.0, 91))
+                    expected += ref.flush()
+                    self.assertEqual(len(expected), 3)
+                    seg = StreamingSegmenter(context_ms=100)
+                    outputs, pos, seq = [], 0, 0
+                    while pos < count:
+                        n = min((rate // 50 - 1, 3, rate // 7 + 1)[seq % 3], count - pos)
+                        jitter = 0.0 if seq == 0 else (0.07 if seq % 2 else -0.04)
+                        outputs += seg.feed(PCMFrame(
+                            wire[pos * width:(pos + n) * width], rate, channels,
+                            7 + seq, 100.0 + pos / rate + jitter, 91 + pos))
+                        pos += n
+                        seq += 1
+                    outputs += seg.flush()
+                    self.assertEqual(outputs, expected)
+                    self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
