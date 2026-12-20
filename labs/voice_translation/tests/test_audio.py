@@ -185,6 +185,17 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             segmenter.feed(frame(np.zeros(960), seq=3, start=9999))
 
+    def test_attenuator_rejects_invalid_configuration(self):
+        for value in (10**400, -(10**400), None, "6", complex(6, 0),
+                      float("nan"), float("inf"), -1, 13):
+            with self.subTest(type=type(value).__name__, value=value):
+                with self.assertRaises(ValueError):
+                    AdaptiveNoiseSuppressor(max_attenuation_db=value)
+        for value in (0, 6, 12, np.float32(6)):
+            with self.subTest(value=value):
+                dsp = AdaptiveNoiseSuppressor(max_attenuation_db=value)
+                self.assertAlmostEqual(float(dsp.minimum_gain), 10 ** (-float(value) / 20))
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)

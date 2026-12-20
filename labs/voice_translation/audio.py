@@ -306,7 +306,11 @@ class AdaptiveNoiseSuppressor:
     """
 
     def __init__(self, *, max_attenuation_db: float = 6.0):
-        if not math.isfinite(max_attenuation_db) or not 0 <= max_attenuation_db <= 12:
+        try:
+            valid = math.isfinite(max_attenuation_db) and 0 <= max_attenuation_db <= 12
+        except (TypeError, OverflowError, ValueError):
+            valid = False
+        if not valid:
             raise ValueError("attenuation must be between 0 and 12 dB")
         self.minimum_gain = 10 ** (-max_attenuation_db / 20)
         self.noise_floor = 0.0005
