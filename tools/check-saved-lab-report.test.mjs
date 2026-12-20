@@ -1493,3 +1493,34 @@ test('CLI rejects actual growth past the evidence byte budget during either read
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
  }
 });
+
+
+test('CLI refuses actual truncation of either saved input during reading and recovers',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-input-shrink-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ for(const target of [file,side]){
+  const original=readFileSync(target);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const target='+JSON.stringify(target)+';',
+   'const {openSync,readSync,closeSync,truncateSync}=fs;let watched,changed=false;',
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===target&&!changed)watched=fd;return fd;};",
+   "fs.readSync=(fd,buffer,offset,length,position)=>{const count=readSync(fd,buffer,offset,fd===watched?Math.min(length,1):length,position);if(fd===watched&&count>0&&!changed){changed=true;truncateSync(target,1);process.stderr.write('truncated\\n');}return count;};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===watched){watched=undefined;process.stderr.write('closed\\n');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  const refusal=spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+  assert.equal(refusal.stdout,'');
+  assert.equal(refusal.stderr.replace(/\r\n/g,'\n'),'truncated\nclosed\nSaved lab report not accepted: evidence file changed or was incompletely read\n');
+  assert.deepEqual(readFileSync(target),original.subarray(0,1));
+  writeFileSync(target,original);
+  const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',windowsHide:true,timeout:5000});
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ }
+});
