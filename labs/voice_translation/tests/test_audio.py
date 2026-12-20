@@ -1,4 +1,6 @@
 import dataclasses
+from decimal import Decimal
+from fractions import Fraction
 import unittest
 
 import numpy as np
@@ -151,6 +153,58 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(resampled.channels, 1)
         self.assertEqual(original.frames, 9600)
         self.assertEqual(resampled.frames, 3200)
+
+    def test_resample_stereo_cancellation_and_source_span_all_rates(self):
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        count = 113  # deliberately not aligned with any 20 ms packet
+        codes = (np.arange(count, dtype=np.int32) * 211 - 12000)
+        pcm = np.column_stack((codes, -codes)).astype("<i2").tobytes()
+        for source_rate in rates:
+            source = PCMFrame(pcm, source_rate, 2, 17, 100.0, 12345,
+                              speech_onset_monotonic=100.001)
+            for target_rate in rates:
+                with self.subTest(source=source_rate, target=target_rate):
+                    result = resample_frame(source, target_rate, mono=True)
+                    expected = (count * target_rate + source_rate - 1) // source_rate
+                    self.assertEqual(result.frames, expected)
+                    self.assertEqual(result.pcm, bytes(expected * 2))
+                    self.assertEqual((result.channels, result.sample_rate), (1, target_rate))
+                    self.assertEqual((result.source_sample_rate, result.source_frame_count,
+                                      result.source_start_frame, result.sequence,
+                                      result.capture_monotonic, result.speech_onset_monotonic),
+                                     (source_rate, count, 12345, 17, 100.0, 100.001))
+                    self.assertEqual(source.pcm, pcm)
+                    self.assertEqual(source.channels, 2)
+
+    def test_segmenter_rejects_invalid_adaptive_threshold_configuration(self):
+        for field in ("noise_floor", "threshold_ratio"):
+            for value in (None, "0.01", 0.01 + 0j, object(),
+                          np.array([0.01, 0.02]), float("nan"), float("inf"),
+                          -(10**400), 10**400):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(ValueError):
+                        StreamingSegmenter(**{field: value})
+        for noise, ratio in ((0.05, 8), (0.0005, 2.5),
+                             (np.float32(0.001), np.float64(2.0))):
+            with self.subTest(noise=noise, ratio=ratio):
+                segmenter = StreamingSegmenter(noise_floor=noise,
+                                               threshold_ratio=ratio)
+                self.assertEqual(segmenter.noise_floor, noise)
+                self.assertEqual(segmenter.threshold_ratio, ratio)
+
+    def test_segmenter_thresholds_are_immutable_real_scalars(self):
+        for field, valid in (("noise_floor", 0.001), ("threshold_ratio", 2.0)):
+            for value in (np.array(valid), np.array([valid]), Decimal(str(valid))):
+                with self.subTest(field=field, type=type(value)):
+                    with self.assertRaises(ValueError):
+                        StreamingSegmenter(**{field: value})
+        segmenter = StreamingSegmenter(noise_floor=Fraction(1, 1000),
+                                       threshold_ratio=np.float32(2.0))
+        self.assertIs(type(segmenter.initial_noise), float)
+        self.assertIs(type(segmenter.threshold_ratio), float)
+        segmenter.feed(frame(np.zeros(960)))
+        segmenter.reset()
+        self.assertEqual(segmenter.noise_floor, 0.001)
 
     def test_continuous_speech_emits_without_waiting_six_seconds(self):
         segmenter = StreamingSegmenter()
