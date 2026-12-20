@@ -367,6 +367,38 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(expected[0].source_start_frame, 900)
                     self.assertEqual(expected[0].capture_monotonic, 50.0)
 
+    def test_reset_clears_adaptive_floor_and_allows_new_capture_format(self):
+        for old_rate, new_rate in ((8000, 48000), (48000, 22050), (44100, 16000)):
+            for old_channels in (1, 2):
+                with self.subTest(old_rate=old_rate, new_rate=new_rate,
+                                  old_channels=old_channels):
+                    new_channels = 3 - old_channels
+                    def samples(count, channels, level):
+                        shape = (count,) if channels == 1 else (count, channels)
+                        return np.full(shape, level, dtype=np.float32)
+                    trial = StreamingSegmenter(context_ms=80)
+                    quiet = frame(samples(old_rate, old_channels, 0),
+                                  rate=old_rate, seq=20, start=100, capture=5.0)
+                    self.assertEqual(trial.feed(quiet), [])
+                    self.assertLess(trial.noise_floor, trial.initial_noise)
+                    count = old_rate // 10 + 3
+                    partial = frame(samples(count, old_channels, 0.125),
+                                    rate=old_rate, seq=21, start=100 + old_rate,
+                                    capture=6.0)
+                    self.assertEqual(trial.feed(partial), [])
+                    trial.reset()
+                    self.assertEqual(trial.noise_floor, trial.initial_noise)
+                    self.assertEqual(trial.flush(), [])
+                    fresh = frame(samples(new_rate, new_channels, 0.125),
+                                  rate=new_rate, seq=0, start=500, capture=20.0)
+                    reference = StreamingSegmenter(context_ms=80)
+                    expected = reference.feed(fresh) + reference.flush()
+                    self.assertTrue(expected)
+                    self.assertEqual(trial.feed(fresh) + trial.flush(), expected)
+                    self.assertEqual(expected[0].pcm, fresh.pcm)
+                    self.assertEqual(expected[0].sequence, 0)
+                    self.assertEqual(expected[0].source_start_frame, 500)
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
