@@ -121,7 +121,7 @@ def decode_control(text: str) -> dict:
 
 
 def validate_config(value: dict) -> dict:
-    if set(value) != {"type", "direction", "epoch", "source_lang", "target_lang", "enabled"}:
+    if not isinstance(value, dict) or set(value) != {"type", "direction", "epoch", "source_lang", "target_lang", "enabled"}:
         raise ValueError("invalid configure fields")
     if value["type"] != "configure" or value["direction"] not in DIRECTIONS:
         raise ValueError("invalid configure operation")

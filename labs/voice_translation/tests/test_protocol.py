@@ -57,6 +57,16 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(decode_control(json.dumps(value)), value)
         self.assertEqual(decode_control(json.dumps(value, ensure_ascii=False)), value)
 
+    def test_config_requires_object_before_field_access(self):
+        config = dict(type="configure", direction="incoming", epoch=1,
+                      source_lang="en", target_lang="uk", enabled=True)
+        for invalid in (None, 1, True, [], list(config), tuple(config),
+                        set(config), [[key, value] for key, value in config.items()]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate_config(invalid)
+        self.assertEqual(validate_config(config), config)
+        self.assertIsNot(validate_config(config), config)
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
