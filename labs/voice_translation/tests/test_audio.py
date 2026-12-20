@@ -329,6 +329,40 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             segmenter.feed(frame(np.zeros(960), seq=3, start=9999))
 
+    def test_rejected_packets_leave_pending_audio_and_capture_anchor_intact(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    count = rate * 13 // 10 + 3
+                    codes = (np.arange(count, dtype=np.int32) % 101 + 4000).astype("<i2")
+                    wire = codes.tobytes() if channels == 1 else np.column_stack(
+                        (codes, -codes)).astype("<i2").tobytes()
+                    width = channels * 2
+                    # Split inside a 20 ms analysis block and retain a final tail.
+                    cut = rate // 50 + 1
+                    first = PCMFrame(wire[:cut * width], rate, channels, 9, 200.0, 123)
+                    rest = PCMFrame(wire[cut * width:], rate, channels, 10,
+                                    200.0 + cut / rate, 123 + cut)
+                    reference = StreamingSegmenter()
+                    expected = reference.feed(first) + reference.feed(rest) + reference.flush()
+                    actual = StreamingSegmenter()
+                    outputs = actual.feed(first)
+                    for invalid in (
+                        dataclasses.replace(rest, sequence=9),
+                        dataclasses.replace(rest, sequence=11),
+                        dataclasses.replace(rest, source_start_frame=rest.source_start_frame - 1),
+                        dataclasses.replace(rest, source_start_frame=rest.source_start_frame + 1),
+                        dataclasses.replace(rest, source_frame_count=rest.frames + 1),
+                        PCMFrame(bytes(2 * (3 - channels)), rate, 3 - channels, 10,
+                                 rest.capture_monotonic, rest.source_start_frame),
+                    ):
+                        with self.assertRaises(ValueError):
+                            actual.feed(invalid)
+                    outputs += actual.feed(rest) + actual.flush()
+                    self.assertEqual(outputs, expected)
+                    self.assertEqual(b"".join(output.pcm for output in outputs), wire)
+                    self.assertEqual(actual.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
