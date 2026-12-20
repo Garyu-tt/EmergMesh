@@ -515,13 +515,17 @@ class Endpoint:
         if samples.shape != (PACKET_FRAMES, 2) or not np.isfinite(samples).all():
             raise ValueError("capture must return exactly 20 ms of finite stereo PCM48")
         with route.lock:
-            if epoch != route.session.epoch:
+            if type(epoch) is not int or epoch != route.session.epoch:
                 return False
-            if route.capture_anchor is None:
-                route.capture_anchor = captured_at
-            captured_at = route.capture_anchor + route.source_position / RATE
+            # Commit the first clock anchor only after PCM validation succeeds.
+            # A rejected packet must not consume source samples or poison the clock.
+            first = route.capture_anchor is None
+            if not first:
+                captured_at = route.capture_anchor + route.source_position / RATE
             frame = PCMFrame(encode_pcm(samples), RATE, 2, route.capture_sequence,
                              captured_at, route.source_position)
+            if first:
+                route.capture_anchor = frame.capture_monotonic
             route.capture_sequence += 1
             route.source_position += frame.frames
             forward = route.session.route_capture(frame, epoch=epoch)

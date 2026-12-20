@@ -148,6 +148,28 @@ class EndpointTests(unittest.TestCase):
         self.segment(epoch)
         self.assertEqual(route.requests[0].frame.capture_monotonic, 100.0)
 
+    def test_invalid_capture_epoch_does_not_consume_source_position(self):
+        self.endpoint.network_ready()
+        route = self.endpoint.routes["incoming"]
+        epoch = route.session.epoch
+        self.assertFalse(self.endpoint.captured("incoming", raw_samples(), 99.0, float(epoch)))
+        self.assertEqual(route.capture_sequence, 0)
+        self.assertEqual(route.source_position, 0)
+        self.assertIsNone(route.capture_anchor)
+        self.assertTrue(self.endpoint.captured("incoming", raw_samples(), 100.0, epoch))
+        self.assertEqual(route.history.frames[0].source_start_frame, 0)
+
+    def test_invalid_first_capture_does_not_poison_anchor(self):
+        self.endpoint.network_ready()
+        route = self.endpoint.routes["incoming"]
+        epoch = route.session.epoch
+        with self.assertRaises(ValueError):
+            self.endpoint.captured("incoming", raw_samples(), float("nan"), epoch)
+        self.assertIsNone(route.capture_anchor)
+        self.assertEqual(route.capture_sequence, 0)
+        self.assertTrue(self.endpoint.captured("incoming", raw_samples(), 100.0, epoch))
+        self.assertEqual(route.history.frames[0].capture_monotonic, 100.0)
+
     def test_segment_ticket_uses_retained_source_and_native_tts_rate(self):
         self.endpoint.network_ready()
         epoch = self.capture()
