@@ -26,6 +26,32 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(encode_packet(packet), wire)
         self.assertEqual(decode_packet(wire), packet)
 
+    def test_emv2_fixed_capture_fixture_and_invalid_header_fields(self):
+        # Literal capture fixture: absent onset is exactly IEEE-754 -1.0.
+        wire = bytes.fromhex(
+            "454d5632 00 00 0001 00001f40 ffffffff ffffffff "
+            "0000000000000000 0000000000000000 "
+            "0000000000000000 bff0000000000000 0080"
+        )
+        packet = AudioPacket("incoming", 0xffffffff,
+                             PCMFrame(bytes.fromhex("0080"), 8000, 1,
+                                      0xffffffff, 0.0))
+        self.assertEqual(encode_packet(packet), wire)
+        self.assertEqual(decode_packet(wire), packet)
+        # Header offsets are defined by the wire contract, not HEADER.pack.
+        for offset, replacement in (
+            (4, bytes.fromhex("02")), (5, bytes.fromhex("02")),
+            (6, bytes.fromhex("0000")), (8, bytes.fromhex("00001f41")),
+            (20, bytes.fromhex("8000000000000000")),
+            (28, bytes.fromhex("000000000015f901")),
+            (36, bytes.fromhex("7ff8000000000000")),
+            (44, bytes.fromhex("bff0000000000001")),
+        ):
+            with self.subTest(offset=offset, replacement=replacement.hex()):
+                malformed = wire[:offset] + replacement + wire[offset + len(replacement):]
+                with self.assertRaises(ValueError):
+                    decode_packet(malformed)
+
     def test_encoder_rejects_invalid_packet_and_frame_objects(self):
         for packet in (None, {}, object(), AudioPacket("incoming", 1, None),
                        AudioPacket("incoming", 1, {})):
