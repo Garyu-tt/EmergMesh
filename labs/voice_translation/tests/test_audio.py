@@ -73,6 +73,24 @@ class AudioTests(unittest.TestCase):
                     encode_pcm(values)
         self.assertEqual(encode_pcm(np.array([0.5, -0.5])), bytes((0, 64, 0, 192)))
 
+    def test_non_numeric_pcm_is_refused_at_transport_boundary(self):
+        invalid = (
+            np.array(["0.5"]),
+            np.array([b"0.5"]),
+            np.array([0.5], dtype=object),
+            np.array(["2026-01-01"], dtype="datetime64[D]"),
+            np.array([1], dtype="timedelta64[s]"),
+            np.array([(0.5,)], dtype=[("sample", "f4")]),
+        )
+        for values in invalid:
+            with self.subTest(dtype=values.dtype):
+                with self.assertRaises(ValueError):
+                    encode_pcm(values)
+        for dtype in (np.bool_, np.int16, np.uint64, np.float32, np.float64):
+            with self.subTest(dtype=dtype):
+                self.assertEqual(encode_pcm(np.array([0, 1], dtype=dtype)),
+                                 bytes((0, 0, 255, 127)))
+
     def test_high_quality_whole_segment_resampling_preserves_source(self):
         t = np.arange(48000) / 48000
         source = frame(0.2 * np.sin(2 * np.pi * 1000 * t) + 0.2 * np.sin(2 * np.pi * 12000 * t))
