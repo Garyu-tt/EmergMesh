@@ -262,6 +262,33 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(session.is_current(other))
         self.assertTrue(session.is_current(fresh))
 
+    def test_playback_expiry_retires_active_continuation_only(self):
+        for already_popped in (False, True):
+            with self.subTest(already_popped=already_popped):
+                self.now[0] = 100.1
+                session = self.translated(capacity=2, max_output_s=5)
+                old = session.submit(frame())
+                self.assertTrue(session.accept_output(old, frame()))
+                self.assertTrue(session.pop_playback().first_output)
+                self.assertTrue(session.accept_output(old, frame(1)))
+                held = session.pop_playback() if already_popped else None
+                self.assertTrue(session.accept_output(old, frame(2)))
+                self.now[0] = 104.9
+                other = session.submit(frame(1, capture=104.8))
+                self.assertTrue(session.accept_output(other, frame()))
+                self.now[0] = 105.11
+                if held is not None:
+                    self.assertFalse(session.permit_playback(held))
+                    self.assertEqual(session.snapshot()["playback_chunks"], 1)
+                    self.assertEqual(session.snapshot()["playback_drops"], 1)
+                self.assertEqual(session.pop_playback().request_id, other.request_id)
+                self.assertFalse(session.is_current(old))
+                self.assertTrue(session.is_current(other))
+                self.assertEqual(session.snapshot()["expired_started_requests"], 1)
+                self.assertEqual(session.snapshot()["playback_drops"], 1 if already_popped else 2)
+                self.assertFalse(session.accept_output(old, frame(3)))
+                self.assertIsNone(session.pop_playback())
+
     def test_late_output_releases_expired_playback_capacity(self):
         session = self.translated(capacity=1, playback_capacity=2, max_output_s=5)
         old = session.submit(frame())

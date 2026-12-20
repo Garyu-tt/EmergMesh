@@ -346,10 +346,15 @@ class DirectionSession:
                 now = self.clock()
                 valid = (self.connected and self.mode in ("Translated", "Mixed")
                          and playback.source_onset_monotonic <= now <= playback.expires_monotonic)
-                if not valid and playback.first_output:
+                # The sink may hold a continuation outside the queue. Once
+                # its stream deadline passes, release the active ticket and
+                # discard the rest just as admission-side pruning would.
+                if not valid and (playback.first_output or now > playback.expires_monotonic):
                     request = self._requests.get(playback.request_id)
                     if request is not None:
                         self.finish(request)
+                        if not playback.first_output:
+                            self._stats["expired_started_requests"] += 1
                     self._discard_request_playback(playback.request_id)
                 return valid
             return self.mode in ("Original", "Mixed")
