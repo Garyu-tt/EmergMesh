@@ -419,6 +419,48 @@ class AudioTests(unittest.TestCase):
                 self.assertEqual(actual[0].pcm, wire)
                 self.assertEqual(segmenter.flush(), [])
 
+    def test_pause_after_forced_window_ends_continuation(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                for tail_ms in (40, 140):
+                    with self.subTest(rate=rate, channels=channels, tail_ms=tail_ms):
+                        width = channels * 2
+                        speech = rate * 6 // 5
+                        gap = rate // 5
+                        tail = rate * tail_ms // 1000
+                        first = bytes((0x34, 0x12)) * channels * speech
+                        silence = bytes(width * gap)
+                        second = bytes((0x78, 0x56)) * channels * tail
+                        wire = first + silence + second
+                        seg = StreamingSegmenter(context_ms=100)
+                        outputs = []
+                        pos = seq = 0
+                        sizes = (rate // 50 - 1, 3, rate // 9 + 1)
+                        while pos < speech + gap + tail:
+                            n = min(sizes[seq % len(sizes)], speech + gap + tail - pos)
+                            outputs += seg.feed(PCMFrame(
+                                wire[pos * width:(pos + n) * width], rate, channels,
+                                seq, 100.0 + pos / rate, 91 + pos))
+                            pos += n
+                            seq += 1
+                        outputs += seg.flush()
+                        self.assertEqual(len(outputs), 1 if tail_ms == 40 else 2)
+                        self.assertEqual(outputs[0].pcm, first)
+                        self.assertEqual(outputs[0].source_start_frame, 91)
+                        if tail_ms == 140:
+                            # The pause expires continuation; only the new
+                            # pre-roll and independent speech may be emitted.
+                            pre = rate * 120 // 1000
+                            start = speech + gap - pre
+                            self.assertEqual(outputs[1].sequence, 1)
+                            self.assertEqual(outputs[1].source_start_frame, 91 + start)
+                            self.assertEqual(outputs[1].source_frame_count, pre + tail)
+                            self.assertEqual(outputs[1].capture_monotonic, 100.0 + start / rate)
+                            self.assertEqual(outputs[1].speech_onset_monotonic,
+                                             100.0 + (speech + gap) / rate)
+                            self.assertEqual(outputs[1].pcm, bytes(width * pre) + second)
+                        self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
