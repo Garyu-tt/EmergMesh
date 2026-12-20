@@ -241,6 +241,22 @@ class PermissionTests(unittest.TestCase):
         with mock.patch.object(fcntl, 'flock', side_effect=replace_after_acquire):
             self.assertEqual(self.policy.check(grant), 'unavailable')
 
+    def test_directory_privacy_changed_during_lock_acquisition(self):
+        import fcntl
+        grant = self.grant()
+        actual_flock = fcntl.flock
+
+        def expose_after_acquire(stream, operation):
+            actual_flock(stream, operation)
+            self.root.chmod(0o755)
+
+        try:
+            with mock.patch.object(fcntl, 'flock', side_effect=expose_after_acquire):
+                self.assertEqual(self.policy.check(grant), 'unavailable')
+        finally:
+            self.root.chmod(0o700)
+        self.assertEqual(self.policy.check(grant), 'authorized')
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()
