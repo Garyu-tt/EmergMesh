@@ -613,6 +613,17 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(recovered.pending().map(row=>({...row})),[imageEvent]);
   assert.equal(recovered.snapshot().revision,2);
   assert.equal(recovered.snapshot().state.workspaces.w.owner,'n3');
+  const divergentSnapshot=recovered.snapshot();
+  const imageReceipt='b'.repeat(64);
+  assert.deepEqual(recovered.reserveDelivery(imageEvent,'image-worker'),{ok:true,state:'reserved'});
+  assert.deepEqual(recovered.finishDelivery(imageEvent,'worker',imageReceipt),{ok:false,reason:'rejected'});
+  assert.deepEqual(recovered.pending().map(row=>({...row})),[imageEvent]);
+  assert.deepEqual(recovered.finishDelivery(imageEvent,'image-worker',imageReceipt),{ok:true,replayed:false});
+  assert.deepEqual(recovered.finishDelivery(imageEvent,'image-worker',imageReceipt),{ok:true,replayed:true});
+  assert.deepEqual(recovered.pending(),[]);
+  assert.deepEqual(recovered.snapshot(),divergentSnapshot);
+  assert.deepEqual(recoveredRows.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts ORDER BY id').all().map(row=>({...row})),
+   [{id:imageEvent.id,consumer:'image-worker',receipt_digest:imageReceipt},{id:event.id,consumer:'worker',receipt_digest:receipt}].sort((a,b)=>a.id.localeCompare(b.id)));
   assert.deepEqual(durableRows(db),completedRows);
   assert.deepEqual(reopened.snapshot(),snapshot);
   assert.deepEqual(reopened.pending(),[]);
