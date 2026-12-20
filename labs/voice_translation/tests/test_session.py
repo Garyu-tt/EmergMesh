@@ -927,6 +927,49 @@ class SessionTests(unittest.TestCase):
                                                evidence="synthetic")
                     self.assertEqual(local.snapshot()["playback_acknowledgements"], 2)
 
+    def test_detached_playback_epoch_and_transport_fences(self):
+        for mode in ("Original", "Translated", "Mixed"):
+            with self.subTest(mode=mode):
+                self.now[0] = 100.125
+                session = self.translated()
+                session.set_mode(mode)
+                request = session.submit(frame())
+                if request is not None:
+                    self.assertTrue(session.accept_output(request, frame(), final=True))
+                old = [session.pop_playback()]
+                if mode == "Mixed":
+                    old.append(session.pop_playback())
+                epoch = session.epoch
+                session.disconnect()
+                session.reconnect()
+                if mode == "Original":
+                    self.assertEqual(session.epoch, epoch)
+                    self.assertTrue(session.permit_playback(old[0]))
+                    session.acknowledge_playback(old[0], played_monotonic=100.125,
+                                                 evidence="synthetic")
+                    continue
+                self.assertNotEqual(session.epoch, epoch)
+                new_request = session.submit(frame())
+                self.assertTrue(session.accept_output(new_request, frame(), final=True))
+                for audio in old:
+                    self.assertFalse(session.permit_playback(audio))
+                    with self.assertRaises(ValueError):
+                        session.acknowledge_playback(audio, played_monotonic=100.125,
+                                                     evidence="synthetic")
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+                current = session.pop_playback()
+                self.assertTrue(session.permit_playback(current))
+                session.acknowledge_playback(current, played_monotonic=100.125,
+                                             evidence="synthetic")
+                if mode == "Mixed":
+                    current = session.pop_playback()
+                    self.assertTrue(current.translated)
+                    self.assertTrue(session.permit_playback(current))
+                    session.acknowledge_playback(current, played_monotonic=100.125,
+                                                 evidence="synthetic")
+                self.assertEqual(session.snapshot()["playback_acknowledgements"],
+                                 2 if mode == "Mixed" else 1)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
