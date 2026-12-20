@@ -117,6 +117,36 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(result.source_frame_count, original.frames)
         self.assertEqual(original.pcm, pcm)
 
+    def test_resampling_short_stereo_segments_preserves_capture_provenance(self):
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        for source_rate in rates:
+            for frames in (1, 19, 161):
+                signal = np.linspace(-0.25, 0.25, frames, dtype=np.float32)
+                pcm = encode_pcm(np.column_stack((signal, -signal)))
+                origin = PCMFrame(pcm, source_rate, 2, 42, 123.5,
+                                  98765, 123.5)
+                for target_rate in rates:
+                    with self.subTest(source=source_rate, target=target_rate,
+                                      frames=frames):
+                        model = resample_frame(origin, target_rate, mono=True)
+                        expected = (frames * target_rate + source_rate - 1) // source_rate
+                        self.assertEqual(model.frames, expected)
+                        self.assertEqual(model.pcm, bytes(2 * expected))
+                        self.assertEqual((model.sample_rate, model.channels),
+                                         (target_rate, 1))
+                        self.assertEqual((model.sequence, model.capture_monotonic,
+                                          model.onset_monotonic, model.source_start_frame,
+                                          model.source_sample_rate, model.source_frame_count),
+                                         (42, 123.5, 123.5, 98765, source_rate, frames))
+                        second = resample_frame(model, 16000)
+                        self.assertEqual(second.source_sample_rate, source_rate)
+                        self.assertEqual(second.source_frame_count, frames)
+                        self.assertEqual(second.source_start_frame, 98765)
+                        self.assertEqual(second.capture_monotonic, 123.5)
+                        self.assertEqual(second.pcm, bytes(2 * second.frames))
+                        self.assertEqual(origin.pcm, pcm)
+                        self.assertEqual(origin.channels, 2)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
