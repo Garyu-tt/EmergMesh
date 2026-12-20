@@ -221,6 +221,24 @@ class EndpointTests(unittest.TestCase):
                                            epoch=epoch, source_start_frame=0))
         self.assertNotIn(0, route.requests)
 
+    def test_source_segment_requires_exact_format_integers(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        route = self.endpoint.routes["incoming"]
+        for field, invalid in (("source_rate", 48000.0), ("source_channels", 2.0)):
+            with self.subTest(field=field):
+                event = dict(type="segment", direction="incoming", epoch=epoch,
+                             source_start_frame=0, source_frames=9600,
+                             source_rate=48000, source_channels=2,
+                             capture_monotonic=100.0, speech_onset_monotonic=100.0)
+                event[field] = invalid
+                with self.assertRaises(ValueError):
+                    self.endpoint.receive_control(event)
+                self.assertEqual(route.session.snapshot()["pending_requests"], 0)
+                self.assertEqual(route.last_segment_start, -1)
+        self.segment(epoch)
+        self.assertEqual(route.session.snapshot()["pending_requests"], 1)
+
     def test_forged_remote_span_or_timestamp_is_rejected(self):
         self.endpoint.network_ready()
         epoch = self.capture()
