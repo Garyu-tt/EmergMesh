@@ -526,14 +526,18 @@ class AudioTests(unittest.TestCase):
     def test_stereo_forced_boundary_flush_has_no_context_only_replay(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for context_ms in (0, 40, 120):
-                for delta in (0, 1):
-                    with self.subTest(rate=rate, context_ms=context_ms, delta=delta):
+                for tail_kind in (0, 1, 2):
+                    with self.subTest(rate=rate, context_ms=context_ms, tail_kind=tail_kind):
+                        delta = int(tail_kind != 0)
+                        voiced_tail = int(tail_kind == 1)
                         step = rate // 50
                         window = 20 * step
                         overlap = context_ms // 20 * step
                         count = 2 * window - overlap + delta
                         positions = np.arange(count)
                         left = np.where(positions % 3, 0.125, 0.25)
+                        if tail_kind == 2:
+                            left[-1] = 0.0
                         source = np.column_stack((left, -left))
                         pcm = encode_pcm(source)
                         origin, clock = 125, 40.0
@@ -547,12 +551,12 @@ class AudioTests(unittest.TestCase):
                                                       clock + cut / rate, origin + cut))
                         self.assertEqual(len(out), 2)
                         tail = detector.flush()
-                        self.assertEqual(len(tail), delta)
+                        self.assertEqual(len(tail), voiced_tail)
                         self.assertEqual(detector.flush(), [])
                         out += tail
                         expected = [(0, window, 0),
                                     (window - overlap, 2 * window - overlap, window)]
-                        if delta:
+                        if voiced_tail:
                             expected.append((2 * window - 2 * overlap, count, count - 1))
                         for seq, (item, (start, end, onset)) in enumerate(zip(out, expected)):
                             self.assertEqual(item.sequence, seq)
