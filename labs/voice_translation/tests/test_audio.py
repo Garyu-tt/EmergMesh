@@ -411,5 +411,38 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(original.pcm, values.tobytes())
 
 
+    def test_attenuation_variable_duration_ramp_and_floor(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    dsp = AdaptiveNoiseSuppressor(max_attenuation_db=12)
+                    gain, floor, offset = 1.0, 0.0005, 0
+                    minimum = 10 ** (-12 / 20)
+                    for seq, (ms, code) in enumerate(((10, 16), (40, 16),
+                            (80, 16), (10, 16384), (40, 16384), (80, 16384))):
+                        count = rate * ms // 1000
+                        values = np.full((count, channels), code, dtype="<i2")
+                        if channels == 2:
+                            values[:, 1] = -code
+                        original = PCMFrame(values.tobytes(), rate, channels, seq,
+                                            10 + offset / rate, offset)
+                        result = dsp.process(original)
+                        quiet = code == 16
+                        if quiet:
+                            floor = max(0.00005, floor * 0.98 + code / 32768 * 0.02)
+                        target = minimum if quiet else 1.0
+                        end = gain + (target - gain) * min(1.0, count / rate / 0.04)
+                        expected = code * np.linspace(gain, end, count)
+                        output = np.frombuffer(result.pcm, dtype="<i2").reshape(count, channels)
+                        np.testing.assert_allclose(output[:, 0], expected, rtol=0, atol=1)
+                        if channels == 2:
+                            np.testing.assert_array_equal(output[:, 1], -output[:, 0])
+                        self.assertAlmostEqual(dsp.gain, end)
+                        self.assertAlmostEqual(dsp.noise_floor, floor, places=8)
+                        self.assertEqual(dataclasses.replace(result, pcm=original.pcm), original)
+                        self.assertEqual(original.pcm, values.tobytes())
+                        gain, offset = end, offset + count
+
+
 if __name__ == "__main__":
     unittest.main()
