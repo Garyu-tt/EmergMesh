@@ -258,6 +258,26 @@ class BrokerSourceTests(unittest.TestCase):
         finally:
             ep.stop(); ep.join()
 
+    def test_public_view_rejects_unrepresentable_enrollment_durations(self):
+        ep = endpoint()
+        try:
+            value = EndpointController(ep).view()
+            row = value["routes"]["incoming"]
+            for key in ("enrollment_buffered_seconds", "enrollment_voiced_seconds"):
+                original = row[key]
+                for invalid in (10**400, -(10**400), float("inf"), float("nan"), True, -1, 16):
+                    with self.subTest(key=key, invalid=invalid):
+                        row[key] = invalid
+                        with self.assertRaises(ValueError):
+                            public_view(value)
+                for valid in (None, 0, 15, 1.25):
+                    row[key] = valid
+                    self.assertEqual(public_view(value)["routes"]["incoming"][key], valid)
+                row[key] = original
+            self.assertEqual(public_view(value), value)
+        finally:
+            ep.stop(); ep.join()
+
     def test_control_tokens_must_differ_from_each_other_and_audio_tokens(self):
         for native, browser in ((AGENT_TOKEN, AGENT_TOKEN), ('C' * 40, 'D' * 40)):
             with self.assertRaises(ValueError):
