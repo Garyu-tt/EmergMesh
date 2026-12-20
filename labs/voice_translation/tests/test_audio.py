@@ -630,6 +630,52 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(out.capture_monotonic, clock + start / rate)
                             self.assertEqual(out.onset_monotonic, clock + voiced / rate)
 
+    def test_expired_continuation_requires_fresh_minimum_voice(self):
+        # A full pause restores the normal minimum for new speech.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for target, maximum, context in ((400, 400, 0), (400, 600, 40),
+                                               (800, 1200, 80), (800, 1600, 120)):
+                step = rate // 50
+                window, overlap = maximum // 20 * step, context // 20 * step
+                boundary = 2 * window - overlap
+                onset = boundary + 9 * step
+                for count in (6 * step - 1, 6 * step):
+                    with self.subTest(rate=rate, maximum=maximum, count=count):
+                        source = np.zeros((onset + count, 2), dtype=np.float32)
+                        source[:boundary, 0] = 0.125
+                        source[:boundary, 1] = -0.25
+                        source[onset:, 1] = 0.25
+                        pcm = encode_pcm(source)
+                        origin, clock = 101, 31.5
+
+                        def run(cuts):
+                            seg = StreamingSegmenter(target_ms=target, max_ms=maximum,
+                                                     context_ms=context)
+                            out = []
+                            for seq, (start, end) in enumerate(zip(cuts, cuts[1:])):
+                                out.extend(seg.feed(PCMFrame(
+                                    pcm[4 * start:4 * end], rate, 2, seq,
+                                    clock + start / rate, origin + start)))
+                            out.extend(seg.flush())
+                            self.assertEqual(seg.flush(), [])
+                            return out
+
+                        actual = run((0, boundary - 1, onset - 1,
+                                      onset + 1, len(source)))
+                        self.assertEqual(actual, run((0, len(source))))
+                        spans = [(0, window, 0),
+                                 (window - overlap, boundary, window)]
+                        if count == 6 * step:
+                            spans.append((onset - 6 * step, len(source), onset))
+                        self.assertEqual(len(actual), len(spans))
+                        for seq, (out, (start, end, voiced)) in enumerate(zip(actual, spans)):
+                            self.assertEqual(out.sequence, seq)
+                            self.assertEqual(out.pcm, pcm[4 * start:4 * end])
+                            self.assertEqual(out.source_start_frame, origin + start)
+                            self.assertEqual(out.source_frame_count, end - start)
+                            self.assertEqual(out.capture_monotonic, clock + start / rate)
+                            self.assertEqual(out.onset_monotonic, clock + voiced / rate)
+
     def test_short_final_utterance_and_silence(self):
         segmenter = StreamingSegmenter()
         segmenter.feed(frame(np.ones(9600) * 0.1))
