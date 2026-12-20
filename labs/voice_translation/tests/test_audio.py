@@ -221,6 +221,34 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             segmenter.feed(frame(np.zeros(960), seq=3, start=9999))
 
+    def test_attenuator_rejects_unrepresentable_configuration(self):
+        for value in (10**400, -(10**400), float("nan"), float("inf"),
+                      -1, 13, None, "6", True):
+            with self.subTest(kind=type(value), value=value):
+                with self.assertRaises(ValueError):
+                    AdaptiveNoiseSuppressor(max_attenuation_db=value)
+        for value in (0, 6.0, 12):
+            self.assertGreater(AdaptiveNoiseSuppressor(
+                max_attenuation_db=value).minimum_gain, 0)
+
+    def test_rejected_packet_preserves_pending_samples_and_context(self):
+        rate = 16000
+        source = np.full(16000, 0.125, dtype=np.float32)
+        first = frame(source[:333], rate=rate, seq=7, start=50)
+        rest = frame(source[333:], rate=rate, seq=8, start=383)
+        clean = StreamingSegmenter(context_ms=80)
+        expected = clean.feed(first) + clean.feed(rest) + clean.flush()
+        trial = StreamingSegmenter(context_ms=80)
+        actual = trial.feed(first)
+        for bad in (dataclasses.replace(rest, sequence=9),
+                    dataclasses.replace(rest, source_start_frame=384),
+                    frame(source[333:], rate=32000, seq=8, start=383)):
+            with self.assertRaises(ValueError):
+                trial.feed(bad)
+        actual += trial.feed(rest) + trial.flush()
+        self.assertEqual(actual, expected)
+        self.assertTrue(actual)
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
