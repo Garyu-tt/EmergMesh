@@ -141,6 +141,29 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(getattr(result, attr), getattr(original, attr))
         np.testing.assert_array_equal(original.samples()[:, 0], signal)
 
+    def test_stereo_resampling_matches_independent_channel_paths(self):
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        # Independent non-opposing signals make channel leakage and swaps visible.
+        for source_rate in rates:
+            for count in (19, 161):
+                left = np.resize(np.array([0.25, -0.125, 0.0]), count)
+                right = np.resize(np.array([0.0, -0.375, 0.125, 0.25]), count)
+                original = frame(np.column_stack((left, right)), rate=source_rate,
+                                 seq=3, start=47, capture=50.0)
+                before = original.pcm
+                for target_rate in rates:
+                    with self.subTest(source=source_rate, target=target_rate, count=count):
+                        actual = resample_frame(original, target_rate, mono=False)
+                        expected = np.column_stack([
+                            resample_frame(frame(channel, rate=source_rate), target_rate).samples()
+                            for channel in (left, right)
+                        ])
+                        self.assertEqual(actual.channels, 2)
+                        self.assertEqual(actual.frames,
+                                         (count * target_rate + source_rate - 1) // source_rate)
+                        np.testing.assert_array_equal(actual.samples(), expected)
+                        self.assertEqual(original.pcm, before)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
