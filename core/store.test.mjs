@@ -528,11 +528,20 @@ if(process.argv[2]==='race-child'){
   const restored=use(t,recoveryPath);
   assert.deepEqual(restored.snapshot(),snapshot);
   assert.deepEqual(restored.pending(),[event]);
+  // The recovered reservation retains its original owner despite the source
+  // having completed it independently.
+  assert.equal(restored.finishDelivery(event,'stranger',receipt).ok,false);
+  assert.deepEqual(restored.pending(),[event]);
+  assert.deepEqual(restored.snapshot(),snapshot);
   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
+  const recoveredDb=inspect(t,recoveryPath);
+  assert.deepEqual(recoveredDb.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
+  assert.equal(recoveredDb.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
  });
  test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
   const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
