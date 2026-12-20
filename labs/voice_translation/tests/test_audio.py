@@ -271,6 +271,17 @@ class AudioTests(unittest.TestCase):
                                 mixed, rate=rate, seq=9, start=31+n+gap-1)), [])
                             self.assertEqual(trial.flush(), tail)
                             self.assertEqual(trial.flush(), [])
+                            # Cross the edge in the opposite direction: the
+                            # first packet includes only the first voiced sample.
+                            trial = StreamingSegmenter(context_ms=context_ms)
+                            self.assertEqual(trial.feed(first), prefix)
+                            mixed = np.concatenate((shaped(gap, 0), shaped(1, -0.25)), axis=0)
+                            self.assertEqual(trial.feed(frame(
+                                mixed, rate=rate, seq=8, start=31+n)), [])
+                            self.assertEqual(trial.feed(frame(
+                                shaped(2, -0.25), rate=rate, seq=9, start=31+n+gap+1)), [])
+                            self.assertEqual(trial.flush(), tail)
+                            self.assertEqual(trial.flush(), [])
 
     def test_irregular_packets_preserve_every_source_sample(self):
         rate = 44100
