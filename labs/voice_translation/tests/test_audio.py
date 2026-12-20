@@ -190,6 +190,38 @@ class AudioTests(unittest.TestCase):
                     if source_rate == target_rate:
                         self.assertIs(result, original)
 
+    def test_downmix_pcm16_half_ties_and_resampled_source_provenance(self):
+        # Averaging adjacent codes yields exact half-LSB ties, independent
+        # of channel order; the expected even code is computed in integers.
+        lower = np.arange(-32768, 32767, dtype=np.int32)
+        expected = (lower + (lower & 1)).astype("<i2").tobytes()
+        for channels in ((lower, lower + 1), (lower + 1, lower)):
+            wire = np.column_stack(channels).astype("<i2").tobytes()
+            original = PCMFrame(wire, 48000, 2, 3, 100.0, 900, 100.001)
+            mixed = resample_frame(original, 48000, mono=True)
+            self.assertEqual(mixed.pcm, expected)
+            self.assertEqual(mixed.channels, 1)
+            self.assertEqual(mixed.source_frame_count, len(lower))
+            self.assertEqual(original.pcm, wire)
+
+        # Opposite channels cancel exactly before filtering. A subsequent
+        # resample must retain the original capture span, not the intermediate.
+        codes = np.arange(-200, 201, dtype=np.int32) * 100
+        wire = np.column_stack((codes, -codes)).astype("<i2").tobytes()
+        original = PCMFrame(wire, 44100, 2, 4, 101.0, 1234, 101.001)
+        first = resample_frame(original, 16000, mono=True)
+        first_count = (len(codes) * 16000 + 44099) // 44100
+        self.assertEqual(first.pcm, bytes(first_count * 2))
+        final = resample_frame(first, 48000)
+        self.assertEqual(final.pcm, bytes(first_count * 3 * 2))
+        self.assertEqual(final.sample_rate, 48000)
+        self.assertEqual(final.channels, 1)
+        for field in ("source_start_frame", "source_sample_rate",
+                      "source_frame_count", "sequence", "capture_monotonic",
+                      "speech_onset_monotonic"):
+            self.assertEqual(getattr(final, field), getattr(original, field))
+        self.assertEqual(original.pcm, wire)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
