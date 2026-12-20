@@ -46,6 +46,23 @@ class EndpointVoiceTests(unittest.TestCase):
             "epoch": self.route.session.epoch if epoch is None else epoch, "speaker_id": speaker,
             "state": state, "buffered_seconds": 6.0, "voiced_seconds": 3.1})
 
+    def test_malformed_capabilities_preserve_active_connection(self):
+        epoch = self.grant()
+        self.status("ready")
+        binding = dict(self.route.voice_binding)
+        before = self.endpoint.voice_capabilities
+        malformed = [[], [1], False, True, 0, 1, "", "voice"]
+        malformed += [{"voice_identity": dict(CAPS["voice_identity"], version=v)}
+                      for v in (True, False, 1.0, "1", None, 2)]
+        for caps in malformed:
+            with self.subTest(caps=caps):
+                with self.assertRaises(ValueError):
+                    self.endpoint.network_ready(capabilities=caps)
+                self.assertIs(self.endpoint.voice_capabilities, before)
+                self.assertEqual(self.route.session.epoch, epoch)
+                self.assertEqual(self.route.voice_binding, binding)
+                self.assertEqual(self.route.voice_status["state"], "ready")
+
     def test_connection_does_not_grant_or_accept_default_voice(self):
         self.assertIsNone(self.endpoint.pending_voice_grant("incoming", self.route.session.epoch))
         self.assertEqual(self.route.voice_status["state"], "awaiting_consent")

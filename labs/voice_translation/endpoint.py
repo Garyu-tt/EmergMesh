@@ -374,9 +374,12 @@ class Endpoint:
         self.report("mode", direction=direction, mode=mode)
 
     def network_ready(self, *, capabilities=None):
+        if capabilities is not None and type(capabilities) is not dict:
+            raise ValueError("invalid worker capabilities")
         voice = (capabilities or {}).get("voice_identity")
         if voice is not None:
-            if (not isinstance(voice, dict) or voice.get("version") != 1
+            if (not isinstance(voice, dict) or type(voice.get("version")) is not int
+                    or voice["version"] != 1
                     or type(voice.get("enabled")) is not bool
                     or type(voice.get("identity_required")) is not bool
                     or voice.get("attribution") != "operator_configured_single_speaker"
