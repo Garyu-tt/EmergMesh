@@ -31,6 +31,11 @@ class Request:
     _fence: _PlaybackFence = field(default_factory=_PlaybackFence, compare=False, repr=False)
 
 
+@dataclass(slots=True)
+class _PlaybackReceipt:
+    acknowledged: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class Playback:
     epoch: int
@@ -44,6 +49,7 @@ class Playback:
     first_output: bool = False
     _fence: _PlaybackFence | None = field(default=None, compare=False, repr=False)
     _owner: object | None = field(default=None, compare=False, repr=False)
+    _receipt: _PlaybackReceipt = field(default_factory=_PlaybackReceipt, compare=False, repr=False)
 
 
 class DirectionSession:
@@ -407,8 +413,12 @@ class DirectionSession:
                 raise ValueError("playback timestamp is beyond the permitted deadline")
             key = (playback.epoch, playback.translated,
                    playback.request_id if playback.translated else playback.frame.sequence)
-            if key in self._acknowledged:
+            # A detached playback can outlive the bounded recent-key cache.
+            # Keep its one-shot receipt on the handle, under the session lock.
+            # The recent keys still catch separately queued copies of a key.
+            if playback._receipt.acknowledged or key in self._acknowledged:
                 raise ValueError("duplicate playback acknowledgement")
+            playback._receipt.acknowledged = True
             self._acknowledged.append(key)
             self._stats["playback_acknowledgements"] += 1
             return dict(direction=self.direction, epoch=playback.epoch,

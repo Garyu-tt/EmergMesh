@@ -970,6 +970,29 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(session.snapshot()["playback_acknowledgements"],
                                  2 if mode == "Mixed" else 1)
 
+    def test_playback_receipt_cannot_replay_after_history_eviction(self):
+        for mode in ("Original", "Translated", "Mixed"):
+            with self.subTest(mode=mode):
+                session = self.translated()
+                session.set_mode(mode)
+                first = []
+                count = 0
+                for sequence in range(258):
+                    request = session.submit(frame(sequence))
+                    if request is not None:
+                        self.assertTrue(session.accept_output(request, frame(), final=True))
+                    while (playback := session.pop_playback()) is not None:
+                        session.acknowledge_playback(playback, played_monotonic=100.1,
+                                                     evidence="synthetic")
+                        count += 1
+                        if sequence == 0:
+                            first.append(playback)
+                for playback in first:
+                    with self.assertRaises(ValueError):
+                        session.acknowledge_playback(playback, played_monotonic=100.1,
+                                                     evidence="synthetic")
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], count)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
