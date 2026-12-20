@@ -367,6 +367,42 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(expected[0].source_start_frame, 900)
                     self.assertEqual(expected[0].capture_monotonic, 50.0)
 
+    def test_partial_block_voice_threshold_and_forced_window_tail(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    step = rate // 50
+                    def chunk(count, seq, start):
+                        shape = (count,) if channels == 1 else (count, channels)
+                        return frame(np.full(shape, 0.125, dtype=np.float32),
+                                     rate=rate, seq=seq, start=start)
+                    for count in (6 * step - 1, 6 * step, 6 * step + 1):
+                        detector = StreamingSegmenter(preroll_ms=0)
+                        original = chunk(count, 0, 0)
+                        self.assertEqual(detector.feed(original), [])
+                        out = detector.flush()
+                        self.assertEqual(len(out), int(count >= 6 * step))
+                        if out:
+                            self.assertEqual(out[0].pcm, original.pcm)
+                            self.assertEqual(out[0].source_frame_count, count)
+                        self.assertEqual(detector.flush(), [])
+                    detector = StreamingSegmenter(target_ms=400, max_ms=400,
+                                                  context_ms=80)
+                    first = chunk(20 * step, 0, 0)
+                    tail = chunk(1, 1, first.frames)
+                    full = detector.feed(first)
+                    self.assertEqual(len(full), 1)
+                    self.assertEqual(full[0].pcm, first.pcm)
+                    self.assertEqual(detector.feed(tail), [])
+                    out = detector.flush()
+                    self.assertEqual(len(out), 1)
+                    self.assertEqual(out[0].sequence, 1)
+                    self.assertEqual(out[0].source_start_frame, 16 * step)
+                    self.assertEqual(out[0].pcm,
+                                     first.pcm[16 * step * channels * 2:] + tail.pcm)
+                    self.assertEqual(out[0].onset_monotonic, tail.capture_monotonic)
+                    self.assertEqual(detector.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
