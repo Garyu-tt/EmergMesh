@@ -147,6 +147,26 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(origin.pcm, pcm)
                         self.assertEqual(origin.channels, 2)
 
+    def test_pcm_duration_limit_resampling_at_exact_boundary(self):
+        for source_rate in (8000, 22050, 48000):
+            for channels in (1, 2):
+                count = source_rate * 30
+                pcm = bytes(count * channels * 2)
+                original = PCMFrame(pcm, source_rate, channels, 1, 100.0, 17)
+                for target_rate in (8000, 48000):
+                    with self.subTest(source=source_rate, target=target_rate, channels=channels):
+                        result = resample_frame(original, target_rate)
+                        self.assertEqual(result.frames, target_rate * 30)
+                        self.assertEqual(result.duration_s, 30)
+                        self.assertEqual(result.pcm, bytes(target_rate * 30 * channels * 2))
+                        self.assertEqual((result.source_start_frame, result.source_sample_rate,
+                                          result.source_frame_count), (17, source_rate, count))
+                        self.assertIs(original.pcm, pcm)
+                with self.assertRaises(ValueError):
+                    PCMFrame(pcm + bytes(channels * 2), source_rate, channels, 1, 100.0)
+                with self.assertRaises(ValueError):
+                    decode_pcm(pcm + bytes(channels * 2), source_rate, channels)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
