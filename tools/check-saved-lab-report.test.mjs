@@ -1588,3 +1588,36 @@ test('CLI refuses disappearance of either evidence path after the descriptor rea
   assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
  }
 });
+
+
+test('POSIX refuses a new hard link to either input during reading and retries after removal',{skip:process.platform==='win32'},t=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-input-link-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'gates.json'),side=join(dir,'exit-code.txt'),hook=join(dir,'hook.cjs');
+ const valid=JSON.stringify(record()),status='0\n';
+ writeFileSync(file,valid);writeFileSync(side,status);
+ for(const target of [file,side]){
+  const alias=target+'.alias',original=readFileSync(target);
+  writeFileSync(hook,[
+   "const fs=require('node:fs'),{syncBuiltinESMExports}=require('node:module');",
+   'const target='+JSON.stringify(target)+',alias='+JSON.stringify(alias)+';',
+   'const {openSync,readSync,closeSync,linkSync}=fs;let watched,linked=false;',
+   "fs.openSync=(path,...args)=>{const fd=openSync(path,...args);if(path===target)watched=fd;return fd;};",
+   "fs.readSync=(fd,...args)=>{const count=readSync(fd,...args);if(fd===watched&&count>0&&!linked){linked=true;linkSync(target,alias);process.stderr.write('linked\\n');}return count;};",
+   "fs.closeSync=fd=>{const result=closeSync(fd);if(fd===watched){watched=undefined;process.stderr.write('closed\\n');}return result;};",
+   'syncBuiltinESMExports();',
+  ].join('\n'));
+  const refusal=spawnSync(process.execPath,['--require',hook,cli,file,side],{encoding:'utf8',timeout:5000});
+  assert.ifError(refusal.error);assert.equal(refusal.status,1,refusal.stderr);
+  assert.equal(refusal.stdout,'');
+  assert.equal(refusal.stderr,'linked\nclosed\nSaved lab report not accepted: evidence file changed or was incompletely read\n');
+  assert.equal(lstatSync(target).nlink,2);
+  assert.equal(lstatSync(alias).ino,lstatSync(target).ino);
+  assert.deepEqual(readFileSync(target),original);assert.deepEqual(readFileSync(alias),original);
+  rmSync(alias);
+  const retry=spawnSync(process.execPath,[cli,file,side],{encoding:'utf8',timeout:5000});
+  assert.ifError(retry.error);assert.equal(retry.status,0,retry.stderr);
+  assert.deepEqual(JSON.parse(retry.stdout),{ok:true,node:pin,passedStages:7,processExitVerified:true});
+  assert.equal(readFileSync(file,'utf8'),valid);assert.equal(readFileSync(side,'utf8'),status);
+ }
+});
