@@ -221,6 +221,22 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             segmenter.feed(frame(np.zeros(960), seq=3, start=9999))
 
+    def test_segmenter_rejects_invalid_adaptive_threshold_types(self):
+        for field, values in (
+            ("noise_floor", (None, "0.001", complex(0.001), float("nan"),
+                             float("inf"), 0, -0.001, 0.051, True)),
+            ("threshold_ratio", (None, "2.5", complex(2.5), float("nan"),
+                                 float("inf"), 1, 9, True)),
+        ):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(ValueError):
+                        StreamingSegmenter(**{field: value})
+        for noise, ratio in ((0.0005, 2), (0.05, 8.0)):
+            segmenter = StreamingSegmenter(noise_floor=noise, threshold_ratio=ratio)
+            segmenter.reset()
+            self.assertEqual(segmenter.noise_floor, noise)
+
     def test_attenuator_rejects_unrepresentable_configuration(self):
         for value in (10**400, -(10**400), float("nan"), float("inf"),
                       -1, 13, None, "6", True):
