@@ -603,6 +603,20 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(durableRows(db),completedRows);
   assert.equal(recoveredRows.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   assert.equal(recoveredRows.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  // An independently restored image can diverge without modifying the source.
+  // Equal completed rows alone cannot establish isolation after a write.
+  const imageOnly=req('image-only',1);
+  imageOnly.args.epoch=2;
+  imageOnly.args.target='n3';
+  assert.deepEqual(recovered.execute(actor,imageOnly),{ok:true,result:{ok:true,epoch:3},revision:2});
+  const imageEvent={id:'image-only',tenant:'t1',kind:'move',revision:2};
+  assert.deepEqual(recovered.pending().map(row=>({...row})),[imageEvent]);
+  assert.equal(recovered.snapshot().revision,2);
+  assert.equal(recovered.snapshot().state.workspaces.w.owner,'n3');
+  assert.deepEqual(durableRows(db),completedRows);
+  assert.deepEqual(reopened.snapshot(),snapshot);
+  assert.deepEqual(reopened.pending(),[]);
+  assert.equal(recoveredRows.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
  });
  test('WAL negotiation retries real BUSY and restores timeout on success or failure',t=>{
   const path=fixture(t),initial=new ControlStore(path,handlers);initial.close();
