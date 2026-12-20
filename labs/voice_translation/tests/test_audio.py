@@ -229,11 +229,11 @@ class AudioTests(unittest.TestCase):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
                 for context_ms in (0, 80):
-                    for pause_ms in (160, 180, 200):
+                    for pause_ms, delta in ((160, 0), (180, -1), (180, 0), (180, 1), (200, 0)):
                         with self.subTest(rate=rate, channels=channels,
-                                          context=context_ms, pause_ms=pause_ms):
+                                          context=context_ms, pause_ms=pause_ms, delta=delta):
                             n = rate * 6 // 5
-                            gap = rate * pause_ms // 1000
+                            gap = rate * pause_ms // 1000 + delta
                             def shaped(count, value):
                                 shape = (count,) if channels == 1 else (count, channels)
                                 return np.full(shape, value, dtype=np.float32)
@@ -247,14 +247,18 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(segmenter.feed(quiet), [])
                             self.assertEqual(segmenter.feed(click), [])
                             tail = segmenter.flush()
-                            if pause_ms < 180:
+                            if gap * 1000 < 180 * rate:
                                 self.assertEqual(len(tail), 1)
                                 pre = rate * 120 // 1000
-                                self.assertEqual(tail[0].pcm, bytes(pre*channels*2) + click.pcm)
-                                self.assertEqual(tail[0].source_start_frame, 31+n+gap-pre)
+                                # Energy detection timestamps the start of the
+                                # 20 ms block, not the first individual sample.
+                                onset = gap // (rate // 50) * (rate // 50)
+                                self.assertEqual(tail[0].pcm,
+                                                 bytes((pre+gap-onset)*channels*2) + click.pcm)
+                                self.assertEqual(tail[0].source_start_frame, 31+n+onset-pre)
                                 self.assertEqual(tail[0].sequence, 1)
                                 self.assertAlmostEqual(tail[0].speech_onset_monotonic,
-                                                       click.capture_monotonic)
+                                                       first.capture_monotonic + (n+onset)/rate)
                             else:
                                 self.assertEqual(tail, [])
                             self.assertEqual(segmenter.flush(), [])
