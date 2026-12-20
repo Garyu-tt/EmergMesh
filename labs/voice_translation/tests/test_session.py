@@ -891,6 +891,42 @@ class SessionTests(unittest.TestCase):
                         playback, played_monotonic=100.625, evidence="synthetic")
                 self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
 
+    def test_foreign_playback_cannot_render_or_consume_local_receipt(self):
+        for mode in ("Original", "Translated", "Mixed"):
+            with self.subTest(mode=mode):
+                self.now[0] = 100.125
+                local, foreign = self.translated(), self.translated()
+                for session in (local, foreign):
+                    session.set_mode(mode)
+                    ticket = session.submit(frame())
+                    if ticket is not None:
+                        self.assertTrue(session.accept_output(ticket, frame(), final=True))
+                local_audio = local.pop_playback()
+                foreign_audio = foreign.pop_playback()
+                self.assertEqual(local_audio.epoch, foreign_audio.epoch)
+                self.assertEqual(local_audio.request_id, foreign_audio.request_id)
+                self.assertFalse(local.permit_playback(foreign_audio))
+                with self.assertRaises(ValueError):
+                    local.acknowledge_playback(foreign_audio, played_monotonic=100.125,
+                                               evidence="synthetic")
+                self.assertEqual(local.snapshot()["playback_acknowledgements"], 0)
+                self.assertTrue(local.permit_playback(local_audio))
+                local.acknowledge_playback(local_audio, played_monotonic=100.125,
+                                           evidence="synthetic")
+                self.assertEqual(local.snapshot()["playback_acknowledgements"], 1)
+                self.assertTrue(foreign.permit_playback(foreign_audio))
+                if mode == "Mixed":
+                    local_audio, foreign_audio = local.pop_playback(), foreign.pop_playback()
+                    self.assertTrue(local_audio.translated and foreign_audio.translated)
+                    self.assertFalse(local.permit_playback(foreign_audio))
+                    with self.assertRaises(ValueError):
+                        local.acknowledge_playback(foreign_audio, played_monotonic=100.125,
+                                                   evidence="synthetic")
+                    self.assertTrue(local.permit_playback(local_audio))
+                    local.acknowledge_playback(local_audio, played_monotonic=100.125,
+                                               evidence="synthetic")
+                    self.assertEqual(local.snapshot()["playback_acknowledgements"], 2)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())

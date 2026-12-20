@@ -7,7 +7,7 @@ does not retract samples already submitted to an operating-system audio driver.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import threading
 import time
 
@@ -43,6 +43,7 @@ class Playback:
     expires_monotonic: float | None = None
     first_output: bool = False
     _fence: _PlaybackFence | None = field(default=None, compare=False, repr=False)
+    _owner: object | None = field(default=None, compare=False, repr=False)
 
 
 class DirectionSession:
@@ -79,6 +80,7 @@ class DirectionSession:
         self.connected = False
         self.closed = False
         self._lock = threading.RLock()
+        self._playback_owner = object()
         self._next_request = 0
         self._requests: dict[int, Request] = {}
         self._output_seconds: dict[int, float] = {}
@@ -150,7 +152,7 @@ class DirectionSession:
                 > self.max_playback_s + 1e-9):
             self._stats["playback_drops"] += 1
             return False
-        self._playback.append(playback)
+        self._playback.append(replace(playback, _owner=self._playback_owner))
         return True
 
     def _discard_request_playback(self, request_id: int | None) -> None:
@@ -345,7 +347,8 @@ class DirectionSession:
         must stop/flush its own buffer when the local epoch changes.
         """
         with self._lock:
-            if self.closed or playback.epoch != self.epoch or playback.direction != self.direction:
+            if (playback._owner is not self._playback_owner or self.closed
+                    or playback.epoch != self.epoch or playback.direction != self.direction):
                 return False
             if playback.translated:
                 if playback._fence is not None and playback._fence.revoked:
@@ -389,7 +392,8 @@ class DirectionSession:
         if not finite_number(played_monotonic):
             raise ValueError("invalid playback timestamp")
         with self._lock:
-            if (self.closed or playback.epoch != self.epoch or playback.direction != self.direction
+            if (playback._owner is not self._playback_owner or self.closed
+                    or playback.epoch != self.epoch or playback.direction != self.direction
                     or (playback.translated and self.mode not in ("Translated", "Mixed"))
                     or (not playback.translated and self.mode not in ("Original", "Mixed"))):
                 raise ValueError("stale playback acknowledgement")
