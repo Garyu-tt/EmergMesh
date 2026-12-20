@@ -178,6 +178,27 @@ class EndpointTests(unittest.TestCase):
         self.assertFalse(route.session.permit_playback(held))
         self.assertFalse(self.endpoint.receive_audio(self.output(epoch, seq=2)))
 
+    def test_terminal_control_rejects_noninteger_ticket_keys(self):
+        self.endpoint.network_ready()
+        epoch = self.capture()
+        self.segment(epoch)
+        route = self.endpoint.routes["incoming"]
+        self.assertTrue(self.endpoint.receive_audio(self.output(epoch)))
+        for kind in ("dropped", "segment_end"):
+            for start in (False, 0.0, [], -1):
+                with self.subTest(kind=kind, start=start):
+                    with self.assertRaises(ValueError):
+                        self.endpoint.receive_control(dict(type=kind, direction="incoming",
+                                                           epoch=epoch, source_start_frame=start))
+                    self.assertIn(0, route.requests)
+                    self.assertEqual(route.session.snapshot()["pending_requests"], 1)
+        self.endpoint.receive_control(dict(type="dropped", direction="incoming",
+                                           epoch=epoch, source_start_frame=None))
+        self.assertIn(0, route.requests)
+        self.endpoint.receive_control(dict(type="segment_end", direction="incoming",
+                                           epoch=epoch, source_start_frame=0))
+        self.assertEqual(route.session.snapshot()["pending_requests"], 0)
+
     def test_forged_remote_span_or_timestamp_is_rejected(self):
         self.endpoint.network_ready()
         epoch = self.capture()

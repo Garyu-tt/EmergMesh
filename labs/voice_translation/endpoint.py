@@ -617,7 +617,14 @@ class Endpoint:
                 else:
                     self.report("segment_rejected", direction=name, reason="local_capacity_or_start_deadline")
             elif kind in ("segment_end", "dropped"):
-                request = route.requests.pop(value.get("source_start_frame"), None)
+                start = value.get("source_start_frame")
+                # A worker can drop a segment before it has a source ticket.
+                # Otherwise require the same integer identity used on the wire;
+                # bool/float keys can alias a live integer key in a Python dict.
+                if not (kind == "dropped" and start is None):
+                    if type(start) is not int or not 0 <= start <= 2**63 - 1:
+                        raise ValueError("invalid terminal source frame")
+                request = route.requests.pop(start, None)
                 if request is not None:
                     if kind == "dropped":
                         route.session.cancel(request)
