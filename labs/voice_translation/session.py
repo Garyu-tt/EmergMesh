@@ -288,8 +288,7 @@ class DirectionSession:
                 return False
             if previous >= 0 and frame.sequence != previous + 1:
                 self._stats["stale_outputs"] += 1
-                self.finish(request)
-                self._discard_request_playback(request.request_id)
+                self.cancel(request)
                 return False
             # Expired queued audio must not crowd out a current result.
             # Reaping an expired first chunk may cancel this very request.
@@ -305,8 +304,7 @@ class DirectionSession:
                                               request.request_id, 0.82 if self.mode == "Mixed" else 1.0,
                                               request.frame.onset_monotonic, expiry, started is None, request._fence))
             if not accepted:
-                self.finish(request)
-                self._discard_request_playback(request.request_id)
+                self.cancel(request)
                 return False
             if started is None:
                 self._output_started[request.request_id] = now

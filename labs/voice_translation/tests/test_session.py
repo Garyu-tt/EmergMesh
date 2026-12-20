@@ -646,6 +646,32 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.snapshot()["playback_drops"], 2)
         self.assertFalse(session.is_current(request))
 
+    def test_sequence_gap_revokes_detached_audio(self):
+        session = self.translated()
+        request = session.submit(frame())
+        peer = session.submit(frame(1))
+        self.assertTrue(session.accept_output(request, frame()))
+        detached = session.pop_playback()
+        self.assertTrue(session.accept_output(peer, frame()))
+        self.assertFalse(session.accept_output(request, frame(2)))
+        self.assertFalse(session.permit_playback(detached))
+        self.assertFalse(session.is_current(request))
+        self.assertTrue(session.is_current(peer))
+        self.assertEqual(session.pop_playback().request_id, peer.request_id)
+
+    def test_playback_overflow_revokes_detached_audio(self):
+        session = self.translated(playback_capacity=1)
+        request = session.submit(frame())
+        peer = session.submit(frame(1))
+        self.assertTrue(session.accept_output(request, frame()))
+        detached = session.pop_playback()
+        self.assertTrue(session.accept_output(peer, frame()))
+        self.assertFalse(session.accept_output(request, frame(1)))
+        self.assertFalse(session.permit_playback(detached))
+        self.assertFalse(session.is_current(request))
+        self.assertTrue(session.is_current(peer))
+        self.assertEqual(session.pop_playback().request_id, peer.request_id)
+
     def test_missed_first_deadline_revokes_detached_siblings(self):
         for finished in (False, True):
             with self.subTest(finished=finished):
