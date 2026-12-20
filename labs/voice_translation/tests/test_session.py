@@ -50,6 +50,25 @@ class SessionTests(unittest.TestCase):
         self.assertAlmostEqual(result["onset_to_playback_ms"], 400)
         self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
 
+    def test_original_playback_rejects_nonfinite_latency_without_consuming_ack(self):
+        for mode in ("Original", "Mixed"):
+            with self.subTest(mode=mode):
+                self.now[0] = 100.1
+                session = self.session()
+                session.set_mode(mode)
+                session.route_capture(frame(), epoch=session.epoch)
+                playback = session.pop_playback()
+                self.assertIsNotNone(playback)
+                self.now[0] = 1e308
+                with self.assertRaises(ValueError):
+                    session.acknowledge_playback(playback, played_monotonic=1e308,
+                                                 evidence="synthetic")
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+                result = session.acknowledge_playback(playback, played_monotonic=100.1,
+                                                     evidence="synthetic")
+                self.assertAlmostEqual(result["onset_to_playback_ms"], 100)
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
     def test_original_is_bit_exact_48khz_without_connection(self):
         session = self.session()
         session.set_mode("Original")

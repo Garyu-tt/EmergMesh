@@ -371,6 +371,9 @@ class DirectionSession:
                 raise ValueError("playback precedes capture on the local clock")
             if playback.expires_monotonic is not None and played_monotonic > playback.expires_monotonic:
                 raise ValueError("playback timestamp is beyond the permitted deadline")
+            elapsed_ms = elapsed * 1000
+            if not finite_number(elapsed_ms):
+                raise ValueError("playback latency is not representable")
             key = (playback.epoch, playback.translated,
                    playback.request_id if playback.translated else playback.frame.sequence)
             if key in self._acknowledged:
@@ -379,7 +382,7 @@ class DirectionSession:
             self._stats["playback_acknowledgements"] += 1
             return dict(direction=self.direction, epoch=playback.epoch,
                         request_id=playback.request_id, translated=playback.translated,
-                        onset_to_playback_ms=elapsed * 1000, evidence=evidence,
+                        onset_to_playback_ms=elapsed_ms, evidence=evidence,
                         measured_at="local_endpoint")
 
     def snapshot(self) -> dict:
