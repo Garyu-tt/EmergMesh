@@ -286,6 +286,25 @@ class AudioTests(unittest.TestCase):
                                 shaped(2, -0.25), rate=rate, seq=9, start=31+n+gap+1)), [])
                             self.assertEqual(trial.flush(), tail)
                             self.assertEqual(trial.flush(), [])
+                            # Fragment silence across every energy-block boundary,
+                            # then deliver the final voiced samples individually.
+                            trial = StreamingSegmenter(context_ms=context_ms)
+                            self.assertEqual(trial.feed(first), prefix)
+                            offset, seq = 0, 8
+                            block = rate // 50
+                            while offset < gap:
+                                length = min(gap - offset, (block - 1, 2, block + 1)[(seq - 8) % 3])
+                                self.assertEqual(trial.feed(frame(
+                                    shaped(length, 0), rate=rate, seq=seq,
+                                    start=31+n+offset)), [])
+                                offset += length
+                                seq += 1
+                            for i in range(3):
+                                self.assertEqual(trial.feed(frame(
+                                    shaped(1, -0.25), rate=rate, seq=seq+i,
+                                    start=31+n+gap+i)), [])
+                            self.assertEqual(trial.flush(), tail)
+                            self.assertEqual(trial.flush(), [])
 
     def test_irregular_packets_preserve_every_source_sample(self):
         rate = 44100
