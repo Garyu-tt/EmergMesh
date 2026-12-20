@@ -668,6 +668,11 @@ class AudioTests(unittest.TestCase):
                                         pcm[:4 * (window + 1)], rate, 2, 0, 2.0, 3))
                                 self.assertEqual(len(old), 1)
                                 detector.reset()
+                                # Reset must discard partial audio and be idempotent
+                                # for every old format, including either axis alone.
+                                self.assertEqual(detector.flush(), [])
+                                detector.reset()
+                                self.assertEqual(detector.flush(), [])
                             out, pos = [], 0
                             for seq, end in enumerate(cuts):
                                 if end == pos:
