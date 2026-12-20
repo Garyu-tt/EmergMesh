@@ -453,17 +453,30 @@ class AudioTests(unittest.TestCase):
                     wrong_channels = frame(np.full(other_shape, -0.25, dtype=np.float32),
                                            rate=rate, seq=8, start=31 + n,
                                            capture=rest.capture_monotonic)
-                    for bad in (dataclasses.replace(rest, sequence=9),
+                    rejected = (dataclasses.replace(rest, sequence=9),
                                 dataclasses.replace(rest, source_start_frame=32 + n),
                                 dataclasses.replace(rest, source_frame_count=rest.frames + 1),
-                                wrong_rate, wrong_channels):
+                                wrong_rate, wrong_channels)
+                    expected = reference.feed(rest) + reference.flush()
+                    self.assertTrue(expected)
+                    self.assertEqual(expected[0].sequence, 1)
+                    # Each invalid input must be independently atomic. A
+                    # sequence of different failures could mask corruption
+                    # if a later failure happens to restore an earlier field.
+                    for case, bad in enumerate(rejected):
+                        with self.subTest(rejected_case=case):
+                            isolated = StreamingSegmenter(context_ms=80)
+                            self.assertEqual(isolated.feed(first), prefix)
+                            with self.assertRaises(ValueError):
+                                isolated.feed(bad)
+                            self.assertEqual(isolated.feed(rest) + isolated.flush(), expected)
+                            self.assertEqual(isolated.flush(), [])
+                    # Repeated and mixed failures must also leave the same
+                    # continuation, including PCM, provenance and sequence.
+                    for bad in rejected + rejected:
                         with self.assertRaises(ValueError):
                             trial.feed(bad)
-                    expected = reference.feed(rest) + reference.flush()
-                    actual = trial.feed(rest) + trial.flush()
-                    self.assertTrue(expected)
-                    self.assertEqual(actual, expected)
-                    self.assertEqual(actual[0].sequence, 1)
+                    self.assertEqual(trial.feed(rest) + trial.flush(), expected)
                     self.assertEqual(trial.flush(), [])
 
     def test_attenuator_never_amplifies_or_changes_format(self):
