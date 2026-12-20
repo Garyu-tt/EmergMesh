@@ -272,3 +272,20 @@ class ControlJsonTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(message.data, b"barrier")
             self.assertFalse(self.broker.agent.pending)
             self.assertIsNone(self.broker.agent.state)
+
+    async def test_native_rejects_browser_context_without_reserving_slot(self):
+        url = self.server.make_url("/r02/agent")
+        headers = {"Authorization": "Bearer " + "A" * 40}
+        for browser_header in ({"Origin": "https://control.invalid"},
+                               {"Cookie": COOKIE + "=fixture"}):
+            with self.subTest(browser_header=browser_header):
+                async with self.client.get(url, headers={**headers, **browser_header}) as response:
+                    self.assertEqual(response.status, 403)
+                self.assertIsNone(self.broker.agent)
+        async with self.client.ws_connect(url, headers=headers) as socket:
+            active = self.broker.agent
+            self.assertIsNotNone(active)
+            async with self.client.get(url, headers={**headers, "Origin": "https://control.invalid"}) as response:
+                self.assertEqual(response.status, 403)
+            self.assertIs(self.broker.agent, active)
+            self.assertFalse(socket.closed)
