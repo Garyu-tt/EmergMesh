@@ -538,6 +538,16 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
+  // A new store connection must enforce the completed receipt, not just
+  // the in-memory state of the connection that completed it.
+  const reopenedRecovery=new ControlStore(recoveryPath,handlers);
+  try{
+   assert.deepEqual(reopenedRecovery.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+   assert.equal(reopenedRecovery.finishDelivery(event,'stranger',receipt).ok,false);
+   assert.deepEqual(reopenedRecovery.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+   assert.deepEqual(reopenedRecovery.pending(),[]);
+   assert.deepEqual(reopenedRecovery.snapshot(),snapshot);
+  }finally{reopenedRecovery.close()}
   const recoveredDb=inspect(t,recoveryPath);
   assert.deepEqual(recoveredDb.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
   assert.equal(recoveredDb.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
