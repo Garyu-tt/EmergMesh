@@ -17,6 +17,22 @@ def frame(samples, *, rate=48000, seq=0, start=0, capture=None):
 
 
 class AudioTests(unittest.TestCase):
+    def test_dsp_configuration_rejects_invalid_real_numbers(self):
+        invalid = (None, "0.01", True, False, 10**400, -(10**400),
+                   float("nan"), float("inf"), float("-inf"), 1+0j)
+        for value in invalid:
+            for keyword, factory in (
+                ("noise_floor", StreamingSegmenter),
+                ("threshold_ratio", StreamingSegmenter),
+                ("max_attenuation_db", AdaptiveNoiseSuppressor),
+            ):
+                with self.subTest(keyword=keyword, value_type=type(value).__name__):
+                    with self.assertRaises(ValueError):
+                        factory(**{keyword: value})
+        for db in (0, 6.0, 12):
+            self.assertGreater(AdaptiveNoiseSuppressor(max_attenuation_db=db).minimum_gain, 0)
+        self.assertEqual(StreamingSegmenter(noise_floor=0.05, threshold_ratio=8).noise_floor, 0.05)
+
     def test_exact_pcm_roundtrip_and_immutable_payload(self):
         pcm = np.array([-32768, -20000, -1, 0, 1, 12345, 32767], dtype="<i2").tobytes()
         f = PCMFrame(pcm, 48000, 1, 0, 100.0)
