@@ -361,7 +361,7 @@ class AudioTests(unittest.TestCase):
                     pcm = encode_pcm(source)
                     origin, clock = 1234567, 150.25
 
-                    def segment(sizes):
+                    def segment(sizes, jitter=False):
                         detector = StreamingSegmenter(target_ms=400, max_ms=600,
                                                       context_ms=80)
                         out, offset, seq = [], 0, 17
@@ -369,7 +369,9 @@ class AudioTests(unittest.TestCase):
                             count = min(sizes[(seq - 17) % len(sizes)], len(source) - offset)
                             out.extend(detector.feed(PCMFrame(
                                 pcm[offset * channels * 2:(offset + count) * channels * 2],
-                                rate, channels, seq, clock + offset / rate, origin + offset)))
+                                rate, channels, seq, clock + offset / rate +
+                                ((0.075 if seq % 2 else -0.05) if jitter and offset else 0),
+                                origin + offset)))
                             offset += count
                             seq += 1
                         out.extend(detector.flush())
@@ -380,6 +382,10 @@ class AudioTests(unittest.TestCase):
                     actual = segment((1, step - 1, step + 3, 7, step * 3))
                     self.assertGreaterEqual(len(expected), 3)
                     self.assertEqual(actual, expected)
+                    # Later transport timestamps are metadata; the first capture
+                    # anchor and integer source positions define segment time.
+                    self.assertEqual(segment((1, step - 1, step + 3, 7, step * 3),
+                                             jitter=True), expected)
                     for seq, output in enumerate(actual):
                         self.assertEqual(output.sequence, seq)
                         offset = output.source_start_frame - origin
