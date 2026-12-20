@@ -653,11 +653,16 @@ class AudioTests(unittest.TestCase):
                                                           context_ms=context_ms)
                             if reuse:
                                 # Leave an old capture anchor and a partial tail behind.
-                                if reuse == 2:
-                                    old_rate = 16000 if rate != 16000 else 8000
-                                    old_pcm = encode_pcm(np.full(old_rate * 2 // 5 + 1, 0.2))
+                                if reuse in ("both", "channels", "rate"):
+                                    old_rate = rate
+                                    if reuse != "channels":
+                                        old_rate = 16000 if rate != 16000 else 8000
+                                    old_channels = 2 if reuse == "rate" else 1
+                                    old_frames = old_rate * 2 // 5 + 1
+                                    old_signal = np.full((old_frames, old_channels), 0.2)
+                                    old_pcm = encode_pcm(old_signal)
                                     old = detector.feed(PCMFrame(
-                                        old_pcm, old_rate, 1, 19, 200.0, 50000))
+                                        old_pcm, old_rate, old_channels, 19, 200.0, 50000))
                                 else:
                                     old = detector.feed(PCMFrame(
                                         pcm[:4 * (window + 1)], rate, 2, 0, 2.0, 3))
@@ -693,8 +698,11 @@ class AudioTests(unittest.TestCase):
                                                    boundary - 1, count), jitter=True, reuse=True))
                         # A reset must also discard the old channel count, rate,
                         # sequence, and source origin, not just the timestamp.
-                        self.assertEqual(out, run((1, window - 1, window + 1,
-                                                   boundary - 1, count), jitter=True, reuse=2))
+                        for previous_format in ("both", "channels", "rate"):
+                            with self.subTest(previous_format=previous_format):
+                                self.assertEqual(out, run((1, window - 1, window + 1,
+                                                           boundary - 1, count),
+                                                          jitter=True, reuse=previous_format))
                         expected = [(0, window, 0),
                                     (window - overlap, 2 * window - overlap, window)]
                         if voiced_tail:
