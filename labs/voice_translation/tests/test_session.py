@@ -519,6 +519,33 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.snapshot()["playback_drops"], 2)
         self.assertEqual(session.pop_playback().request_id, other.request_id)
 
+    def test_output_deadline_rejects_detached_continuation_and_preserves_peer(self):
+        for expire_via_admission in (False, True):
+            with self.subTest(expire_via_admission=expire_via_admission):
+                self.now[0] = 100.1
+                session = self.translated(capacity=3, max_output_s=5)
+                old = session.submit(frame())
+                self.assertTrue(session.accept_output(old, frame()))
+                self.assertIsNotNone(session.pop_playback())
+                self.assertTrue(session.accept_output(old, frame(1)))
+                detached = session.pop_playback()
+                self.assertTrue(session.accept_output(old, frame(2)))
+                self.now[0] = 104.9
+                peer = session.submit(frame(1, capture=104.9))
+                self.assertTrue(session.accept_output(peer, frame()))
+                self.now[0] = 105.1
+                self.assertTrue(session.permit_playback(detached))
+                self.now[0] = 105.11
+                if expire_via_admission:
+                    self.assertIsNotNone(session.submit(frame(2, capture=105.1)))
+                else:
+                    self.assertFalse(session.accept_output(old, frame(3)))
+                self.assertFalse(session.permit_playback(detached))
+                self.assertFalse(session.is_current(old))
+                self.assertTrue(session.is_current(peer))
+                self.assertEqual(session.pop_playback().request_id, peer.request_id)
+                self.assertIsNone(session.pop_playback())
+
     def test_translated_output_reclaims_expired_completed_stream(self):
         session = self.translated(playback_capacity=2)
         old = session.submit(frame())
