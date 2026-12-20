@@ -67,6 +67,25 @@ class PermissionTests(unittest.TestCase):
         with self.assertRaises(ConsentRequired):
             self.grant()
 
+    def test_dangling_revocation_link_cannot_restore_permission(self):
+        grant = self.grant()
+        self.policy.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        ledger.rename(self.root / 'withdrawal-backup.json')
+        ledger.symlink_to(self.root / 'missing.json')
+        # A different process must fail closed instead of seeing an empty ledger.
+        with self.assertRaises(ValueError):
+            OperatorVoicePermissions(self.path)
+        # Use a separate preexisting authority without the pending in-memory fence.
+        ledger.unlink()
+        (self.root / 'withdrawal-backup.json').rename(ledger)
+        other = OperatorVoicePermissions(self.path)
+        ledger.rename(self.root / 'withdrawal-backup.json')
+        ledger.symlink_to(self.root / 'missing.json')
+        self.assertEqual(other.check(grant), 'unavailable')
+        with self.assertRaises(ConsentRequired):
+            self.grant(other)
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()
