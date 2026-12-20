@@ -167,6 +167,28 @@ class AudioTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     decode_pcm(pcm + bytes(channels * 2), source_rate, channels)
 
+    def test_max_duration_downmix_preserves_capture_span_and_onset(self):
+        # Opposite nonzero channels cancel before resampling.  The source
+        # position is the last valid span in the original capture clock.
+        for source_rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            count = source_rate * 30
+            pcm = bytes((0, 64, 0, 192)) * count
+            start = 2**63 - 1 - count
+            original = PCMFrame(pcm, source_rate, 2, 17, 100.0, start,
+                                speech_onset_monotonic=100.125)
+            for target_rate in sorted({source_rate, 16000}):
+                with self.subTest(source=source_rate, target=target_rate):
+                    result = resample_frame(original, target_rate, mono=True)
+                    self.assertEqual((result.channels, result.frames, result.duration_s),
+                                     (1, target_rate * 30, 30))
+                    self.assertEqual(result.pcm, bytes(target_rate * 30 * 2))
+                    self.assertEqual((result.source_start_frame, result.source_sample_rate,
+                                      result.source_frame_count), (start, source_rate, count))
+                    self.assertEqual((result.sequence, result.capture_monotonic,
+                                      result.onset_monotonic), (17, 100.0, 100.125))
+                    self.assertIs(original.pcm, pcm)
+                    self.assertEqual(original.channels, 2)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
