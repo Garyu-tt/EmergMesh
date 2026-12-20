@@ -533,13 +533,23 @@ if(process.argv[2]==='race-child'){
   assert.equal(restored.finishDelivery(event,'stranger',receipt).ok,false);
   assert.deepEqual(restored.pending(),[event]);
   assert.deepEqual(restored.snapshot(),snapshot);
+  const pendingDb=inspect(t,recoveryPath);
+  assert.deepEqual({...pendingDb.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id)},{consumer:'worker',receipt_digest:null});
   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(restored.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
   assert.deepEqual(restored.pending(),[]);
   assert.deepEqual(restored.snapshot(),snapshot);
+  // Both a verified conflicting digest and a different consumer must be
+  // rejected after completion, without replacing the recovered receipt.
+  assert.deepEqual(restored.finishDelivery(event,'worker','b'.repeat(64)),{ok:false,reason:'receipt_conflict'});
+  assert.equal(restored.finishDelivery(event,'stranger',receipt).ok,false);
+  assert.deepEqual(restored.pending(),[]);
+  assert.deepEqual(restored.snapshot(),snapshot);
   const recoveredDb=inspect(t,recoveryPath);
   assert.deepEqual(recoveredDb.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
+  assert.deepEqual(recoveredDb.prepare('SELECT id,tenant,kind,revision,delivered FROM outbox').all().map(row=>({...row})),[{...event,delivered:1}]);
+  assert.deepEqual(recoveredDb.prepare('SELECT id,tenant,actor,kind,revision FROM operations').all().map(row=>({...row})),[{...event,actor:'admin'}]);
   assert.equal(recoveredDb.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   assert.deepEqual(db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:receipt}]);
  });
