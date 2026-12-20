@@ -525,7 +525,19 @@ if(process.argv[2]==='race-child'){
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   // Source delivery is complete; the earlier image still needs reconciliation.
+  // The backup must retain the original worker fence, not just pending work.
+  const restoredPeer=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reconcile-other-child',recoveryPath],{
+   encoding:'utf8',timeout:10000,windowsHide:true,
+  });
+  assert.ifError(restoredPeer.error);
+  assert.equal(restoredPeer.status,0,restoredPeer.stderr);
+  assert.deepEqual(JSON.parse(restoredPeer.stdout),{
+   claim:{ok:true,state:'reconcile'},finish:{ok:false,reason:'rejected'},pending:[{...event}],
+  });
   const restored=use(t,recoveryPath);
+  const restoredDb=inspect(t,recoveryPath);
+  assert.deepEqual(restoredDb.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),[{id:event.id,consumer:'worker',receipt_digest:null}]);
+  assert.equal(restoredDb.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   assert.deepEqual(restored.snapshot(),snapshot);
   assert.deepEqual(restored.pending(),[event]);
   assert.deepEqual(restored.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
