@@ -167,6 +167,30 @@ class AudioTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     decode_pcm(pcm + bytes(channels * 2), source_rate, channels)
 
+    def test_explicit_channel_policy_preserves_samples_and_provenance(self):
+        # Opposite channels cancel exactly only when mono is requested.
+        signal = np.tile(np.array([0.25, -0.125, 0.5, -0.25]), 40)
+        original = dataclasses.replace(
+            frame(np.column_stack((signal, -signal)), rate=16000,
+                  seq=7, start=321, capture=42.0),
+            speech_onset_monotonic=42.005)
+        for rate in (8000, 16000, 44100, 48000):
+            with self.subTest(rate=rate):
+                stereo = resample_frame(original, rate, mono=False)
+                mono = resample_frame(original, rate, mono=True)
+                self.assertEqual(stereo.channels, 2)
+                self.assertEqual(mono.channels, 1)
+                self.assertEqual(mono.pcm, bytes(2 * mono.frames))
+                self.assertTrue(np.any(stereo.samples()[:, 0]))
+                np.testing.assert_array_equal(stereo.samples()[:, 0],
+                                              -stereo.samples()[:, 1])
+                for result in (stereo, mono):
+                    for attr in ("sequence", "capture_monotonic",
+                                 "speech_onset_monotonic", "source_start_frame",
+                                 "source_sample_rate", "source_frame_count"):
+                        self.assertEqual(getattr(result, attr), getattr(original, attr))
+        np.testing.assert_array_equal(original.samples()[:, 0], signal)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
