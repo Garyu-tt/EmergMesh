@@ -419,6 +419,20 @@ class AudioTests(unittest.TestCase):
                     actual = run((1, step - 1, step + 3, 17))
                     self.assertEqual(actual, expected)
                     self.assertTrue(all(x.channels == 2 for x in actual))
+                    # Independent source oracle: default 1200 ms forced split,
+                    # then the remaining six blocks and three samples.
+                    self.assertEqual(len(actual), 2)
+                    anchor = 100.0 + 31 / rate
+                    for sequence, (output, offset, frames) in enumerate(zip(
+                            actual, (0, 60 * step), (60 * step, 6 * step + 3))):
+                        self.assertEqual(output.sequence, sequence)
+                        self.assertEqual(output.source_start_frame, 31 + offset)
+                        self.assertEqual(output.source_sample_rate, rate)
+                        self.assertEqual(output.source_frame_count, frames)
+                        self.assertEqual(output.frames, frames)
+                        self.assertEqual(output.capture_monotonic, anchor + offset / rate)
+                        self.assertEqual(output.onset_monotonic, anchor + offset / rate)
+                        self.assertEqual(output.pcm, pcm[4 * offset:4 * (offset + frames)])
 
     def test_short_final_utterance_and_silence(self):
         segmenter = StreamingSegmenter()
