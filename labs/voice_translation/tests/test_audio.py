@@ -49,6 +49,18 @@ class AudioTests(unittest.TestCase):
         decoded[0, 0] = 0
         self.assertEqual(pcm, wire.tobytes())
 
+    def test_masked_pcm_is_not_silently_exposed(self):
+        for dtype in (np.float32, np.int16):
+            for values in (np.ma.array([0, 1], mask=[False, True], dtype=dtype),
+                           np.ma.array([[1, 0], [0, 1]], mask=True, dtype=dtype)):
+                with self.subTest(dtype=dtype, shape=values.shape):
+                    before = values.data.copy()
+                    with self.assertRaises(ValueError):
+                        encode_pcm(values)
+                    np.testing.assert_array_equal(values.data, before)
+            unmasked = np.ma.array([0, 1], mask=False, dtype=dtype)
+            self.assertEqual(encode_pcm(unmasked), bytes((0, 0, 255, 127)))
+
     def test_float16_pcm_saturation_matches_float32_reference(self):
         # Exhaust all finite binary16 values, including both signs of zero,
         # subnormals, rounding ties and values outside the normalized range.

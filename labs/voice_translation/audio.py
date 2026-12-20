@@ -48,6 +48,10 @@ def decode_pcm(pcm: bytes, sample_rate: int, channels: int = 1) -> np.ndarray:
 
 def encode_pcm(samples: np.ndarray) -> bytes:
     """Quantize once at the transport edge; never normalize the input level."""
+    # asarray discards MaskedArray validity metadata. Never serialize a
+    # masked sample's underlying value as if it were valid audio.
+    if np.ma.is_masked(samples):
+        raise ValueError("PCM samples must not contain masked values")
     x = np.asarray(samples)
     if x.dtype.kind not in "biuf":
         raise ValueError("PCM samples must be real-valued numeric data")
