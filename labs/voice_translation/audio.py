@@ -18,6 +18,16 @@ MAX_FRAME_SECONDS = 30
 MAX_PCM_BYTES = 48_000 * 2 * 2 * MAX_FRAME_SECONDS
 
 
+def finite_number(value: object) -> bool:
+    """Accept built-in real numbers representable as finite floats."""
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _format(sample_rate: int, channels: int) -> None:
     if type(sample_rate) is not int or sample_rate not in SAMPLE_RATES:
         raise ValueError("unsupported sample rate; expected a declared rate up to 48 kHz")
@@ -74,7 +84,7 @@ class PCMFrame:
             if type(value) is not int or not 0 <= value < 2**63:
                 raise ValueError("invalid sequence/sample position")
         for value in (self.capture_monotonic, self.speech_onset_monotonic):
-            if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+            if value is not None and (not finite_number(value) or value < 0):
                 raise ValueError("invalid capture timestamp")
         if self.capture_monotonic is None:
             raise ValueError("first-sample capture timestamp is required")

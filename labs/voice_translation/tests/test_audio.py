@@ -55,6 +55,16 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_pcm(b"xx", 48000, 2)
 
+    def test_capture_timestamps_outside_float_range_are_refused(self):
+        for capture, onset in ((10**400, None), (-(10**400), None),
+                               (100.0, 10**400), (100.0, -(10**400))):
+            with self.subTest(capture=capture, onset=onset):
+                with self.assertRaises(ValueError):
+                    PCMFrame(bytes(2), 48000, 1, 0, capture,
+                             speech_onset_monotonic=onset)
+        self.assertEqual(PCMFrame(bytes(2), 48000, 1, 0, 100,
+                                 speech_onset_monotonic=100).onset_monotonic, 100)
+
     def test_complex_pcm_is_refused_instead_of_discarding_quadrature(self):
         for values in (np.array([0.1 + 0.2j]), np.array([0.1 + 0j]),
                        np.array([[0.1 + 0.2j, -0.1 + 0.3j]])):
