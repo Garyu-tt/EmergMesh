@@ -76,6 +76,26 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(np.frombuffer(encode_pcm(rails), dtype="<i2").tolist(),
                          [-32768, -32768, 0, 32767, 32767])
 
+    def test_pcm_duration_boundary_for_every_wire_format(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    frames = rate * 30
+                    unit = bytes((0x34, 0x12)) * channels
+                    payload = unit * frames
+                    decoded = decode_pcm(payload, rate, channels)
+                    shape = (frames,) if channels == 1 else (frames, channels)
+                    self.assertEqual(decoded.shape, shape)
+                    self.assertEqual(encode_pcm(decoded), payload)
+                    accepted = PCMFrame(payload, rate, channels, 0, 100.0)
+                    self.assertEqual(accepted.frames, frames)
+                    self.assertEqual(accepted.duration_s, 30.0)
+                    oversized = payload + unit
+                    with self.assertRaises(ValueError):
+                        decode_pcm(oversized, rate, channels)
+                    with self.assertRaises(ValueError):
+                        PCMFrame(oversized, rate, channels, 0, 100.0)
+
     def test_format_and_resource_refusals(self):
         for pcm, rate, channels in ((b"", 48000, 1), (b"x", 48000, 1),
                                      (b"xxxx", 96000, 1), (b"xxxx", 48000, 3),
