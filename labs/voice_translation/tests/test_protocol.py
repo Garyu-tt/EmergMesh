@@ -1,7 +1,8 @@
+import json
 import unittest
 
 from labs.voice_translation.audio import PCMFrame
-from labs.voice_translation.protocol import AudioPacket, HEADER, MAX_CONTROL_DEPTH, decode_control, decode_packet, encode_packet, validate_config
+from labs.voice_translation.protocol import AudioPacket, HEADER, MAX_CONTROL_DEPTH, MAX_JSON, decode_control, decode_packet, encode_packet, validate_config
 
 
 class ProtocolTests(unittest.TestCase):
@@ -47,6 +48,29 @@ class ProtocolTests(unittest.TestCase):
             raw = '{"x":' + opening * depth + '0' + closing * depth + '}'
             self.assertIn("x", decode_control(raw))
         self.assertEqual(decode_control('{"x":"[[[{{"}'), {"x": "[[[{{"})
+
+    def test_mixed_control_depth_and_utf8_byte_limit(self):
+        # Count both kinds of containers, including empty leaves, on each path.
+        # Strings that look like structural tokens do not contribute to depth.
+        for leaf in ([], {}, 'quote" slash\\ brackets[]{} українська'):
+            for depth in (MAX_CONTROL_DEPTH, MAX_CONTROL_DEPTH + 1):
+                child = leaf
+                containers = int(isinstance(leaf, (list, dict)))
+                for index in range(depth - 1 - containers):
+                    child = [child] if index % 2 else {"nested": child}
+                value = {"shallow": [1, 2], "deep": child}
+                raw = json.dumps(value, ensure_ascii=False)
+                with self.subTest(leaf=leaf, depth=depth):
+                    if depth > MAX_CONTROL_DEPTH:
+                        with self.assertRaisesRegex(ValueError, "nesting"):
+                            decode_control(raw)
+                    else:
+                        self.assertEqual(decode_control(raw), value)
+                        padding = MAX_JSON - len(raw.encode("utf-8"))
+                        self.assertGreater(padding, 0)
+                        self.assertEqual(decode_control(raw + " " * padding), value)
+                        with self.assertRaisesRegex(ValueError, "oversized"):
+                            decode_control(raw + " " * (padding + 1))
 
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
