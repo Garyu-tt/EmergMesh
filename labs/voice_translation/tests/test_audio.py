@@ -252,6 +252,21 @@ class AudioTests(unittest.TestCase):
             self.assertEqual(getattr(final, field), getattr(original, field))
         self.assertEqual(original.pcm, wire)
 
+    def test_model_copy_requires_explicit_boolean_downmix(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            original = frame(np.array([[0.5, -0.25], [-0.5, 0.25]]), rate=rate)
+            for value in (None, 0, 1, "false", "true", [], np.bool_(True)):
+                with self.subTest(rate=rate, value=value):
+                    with self.assertRaises(ValueError):
+                        resample_frame(original, rate, mono=value)
+            self.assertIs(resample_frame(original, rate, mono=False), original)
+            downmixed = resample_frame(original, rate, mono=True)
+            self.assertEqual(downmixed.channels, 1)
+            self.assertEqual(downmixed.source_frame_count, 2)
+            self.assertEqual(downmixed.source_sample_rate, rate)
+            np.testing.assert_array_equal(downmixed.samples(), [0.125, -0.125])
+            self.assertEqual(original.channels, 2)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
