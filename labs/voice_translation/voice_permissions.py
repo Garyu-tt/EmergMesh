@@ -286,7 +286,12 @@ class OperatorVoicePermissions:
                     or grant.lifetime_seconds > self.grant_seconds):
                 return 'unavailable'
             key = self._key(grant.binding.speaker_id, grant.binding.direction)
-            if key in self._pending_revocations or key in self._ledger(read_only=True):
+            if key in self._pending_revocations:
+                return 'revoked'
+            values = self._ledger(read_only=True)
+            # The ledger read may wait on another writer. Recheck the local
+            # fence after I/O so a withdrawal during that wait cannot be missed.
+            if key in self._pending_revocations or key in values:
                 return 'revoked'
             return 'authorized'
         except (ConsentRequired, ValueError, OSError):

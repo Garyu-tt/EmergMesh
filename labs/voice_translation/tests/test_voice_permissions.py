@@ -385,6 +385,22 @@ class PermissionTests(unittest.TestCase):
         self.policy.revoke('operator', 'outgoing')
         self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
 
+    def test_pending_withdrawal_during_ledger_read_fences_current_check(self):
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        read = self.policy._read_ledger
+
+        def withdraw_after_read():
+            values = read()
+            self.policy.deny('operator', 'outgoing')
+            return values
+
+        with mock.patch.object(self.policy, '_read_ledger',
+                               side_effect=withdraw_after_read):
+            self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(self.policy.check(other), 'authorized')
+        self.assertFalse((self.root / 'revocations.json').exists())
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()
