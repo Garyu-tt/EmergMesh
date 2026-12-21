@@ -172,6 +172,29 @@ class PermissionTests(unittest.TestCase):
             self.path.write_bytes(store)
         self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
 
+    def test_malformed_private_path_values_are_refused(self):
+        original = self.path.read_bytes()
+        grant = self.grant()
+        try:
+            for field in ('reference_root', 'revocations_path', 'evidence_path'):
+                for invalid in (None, True, 1, [], {}, '', 'relative', '/bad\x00path'):
+                    with self.subTest(field=field, value=invalid):
+                        document = json.loads(original)
+                        target = (document['speakers']['operator']
+                                  if field == 'evidence_path' else document)
+                        target[field] = invalid
+                        self.path.write_text(json.dumps(document))
+                        with self.assertRaises(ValueError):
+                            OperatorVoicePermissions(self.path)
+            for invalid in (None, True, 1, [], {}, '', 'relative', '/bad\x00path'):
+                with self.subTest(config_path=invalid):
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions.from_config({'permission_store': invalid})
+        finally:
+            self.path.write_bytes(original)
+        self.assertTrue(OperatorVoicePermissions.from_config(
+            {'permission_store': str(self.path)}).verify(grant))
+
     def test_malformed_permission_records_have_controlled_refusal(self):
         import hashlib
         evidence = Path(self.value['speakers']['operator']['evidence_path'])

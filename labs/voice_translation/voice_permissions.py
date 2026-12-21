@@ -24,6 +24,13 @@ ALLOWED_BASES = frozenset(('speaker_permission', 'speaker_explicit',
                           'operator_submitted_in_reply_to_voice_transfer_request'))
 
 
+def _document_path(value):
+    # JSON/config paths are text, not arbitrary Path constructor arguments.
+    if not isinstance(value, str) or not value or '\0' in value:
+        raise ValueError('private permission path must be nonempty text')
+    return Path(value)
+
+
 def _private_file(path, limit=131072):
     path = Path(path)
     if (not path.is_absolute() or path.is_symlink() or path.resolve() != path or not path.is_file()
@@ -58,8 +65,8 @@ class OperatorVoicePermissions:
             raise ValueError('invalid private voice permission store')
         _identifier(document['test_id'], 'active test identifier')
         self.identity_required = True
-        self.reference_root = Path(document['reference_root'])
-        self.revocations_path = Path(document['revocations_path'])
+        self.reference_root = _document_path(document['reference_root'])
+        self.revocations_path = _document_path(document['revocations_path'])
         for directory in (self.reference_root, self.revocations_path.parent):
             if (not directory.is_absolute() or directory.is_symlink() or directory.resolve() != directory
                     or not directory.is_dir() or stat.S_IMODE(directory.stat().st_mode) & 0o077):
@@ -90,7 +97,7 @@ class OperatorVoicePermissions:
                     or not isinstance(value['evidence_sha256'], str)
                     or not re.fullmatch(r'[a-f0-9]{64}', value['evidence_sha256'])):
                 raise ValueError('invalid preauthorized single-speaker route')
-            raw = _private_file(value['evidence_path'])
+            raw = _private_file(_document_path(value['evidence_path']))
             if hashlib.sha256(raw).hexdigest() != value['evidence_sha256']:
                 raise ValueError('permission evidence integrity failed')
             evidence = _strict_json(raw)
@@ -110,7 +117,7 @@ class OperatorVoicePermissions:
             return None
         if not isinstance(config, dict) or set(config) != {'permission_store'}:
             raise ValueError('voice_identity requires only an operator permission_store path')
-        return cls(config['permission_store'])
+        return cls(_document_path(config['permission_store']))
 
     def __repr__(self):
         return '<OperatorVoicePermissions private>'
