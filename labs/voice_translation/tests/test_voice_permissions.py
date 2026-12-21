@@ -84,6 +84,21 @@ class PermissionTests(unittest.TestCase):
                 _private_file(path)
         self.assertEqual(_private_file(path), b'{}trailing-data')
 
+    def test_ledger_path_resolution_failure_is_unavailable(self):
+        grant = self.grant()
+        self.policy.revoke('other', 'incoming')
+        ledger = self.root / 'revocations.json'
+        resolve = Path.resolve
+
+        def fail_resolution(path, *args, **kwargs):
+            if path == ledger:
+                raise RuntimeError('synthetic symlink loop during resolution')
+            return resolve(path, *args, **kwargs)
+
+        with mock.patch.object(Path, 'resolve', fail_resolution):
+            self.assertEqual(self.policy.check(grant), 'unavailable')
+        self.assertEqual(self.policy.check(grant), 'authorized')
+
     def test_private_read_refuses_changes_during_read(self):
         path = self.root / 'private.json'
         actual_fstat = os.fstat

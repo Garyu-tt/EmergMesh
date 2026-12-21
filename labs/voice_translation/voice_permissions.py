@@ -27,7 +27,14 @@ ALLOWED_BASES = frozenset(('speaker_permission', 'speaker_explicit',
 def _private_file(path, limit=131072):
     path = Path(path)
     error = 'permission data must be a bounded private absolute regular file'
-    if (not path.is_absolute() or path.is_symlink() or path.resolve() != path
+    def resolves_to_self():
+        try:
+            return path.resolve() == path
+        except RuntimeError as exc:
+            # Older pathlib versions report symlink loops as RuntimeError.
+            raise ValueError(error) from exc
+
+    if (not path.is_absolute() or path.is_symlink() or not resolves_to_self()
             or not path.is_file()):
         raise ValueError(error)
     # Check the actual opened object, not an earlier pathname stat. Nonblocking
@@ -49,7 +56,7 @@ def _private_file(path, limit=131072):
                     value.st_mtime_ns, value.st_ctime_ns)
         if (identity(os.fstat(stream.fileno())) != identity(info)
                 or identity(path.lstat()) != identity(info)
-                or path.resolve() != path):
+                or not resolves_to_self()):
             raise ValueError(error)
         return raw
 
