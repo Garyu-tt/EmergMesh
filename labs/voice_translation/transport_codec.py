@@ -423,6 +423,10 @@ class WireCodec:
             if (metadata.rendered and not changed_segment
                     and rendered_metadata != state.rx_rendered_metadata):
                 raise ValueError("rendered source metadata changed within segment")
+            # A rendered segment has exactly one codec start. The sender
+            # forbids restarting a finished segment at the same source start.
+            if metadata.rendered and not changed_segment and pre_skip > 0:
+                raise ValueError("rendered segment restart requires a new source start")
             fresh = state.decoder is None or pre_skip > 0 or changed_segment
             if (state.decoder is None or changed_segment) and pre_skip == 0:
                 raise ValueError("fresh Opus stream requires an explicit positive pre-skip")
