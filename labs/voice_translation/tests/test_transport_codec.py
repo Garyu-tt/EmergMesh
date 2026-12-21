@@ -198,6 +198,39 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(transport._directions[direction].epoch, 2)
                         old.close.assert_called_once()
 
+    def test_failed_new_rendered_segment_preserves_same_epoch_receiver(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    def wire(seq, start, skip):
+                        source = packet(tone(960, channels=channels), channels=channels,
+                                        seq=seq, start=start, direction=direction,
+                                        rendered=True, source_frames=1200)
+                        header = encode_packet(source)[:HEADER.size]
+                        return tc.MAGIC + header + tc.TRIM.pack(648, skip) + b"\x01"
+
+                    old, failed, fresh = (mock.Mock() for _ in range(3))
+                    old.decode.return_value = fresh.decode.return_value = bytes(1920 * channels)
+                    failed.decode.side_effect = ValueError("native refusal")
+                    with mock.patch.object(tc, "OpusDecoder", side_effect=[old, failed, fresh]) as factory, tc.WireCodec("opus") as transport:
+                        transport.decode(wire(0, 0, 312))
+                        state = transport._directions[direction]
+                        snapshot = vars(state).copy()
+                        with self.assertRaisesRegex(ValueError, "native refusal"):
+                            transport.decode(wire(1, 1200, 312))
+                        self.assertEqual(vars(state), snapshot)
+                        old.close.assert_not_called()
+                        failed.close.assert_called_once()
+                        continuation = transport.decode(wire(1, 0, 0))
+                        self.assertEqual(continuation.frame.sequence, 1)
+                        accepted = transport.decode(wire(2, 1200, 312))
+                        self.assertEqual(accepted.frame.source_start_frame, 1200)
+                        self.assertEqual(accepted.frame.sequence, 2)
+                        self.assertIs(transport._directions[direction], state)
+                        self.assertIs(state.decoder, fresh)
+                        self.assertEqual(factory.call_count, 3)
+                        old.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
