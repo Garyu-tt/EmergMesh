@@ -1063,6 +1063,16 @@ class AudioTests(unittest.TestCase):
                         dataclasses.replace(poison, source_start_frame=last.source_start_frame + 1),
                         dataclasses.replace(poison, source_sample_rate=other_rate),
                         dataclasses.replace(poison, source_frame_count=2),
+                        # Self-consistent original PCM with a different actual format,
+                        # plus backwards sequence/source discontinuities.
+                        frame(np.full(shape(1), 0.75, dtype=np.float32),
+                              rate=other_rate, seq=1, start=last.source_start_frame,
+                              capture=last.capture_monotonic),
+                        frame(np.full((1, 2) if channels == 1 else (1,), 0.75,
+                                      dtype=np.float32), rate=rate, seq=1,
+                              start=last.source_start_frame, capture=last.capture_monotonic),
+                        dataclasses.replace(poison, sequence=0),
+                        dataclasses.replace(poison, source_start_frame=last.source_start_frame - 1),
                     )
                     def fresh():
                         segmenter = StreamingSegmenter(target_ms=400, max_ms=400,
