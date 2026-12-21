@@ -174,8 +174,8 @@ def read_json(path: Path):
     return parse_json(json_bytes(path))
 
 
-def lock_identity(path: Path) -> dict:
-    return lock_bytes_identity(json_bytes(path))
+def lock_identity(path: Path, *, expected_metadata=None) -> dict:
+    return lock_bytes_identity(json_bytes(path, expected_metadata=expected_metadata))
 
 
 def lock_bytes_identity(content: bytes) -> dict:
@@ -233,11 +233,13 @@ def file_signature(metadata):
             metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
 
 
-def application_identity(application: Path) -> tuple[str, int]:
+def application_identity(application: Path, *, expected_metadata=None) -> tuple[str, int]:
     try:
         initial = application.lstat()
     except OSError as error:
         raise GateError("Application must be a nonempty regular non-symlink file") from error
+    if expected_metadata is not None:
+        need(file_signature(initial) == file_signature(expected_metadata), "Application changed during hashing")
     size = initial.st_size
     need(stat.S_ISREG(initial.st_mode) and size > 0,
          "Application must be a nonempty regular non-symlink file")
@@ -274,10 +276,15 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
     exact(candidate, ("application_revision", "application_sha256", "exoui"), "Candidate")
     digest(candidate["application_revision"], 40, "Application revision")
     digest(candidate["application_sha256"], 64, "Application binary")
-    application_sha, application_size = application_identity(application)
+    try:
+        application_metadata = application.lstat()
+        lock_metadata = exoui_lock.lstat()
+    except OSError as error:
+        raise GateError("Candidate input unavailable") from error
+    application_sha, application_size = application_identity(application, expected_metadata=application_metadata)
     need(candidate["application_sha256"] == application_sha, "Gate application SHA differs from the exact packaged EXE")
     exact(candidate["exoui"], ("commit", "source_tree_sha256", "lock_sha256"), "Candidate ExoUI")
-    need(candidate["exoui"] == lock_identity(exoui_lock), "Gate ExoUI pin/lock differs from the packaged dependency")
+    need(candidate["exoui"] == lock_identity(exoui_lock, expected_metadata=lock_metadata), "Gate ExoUI pin/lock differs from the packaged dependency")
     authors = document["authors"]
     need(type(authors) is list and 0 < len(authors) <= 32 and all(type(x) is str for x in authors), "Invalid author identities")
     need(len(authors) == len(set(authors)), "Duplicate author identity")
@@ -435,6 +442,14 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
             raise GateError(f"{identity} changed after evidence verification") from error
         need(path == files[identity] and file_signature(final) == file_signature(verified_metadata[identity]),
              f"{identity} changed after evidence verification")
+    # The EXE and lock were read before the evidence checks. Detect late
+    # replacement of either input before issuing a candidate decision.
+    for path, initial in ((application, application_metadata), (exoui_lock, lock_metadata)):
+        try:
+            final = path.lstat()
+        except OSError as error:
+            raise GateError(f"Candidate input changed: {path}") from error
+        need(file_signature(final) == file_signature(initial), f"Candidate input changed: {path}")
     status = combined([*categories.values(), *issue_states, review_status, acceptance_status, source_binding["status"]])
     result = {"schema": 1, "release_mode": mode, "candidate_id": document["candidate_id"],
               "status": status, "stable_eligible": status == "PASS", "categories": categories,

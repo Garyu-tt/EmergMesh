@@ -535,5 +535,25 @@ class QualityGateTests(unittest.TestCase):
             self.evaluate(mode="stable")
 
 
+
+    def test_candidate_inputs_replaced_during_evidence_check_are_refused(self):
+        original = gate.sha
+        trigger = self.manifest.parent / "test_report.json"
+        for target in (self.application, self.lock):
+            for mode in ("candidate", "stable"):
+                with self.subTest(target=target.name, mode=mode):
+                    def replace_late(path, expected_bytes=None, **kwargs):
+                        checksum = original(path, expected_bytes, **kwargs)
+                        if path == trigger:
+                            replacement = target.with_suffix(".new")
+                            replacement.write_bytes(target.read_bytes())
+                            replacement.replace(target)
+                        return checksum
+                    with patch.object(gate, "sha", side_effect=replace_late):
+                        with self.assertRaisesRegex(gate.GateError, "Candidate input changed"):
+                            self.evaluate(mode=mode)
+        self.assertTrue(self.evaluate(mode="stable")["stable_eligible"])
+
+
 if __name__ == "__main__":
     unittest.main()
