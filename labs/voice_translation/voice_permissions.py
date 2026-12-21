@@ -264,6 +264,11 @@ class OperatorVoicePermissions:
                         os.fsync(directory_fd)
                     finally:
                         os.close(directory_fd)
+                    # Do not report a durable withdrawal if the published
+                    # ledger no longer contains exactly what we committed.
+                    validate_lock()
+                    if self._read_ledger() != values:
+                        raise ValueError('published revocation ledger changed')
                 finally:
                     if os.path.exists(temporary):
                         os.unlink(temporary)

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 import time
 import unittest
@@ -362,6 +363,25 @@ class PermissionTests(unittest.TestCase):
                         self.policy.revoke('operator', 'outgoing')
                 self.assertEqual(ledger.read_bytes(), saved)
                 self.assertEqual(self.policy.check(grant), 'revoked')
+        self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+
+    def test_withdrawal_refuses_ledger_rollback_during_directory_sync(self):
+        grant = self.grant()
+        self.policy.revoke('other', 'incoming')
+        ledger = self.root / 'revocations.json'
+        saved = ledger.read_bytes()
+        fsync = os.fsync
+
+        def rollback(fd):
+            fsync(fd)
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                ledger.write_bytes(saved)
+
+        with mock.patch.object(os, 'fsync', side_effect=rollback):
+            with self.assertRaises(ValueError):
+                self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(self.policy.check(grant), 'revoked')
         self.policy.revoke('operator', 'outgoing')
         self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
 
