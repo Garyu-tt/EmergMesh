@@ -122,6 +122,23 @@ class QualityGateTests(unittest.TestCase):
             alias.unlink()
         self.assertTrue(self.evaluate(mode="stable")["stable_eligible"])
 
+    def test_hash_refuses_wrong_descriptor_before_read(self):
+        from unittest.mock import Mock
+        for target in (self.application, self.manifest.parent / "recording.json"):
+            with self.subTest(target=target.name):
+                alias = target.with_suffix(".alternate")
+                alias.write_bytes(target.read_bytes())
+                initial = target.lstat()
+                with alias.open("rb") as real:
+                    stream = Mock(wraps=real)
+                    stream.__enter__ = Mock(return_value=stream)
+                    stream.__exit__ = Mock(return_value=False)
+                    with patch.object(Path, "open", return_value=stream):
+                        with self.assertRaisesRegex(gate.GateError, "open file identity"):
+                            gate.sha(target, initial.st_size, expected_metadata=initial)
+                    stream.read.assert_not_called()
+                alias.unlink()
+
     def test_application_growth_during_hash_is_refused_in_all_modes(self):
         original = self.application.read_bytes()
         original_open = Path.open
@@ -259,6 +276,9 @@ class QualityGateTests(unittest.TestCase):
             def readable(self):
                 return True
             def read(self, n=-1):
+                if not reads:
+                    with original_open(path, "ab") as stream:
+                        stream.write(b"x" * 4096)
                 reads.append(n)
                 if n < 0 or n > expected + 1:
                     raise AssertionError("unbounded evidence read")
@@ -268,13 +288,11 @@ class QualityGateTests(unittest.TestCase):
                 if len(buffer) > expected + 1:
                     raise AssertionError("unbounded evidence readinto")
                 return self.stream.readinto(buffer)
-        def grow_then_open(target, *args, **kwargs):
+        def wrap_open(target, *args, **kwargs):
             if target == path and args == ("rb",):
-                with original_open(target, "ab") as stream:
-                    stream.write(b"x" * 4096)
                 return BoundedReader(original_open(target, *args, **kwargs))
             return original_open(target, *args, **kwargs)
-        with patch.object(Path, "open", grow_then_open):
+        with patch.object(Path, "open", wrap_open):
             with self.assertRaisesRegex(gate.GateError, "Evidence hash/size mismatch"):
                 self.evaluate(mode="stable")
         self.assertTrue(reads)

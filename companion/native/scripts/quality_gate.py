@@ -80,6 +80,9 @@ def sha(path: Path, expected_bytes: int | None = None, *, expected_metadata=None
         if expected_bytes is None:
             return hashlib.file_digest(stream, "sha256").hexdigest()
         opened = file_signature(os.fstat(stream.fileno())) if expected_metadata is not None else None
+        if expected_metadata is not None:
+            need(opened == file_signature(expected_metadata),
+                 f"{path} changed after evidence verification (open file identity)")
         # The stat check is not a read budget: a file can grow after stat.
         # Read at most the declared bytes plus one EOF probe, in chunks.
         digest = hashlib.sha256()
