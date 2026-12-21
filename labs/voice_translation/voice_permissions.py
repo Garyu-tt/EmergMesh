@@ -94,7 +94,7 @@ class OperatorVoicePermissions:
                 raise ValueError('permission evidence integrity failed')
             evidence = _strict_json(raw)
             if (evidence.get('voice_identity_allowed') is not True or evidence.get('basis') not in ALLOWED_BASES
-                    or evidence.get('permission_for_unrelated_voices_or_future_tasks_inferred') is True):
+                    or evidence.get('permission_for_unrelated_voices_or_future_tasks_inferred') is not False):
                 raise ConsentRequired('operator record does not permit this identity-transfer test')
             # Validate the private reference without creating a real grant.
             ConsentGrant(VoiceBinding('validation-only', speaker_id, value['directions'][0], 0),

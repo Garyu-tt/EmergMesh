@@ -145,6 +145,33 @@ class PermissionTests(unittest.TestCase):
         ledger.write_bytes(saved)
         self.assertEqual(self.policy.check(grant), 'revoked')
 
+    def test_evidence_requires_explicit_no_scope_expansion(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original = evidence.read_bytes()
+        store = self.path.read_bytes()
+        key = 'permission_for_unrelated_voices_or_future_tasks_inferred'
+        try:
+            for variant in (None, True, 0, "false", [], {}, "true", "missing"):
+                with self.subTest(variant=variant):
+                    record = json.loads(original)
+                    if variant == "missing":
+                        del record[key]
+                    else:
+                        record[key] = variant
+                    raw = json.dumps(record).encode()
+                    evidence.write_bytes(raw)
+                    document = json.loads(store)
+                    for speaker in document['speakers'].values():
+                        speaker['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+                    self.path.write_text(json.dumps(document))
+                    with self.assertRaises(ConsentRequired):
+                        OperatorVoicePermissions(self.path)
+        finally:
+            evidence.write_bytes(original)
+            self.path.write_bytes(store)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
     def test_ambiguous_operator_records_are_rejected(self):
         import hashlib
         original = self.path.read_bytes()
