@@ -258,6 +258,23 @@ class BrokerSourceTests(unittest.TestCase):
         finally:
             ep.stop(); ep.join()
 
+    def test_enrollment_duration_rejects_huge_integers_as_invalid_values(self):
+        ep = endpoint()
+        try:
+            value = EndpointController(ep).view()
+            row = value["routes"]["incoming"]
+            for key in ("enrollment_buffered_seconds", "enrollment_voiced_seconds"):
+                for number in (10**400, -10**400, float("nan"), float("inf"), -1, 16, True, "1"):
+                    with self.subTest(key=key, number=number):
+                        row[key] = number
+                        with self.assertRaises(ValueError):
+                            public_view(value)
+                for number in (None, 0, 0.5, 15):
+                    row[key] = number
+                    self.assertEqual(public_view(value)["routes"]["incoming"][key], number)
+        finally:
+            ep.stop(); ep.join()
+
     def test_control_tokens_must_differ_from_each_other_and_audio_tokens(self):
         for native, browser in ((AGENT_TOKEN, AGENT_TOKEN), ('C' * 40, 'D' * 40)):
             with self.assertRaises(ValueError):
