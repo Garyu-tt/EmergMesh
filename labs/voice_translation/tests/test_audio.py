@@ -910,6 +910,24 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(trial.feed(short), [])
                     self.assertEqual(trial.flush(), [])
                     self.assertEqual(trial.flush(), [])
+                    # Flush must retain the capture clock but not rejected speech.
+                    boundary = round(rate * 120 / 1000)
+                    under = signal(boundary - 1, 0.125, 1,
+                                   100 + short.frames, 50.0 + short.frames / rate)
+                    self.assertEqual(trial.feed(under), [])
+                    self.assertEqual(trial.flush(), [])
+                    start = 100 + short.frames + under.frames
+                    exact = signal(boundary, -0.25, 2, start,
+                                   50.0 + (start - 100) / rate)
+                    self.assertEqual(trial.feed(exact), [])
+                    emitted = trial.flush()
+                    self.assertEqual(len(emitted), 1)
+                    self.assertEqual(emitted[0].pcm, exact.pcm)
+                    self.assertEqual(emitted[0].sequence, 0)
+                    self.assertEqual(emitted[0].source_start_frame, start)
+                    self.assertEqual(emitted[0].capture_monotonic,
+                                     50.0 + (start - 100) / rate)
+                    self.assertEqual(trial.flush(), [])
                     trial.reset()
                     fresh = signal(rate * 2 // 5, -0.25, 0, 500, 60.0)
                     reference = StreamingSegmenter(target_ms=400, max_ms=400,
