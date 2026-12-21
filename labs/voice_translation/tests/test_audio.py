@@ -843,6 +843,34 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(tail[0].sequence, 1)
                     self.assertEqual(seg.flush(), [])
 
+    def test_stereo_energy_does_not_cancel_opposite_phase(self):
+        # The capture detector operates on original multichannel PCM. A
+        # downmix before VAD would erase anti-phase speech completely.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for left, right in ((4096, -4096), (4096, 0), (0, -4096)):
+                with self.subTest(rate=rate, left=left, right=right):
+                    block = rate // 50
+                    pre = block * 3
+                    count = rate * 2 // 5
+                    tail = block * 3
+                    unit = np.array([left, right], dtype="<i2").tobytes()
+                    wire = bytes(pre * 4) + unit * count + bytes(tail * 4)
+                    seg = StreamingSegmenter(target_ms=400, max_ms=800,
+                                             preroll_ms=60, pause_ms=60)
+                    cut = pre + block - 1
+                    self.assertEqual(seg.feed(PCMFrame(
+                        wire[:cut * 4], rate, 2, 7, 100.0, 91)), [])
+                    out = seg.feed(PCMFrame(
+                        wire[cut * 4:], rate, 2, 8, 100.0 + cut / rate, 91 + cut))
+                    self.assertEqual(len(out), 1)
+                    self.assertEqual(out[0].pcm, wire)
+                    self.assertEqual(out[0].source_start_frame, 91)
+                    self.assertEqual(out[0].source_frame_count, pre + count + tail)
+                    self.assertEqual(out[0].speech_onset_monotonic, 100.0 + pre / rate)
+                    self.assertEqual(out[0].capture_monotonic, 100.0)
+                    self.assertEqual(out[0].sequence, 0)
+                    self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
