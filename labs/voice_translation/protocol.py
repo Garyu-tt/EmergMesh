@@ -86,7 +86,12 @@ def decode_control(text: str) -> dict:
                 raise ValueError("duplicate control key")
             result[key] = value
         return result
-    value = json.loads(text, object_pairs_hook=unique,
+    def finite_float(token):
+        number = float(token)
+        if not math.isfinite(number):
+            raise ValueError("nonfinite JSON")
+        return number
+    value = json.loads(text, object_pairs_hook=unique, parse_float=finite_float,
                        parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
     if not isinstance(value, dict):
         raise ValueError("control must be an object")

@@ -27,6 +27,14 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(size=len(bad)), self.assertRaises(ValueError):
                 decode_packet(bad)
 
+    def test_control_rejects_exponent_overflow_at_any_depth(self):
+        for raw in ('{"x":1e309}', '{"x":-1e309}',
+                    '{"x":[1, {"y":1E+999}]}', '{"x":{"y":-1E999}}'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                decode_control(raw)
+        self.assertEqual(decode_control('{"x":[1e308,-1e308,1e-999,0.5]}'),
+                         {"x": [1e308, -1e308, 0.0, 0.5]})
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
