@@ -524,8 +524,8 @@ class OptionalTransportTests(unittest.TestCase):
     def test_next_rendered_first_resample_failure_preserves_tail(self):
         for direction in ("incoming", "outgoing"):
             for channels in (1, 2):
-                for malformed in (False, True):
-                    with self.subTest(direction=direction, channels=channels, malformed=malformed):
+                for failure in ('exception', 'rank', 'channels', 'nonfinite', 'oversized'):
+                    with self.subTest(direction=direction, channels=channels, failure=failure):
                         old, refused, fresh = (mock.Mock() for _ in range(3))
                         for encoder in (old, refused, fresh):
                             encoder.lookahead_samples = 312
@@ -533,12 +533,25 @@ class OptionalTransportTests(unittest.TestCase):
                         bad, good = mock.Mock(), mock.Mock()
                         shape = (960,) if channels == 1 else (960, channels)
                         empty = (0,) if channels == 1 else (0, channels)
-                        if malformed:
-                            bad.resample_chunk.return_value = np.zeros((1, 1, 1), dtype=np.float32)
-                            error = "invalid or oversized streaming resampler result"
-                        else:
+                        if failure == "exception":
                             bad.resample_chunk.side_effect = ValueError("first chunk refused")
                             error = "first chunk refused"
+                        elif failure == "rank":
+                            bad.resample_chunk.return_value = np.zeros((1, 1, 1), dtype=np.float32)
+                            error = "invalid or oversized streaming resampler result"
+                        elif failure == "channels":
+                            bad.resample_chunk.return_value = np.zeros((960, 1), dtype=np.float32)
+                            error = ("invalid or oversized streaming resampler result" if channels == 1
+                                     else "streaming resampler channel mismatch")
+                        elif failure == "nonfinite":
+                            bad.resample_chunk.return_value = np.full(shape, np.nan, dtype=np.float32)
+                            error = "invalid or oversized samples"
+                        else:
+                            oversize = (tc.MAX_RESAMPLED_CHUNK + 1,)
+                            if channels == 2:
+                                oversize += (2,)
+                            bad.resample_chunk.return_value = np.zeros(oversize, dtype=np.float32)
+                            error = "invalid or oversized streaming resampler result"
                         good.resample_chunk.side_effect = [
                             np.zeros(shape, dtype=np.float32), np.empty(empty, dtype=np.float32)]
                         first = packet(tone(100, channels=channels), channels=channels,
