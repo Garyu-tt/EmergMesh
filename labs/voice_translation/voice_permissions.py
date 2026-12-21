@@ -285,6 +285,7 @@ class OperatorVoicePermissions:
         """Distinguish a real withdrawal from unavailable private storage."""
         if not isinstance(grant, ConsentGrant):
             return 'unavailable'
+        key = None
         try:
             record = self._record(grant.binding.speaker_id, grant.binding.direction)
             if (grant.evidence_sha256 != record['evidence_sha256']
@@ -301,6 +302,11 @@ class OperatorVoicePermissions:
                 return 'revoked'
             return 'authorized'
         except (ConsentRequired, ValueError, OSError):
+            # A valid local withdrawal remains authoritative even when the
+            # concurrent durable read failed. Do not invent a withdrawal for
+            # an invalid grant or an unrelated speaker.
+            if key is not None and key in self._pending_revocations:
+                return 'revoked'
             return 'unavailable'
 
     def verify(self, grant):

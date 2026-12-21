@@ -436,6 +436,21 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(self.policy.check(other), 'authorized')
         self.assertFalse((self.root / 'revocations.json').exists())
 
+    def test_pending_withdrawal_during_failed_ledger_read_is_revoked(self):
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        for error in (ValueError('invalid ledger'), OSError('storage unavailable')):
+            with self.subTest(error=error), mock.patch.object(
+                    self.policy, '_ledger', side_effect=error):
+                self.assertEqual(self.policy.check(other), 'unavailable')
+        def withdraw_then_fail():
+            self.policy.deny('operator', 'outgoing')
+            raise OSError('storage unavailable')
+        with mock.patch.object(self.policy, '_read_ledger',
+                               side_effect=withdraw_then_fail):
+            self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(self.policy.check(other), 'authorized')
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()
