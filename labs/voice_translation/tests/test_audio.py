@@ -1085,6 +1085,38 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(trial.feed(last) + trial.flush(), expected)
                             self.assertEqual(trial.flush(), [])
 
+    def test_reset_after_last_representable_source_span(self):
+        # The wire contract has signed-63-bit positions and sequences.
+        limit = 2**63 - 1
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    count = rate * 120 // 1000
+                    shape = lambda n: (n,) if channels == 1 else (n, channels)
+                    pcm = np.full(shape(count), -0.25, dtype=np.float32)
+                    first = frame(pcm[:-1], rate=rate, seq=limit - 1,
+                                  start=limit - count, capture=10.0)
+                    last = frame(pcm[-1:], rate=rate, seq=limit,
+                                 start=limit - 1, capture=10.0 + (count - 1) / rate)
+                    segmenter = StreamingSegmenter(target_ms=400, max_ms=400)
+                    self.assertEqual(segmenter.feed(first), [])
+                    self.assertEqual(segmenter.feed(last), [])
+                    emitted = segmenter.flush()
+                    self.assertEqual(len(emitted), 1)
+                    self.assertEqual(emitted[0].pcm, encode_pcm(pcm))
+                    self.assertEqual((emitted[0].source_start_frame,
+                                      emitted[0].source_frame_count,
+                                      emitted[0].sequence), (limit - count, count, 0))
+                    with self.assertRaises(ValueError):
+                        frame(pcm[-1:], rate=rate, seq=limit + 1, start=0)
+                    with self.assertRaises(ValueError):
+                        frame(pcm[-1:], rate=rate, seq=0, start=limit)
+                    segmenter.reset()
+                    fresh = frame(-pcm, rate=rate, seq=0, start=0, capture=20.0)
+                    self.assertEqual(segmenter.feed(fresh), [])
+                    self.assertEqual(segmenter.flush(), [dataclasses.replace(fresh, speech_onset_monotonic=20.0)])
+                    self.assertEqual(segmenter.flush(), [])
+
     def test_rejected_continuation_after_emission_preserves_overlap(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
