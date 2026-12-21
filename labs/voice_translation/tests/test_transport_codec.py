@@ -583,6 +583,57 @@ class OptionalTransportTests(unittest.TestCase):
                             old.close.assert_called_once()
                             fresh.close.assert_called_once()
 
+    def test_buffered_first_resample_emits_only_real_final_samples(self):
+        # A streaming resampler may buffer the entire first input. Empty output
+        # is legal and must not create a zero-duration packet or consume pre-skip.
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                for count in (0, 1, 648, 649, 960):
+                    with self.subTest(direction=direction, channels=channels, count=count):
+                        encoder = mock.Mock()
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                        resampler = mock.Mock()
+                        empty = (0,) if channels == 1 else (0, channels)
+                        shape = (count,) if channels == 1 else (count, channels)
+                        resampler.resample_chunk.side_effect = [
+                            np.empty(empty, dtype=np.float32),
+                            np.zeros(shape, dtype=np.float32),
+                        ]
+                        source = packet(tone(480, 24000, channels), rate=24000,
+                                        channels=channels, direction=direction,
+                                        rendered=True, source_frames=960)
+                        with mock.patch.object(tc, "OpusEncoder", return_value=encoder), \
+                                mock.patch.object(tc, "_resampler", return_value=resampler), \
+                                tc.WireCodec("opus") as tx:
+                            self.assertEqual(tx.encode(source), [])
+                            encoder.encode.assert_not_called()
+                            state = tx._directions[direction]
+                            self.assertEqual(state.next_wire_sequence, 0)
+                            self.assertEqual(state.segment.output_frames, 0)
+                            self.assertEqual(state.segment.input_frames, 480)
+                            self.assertTrue(state.segment.first_encoded)
+                            wires = tx.flush(direction, 1)
+                            meta = [tc.WireCodec._opus_metadata(w) for w in wires]
+                            valid = ([min(count, 648)] if count else [])
+                            if count > 648:
+                                valid.append(count - 648)
+                            self.assertEqual([m[1] for m in meta], valid)
+                            self.assertEqual([m[2] for m in meta],
+                                             ([312] + [0] * (len(valid) - 1)) if valid else [])
+                            self.assertEqual([m[0].frame.sequence for m in meta],
+                                             list(range(len(valid))))
+                            self.assertEqual([m[0].source_frames for m in meta],
+                                             [960] * len(valid))
+                            self.assertEqual(encoder.encode.call_count, len(valid))
+                            for call in encoder.encode.call_args_list:
+                                self.assertEqual(len(call.args[0]), 960 * channels * 2)
+                            self.assertEqual([c.kwargs["last"] for c in
+                                              resampler.resample_chunk.call_args_list],
+                                             [False, True])
+                            encoder.close.assert_called_once()
+                            self.assertEqual(tx.flush(direction, 1), [])
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
