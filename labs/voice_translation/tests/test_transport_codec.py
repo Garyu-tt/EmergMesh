@@ -524,7 +524,7 @@ class OptionalTransportTests(unittest.TestCase):
     def test_next_rendered_first_resample_failure_preserves_tail(self):
         for direction in ("incoming", "outgoing"):
             for channels in (1, 2):
-                for malformed in ("exception", "rank", "channels", "oversized", "nonfinite"):
+                for malformed in ("exception", "rank", "channels", "oversized", "nonfinite", "budget"):
                     if malformed == "channels" and channels == 1:
                         continue
                     with self.subTest(direction=direction, channels=channels, malformed=malformed):
@@ -545,6 +545,11 @@ class OptionalTransportTests(unittest.TestCase):
                             oversized = (tc.MAX_RESAMPLED_CHUNK + 1,) if channels == 1 else (tc.MAX_RESAMPLED_CHUNK + 1, channels)
                             bad.resample_chunk.return_value = np.zeros(oversized, dtype=np.float32)
                             error = "invalid or oversized streaming resampler result"
+                        elif malformed == "budget":
+                            # Within the chunk bound, but one sample over the segment budget.
+                            budget = (24001,) if channels == 1 else (24001, channels)
+                            bad.resample_chunk.return_value = np.zeros(budget, dtype=np.float32)
+                            error = "rendered output exceeds segment duration limit"
                         elif malformed == "nonfinite":
                             bad.resample_chunk.return_value = np.full(shape, np.nan, dtype=np.float32)
                             error = "invalid or oversized samples"
@@ -558,7 +563,8 @@ class OptionalTransportTests(unittest.TestCase):
                         following = packet(tone(480, 24000, channels), rate=24000,
                                            channels=channels, direction=direction,
                                            rendered=True, source_frames=960, seq=1, start=960)
-                        with mock.patch.object(tc, "OpusEncoder", side_effect=[old, refused, fresh]), \
+                        with mock.patch.object(tc, "MAX_SEGMENT_SECONDS", 0.5), \
+                                mock.patch.object(tc, "OpusEncoder", side_effect=[old, refused, fresh]), \
                                 mock.patch.object(tc, "_resampler", side_effect=[bad, good]), \
                                 tc.WireCodec("opus") as tx:
                             self.assertEqual(tx.encode(first), [])
