@@ -127,6 +127,52 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(transport.identity(valid), (direction, 1, rendered))
                         decoder.assert_not_called()
 
+    def test_terminal_source_rejection_preserves_active_decoder_and_peer(self):
+        limit = 2**63 - 1
+        for direction in ("incoming", "outgoing"):
+            peer = "outgoing" if direction == "incoming" else "incoming"
+            for rendered in (False, True):
+                with self.subTest(direction=direction, rendered=rendered):
+                    source = packet(tone(960), start=limit-960, direction=direction,
+                                    rendered=rendered, source_frames=960)
+                    fields = list(HEADER.unpack_from(encode_packet(source)))
+
+                    def envelope(seq, start, declared, valid, skip, epoch=1):
+                        header = fields.copy()
+                        header[5], header[6] = epoch, seq
+                        header[7], header[8] = start, declared
+                        return tc.MAGIC + HEADER.pack(*header) + tc.TRIM.pack(valid, skip) + b"\0"
+
+                    with mock.patch.object(tc, "OpusDecoder") as factory, tc.WireCodec("opus") as transport:
+                        native = factory.return_value
+                        native.decode.return_value = bytes(1920)
+                        transport.reset(peer, 3)
+                        other = transport._directions[peer]
+                        transport.decode(envelope(0, limit-960, 960, 648, 312))
+                        active = transport._directions[direction]
+                        snapshot = vars(active).copy()
+                        for invalid in (
+                            envelope(1, limit-311, 0, 312, 0),
+                            envelope(0, limit-959, 960, 648, 312, epoch=2),
+                        ):
+                            for inspect in (transport.identity, transport.duration, transport.decode):
+                                with self.assertRaises(ValueError):
+                                    inspect(invalid)
+                            self.assertIs(transport._directions[direction], active)
+                            self.assertEqual(vars(active), snapshot)
+                            self.assertIs(transport._directions[peer], other)
+                            self.assertEqual(other.epoch, 3)
+                            self.assertEqual(native.decode.call_count, 1)
+                            native.close.assert_not_called()
+                        start = limit-960 if rendered else limit-312
+                        span = 960 if rendered else 312
+                        result = transport.decode(envelope(1, start, span, 312, 0))
+                        self.assertEqual(result.frame.sequence, 1)
+                        self.assertEqual(result.frame.frames, 312)
+                        self.assertEqual(result.frame.source_start_frame, start)
+                        self.assertEqual(factory.call_count, 1)
+                        self.assertEqual(native.decode.call_count, 2)
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
