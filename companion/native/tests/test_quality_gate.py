@@ -77,6 +77,34 @@ class QualityGateTests(unittest.TestCase):
         return gate.evaluate(self.manifest, self.manifest.parent, self.application, self.lock, version="0.6.0", mode=mode,
                              packaged_sources=SYNTHETIC_SOURCES)
 
+    def test_json_input_changes_during_snapshot_are_refused(self):
+        import os
+        original_open = Path.open
+        for target in (self.manifest.resolve(), self.lock.resolve()):
+            for operation in ("replace", "metadata", "grow"):
+                with self.subTest(target=target.name, operation=operation):
+                    original = target.read_bytes()
+                    def change_then_open(path, *args, **kwargs):
+                        if path == target and args == ("rb",):
+                            if operation == "replace":
+                                replacement = path.with_suffix(".new")
+                                replacement.write_bytes(original)
+                                replacement.replace(path)
+                            elif operation == "metadata":
+                                st = path.stat()
+                                os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+                            else:
+                                with original_open(path, "ab") as stream:
+                                    stream.write(b" ")
+                        return original_open(path, *args, **kwargs)
+                    try:
+                        with patch.object(Path, "open", change_then_open):
+                            with self.assertRaisesRegex(gate.GateError, "JSON input changed"):
+                                gate.json_bytes(target)
+                    finally:
+                        target.write_bytes(original)
+                    self.assertEqual(gate.json_bytes(target), original)
+
     def test_application_growth_during_hash_is_refused_in_all_modes(self):
         original = self.application.read_bytes()
         original_open = Path.open

@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -100,9 +101,23 @@ def unique_object(pairs):
 
 
 def json_bytes(path: Path) -> bytes:
-    need(path.is_file() and not path.is_symlink(), f"JSON input must be a regular non-symlink file: {path}")
-    with path.open("rb") as stream:
-        content = stream.read(MAX_MANIFEST + 1)
+    message = f"JSON input must be a regular non-symlink file: {path}"
+    changed = f"JSON input changed during snapshot: {path}"
+    try:
+        initial = path.lstat()
+    except OSError as error:
+        raise GateError(message) from error
+    need(stat.S_ISREG(initial.st_mode), message)
+    need(initial.st_size <= MAX_MANIFEST, f"JSON input exceeds {MAX_MANIFEST} bytes")
+    try:
+        with path.open("rb") as stream:
+            need(file_signature(os.fstat(stream.fileno())) == file_signature(initial), changed)
+            content = stream.read(MAX_MANIFEST + 1)
+            need(file_signature(os.fstat(stream.fileno())) == file_signature(initial), changed)
+        need(file_signature(path.lstat()) == file_signature(initial), changed)
+    except OSError as error:
+        raise GateError(changed) from error
+    need(len(content) == initial.st_size, changed)
     need(len(content) <= MAX_MANIFEST, f"JSON input exceeds {MAX_MANIFEST} bytes")
     return content
 
