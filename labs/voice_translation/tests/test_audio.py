@@ -954,6 +954,54 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(trial.feed(fresh) + trial.flush(), expected)
                         self.assertEqual(trial.flush(), [])
 
+    def test_rejected_packets_preserve_pending_preroll_and_noise_floor(self):
+        # Reject before the first emission, while quiet pre-roll and a
+        # non-aligned sample are pending. A later valid packet must not
+        # inherit a rejected packet's capture clock or samples.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    count = 3 * (rate // 50) + 1
+                    shape = (count,) if channels == 1 else (count, channels)
+                    quiet = frame(np.zeros(shape, dtype=np.float32),
+                                  rate=rate, seq=7, start=123, capture=60.0)
+                    n = rate * 2 // 5
+                    shape = (n,) if channels == 1 else (n, channels)
+                    voice = frame(np.full(shape, -0.25, dtype=np.float32),
+                                  rate=rate, seq=8, start=123 + count, capture=70.0)
+                    other_rate = 16000 if rate == 8000 else 8000
+                    other_shape = (n, 2) if channels == 1 else (n,)
+                    rejected = (
+                        dataclasses.replace(voice, sequence=9),
+                        dataclasses.replace(voice, source_start_frame=124 + count),
+                        dataclasses.replace(voice, source_frame_count=voice.frames + 1),
+                        frame(np.full(shape, 0.5, dtype=np.float32),
+                              rate=other_rate, seq=8, start=123 + count, capture=90.0),
+                        frame(np.full(other_shape, 0.5, dtype=np.float32),
+                              rate=rate, seq=8, start=123 + count, capture=90.0),
+                    )
+                    reference = StreamingSegmenter(context_ms=80)
+                    self.assertEqual(reference.feed(quiet), [])
+                    floor = reference.noise_floor
+                    self.assertLess(floor, reference.initial_noise)
+                    expected = reference.feed(voice) + reference.flush()
+                    self.assertEqual(len(expected), 1)
+                    self.assertEqual(expected[0].pcm, quiet.pcm + voice.pcm)
+                    self.assertEqual(expected[0].sequence, 0)
+                    self.assertEqual(expected[0].source_start_frame, 123)
+                    self.assertEqual(expected[0].capture_monotonic, 60.0)
+                    for case, invalid in enumerate(
+                            tuple((bad,) for bad in rejected) + (rejected + rejected,)):
+                        with self.subTest(case=case):
+                            trial = StreamingSegmenter(context_ms=80)
+                            self.assertEqual(trial.feed(quiet), [])
+                            for bad in invalid:
+                                with self.assertRaises(ValueError):
+                                    trial.feed(bad)
+                                self.assertEqual(trial.noise_floor, floor)
+                            self.assertEqual(trial.feed(voice) + trial.flush(), expected)
+                            self.assertEqual(trial.flush(), [])
+
     def test_rejected_continuation_after_emission_preserves_overlap(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
