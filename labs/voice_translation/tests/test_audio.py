@@ -1101,8 +1101,17 @@ class AudioTests(unittest.TestCase):
                     segmenter = StreamingSegmenter(target_ms=400, max_ms=400)
                     self.assertEqual(segmenter.feed(first), [])
                     self.assertEqual(segmenter.feed(last), [])
+                    # A valid PCM packet from a wrapped/new origin is not
+                    # a legal continuation of this exhausted sequence.
+                    for seq, origin in ((0, 0), (limit, limit - 1)):
+                        refused = frame(-pcm[-1:], rate=rate, seq=seq,
+                                        start=origin, capture=99.0)
+                        with self.assertRaises(ValueError):
+                            segmenter.feed(refused)
                     emitted = segmenter.flush()
                     self.assertEqual(len(emitted), 1)
+                    self.assertEqual(emitted[0].capture_monotonic, 10.0)
+                    self.assertEqual(emitted[0].speech_onset_monotonic, 10.0)
                     self.assertEqual(emitted[0].pcm, encode_pcm(pcm))
                     self.assertEqual((emitted[0].source_start_frame,
                                       emitted[0].source_frame_count,
