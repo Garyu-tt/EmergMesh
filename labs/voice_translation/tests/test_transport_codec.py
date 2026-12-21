@@ -393,6 +393,50 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(factory.call_count, 2)
                         old.close.assert_called_once()
 
+    def test_rendered_transmit_metadata_refusal_preserves_both_pending_segments(self):
+        for direction in ("incoming", "outgoing"):
+            peer = "outgoing" if direction == "incoming" else "incoming"
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    def source(which, seq=0, span=960):
+                        return packet(tone(480, channels=channels), channels=channels,
+                                      seq=seq, direction=which, rendered=True,
+                                      source_frames=span)
+
+                    encoders = [mock.Mock(), mock.Mock()]
+                    for encoder in encoders:
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                    with mock.patch.object(tc, "OpusEncoder", side_effect=encoders) as factory, tc.WireCodec("opus") as tx:
+                        for which in (direction, peer):
+                            self.assertEqual(tx.encode(source(which)), [])
+                        def snapshot(which):
+                            state = tx._directions[which]
+                            seg = state.segment
+                            return state, seg, bytes(seg.pending), seg.input_frames, seg.output_frames, seg.emitted_frames, state.last_input_sequence, state.next_wire_sequence
+                        before = [snapshot(which) for which in (direction, peer)]
+                        from dataclasses import replace
+                        valid = source(direction, seq=1)
+                        bad = (
+                            (source(direction, seq=1, span=961), "format/source span"),
+                            (replace(valid, frame=replace(valid.frame, capture_monotonic=99.99)), "timestamps"),
+                            (replace(valid, frame=replace(valid.frame, speech_onset_monotonic=100.02)), "timestamps"),
+                        )
+                        for malformed, message in bad:
+                            with self.assertRaisesRegex(ValueError, message):
+                                tx.encode(malformed)
+                            self.assertEqual([snapshot(which) for which in (direction, peer)], before)
+                            self.assertEqual(factory.call_count, 2)
+                            for encoder in encoders:
+                                encoder.encode.assert_not_called()
+                                encoder.close.assert_not_called()
+                        for which in (direction, peer):
+                            wire = tx.encode(source(which, seq=1)) + tx.flush(which, 1)
+                            self.assertEqual(len(wire), 2)
+                            self.assertEqual(sum(tx.duration(w) for w in wire), 960 / 48000)
+                        for encoder in encoders:
+                            encoder.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
