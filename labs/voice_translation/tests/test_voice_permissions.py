@@ -101,5 +101,23 @@ class PermissionTests(unittest.TestCase):
         ledger.chmod(0o600)
         self.assertEqual(self.policy.check(grant), 'revoked')
 
+    def test_malformed_ledger_root_returns_unavailable_and_recovers(self):
+        grant = self.grant()
+        other = OperatorVoicePermissions(self.path)
+        other.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        saved = ledger.read_bytes()
+        for malformed in (None, True, 1, 'schema', [], [{}], ['schema', 'revoked']):
+            with self.subTest(root=malformed):
+                ledger.write_text(json.dumps(malformed))
+                self.assertEqual(self.policy.check(grant), 'unavailable')
+                with self.assertRaises(ConsentRequired):
+                    self.grant()
+                with self.assertRaises(ValueError):
+                    self.policy.revoke('other', 'incoming')
+                self.assertEqual(json.loads(ledger.read_text()), malformed)
+        ledger.write_bytes(saved)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+
 if __name__ == '__main__':
     unittest.main()

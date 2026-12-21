@@ -144,7 +144,8 @@ class OperatorVoicePermissions:
         except FileNotFoundError:
             return set()
         value = json.loads(_private_file(self.revocations_path, 524288))
-        if (set(value) != {'schema', 'revoked'} or value['schema'] != 'emergmesh.voice_revocations.v1'
+        if (not isinstance(value, dict) or set(value) != {'schema', 'revoked'}
+                or value['schema'] != 'emergmesh.voice_revocations.v1'
                 or not isinstance(value['revoked'], list) or len(value['revoked']) > 4096
                 or any(not isinstance(x, str) or not re.fullmatch(r'[a-f0-9]{64}', x) for x in value['revoked'])):
             raise ValueError('invalid durable revocation ledger')
