@@ -435,44 +435,47 @@ class OptionalTransportTests(unittest.TestCase):
 
     def test_invalid_next_segment_lookahead_preserves_active_tail(self):
         for direction in ("incoming", "outgoing"):
-            for invalid in (0, tc.FRAME_SAMPLES):
-                with self.subTest(direction=direction, lookahead=invalid):
-                    old, refused, fresh = (mock.Mock() for _ in range(3))
-                    for encoder in (old, fresh):
-                        encoder.lookahead_samples = 312
-                        encoder.encode.return_value = b"\x01"
-                    refused.lookahead_samples = invalid
+            for channels in (1, 2):
+                for invalid in (-1, 0, tc.FRAME_SAMPLES, tc.FRAME_SAMPLES + 1):
+                    with self.subTest(direction=direction, channels=channels, lookahead=invalid):
+                        old, refused, fresh = (mock.Mock() for _ in range(3))
+                        for encoder in (old, fresh):
+                            encoder.lookahead_samples = 312
+                            encoder.encode.return_value = b"\x01"
+                        refused.lookahead_samples = invalid
 
-                    def source(seq, start, count):
-                        return packet(tone(count), seq=seq, start=start,
-                                      direction=direction, rendered=True,
-                                      source_frames=960)
+                        def source(seq, start, count):
+                            return packet(tone(count, channels=channels), seq=seq, start=start,
+                                          direction=direction, channels=channels, rendered=True,
+                                          source_frames=960)
 
-                    with mock.patch.object(tc, "OpusEncoder",
-                                           side_effect=[old, refused, fresh]) as factory, tc.WireCodec("opus") as tx:
-                        self.assertEqual(tx.encode(source(0, 0, 100)), [])
-                        state = tx._directions[direction]
-                        active = state.segment
-                        pending = bytes(active.pending)
-                        before = vars(state).copy()
-                        with self.assertRaisesRegex(tc.CodecUnavailable, "lookahead"):
-                            tx.encode(source(1, 960, 960))
-                        refused.close.assert_called_once()
-                        refused.encode.assert_not_called()
-                        old.close.assert_not_called()
-                        old.encode.assert_not_called()
-                        self.assertEqual(vars(state), before)
-                        self.assertIs(state.segment, active)
-                        self.assertEqual(bytes(active.pending), pending)
-                        wires = tx.encode(source(1, 960, 960)) + tx.flush(direction, 1)
-                        metadata = [tc.WireCodec._opus_metadata(w) for w in wires]
-                        self.assertEqual([m[0].frame.sequence for m in metadata], [0, 1, 2])
-                        self.assertEqual([m[1] for m in metadata], [100, 648, 312])
-                        self.assertEqual([m[2] for m in metadata], [312, 312, 0])
-                        self.assertEqual(factory.call_count, 3)
-                        old.close.assert_called_once()
-                        fresh.close.assert_called_once()
-                        refused.close.assert_called_once()
+                        with mock.patch.object(tc, "OpusEncoder",
+                                               side_effect=[old, refused, fresh]) as factory, tc.WireCodec("opus") as tx:
+                            self.assertEqual(tx.encode(source(0, 0, 100)), [])
+                            state = tx._directions[direction]
+                            active = state.segment
+                            pending = bytes(active.pending)
+                            before = vars(state).copy()
+                            with self.assertRaisesRegex(tc.CodecUnavailable, "lookahead"):
+                                tx.encode(source(1, 960, 960))
+                            refused.close.assert_called_once()
+                            refused.encode.assert_not_called()
+                            old.close.assert_not_called()
+                            old.encode.assert_not_called()
+                            self.assertEqual(vars(state), before)
+                            self.assertIs(state.segment, active)
+                            self.assertEqual(bytes(active.pending), pending)
+                            wires = tx.encode(source(1, 960, 960)) + tx.flush(direction, 1)
+                            metadata = [tc.WireCodec._opus_metadata(w) for w in wires]
+                            self.assertEqual([m[0].frame.sequence for m in metadata], [0, 1, 2])
+                            self.assertEqual([m[0].frame.source_start_frame for m in metadata], [0, 960, 960])
+                            self.assertEqual([m[0].frame.channels for m in metadata], [channels] * 3)
+                            self.assertEqual([m[1] for m in metadata], [100, 648, 312])
+                            self.assertEqual([m[2] for m in metadata], [312, 312, 0])
+                            self.assertEqual(factory.call_count, 3)
+                            old.close.assert_called_once()
+                            fresh.close.assert_called_once()
+                            refused.close.assert_called_once()
 
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
