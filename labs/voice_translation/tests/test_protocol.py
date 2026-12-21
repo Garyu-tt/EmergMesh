@@ -69,7 +69,7 @@ class ProtocolTests(unittest.TestCase):
                          {"x": 1, "nested": {"x": 2}})
 
     def test_control_utf8_byte_limit_not_character_limit(self):
-        for char in ("a", "К", "😀"):
+        for char in ("a", "К", "€", "😀"):
             unit = len(char.encode("utf-8"))
             remaining = MAX_JSON - len('{"x":""}')
             payload = char * (remaining // unit) + "a" * (remaining % unit)
@@ -81,6 +81,27 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(len(too_large.encode("utf-8")), MAX_JSON + 1)
                 with self.assertRaisesRegex(ValueError, "oversized"):
                     decode_control(too_large)
+
+    def test_control_mixed_container_depth_and_unicode_identity(self):
+        # Root counts as one container; scalar leaves do not count.
+        for first in (0, 1):
+            for depth in (MAX_CONTROL_DEPTH - 1, MAX_CONTROL_DEPTH):
+                pairs = [('[', ']') if (i + first) % 2 else ('{"x":', '}')
+                         for i in range(depth)]
+                raw = ('{"x":' + ''.join(a for a, _ in pairs) + '"€"'
+                       + ''.join(b for _, b in reversed(pairs)) + '}')
+                with self.subTest(first=first, depth=depth):
+                    if depth == MAX_CONTROL_DEPTH:
+                        with self.assertRaisesRegex(ValueError, "nesting"):
+                            decode_control(raw)
+                    else:
+                        value = decode_control(raw)["x"]
+                        for opening, _ in pairs:
+                            value = value[0] if opening == '[' else value["x"]
+                        self.assertEqual(value, "€")
+        # Canonically equivalent but distinct scalar strings are not duplicate keys.
+        self.assertEqual(decode_control(r'{"é":1,"é":2}'),
+                         {"é": 1, "é": 2})
 
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
