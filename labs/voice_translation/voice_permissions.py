@@ -220,6 +220,11 @@ class OperatorVoicePermissions:
 
     def make_grant(self, binding, grant_id, boundary, rate, channels, *, lifetime_seconds=None):
         record = self._record(binding.speaker_id, binding.direction)
+        # Reject invalid requests before min() can hide NaN or infinity.
+        if lifetime_seconds is not None and (
+                type(lifetime_seconds) not in (int, float)
+                or not 1 <= lifetime_seconds < float('inf')):
+            raise ValueError('requested consent lifetime must be finite and at least one second')
         lifetime = self.grant_seconds if lifetime_seconds is None else min(self.grant_seconds, lifetime_seconds)
         grant = ConsentGrant(binding, grant_id, record['evidence_sha256'], record['permission_ref'],
                              boundary, rate, channels, lifetime)

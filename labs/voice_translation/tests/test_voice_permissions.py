@@ -24,6 +24,21 @@ class PermissionTests(unittest.TestCase):
         return (policy or self.policy).make_grant(VoiceBinding(session, speaker, direction, epoch),
                                                  'nonce', 0, 48000, 2)
 
+    def test_requested_grant_lifetime_validated_before_clamping(self):
+        binding = VoiceBinding('session-a', 'operator', 'outgoing', 1)
+        def make(value):
+            return self.policy.make_grant(binding, 'nonce', 0, 48000, 2,
+                                          lifetime_seconds=value)
+        for invalid in (True, False, '30', [], {}, float('nan'), float('inf'),
+                        -float('inf'), 0, .5, -1):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                make(invalid)
+        self.assertEqual(make(None).lifetime_seconds, self.policy.grant_seconds)
+        self.assertEqual(make(1).lifetime_seconds, 1)
+        self.assertEqual(make(1.5).lifetime_seconds, 1.5)
+        self.assertEqual(make(self.policy.grant_seconds + 1).lifetime_seconds,
+                         self.policy.grant_seconds)
+
     def test_exact_operator_submission_basis_and_bounded_private_mapping(self):
         self.assertTrue(self.policy.verify(self.grant()))
         with self.assertRaises(ConsentRequired):
