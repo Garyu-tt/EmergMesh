@@ -1,6 +1,6 @@
 import unittest
 
-from labs.voice_translation.audio import PCMFrame
+from labs.voice_translation.audio import PCMFrame, SAMPLE_RATES
 from labs.voice_translation.protocol import AudioPacket, HEADER, MAX_CONTROL_DEPTH, decode_control, decode_packet, encode_packet, validate_config
 
 
@@ -20,6 +20,27 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(role=role):
                 packet = AudioPacket("incoming", 0, self.frame(), role)
                 self.assertEqual(decode_packet(encode_packet(packet)), packet)
+
+    def test_wire_duration_boundary_at_every_rate_and_channel_count(self):
+        for rate in sorted(SAMPLE_RATES):
+            for channels in (1, 2):
+                limit = rate * 120 // 1000
+                for count in (1, limit, limit + 1):
+                    with self.subTest(rate=rate, channels=channels, frames=count):
+                        frame = PCMFrame(bytes(count * channels * 2), rate, channels,
+                                         2**32-1, 12.5, 9600)
+                        packet = AudioPacket("incoming", 2**32-1, frame)
+                        fields = (b"EMV2", 0, 0, channels, rate, packet.epoch,
+                                  frame.sequence, frame.source_start_frame, 0, 12.5, -1.)
+                        wire = HEADER.pack(*fields) + frame.pcm
+                        if count > limit:
+                            with self.assertRaises(ValueError):
+                                encode_packet(packet)
+                            with self.assertRaises(ValueError):
+                                decode_packet(wire)
+                        else:
+                            self.assertEqual(encode_packet(packet), wire)
+                            self.assertEqual(decode_packet(wire), packet)
 
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
