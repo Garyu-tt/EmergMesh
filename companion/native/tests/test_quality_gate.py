@@ -233,6 +233,29 @@ class QualityGateTests(unittest.TestCase):
         self.assertTrue(reads)
         self.assertLessEqual(sum(reads), expected + 1)
 
+    def test_same_size_evidence_replacement_and_metadata_change_are_refused(self):
+        import os
+        path = (self.manifest.parent / "recording.json").resolve()
+        original = path.read_bytes()
+        original_open = Path.open
+        for mode in ("candidate", "stable"):
+            for operation in ("replace", "rewrite"):
+                with self.subTest(mode=mode, operation=operation):
+                    def change_then_open(target, *args, **kwargs):
+                        if target == path and args == ("rb",):
+                            if operation == "replace":
+                                replacement = target.with_suffix(".new")
+                                replacement.write_bytes(original)
+                                replacement.replace(target)
+                            else:
+                                st = target.stat()
+                                os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+                        return original_open(target, *args, **kwargs)
+                    with patch.object(Path, "open", change_then_open):
+                        with self.assertRaisesRegex(gate.GateError, "changed after evidence"):
+                            self.evaluate(mode=mode)
+        self.assertTrue(self.evaluate(mode="stable")["stable_eligible"])
+
     def test_mutated_evidence_refused_even_for_candidate(self):
         (self.manifest.parent / "test_report.json").write_bytes(b"changed evidence")
         with self.assertRaisesRegex(gate.GateError, "hash/size mismatch"):

@@ -204,6 +204,11 @@ def checkpoint(value, label: str, evidence: dict, required_kind: str | None = No
     return status
 
 
+def file_signature(metadata):
+    return (metadata.st_dev, metadata.st_ino, metadata.st_mode,
+            metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
+
+
 def application_identity(application: Path) -> tuple[str, int]:
     try:
         initial = application.lstat()
@@ -212,15 +217,12 @@ def application_identity(application: Path) -> tuple[str, int]:
     size = initial.st_size
     need(stat.S_ISREG(initial.st_mode) and size > 0,
          "Application must be a nonempty regular non-symlink file")
-    def signature(metadata):
-        return (metadata.st_dev, metadata.st_ino, metadata.st_mode,
-                metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
     try:
         checksum = sha(application, size)
         final = application.lstat()
     except (GateError, OSError) as error:
         raise GateError("Application changed during hashing") from error
-    need(signature(final) == signature(initial), "Application changed during hashing")
+    need(file_signature(final) == file_signature(initial), "Application changed during hashing")
     return checksum, size
 
 
@@ -277,7 +279,8 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         total += entry["bytes"]
         need(total <= MAX_TOTAL, "Evidence exceeds 512 MiB total")
         path = evidence_path(root, entry["path"])
-        metadata = path.stat()
+        metadata = path.lstat()
+        need(stat.S_ISREG(metadata.st_mode), f"Evidence must be regular: {identity}")
         resolved = path.resolve()
         file_id = (metadata.st_dev, metadata.st_ino)
         # A zero inode may mean the filesystem does not expose a file ID.
@@ -289,6 +292,16 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         if metadata.st_ino:
             seen_files.add(file_id)
         need(metadata.st_size == entry["bytes"] and sha(path, entry["bytes"]) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
+        # Hash equality alone cannot establish that the file used for the
+        # alias check is still the same file after reading.
+        try:
+            final_path = evidence_path(root, entry["path"])
+            final = final_path.lstat()
+            final_resolved = final_path.resolve()
+        except (GateError, OSError) as error:
+            raise GateError(f"{identity} changed after evidence verification") from error
+        need(final_resolved == resolved and file_signature(final) == file_signature(metadata),
+             f"{identity} changed after evidence verification")
         evidence[identity], files[identity] = entry, path
     def verified_json(field: str, kind: str):
         identity = document[field]
