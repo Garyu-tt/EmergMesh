@@ -165,6 +165,51 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(factory.call_count, 3)
                         old_decoder.close.assert_called_once()
 
+    def test_invalid_future_receive_preserves_pending_transmit_and_peer(self):
+        for direction, peer in (("incoming", "outgoing"), ("outgoing", "incoming")):
+            with self.subTest(direction=direction):
+                def wire(epoch, seq, start, skip):
+                    source = packet(tone(960), epoch=epoch, seq=seq, start=start,
+                                    direction=direction, rendered=True)
+                    return tc.MAGIC + encode_packet(source)[:HEADER.size] + tc.TRIM.pack(648, skip) + b"\0"
+
+                encoder = mock.Mock()
+                encoder.lookahead_samples = 312
+                encoder.encode.return_value = b"\x01"
+                decoder, failing = mock.Mock(), mock.Mock()
+                decoder.decode.return_value = bytes(1920)
+                failing.decode.side_effect = ValueError("native refusal")
+                with mock.patch.object(tc, "OpusEncoder", return_value=encoder), mock.patch.object(
+                        tc, "OpusDecoder", side_effect=[decoder, failing]), tc.WireCodec("opus") as transport:
+                    transport.reset(peer, 7)
+                    peer_state = transport._directions[peer]
+                    self.assertEqual(transport.encode(packet(tone(100), direction=direction)), [])
+                    transport.decode(wire(1, 0, 0, 312))
+                    active = transport._directions[direction]
+                    segment = active.segment
+                    pending = bytes(segment.pending)
+                    snapshot = vars(active).copy()
+                    with self.assertRaisesRegex(ValueError, "native refusal"):
+                        transport.decode(wire(2, 0, 0, 312))
+                    self.assertIs(transport._directions[direction], active)
+                    self.assertEqual(vars(active), snapshot)
+                    self.assertIs(transport._directions[peer], peer_state)
+                    self.assertEqual(peer_state.epoch, 7)
+                    self.assertIs(active.segment, segment)
+                    self.assertEqual(bytes(segment.pending), pending)
+                    failing.close.assert_called_once()
+                    encoder.close.assert_not_called()
+                    decoder.close.assert_not_called()
+                    continuation = transport.decode(wire(1, 1, 0, 0))
+                    self.assertEqual(continuation.frame.sequence, 1)
+                    tail = transport.flush(direction, 1)
+                    self.assertEqual(len(tail), 1)
+                    self.assertEqual(transport.duration(tail[0]), 100 / 48000)
+                    self.assertEqual(transport.identity(tail[0]), (direction, 1, False))
+                    self.assertEqual(transport.flush(direction, 1), [])
+                    encoder.close.assert_called_once()
+                    decoder.close.assert_not_called()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
