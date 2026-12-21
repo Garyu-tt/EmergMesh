@@ -980,6 +980,12 @@ class AudioTests(unittest.TestCase):
                                      rate=rate, seq=1, start=700 + count - 1,
                                      capture=50.0 + (count - 1) / rate)
                         self.assertEqual(trial.feed(first), [])
+                        # Refuse a model copy while the valid prefix is buffered,
+                        # not only before the capture origin has been established.
+                        invalid_tail = dataclasses.replace(
+                            last, source_frame_count=last.frames + 1)
+                        with self.assertRaises(ValueError):
+                            trial.feed(invalid_tail)
                         self.assertEqual(trial.feed(last), [])
                         actual = trial.flush()
                         if delta < 0:
